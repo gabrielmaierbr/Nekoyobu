@@ -5,7 +5,11 @@ só: nenhuma janela é desenhada mais de 90 vezes por segundo. As linhas mudadas
 comentário. Ao atualizar o Iced, refazer a cópia e a mudança, ou apagar a pasta e o trecho
 `[patch.crates-io]` do `Cargo.toml` se ele já tiver um limite próprio.
 
-Para medir: `cargo run --release -p nekoyobu --example ritmo`.
+Até a 0.24.2, uma imagem que chegava à placa pedia para desenhar por fora do limite, e a janela
+passava de 140. Agora tudo passa por ele, e cada desenho tem hora marcada, para a média ficar em 90.
+
+Para medir: `cargo run --release -p nekoyobu --example ritmo`. Com `COM_IMAGENS=1`, imagens novas
+chegam sem parar. Com `SO_A_VISTA=1`, mede só a janela à vista.
 
 `windows-capture` é a 2.0.1 de [NiiightmareXD](https://github.com/NiiightmareXD/windows-capture), com
 licença MIT, e uma mudança só: a captura guarda duas imagens em vez de uma. Com um jogo ocupando a

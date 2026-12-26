@@ -176,7 +176,7 @@ where
     pub surface_version: u64,
     pub renderer: P::Renderer,
     pub redraw_at: Option<Instant>,
-    /// Nekoyobu: quando a janela foi desenhada pela última vez.
+    /// Nekoyobu: a hora marcada do último desenho da janela.
     pub drawn_at: Option<Instant>,
     preedit: Option<Preedit<P::Renderer>>,
     ime_state: Option<(Rectangle, input_method::Purpose)>,
@@ -201,6 +201,18 @@ where
 
     pub fn logical_size(&self) -> Size {
         self.state.logical_size()
+    }
+
+    /// Nekoyobu: conta este desenho. Cada um tem a sua hora marcada, e um que atrasou um pouco não
+    /// atrasa os seguintes: a média fica no limite. Um que veio antes da hora adia o próximo.
+    pub fn drawn(&mut self) {
+        let now = Instant::now();
+        let next = self.drawn_at.map(|drawn| drawn + SHORTEST_FRAME);
+        let is_steady = |next: &Instant| {
+            *next + SHORTEST_FRAME > now && *next <= now + SHORTEST_FRAME
+        };
+        self.drawn_at = Some(next.filter(is_steady).unwrap_or(now));
+        self.redraw_at = None;
     }
 
     /// Nekoyobu: desenha já ou, se acabou de desenhar, assim que o limite de quadros deixar.
