@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use nekoyobu_hub::{Face, Key, Likeness, Member, Phase, fetch, sha256};
+use nekoyobu_hub::{Face, Likeness, Member, Phase, fetch, sha256};
 use nekoyobu_network::{Look, Mood, PublicKey, clean_name, clean_phrase, open_own, seal_own};
 use nekoyobu_storage::Stamp;
 
@@ -155,7 +155,7 @@ impl App {
             }
             self.send_look(&seed, index, server);
         }
-        self.ask_pictures(seed);
+        self.ask_pictures();
     }
 
     /// Vê o que mudou aqui.
@@ -307,7 +307,7 @@ impl App {
     }
 
     /// Busca as imagens que mudaram em outro computador, em um servidor que já as tenha.
-    fn ask_pictures(&mut self, seed: [u8; 32]) {
+    fn ask_pictures(&mut self) {
         let me = self.identity.as_ref().map(|identity| identity.key());
         for (part, (_, value)) in &self.looks.wanted {
             let part = *part;
@@ -326,9 +326,9 @@ impl App {
             let Some((server, address)) = found else { continue };
             self.looks.asked.insert(part, (value.clone(), Instant::now()));
             let (list, value) = (self.looks.arrived.clone(), value.clone());
-            let device = self.device.clone();
+            let me = self.my_key();
             std::thread::spawn(move || {
-                let me = Key::from_seed(seed)?.on_device(&device);
+                let me = me?;
                 let get = |hash: &str, most| fetch((&address, &me, server), hash, most).ok();
                 let photo = get(&face.still, Face::MOST_STILL)?;
                 let motion = match &face.motion {

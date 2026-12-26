@@ -311,19 +311,15 @@ impl App {
 
     fn choose_sound(&self, index: usize) -> Task<Message> {
         let Some(key) = self.hubs.lives[index].state.key else { return Task::none() };
-        let Some((_, address, _)) = self.hub_place(key) else { return Task::none() };
-        let Some(seed) = self.seed else { return Task::none() };
+        let Some((_, address, me)) = self.hub_place(key) else { return Task::none() };
+        let me = std::sync::Arc::new(me);
         let chosen = dialog(self.main, |dialog| {
             dialog.add_filter("MP3, WAV, OGG, FLAC", &["mp3", "wav", "ogg", "flac"]).pick_file()
         });
         chosen.then(move |file| {
             let Some(path) = file.map(|file| file.path().to_owned()) else { return Task::none() };
-            let (address, name) = (address.clone(), name_of(&path));
-            in_background(move || {
-                let me = Key::from_seed(seed).ok_or(Failed::Sending)?;
-                send_sound((&address, &me, key), &path)
-            })
-            .map(move |sent| {
+            let (address, me, name) = (address.clone(), me.clone(), name_of(&path));
+            in_background(move || send_sound((&address, &me, key), &path)).map(move |sent| {
                 let sent = sent.unwrap_or(Err(Failed::Sending));
                 let sent = ExtraMessage::SoundSent(key, name.clone(), sent);
                 Message::Hub(HubMessage::Extra(sent))

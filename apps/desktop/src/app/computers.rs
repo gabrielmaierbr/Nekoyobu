@@ -95,6 +95,33 @@ impl Computers {
         self.shown = self.show();
     }
 
+    /// Toda conta tem a lista, desde a 0.24.0. Nos testes, sem onde a salvar.
+    #[cfg(test)]
+    pub fn begin(&mut self, account: [u8; 32]) {
+        let links = self.first(account, "aqui").unwrap();
+        // Já guardou o código: a chave da lista não fica aqui.
+        let locked = links.keeper.clone();
+        let links = Links { keeper: None, locked, ..links };
+        let linked = read(&links, Pair::from_seed(account).unwrap().public());
+        assert!(linked.is_some());
+        self.set(Some(links), linked);
+    }
+
+    /// Outro computador da mesma conta, que o primeiro pôs na lista.
+    #[cfg(test)]
+    pub fn join(&mut self, first: &Self, account: [u8; 32]) {
+        let links = first.links.clone().unwrap();
+        let open = Self {
+            links: Some(Links { keeper: links.locked.clone(), locked: None, ..links }),
+            linked: first.linked.clone(),
+            ..Self::default()
+        };
+        let (_, theirs) = open.with(account, ("outro", "aqui"), "").unwrap();
+        let linked = read(&theirs, Pair::from_seed(account).unwrap().public());
+        assert!(linked.is_some());
+        self.set(Some(theirs), linked);
+    }
+
     pub fn linked(&self) -> Option<Arc<Linked>> {
         self.linked.clone()
     }

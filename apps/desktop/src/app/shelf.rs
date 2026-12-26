@@ -231,7 +231,7 @@ impl App {
     pub(super) fn hub_place(&self, key: PublicKey) -> Option<(usize, Address, Key)> {
         let index = self.hub_index(key)?;
         let address = self.place_of(index)?;
-        Some((index, address, Key::from_seed(self.seed?)?))
+        Some((index, address, self.my_key()?))
     }
 
     /// Começa a trazer um arquivo, ou continua de onde parou.

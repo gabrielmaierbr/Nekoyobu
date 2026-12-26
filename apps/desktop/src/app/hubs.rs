@@ -737,16 +737,13 @@ impl App {
             let broken = self.hubs.broken.get(&saved.key).copied();
             let folder = || saved.folder.clone().or_else(|| self.hosting_folder(saved));
             let folder = saved.here.then(folder).flatten();
+            let me = self.hubs.lives[index].client.is_none().then(|| self.my_key()).flatten();
             let live = &mut self.hubs.lives[index];
             (live.way, live.broken, live.folder) = (way, broken, folder);
-            let (None, Some(address), Some(seed)) = (&live.client, place, self.seed) else {
-                continue;
-            };
+            let (None, Some(address)) = (&live.client, place) else { continue };
             let phrase = clean_phrase(&self.settings.interface.phrase);
-            let me = Key::from_seed(seed);
-            let me = me.map(|me| me.on_device(&self.device).in_mood(mood).with_phrase(&phrase));
             let look = self.settings.interface.look_at;
-            let me = me.map(|me| me.linked_by(self.computers.linked()).looking(look));
+            let me = me.map(|me| me.in_mood(mood).with_phrase(&phrase).looking(look));
             let me = me.map(|me| me.in_session(&self.session));
             if let Some(me) = me.filter(|_| !name.is_empty()) {
                 let code = Some(std::mem::take(&mut self.hubs.code)).filter(|it| !it.is_empty());
@@ -1829,8 +1826,11 @@ impl App {
         if has_new_link { self.look_for_hub(key, of, &text) } else { Task::none() }
     }
 
+    /// Quem sou, neste computador. O servidor só atende os da lista da conta: toda ligação com ele, a
+    /// da conversa ou a de um arquivo, sai daqui.
     pub(super) fn my_key(&self) -> Option<Key> {
-        Some(Key::from_seed(self.seed?)?.on_device(&self.device))
+        let me = Key::from_seed(self.seed?)?.on_device(&self.device);
+        Some(me.linked_by(self.computers.linked()))
     }
 
     /// Quanto falta para eu poder escrever de novo neste canal, no modo lento.
@@ -2292,7 +2292,7 @@ mod tests {
         let file = folder.join("mapa.zip");
         let content: Vec<u8> = (0..700_000_u32).map(|at| (at * 7 % 251) as u8).collect();
         std::fs::write(&file, &content).unwrap();
-        let (address, me) = (leo.place_of(0).unwrap(), Key::from_seed(leo.seed.unwrap()).unwrap());
+        let (address, me) = (leo.place_of(0).unwrap(), leo.my_key().unwrap());
         let server = leo.hubs.lives[0].state.key.unwrap();
         let sent = upload((&address, &me, server), &file, "mapa.zip".into(), |_| true).unwrap();
         let channel = leo.hubs.lives[0].channel.unwrap();
@@ -2368,7 +2368,7 @@ mod tests {
         assert_eq!(ana.hubs.lives[0].state.role, Role::Owner);
         let place = leo.place_of(0).unwrap();
         let back = folder.join("de-volta.zip");
-        let me = Key::from_seed(leo.seed.unwrap()).unwrap();
+        let me = leo.my_key().unwrap();
         nekoyobu_hub::download((&place, &me, server), &sent, &back, |_| true).unwrap();
         assert!(std::fs::read(back).unwrap() == content);
         press(&mut ana, HubMessage::Remove);
@@ -3241,6 +3241,8 @@ mod tests {
         photo.write_to(&mut file, image::ImageFormat::Jpeg).unwrap();
         leo.portraits.set(None, Some(file.into_inner().into()), None);
         for app in [&mut ana, &mut leo] {
+            // Como uma conta de verdade: o servidor só atende os computadores da lista dela.
+            app.computers.begin(app.seed.unwrap());
             press(app, HubMessage::Address(format!("127.0.0.1:{}", server.address.port())));
             press(app, HubMessage::Enter);
         }
@@ -3277,6 +3279,7 @@ mod tests {
         let mut laptop = app("Leo velho");
         (laptop.seed, laptop.code) = (leo.seed, leo.code.clone());
         laptop.identity.clone_from(&leo.identity);
+        laptop.computers.join(&leo.computers, leo.seed.unwrap());
         laptop.settings.servers.clone_from(&leo.settings.servers);
         // Os dois ao mesmo tempo, como um programa antigo: aqui importa só o que um conta ao outro.
         (laptop.session, leo.session) = Default::default();
@@ -3576,6 +3579,7 @@ mod tests {
         let mut laptop = app("Leo");
         (laptop.seed, laptop.code) = (leo.seed, leo.code.clone());
         laptop.identity.clone_from(&leo.identity);
+        laptop.computers.join(&leo.computers, leo.seed.unwrap());
         laptop.settings.servers.clone_from(&leo.settings.servers);
         until([&mut leo, &mut laptop], "dar lugar", |leo, _| {
             let step = leo.gate.as_ref().map(|gate| &gate.step);
@@ -3677,7 +3681,7 @@ mod tests {
         );
         // Fora da janela não há quem rode as tarefas: aqui, é como elas fariam.
         let address = ana.settings.servers[0].address.parse::<nekoyobu_hub::Address>().unwrap();
-        let me = Key::from_seed(ana.seed.unwrap()).unwrap();
+        let me = ana.my_key().unwrap();
         let sent = upload((&address, &me, key), &path, "grande.png".into(), |_| true).unwrap();
         let channel = ana.hubs.lives[0].channel.unwrap();
         let text = "olha https://exemplo.com/gol".to_owned();
@@ -3755,7 +3759,7 @@ mod tests {
         let key = ana.hubs.lives[0].state.key.unwrap();
         let film = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/filmes/h264.mp4");
         let address = ana.settings.servers[0].address.parse::<nekoyobu_hub::Address>().unwrap();
-        let me = Key::from_seed(ana.seed.unwrap()).unwrap();
+        let me = ana.my_key().unwrap();
         let sent = upload((&address, &me, key), Path::new(film), "gol.mp4".into(), |_| true);
         press(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
         until([&mut ana, &mut leo], "abrir", |_, leo| leo.hubs.lives[0].channel.is_some());
