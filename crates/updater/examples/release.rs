@@ -16,6 +16,8 @@ use nekoyobu_updater::{KEY, Manifest, Release, System, hex, pack};
 
 /// O que vai com o servidor, além do programa.
 const KIT: &str = "apps/server/docker";
+/// E com o programa do Mac.
+const MAC_KIT: &str = "tools/mac";
 
 /// A primeira que sabe instalar um pacote com o nome de hoje.
 const FROM: &str = "0.20.0";
@@ -76,9 +78,12 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
                         "update.sh",
                         "actualizar.sh",
                     ],
-                    System::Windows | System::Linux | System::Mac => &[],
+                    // A primeira abertura no Mac precisa de uns passos.
+                    System::Mac => &["LEIA-ME.txt"],
+                    System::Windows | System::Linux => &[],
                 };
-                let kit: Vec<_> = kit.iter().map(|name| Path::new(KIT).join(name)).collect();
+                let from = if system == System::Mac { MAC_KIT } else { KIT };
+                let kit: Vec<_> = kit.iter().map(|name| Path::new(from).join(name)).collect();
                 let mut others = others.clone();
                 others.extend(kit.iter().map(std::path::PathBuf::as_path));
                 pack(&system.folder(&brand::NOW), program, &others, &package)?;
