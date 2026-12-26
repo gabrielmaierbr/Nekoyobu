@@ -15,6 +15,7 @@ use nekoyobu_protocol::{Linked, Mood, PublicKey, Roster};
 
 use crate::doors::{Circles, Proposal};
 use crate::extra::Category;
+use crate::justice::{Order, Sentence};
 use crate::line::Packet;
 use crate::{
     Address, Ask, Attached, Bell, Channel, Doing, Edit, Face, Grade, Hello, Invitation, Key,
@@ -148,6 +149,13 @@ pub struct State {
     pub rest: Option<Rest>,
     /// O que toca em cada canal de voz, e quando fiquei sabendo.
     pub musics: Vec<(Music, Instant)>,
+    /// A última punição que recebi aqui.
+    pub sentence: Option<Sentence>,
+    /// As regras. `None` em um servidor de antes da 0.25.0.
+    pub order: Option<Order>,
+    /// O que cada um transmite, em uma imagem parada: o canal e o JPEG. `None` em um servidor de antes
+    /// da 0.25.0.
+    pub glimpses: Option<Shown>,
     /// O som que chega ao vivo em cada canal de voz.
     pub streams: HashMap<i64, Stream>,
     /// Quem está escrevendo em cada canal, e desde quando não diz de novo.
@@ -237,6 +245,9 @@ impl State {
     }
 }
 
+/// Quem transmite, em que canal de voz, e o JPEG.
+pub type Shown = HashMap<PublicKey, (i64, Arc<[u8]>)>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// Uma mensagem nova, de outra pessoa.
@@ -247,6 +258,7 @@ pub enum Event {
     Carried(i64, String, bool),
     /// Tirado do canal de voz, por esta pessoa.
     Expelled(String),
+    Punished(Box<Sentence>),
     /// Alguém tocou este som do grupo, no canal de voz em que estou.
     Played(i64, PublicKey),
     /// A um bot: esta pessoa quer pular o que ele toca neste canal.
@@ -521,6 +533,7 @@ impl Worker {
             (state.keeps, state.kept, state.is_behind) = (false, None, false);
             state.is_newest = false;
             state.musics.clear();
+            state.glimpses = None;
         }
         line.send(&hello)?;
         let (mut heard, mut pinged) = (Instant::now(), Instant::now());
@@ -631,6 +644,14 @@ impl Worker {
             }
             Tell::Voices { all, relay } => {
                 (state.voices, state.relay) = (all, relay);
+                let State { voices, glimpses, .. } = &mut *state;
+                let shows = |who: &PublicKey, id| {
+                    let voice = voices.iter().find(|voice| voice.id == id);
+                    voice.is_some_and(|it| it.doing.iter().any(|(key, it)| key == who && it.screen))
+                };
+                if let Some(all) = glimpses {
+                    all.retain(|who, (voice, _)| shows(who, *voice));
+                }
                 state.forget_closed();
             }
             Tell::Grades(grades) => state.grades = grades,
@@ -708,6 +729,27 @@ impl Worker {
                 streams.retain(|voice, _| lives(*voice));
                 for (music, _) in musics.iter().filter(|(it, _)| it.live) {
                     streams.entry(music.voice).or_default();
+                }
+            }
+            Tell::Punished(sentence) => {
+                // Quem ficou de fora a lê a cada vez que tenta entrar, na própria página.
+                let is_again = state.sentence.as_ref() == Some(&sentence);
+                if !is_again {
+                    let _ = self.tells.send(Event::Punished(Box::new(sentence.clone())));
+                }
+                state.sentence = Some(sentence);
+            }
+            Tell::Order(order) => state.order = Some(order),
+            Tell::Glimpses(all) => {
+                let all = all.into_iter();
+                let all = all.filter_map(|it| Some((it.who, (it.voice, it.read()?.into()))));
+                state.glimpses = Some(all.collect());
+            }
+            Tell::Glimpsed(new) => {
+                let all = state.glimpses.get_or_insert_default();
+                match new.read() {
+                    Some(picture) => _ = all.insert(new.who, (new.voice, picture.into())),
+                    None => _ = all.remove(&new.who),
                 }
             }
             // De outro computador meu.

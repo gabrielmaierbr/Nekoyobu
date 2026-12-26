@@ -429,6 +429,8 @@ impl<'a> HubView<'a> {
             HubDialog::Enter => self.enter(),
             HubDialog::Host => self.host_folder(),
             HubDialog::Ban(index, key) => self.confirm_ban(index, key),
+            HubDialog::Punish(index, key) => self.punish_dialog(index, key),
+            HubDialog::Order => self.order_dialog(),
             HubDialog::Delete(id) => self.confirm_delete(id),
             HubDialog::Edits(id) => self.edits(id),
             HubDialog::CarryLive(index, key, channel) => self.ask_carry(index, key, channel),
@@ -453,6 +455,7 @@ impl<'a> HubView<'a> {
             HubDialog::Log
                 | HubDialog::Pins
                 | HubDialog::Queue
+                | HubDialog::Order
                 | HubDialog::Report(_)
                 | HubDialog::Backup
         );
@@ -973,7 +976,10 @@ impl<'a> HubView<'a> {
             return items;
         };
         let t = &self.t.hub;
-        if version(&live.state.running) >= CARRIES {
+        if member.muted.is_some() {
+            let pardon = super::super::app::JusticeMessage::Pardon(index, key);
+            items.push(Item::Action(self.t.justice.pardon, send(HubMessage::Justice(pardon))));
+        } else if version(&live.state.running) >= CARRIES {
             let hush = |voice, on| send(HubMessage::Hush(index, key, voice, on));
             let is_everywhere = member.hushed.contains(&Member::EVERYWHERE);
             let here = live.state.voices.iter().find(|voice| voice.people.contains(&key));
@@ -993,8 +999,8 @@ impl<'a> HubView<'a> {
         if member.bot && !member.made {
             items.push(Item::Action(t.bot_unmark, send(HubMessage::Bot(index, key, false))));
         }
-        let ban = HubMessage::Open(Some(HubDialog::Ban(index, key)));
-        items.push(Item::Danger(t.ban_here, send(ban)));
+        let (label, dialog) = self.punishing(live, index, key);
+        items.push(Item::Danger(label, send(HubMessage::Open(Some(dialog)))));
         items
     }
 
@@ -1265,7 +1271,15 @@ impl<'a> HubView<'a> {
         let host = (offers && can_host(saved, live)).then(|| self.host());
         let is_silent = live.state.is_silent && live.state.phase == Phase::Connecting;
         let hint = is_silent.then(|| caption(self.t.hub.nobody_hint));
-        let content = column![].push(cat).push(quiet(words).center()).push(hint).push(host);
+        let is_out = matches!(live.state.phase, Phase::Refused(_));
+        let why = live
+            .state
+            .sentence
+            .as_ref()
+            .filter(|_| is_out)
+            .map(|it| container(super::justice::about(self.t, None, it)).max_width(420));
+        let content = column![].push(cat).push(quiet(words).center()).push(why);
+        let content = content.push(hint).push(host);
         let content = content.spacing(14).align_x(Center);
         container(content).padding(24).center(Fill).into()
     }
@@ -1781,7 +1795,8 @@ impl<'a> HubView<'a> {
         let apart = has_channels.then(|| self.apart(live)).flatten();
         let categories = self.manage_categories(live);
         let (invites, bots) = (self.manage_invites(live), self.manage_bots(live));
-        let people = [invites, reports, channels, voices, apart, categories];
+        let order = self.manage_order(live);
+        let people = [order, invites, reports, channels, voices, apart, categories];
         [wishes].into_iter().chain(people).chain([sounds, grades, bots, safety]).flatten().collect()
     }
 
@@ -2076,7 +2091,13 @@ impl<'a> HubView<'a> {
             });
             let ban = self.can_rule(live, member).then(|| {
                 let ban = tool(Icon::Forbidden, Kind::Quiet);
-                hinted(ban.on_press(send(HubMessage::Ban(key))), t.ban)
+                let (label, press) = if live.state.order.is_some() {
+                    let (label, dialog) = self.punishing(live, index, key);
+                    (label, HubMessage::Open(Some(dialog)))
+                } else {
+                    (t.ban, HubMessage::Ban(key))
+                };
+                hinted(ban.on_press(send(press)), label)
             });
             let editing = Editing::Member(key);
             let is_open = self.hubs.editing == Some(editing);
@@ -2115,7 +2136,9 @@ impl<'a> HubView<'a> {
             let change = |on: bool| send(HubMessage::Approval(!on));
             option(t.open_door, t.open_door_hint, !approval, change)
         });
-        let content = column![].push(door).push(self.knocking(live)).push(head).extend(rows);
+        let term = (role >= Role::Admin).then(|| self.approval_time(live)).flatten();
+        let content =
+            column![].push(door).push(term).push(self.knocking(live)).push(head).extend(rows);
         content.push(self.banned(live)).spacing(12).into()
     }
 

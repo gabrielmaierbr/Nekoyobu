@@ -20,7 +20,7 @@ pub struct Rights {
     pub key: PublicKey,
     pub role: Role,
     grades: Vec<i64>,
-    powers: Vec<Power>,
+    pub powers: Vec<Power>,
 }
 
 impl Rights {

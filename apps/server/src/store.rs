@@ -5,8 +5,8 @@ use std::path::Path;
 
 use nekoyobu_hub::{
     Access, Attached, Category, Channel, Deed, Edit, Face, Grade, Invitation, Letter, Likeness,
-    LinkPreview, Member, Mode, Named, Poll, Post, Reaction, Record, Reply, Report, Rest, Result,
-    Role, Said, Sieve, Sign, Sort, Sound, Tally, VoiceChannel,
+    LinkPreview, Member, Mode, Named, Penalty, Poll, Post, Reaction, Record, Reply, Report, Rest,
+    Result, Role, Said, Sentence, Sieve, Sign, Sort, Sound, Tally, VoiceChannel,
 };
 use nekoyobu_protocol::{PublicKey, Roster};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -157,6 +157,11 @@ CREATE TABLE IF NOT EXISTS letters (
     id INTEGER PRIMARY KEY, mark TEXT NOT NULL UNIQUE, at INTEGER NOT NULL,
     author TEXT NOT NULL REFERENCES members (key) ON DELETE CASCADE,
     whose TEXT NOT NULL REFERENCES members (key) ON DELETE CASCADE, sealed TEXT) STRICT;
+CREATE TABLE IF NOT EXISTS sentences (
+    key TEXT NOT NULL, kind TEXT NOT NULL, until INTEGER, reason TEXT NOT NULL, by TEXT NOT NULL,
+    seen INTEGER NOT NULL, PRIMARY KEY (key, kind)) STRICT;
+CREATE TABLE IF NOT EXISTS agreed (
+    key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE, hash TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS rosters (key TEXT PRIMARY KEY, roster TEXT NOT NULL) STRICT;
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5 (
     text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2');
@@ -195,6 +200,27 @@ pub type Gone = (i64, i64, Option<PublicKey>);
 
 fn place_in(order: &[i64], id: i64) -> usize {
     order.iter().position(|it| *it == id).unwrap_or(order.len())
+}
+
+/// Quem está em silêncio, e até quando.
+const MUTED: &str = "SELECT key, coalesce(until, 9223372036854775807) FROM sentences \
+    WHERE kind = 'mute' AND (until IS NULL OR until > unixepoch() * 1000)";
+
+const fn kind_of(penalty: Penalty) -> &'static str {
+    match penalty {
+        Penalty::Warn => "warn",
+        Penalty::Mute => "mute",
+        Penalty::Kick => "kick",
+        Penalty::Ban => "ban",
+    }
+}
+
+fn read_sentence(row: &rusqlite::Row<'_>) -> Answer<Option<(Sentence, bool)>> {
+    let kind: String = row.get(0)?;
+    let penalty = Penalty::ALL.into_iter().find(|it| kind_of(*it) == kind);
+    let until = row.get::<_, Option<i64>>(1)?.map(i64::unsigned_abs);
+    let (reason, by, seen) = (row.get(2)?, row.get(3)?, row.get(4)?);
+    Ok(penalty.map(|penalty| (Sentence { penalty, until, reason, by }, seen)))
 }
 
 /// De que lista é um canal.
@@ -337,6 +363,83 @@ impl Store {
         self.0.execute("DELETE FROM members WHERE key = ?", [key.to_string()]).map(drop)
     }
 
+    /// Há quanto tempo, em milésimos desde 1970, esta pessoa apareceu aqui.
+    pub fn since(&self, key: PublicKey) -> Answer<Option<u64>> {
+        let query = "SELECT since FROM members WHERE key = ?";
+        let since = self.0.query_row(query, [key.to_string()], |row| row.get::<_, i64>(0));
+        Ok(since.optional()?.map(i64::unsigned_abs))
+    }
+
+    /// Uma de cada tipo por pessoa: a nova troca a anterior.
+    pub fn set_sentence(&self, key: PublicKey, it: &Sentence, is_seen: bool) -> Answer<()> {
+        let query = "INSERT INTO sentences VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO UPDATE \
+            SET until = ?3, reason = ?4, by = ?5, seen = ?6";
+        let values = params![
+            key.to_string(),
+            kind_of(it.penalty),
+            it.until.map(signed),
+            it.reason,
+            it.by,
+            is_seen
+        ];
+        self.0.execute(query, values).map(drop)
+    }
+
+    /// E se a pessoa já a leu.
+    pub fn sentence(&self, key: PublicKey, penalty: Penalty) -> Answer<Option<(Sentence, bool)>> {
+        let query =
+            "SELECT kind, until, reason, by, seen FROM sentences WHERE key = ? AND kind = ?";
+        let values = params![key.to_string(), kind_of(penalty)];
+        Ok(self.0.query_row(query, values, read_sentence).optional()?.flatten())
+    }
+
+    pub fn unseen(&self, key: PublicKey) -> Answer<Vec<Sentence>> {
+        let query =
+            "SELECT kind, until, reason, by, seen FROM sentences WHERE key = ? AND seen = 0";
+        let mut query = self.0.prepare_cached(query)?;
+        let rows = query.query_map([key.to_string()], read_sentence)?;
+        let all: Answer<Vec<_>> = rows.collect();
+        Ok(all?.into_iter().flatten().map(|(it, _)| it).collect())
+    }
+
+    pub fn set_seen(&self, key: PublicKey) -> Answer<()> {
+        let query = "UPDATE sentences SET seen = 1 WHERE key = ?";
+        self.0.execute(query, [key.to_string()])?;
+        // Um aviso, ou uma expulsão, acaba quando é lido.
+        let query = "DELETE FROM sentences WHERE key = ? AND kind IN ('warn', 'kick')";
+        self.0.execute(query, [key.to_string()]).map(drop)
+    }
+
+    pub fn drop_sentence(&self, key: PublicKey, penalty: Penalty) -> Answer<bool> {
+        let query = "DELETE FROM sentences WHERE key = ? AND kind = ?";
+        Ok(self.0.execute(query, params![key.to_string(), kind_of(penalty)])? > 0)
+    }
+
+    pub fn is_muted(&self, key: PublicKey, now: u64) -> Answer<bool> {
+        let query = "SELECT EXISTS (SELECT 1 FROM sentences WHERE key = ? AND kind = 'mute' \
+            AND (until IS NULL OR until > ?))";
+        self.0.query_row(query, params![key.to_string(), signed(now)], |row| row.get(0))
+    }
+
+    /// Quantos silêncios chegaram ao fim.
+    pub fn end_mutes(&self, now: u64) -> Answer<usize> {
+        let query = "DELETE FROM sentences WHERE kind = 'mute' AND until <= ?";
+        self.0.execute(query, [signed(now)])
+    }
+
+    pub fn set_agreed(&self, key: PublicKey, hash: &str) -> Answer<()> {
+        let query = "INSERT INTO agreed VALUES (?1, ?2) ON CONFLICT DO UPDATE SET hash = ?2";
+        self.0.execute(query, params![key.to_string(), hash]).map(drop)
+    }
+
+    /// Quem aceitou estas regras.
+    pub fn agreed(&self, hash: &str) -> Answer<Vec<PublicKey>> {
+        let mut query = self.0.prepare_cached("SELECT key FROM agreed WHERE hash = ?")?;
+        let rows = query.query_map([hash], |row| row.get::<_, String>(0))?;
+        let all: Answer<Vec<_>> = rows.collect();
+        Ok(all?.into_iter().filter_map(|key| key.parse().ok()).collect())
+    }
+
     pub fn has_owner(&self) -> Answer<bool> {
         let query = "SELECT EXISTS (SELECT 1 FROM members WHERE role = 2 AND state = 1)";
         self.0.query_row(query, [], |row| row.get(0))
@@ -364,6 +467,12 @@ impl Store {
             let (key, voice) = row?;
             hushed.entry(key).or_default().push(voice);
         }
+        let mut muted: HashMap<String, u64> = HashMap::new();
+        let mut query = self.0.prepare_cached(MUTED)?;
+        for row in query.query_map([], |row| Ok((row.get(0)?, row.get::<_, i64>(1)?)))? {
+            let (key, until) = row?;
+            muted.insert(key, until.unsigned_abs());
+        }
         let query = "SELECT key, members.name, role, faces.still, faces.motion, banners.still, \
             banners.motion, key IN (SELECT key FROM bots), key IN (SELECT key FROM made), \
             nicks.name, nicks.color, effects.still, effects.motion FROM members \
@@ -374,7 +483,12 @@ impl Store {
         let rows = query.query_map([state], |row| {
             let key: String = row.get(0)?;
             let grades = granted.get(&key).cloned().unwrap_or_default();
-            let hushed = hushed.get(&key).cloned().unwrap_or_default();
+            let mut hushed = hushed.get(&key).cloned().unwrap_or_default();
+            let muted = muted.get(&key).copied();
+            // Em silêncio, ninguém a ouve em canal nenhum. Os programas antigos também entendem assim.
+            if muted.is_some() && !hushed.contains(&Member::EVERYWHERE) {
+                hushed.push(Member::EVERYWHERE);
+            }
             let key: Option<PublicKey> = key.parse().ok();
             let (name, role): (String, _) = (row.get(1)?, role_of(row.get(2)?));
             let (made, nick): (bool, Option<String>) = (row.get(8)?, row.get(9)?);
@@ -407,6 +521,7 @@ impl Store {
                 real,
                 color,
                 whispers: false,
+                muted,
             }))
         })?;
         rows.filter_map(Transposed::transpose_answer).collect()

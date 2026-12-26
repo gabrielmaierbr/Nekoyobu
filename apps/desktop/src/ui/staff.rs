@@ -2,7 +2,7 @@
 
 use iced::widget::{column, container, row, scrollable, text};
 use iced::{Center, Element, Fill, Padding};
-use nekoyobu_hub::{Deed, Phase, Record, Role};
+use nekoyobu_hub::{Deed, Penalty, Phase, Record, Role};
 use nekoyobu_i18n::Texts;
 
 use super::fonts;
@@ -40,6 +40,21 @@ fn deed(t: &Texts, deed: &Deed) -> String {
         Deed::Admitted { who } => (d.admitted)(&name(who)),
         Deed::TurnedAway { who } => (d.turned_away)(&name(who)),
         Deed::Banned { who } => (d.banned)(&name(who)),
+        Deed::Punished { who, penalty, hours, reason } => {
+            let did = match penalty {
+                Penalty::Warn => d.warned,
+                Penalty::Mute => d.muted,
+                Penalty::Kick => d.kicked,
+                Penalty::Ban => d.banned,
+            };
+            let time = penalty.has_term().then(|| super::justice::term(t, *hours));
+            let time = time.map(|time| time.to_lowercase());
+            let reason = Some(reason.clone()).filter(|it| !it.is_empty());
+            let all = [Some(did(&name(who))), time, reason];
+            all.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+        }
+        Deed::Pardoned { who } => (d.pardoned)(&name(who)),
+        Deed::Ordered => d.ordered.to_owned(),
         Deed::Unbanned { who } => (d.unbanned)(&name(who)),
         Deed::Role { who, role } => match role {
             Role::Owner => (d.gave)(&name(who)),

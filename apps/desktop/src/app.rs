@@ -102,9 +102,11 @@ pub mod extra;
 mod faces;
 mod games;
 mod gate;
+mod glimpses;
 mod guide;
 mod hosting;
 mod hubs;
+pub mod justice;
 mod leaving;
 mod letters;
 mod looks;
@@ -138,6 +140,7 @@ pub use hosting::{Broken, Hosted, read_place};
 #[cfg(test)]
 pub use hubs::Guarding;
 pub use hubs::{Editing, Going, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive, Sifting};
+pub use justice::{FRESH, JusticeMessage, TERMS as PENALTY_TERMS};
 pub use leaving::{Leaving, passing, slot};
 pub use mood::{mood_name, my_menu};
 pub use more::{HOURS, MoreMessage, USES, Which, left as invite_left};
@@ -1957,6 +1960,7 @@ impl App {
                 self.page = Some(page);
                 return self.share(ShareMessage::Start);
             }
+            ShareMessage::Glimpse(on) => video.glimpse = on,
             message => {
                 if let ShareMessage::Sound(sound) = &message {
                     video.sound = match sound {
@@ -3985,6 +3989,7 @@ impl App {
         ]);
         self.follow_list();
         self.follow_voice();
+        self.follow_glimpses();
         self.follow_faces();
         self.talk.journal.stamp(false);
         self.circle.lives.values().for_each(|live| live.talk.journal.stamp(false));
@@ -4720,6 +4725,7 @@ impl App {
                 cards: &self.cards,
                 live: call.sharing().is_some(),
                 others: call.snapshot.people.len(),
+                glimpse: self.voice.is_some().then_some(self.settings.video.glimpse),
             }
             .view();
         }

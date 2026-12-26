@@ -12,8 +12,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use aws_lc_rs::pbkdf2;
 use nekoyobu_hub::{
-    Apart, Ask, Bell, Category, Channel, Circles, Deed, Doing, Edit, Face, Grade, Guard,
-    Invitation, Letter, Likeness, Limits, LinkPreview, MOST_COUNTED, Member, Mode, Music, Named,
+    Apart, Ask, Bell, Category, Channel, Circles, Deed, Doing, Edit, Face, Glimpse, Grade, Guard,
+    Invitation, Letter, Likeness, Limits, LinkPreview, MOST_COUNTED, Mode, Music, Named, Penalty,
     Piece, Poll, Post, Power, Proposal, Reaction, Refusal, Report, Result, Role, Rules, Said,
     Setup, Sign, Sound, Switch, Tell, Trouble, VoiceChannel, clean_title, is_pin, sha256,
 };
@@ -21,6 +21,8 @@ use nekoyobu_protocol::{
     Badge, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text, group_letters,
     judge, random_secret,
 };
+
+mod justice;
 
 use crate::Flag;
 use crate::files::{Files, is_hash};
@@ -58,6 +60,8 @@ const MOST_GRADES: usize = 30;
 const MOST_BOTS: usize = 20;
 /// Seis horas, em milésimos.
 const LONGEST_MUSIC: u64 = 6 * 3600 * 1000;
+/// Entre duas imagens paradas da mesma transmissão. O programa manda bem menos que isto.
+const GLIMPSES: Duration = Duration::from_secs(20);
 /// Os canais de voz do começo já foram criados. Apagados todos, não voltam.
 const VOICES: &str = "voz";
 
@@ -120,6 +124,8 @@ pub struct Hub {
     knocks: Mutex<HashMap<Knock, (u32, Instant)>>,
     /// O que toca em cada canal de voz, e desde quando.
     musics: Mutex<HashMap<i64, (Music, Instant)>>,
+    /// O que cada um transmite, em uma imagem parada, e desde quando.
+    glimpses: Mutex<HashMap<PublicKey, (Glimpse, Instant)>>,
     seats: Mutex<HashMap<u64, Seat>>,
     /// De cada conta, as vezes em que entrou e já deram lugar a outra.
     past: Mutex<HashMap<PublicKey, Vec<String>>>,
@@ -224,6 +230,7 @@ impl Hub {
             tries: Mutex::default(),
             knocks: Mutex::default(),
             musics: Mutex::default(),
+            glimpses: Mutex::default(),
             seats: Mutex::default(),
             past: Mutex::default(),
             turn: Mutex::default(),
@@ -250,7 +257,8 @@ impl Hub {
         // O nome de um bot é o que a administração lhe deu.
         let is_bot = store.is_made(key).map_err(broken)?;
         let name = if is_bot { String::new() } else { clean_name(name) };
-        let known = store.standing(key).map_err(broken)?;
+        let is_free = self.release(&store, key)?;
+        let known = store.standing(key).map_err(broken)?.filter(|_| !is_free);
         let right = store.fact(CODE).map_err(broken)?.filter(|code| !code.is_empty());
         let has_code = right.is_some_and(|right| code.is_some_and(|it| plain(it) == plain(&right)));
         let is_open = !self.approval(&store) && store.has_owner().map_err(broken)?;
@@ -581,8 +589,13 @@ impl Hub {
                 tell,
                 Tell::Invites(_) | Tell::Typing { .. } | Tell::Rest(_) | Tell::Musics(_)
             );
+            let is_glimpse = matches!(
+                tell,
+                Tell::Glimpses(_) | Tell::Glimpsed(_) | Tell::Punished(_) | Tell::Order(_)
+            );
             let is_letter = matches!(tell, Tell::Letters(_) | Tell::MyLetters(_));
             let is_known = (seat.level > 7 || !is_letter)
+                && (seat.level > 8 || !is_glimpse)
                 && (seat.knows_voice || !is_new)
                 && (seat.level > 4 || !is_latest)
                 && (seat.level > 0 || !is_newer)
@@ -989,8 +1002,60 @@ impl Hub {
             seat.voice = channel;
             seat.doing = doing;
         }
+        self.forget_glimpses();
         self.show_voices(|_| true);
         Ok(())
+    }
+
+    /// Só vale enquanto a pessoa transmite no canal em que a mostrou.
+    fn forget_glimpses(&self) {
+        let shows: Vec<_> = {
+            let seats = lock(&self.seats);
+            let shows = seats.values().filter(|seat| seat.doing.screen);
+            shows.filter_map(|seat| Some((seat.key, seat.voice?))).collect()
+        };
+        lock(&self.glimpses).retain(|key, (it, _)| shows.contains(&(*key, it.voice)));
+    }
+
+    /// Cedo demais, ou depois de a transmissão acabar, ela só é ignorada: outra vem mais tarde.
+    fn glimpse(&self, (id, who): (u64, PublicKey), picture: String) -> Answer {
+        let is_gone = picture.is_empty();
+        if !is_gone && !Glimpse::is_right(&picture) {
+            return Err(Trouble::TooBig);
+        }
+        let voice = {
+            let seats = lock(&self.seats);
+            seats.get(&id).filter(|seat| seat.doing.screen).and_then(|seat| seat.voice)
+        };
+        let Some(voice) = voice else { return Ok(()) };
+        let mut all = lock(&self.glimpses);
+        let is_early =
+            all.get(&who).is_some_and(|(it, at)| it.voice == voice && at.elapsed() < GLIMPSES);
+        if is_early && !is_gone {
+            return Ok(());
+        }
+        let new = Glimpse { who, voice, picture };
+        if is_gone {
+            all.remove(&who);
+        } else {
+            all.insert(who, (new.clone(), Instant::now()));
+        }
+        drop(all);
+        // Só a quem pode entrar e ver a transmissão inteira.
+        let allowed = self.allowed();
+        let may = allowed.iter().find(|(id, _)| *id == voice).map(|(_, who)| who);
+        self.tell(&Tell::Glimpsed(new), |key| may.is_some_and(|may| may.contains(&key)));
+        Ok(())
+    }
+
+    /// As que há agora, a quem acaba de chegar.
+    fn show_glimpses(&self, to: PublicKey) {
+        self.forget_glimpses();
+        let allowed = self.allowed();
+        let may = |voice| allowed.iter().any(|(id, who)| *id == voice && who.contains(&to));
+        let all = lock(&self.glimpses);
+        let all = all.values().filter(|(it, _)| may(it.voice)).map(|(it, _)| it.clone()).collect();
+        self.tell(&Tell::Glimpses(all), |key| key == to);
     }
 
     fn face(&self, key: PublicKey, face: Option<&Face>) -> Answer {
@@ -1107,6 +1172,11 @@ impl Hub {
         let expired = lock(&self.store).expire(now()).unwrap_or_default();
         self.tell_deleted(expired);
         self.files.sweep();
+    }
+
+    /// Os prazos que acabaram. Chamar algumas vezes por minuto.
+    pub fn tick(&self) {
+        self.end_terms();
     }
 
     /// Leva alguém a outro canal de voz. Quem muda é o programa dela: aqui só se pede.
@@ -1233,9 +1303,12 @@ impl Hub {
             let channels = self.channels_of(&rights, false)?.into_iter().map(|it| it.id);
             Ok(channels.chain(talks).collect())
         };
+        let is_new = lock(&self.seats).get(&seat).is_some_and(|seat| seat.level > 8);
         match ask {
             Ask::Say { ticket, post } => {
                 sees(Kind::Text, post.channel)?;
+                self.may_speak(&rights, is_new)?;
+                self.may_share(&rights, &post.text, !post.files.is_empty())?;
                 self.say(&rights, ticket, post, reply)?;
             }
             Ask::History { channel, before } => {
@@ -1279,6 +1352,8 @@ impl Hub {
             }
             Ask::Edit { id, edit } => {
                 known(id)?;
+                self.may_speak(&rights, is_new)?;
+                self.may_share(&rights, &edit.text, false)?;
                 let said = lock(&self.store).said(id).map_err(broken)?.ok_or(Trouble::Gone)?;
                 self.edit(key, &said, edit)?;
             }
@@ -1395,6 +1470,7 @@ impl Hub {
                 self.show_tally(id, channel, whose)?;
             }
             Ask::React { id, emoji, on } => {
+                self.may_speak(&rights, is_new)?;
                 let (_, channel, whose) = known(id)?;
                 if !Reaction::is_emoji(&emoji) {
                     return Err(Trouble::NotAllowed);
@@ -1594,6 +1670,7 @@ impl Hub {
             }
             Ask::Typing { channel } => {
                 sees(Kind::Text, channel)?;
+                self.may_speak(&rights, is_new)?;
                 self.typing(&rights, seat, channel)?;
             }
             Ask::Nick { key: other, name, color } => {
@@ -1695,23 +1772,7 @@ impl Hub {
             }
             Ask::Approval(on) => {
                 needs(Role::Admin)?;
-                let store = lock(&self.store);
-                store.set_fact(APPROVAL, if on { "1" } else { "0" }).map_err(broken)?;
-                // Quem já esperava não fica do lado de fora vendo os outros passarem.
-                let waiting = if on { Vec::new() } else { store.members(true).map_err(broken)? };
-                for member in &waiting {
-                    let inside = Standing::In(Role::Member);
-                    store.place(member.key, "", inside, now()).map_err(broken)?;
-                }
-                drop(store);
-                self.show_approval(|_| true);
-                self.note(key, &Deed::Approval { on });
-                for Member { key: other, name, .. } in &waiting {
-                    self.receive(*other)?;
-                    let who = Named { key: *other, name: name.clone() };
-                    self.note(key, &Deed::Admitted { who });
-                }
-                self.show_members();
+                self.set_approval(key, on)?;
             }
             Ask::SetRole { key: other, role } => {
                 needs(Role::Owner)?;
@@ -1733,6 +1794,11 @@ impl Hub {
                 self.note(key, &Deed::Role { who: self.named(other), role });
                 self.settle_wishes();
             }
+            Ask::Punish { .. } | Ask::Pardon(_) | Ask::Order { .. } | Ask::ApprovalFor(_) => {
+                proven()?;
+                self.judge(&rights, ask)?;
+            }
+            Ask::Accept => self.judge(&rights, ask)?,
             Ask::Ban { key: other, on } => {
                 can(Power::People)?;
                 let theirs = self.rights_of(other);
@@ -1755,6 +1821,7 @@ impl Hub {
                     if store.standing(other).map_err(broken)? != Some(Standing::Banned) {
                         return Err(Trouble::Gone);
                     }
+                    store.drop_sentence(other, Penalty::Ban).map_err(broken)?;
                     store.forget_member(other).map_err(broken)?;
                 }
                 let deed = if on { Deed::Banned { who } } else { Deed::Unbanned { who } };
@@ -1961,6 +2028,7 @@ impl Hub {
             Ask::Voice { channel, ticket, doing } => {
                 self.voice((seat, key), channel, &ticket, doing)?;
             }
+            Ask::Glimpse(picture) => self.glimpse((seat, key), picture)?,
             Ask::Face(face) => self.face(key, face.as_ref())?,
             Ask::Banner(banner) => self.banner(key, banner.as_ref())?,
             Ask::Effect(effect) => self.effect(key, effect.as_ref())?,
@@ -2111,7 +2179,10 @@ impl Hub {
     /// O que só os programas de nível 5 conhecem, a quem acabou de entrar.
     fn show_newest(&self, key: PublicKey) {
         self.show_rest(|other| other == key);
+        self.show_order(|other| other == key);
+        self.show_sentences(key);
         self.show_musics(|other| other == key);
+        self.show_glimpses(key);
         self.show_letters(key);
         self.show_my_letters(key);
         if self.rights_of(key).is_some_and(|it| it.can(Power::People)) {

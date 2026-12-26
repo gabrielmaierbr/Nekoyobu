@@ -1204,6 +1204,14 @@ impl App {
         let recovery = self.recovery.as_ref();
         let recovery = recovery.map(|it| crate::ui::recovery::code(self.t(), it, frost));
         let room = unlink.or(recovery).or_else(|| self.home().question(frost));
+        let punished = self.hubs.justice.unread.first();
+        let punished = punished
+            .map(|(server, it)| crate::ui::justice::sentence(self.t(), (server, it), frost));
+        let order = self.unagreed().and_then(|(index, order)| {
+            let server = &self.settings.servers.get(index)?.name;
+            Some(crate::ui::justice::agree(self.t(), (index, server), order, frost))
+        });
+        let room = room.or(punished).or(order);
         let dialog = dialog.or(profile).or(room).filter(|_| self.is_dialog_ready());
         // A tela de trás é sempre a mesma peça: abrir um quadro não a refaz.
         let is_busy = is_enlarged || is_choosing || dialog.is_some();

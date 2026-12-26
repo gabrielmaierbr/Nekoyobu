@@ -95,6 +95,7 @@ pub enum ShareMessage {
     Upload(u32),
     /// Em kbps.
     Bitrate(u32),
+    Glimpse(bool),
     Start,
     Stop,
     ToggleSound,
@@ -384,6 +385,8 @@ pub struct Share<'a> {
     pub live: bool,
     /// Outras pessoas na sala.
     pub others: usize,
+    /// A imagem parada vai ao servidor. `None` fora de um canal de voz.
+    pub glimpse: Option<bool>,
 }
 
 impl<'a> Share<'a> {
@@ -574,6 +577,14 @@ impl<'a> Share<'a> {
         ]
         .push((selected == SoundChoice::Programs).then(|| self.programs()))
         .push((!supported).then(|| caption(t.sound_unsupported)))
+        .push(self.glimpse.map(|on| {
+            let send = |on| Message::Share(ShareMessage::Glimpse(on));
+            column![
+                super::shell::line(),
+                super::widgets::option(t.glimpse, t.glimpse_hint, on, send)
+            ]
+            .spacing(12)
+        }))
         .spacing(12);
         card(content).width(Fill).into()
     }

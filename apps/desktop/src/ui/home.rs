@@ -38,6 +38,8 @@ const APART: f32 = 18.0;
 /// De cada pessoa em um lugar com gente, e quantas cabem.
 const FACE: f32 = 28.0;
 const MOST_FACES: usize = 5;
+/// Largura da imagem parada do que alguém transmite.
+const GLIMPSE: f32 = 128.0;
 /// Altura de uma conversa recente.
 const TALK: f32 = 66.0;
 /// Sem isto no centro, a lista de amigos dá lugar.
@@ -608,7 +610,17 @@ impl<'a> Home<'a> {
             (container(icon).center(LARGE).into(), room, time)
         };
         let press = (self.t.hub.back_to_call, Message::PlaceCall(CallPlace::Large));
-        Some(self.now((face, name, detail), people, press, is_wide))
+        let glimpse = mini.place.and_then(|(index, voice)| {
+            let live = self.hubs.lives.get(index)?;
+            self.glimpse(live, live.state.voices.iter().find(|it| it.id == voice)?)
+        });
+        Some(self.now((face, name, detail), people, press, glimpse.filter(|_| is_wide), is_wide))
+    }
+
+    /// O que se transmite neste canal de voz, em uma imagem parada.
+    fn glimpse(self, live: &HubLive, voice: &VoiceChannel) -> Option<&'a Handle> {
+        let server = live.state.key?;
+        voice.people.iter().find_map(|who| self.hubs.glimpses.of(server, *who))
     }
 
     /// Onde há gente conversando: a minha chamada primeiro, e depois canais de voz e salas.
@@ -631,7 +643,9 @@ impl<'a> Home<'a> {
                 let press = Message::Hub(HubMessage::JoinVoice(index, voice.id));
                 let face = self.server_face(index, saved, LARGE);
                 let words = (face, saved.name.as_str(), shorten(&voice.name, 20));
-                places.push(self.now(words, people.collect(), (join, press), is_wide));
+                let glimpse = self.glimpse(live, voice).filter(|_| is_wide);
+                let people = people.collect();
+                places.push(self.now(words, people, (join, press), glimpse, is_wide));
             }
         }
         for (index, room) in self.rooms.iter().enumerate() {
@@ -642,7 +656,7 @@ impl<'a> Home<'a> {
                 let detail = self.t.home.room_open.to_owned();
                 let words = (face.into(), room.name.as_str(), detail);
                 let press = (join, Message::Reopen(index));
-                places.push(self.now(words, Vec::new(), press, is_wide));
+                places.push(self.now(words, Vec::new(), press, None, is_wide));
             }
         }
         if places.is_empty() {
@@ -663,6 +677,7 @@ impl<'a> Home<'a> {
         (face, name, detail): (Element<'a, Message>, &'a str, String),
         people: Vec<widgets::Face<'a>>,
         (label, press): (&'a str, Message),
+        glimpse: Option<&Handle>,
         is_wide: bool,
     ) -> Element<'a, Message> {
         let name = text(shorten(name, 32)).size(15).font(fonts::BOLD);
@@ -687,7 +702,9 @@ impl<'a> Home<'a> {
         });
         let join = widgets::small(label, Kind::Open, theme::MEDIUM).on_press(press);
         let left = column![head.align_y(Center)].push(people).spacing(12).width(Fill);
-        let content = container(row![left, join].spacing(12).align_y(Center));
+        let glimpse = glimpse.map(|it| super::profile::glimpse(it, GLIMPSE));
+        let content = row![left].push(glimpse).push(join).spacing(12).align_y(Center);
+        let content = container(content);
         content.padding([14, 16]).width(Fill).style(theme::panel).into()
     }
 

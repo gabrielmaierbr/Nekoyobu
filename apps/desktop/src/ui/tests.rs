@@ -548,6 +548,7 @@ fn hub(role: nekoyobu_hub::Role) -> (Vec<SavedServer>, Hubs) {
         made: false,
         real: None,
         color: None,
+        muted: None,
         whispers: false,
     };
     let said = |id, key: u8, name: &str, text: &str, files| Said {
@@ -2336,6 +2337,7 @@ fn stranger(t: &'static Texts, is_bot: bool) -> Profile<'static> {
         effect: None,
         is_me: false,
         is_bot,
+        glimpse: None,
         screen: None,
         mood: None,
         phrase: None,
@@ -2908,7 +2910,7 @@ fn share_page(kinds: Kinds, selected: Option<SourceId>) -> Page {
 }
 
 fn share<'a>(t: &'static Texts, page: &'a Page) -> Share<'a> {
-    Share { t, page, video: video(), cards: &[], live: true, others: 4 }
+    Share { t, page, video: video(), cards: &[], live: true, others: 4, glimpse: Some(true) }
 }
 
 const STREAM: Stream = Stream { size: (2560, 1440), fps: 60, has_sound: true };
@@ -4710,6 +4712,7 @@ fn photos() {
         effect: None,
         is_me: false,
         is_bot: false,
+        glimpse: None,
         screen: None,
         mood: Some(Mood::Busy),
         phrase: None,
@@ -4786,6 +4789,48 @@ fn photos() {
         Home { rooms: &only[..1], t: es, ..one }.view(),
     );
     photo("inicio-servidores", true, USUAL, with_servers.view());
+    let (watched, mut showing) = lively_hub();
+    let server = showing.lives[0].state.key.unwrap_or(PublicKey([9; 32]));
+    showing.lives[0].state.key = Some(server);
+    let still = picture((384, 216));
+    showing.glimpses.put(server, PublicKey([1; 32]), still.clone());
+    let shows = Home { servers: &watched, hubs: &showing, ..with_servers };
+    photo("parada-inicio", true, USUAL, shows.view());
+    photo("parada-inicio-min-es", false, SMALLEST, Home { t: es, dark: false, ..shows }.view());
+    let who = Profile { glimpse: Some(&still), ..shown(pt, Some(&wide), Some(Bond::Friends)) };
+    let corner = super::peek::Spot::At(Some((20.0, 20.0).into()));
+    photo("parada-perfil", true, USUAL, super::peek::float(who.small(None), corner));
+    let (just, mut court) = lively_hub();
+    let rules = "Respeite todo mundo.\nSem spam nem links suspeitos.\nBrigas ficam fora da voz.";
+    let order =
+        nekoyobu_hub::Order { text: rules.into(), fresh: 3, ..nekoyobu_hub::Order::default() };
+    court.lives[0].state.order = Some(order.clone());
+    court.lives[0].state.approval = Some(false);
+    court.justice.penalty = nekoyobu_hub::Penalty::Mute;
+    court.justice.reason = "Gritou no microfone a noite toda".into();
+    court.justice.text = iced::widget::text_editor::Content::with_text(rules);
+    let mine = nekoyobu_hub::Sentence {
+        penalty: nekoyobu_hub::Penalty::Mute,
+        until: Some(1_790_086_400_000),
+        reason: "Gritou no microfone a noite toda".into(),
+        by: "Ana Clara".into(),
+    };
+    for (name, t, dark, size) in [("", pt, true, USUAL), ("-min-es", es, false, SMALLEST)] {
+        let hub = || hub_view(t, &just, &court);
+        let over = |name: &str, page, dialog| {
+            let all = iced::widget::stack![hub().view(page), dialog];
+            photo(name, dark, size, all.into());
+        };
+        let (talk, manage) = (HubPage::Talk(0), HubPage::Manage(0));
+        let punish = HubDialog::Punish(0, PublicKey([2; 32]));
+        over(&format!("justica-punir{name}"), talk, hub().dialog(punish, None));
+        over(&format!("justica-regras{name}"), manage, hub().dialog(HubDialog::Order, None));
+        let read = super::justice::sentence(t, ("Toca dos gatos", &mine), None);
+        over(&format!("justica-recebida{name}"), talk, read);
+        let agree = super::justice::agree(t, (0, "Toca dos gatos"), &order, None);
+        over(&format!("justica-aceitar{name}"), talk, agree);
+        photo(&format!("justica-gerenciar{name}"), dark, size, hub().view(manage));
+    }
     let grand = Size::new(2048.0, 1100.0);
     photo("grande-inicio", true, grand, with_servers.view());
     photo("grande-pref", true, grand, preferences(pt, Tab::Profile, &sounds, &devices).view());

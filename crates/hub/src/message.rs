@@ -1,5 +1,7 @@
 //! O que se diz pela ligação. Campos novos entram com valor padrão, e uma versão antiga os ignora.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use nekoyobu_protocol::{Badge, Mood, PublicKey, Roster};
 use serde::{Deserialize, Serialize};
 
@@ -7,6 +9,7 @@ use crate::more::{Invitation, Music, Rest};
 
 use crate::doors::Circles;
 use crate::extra::Category;
+use crate::justice::{Order, Penalty, Sentence};
 use crate::{Key, Poll, Reaction, Reply, Report, Sieve, Sound, Tally};
 
 /// Muda só quando os dois lados deixam de se entender.
@@ -87,6 +90,7 @@ impl Letter {
 }
 
 impl Hello {
+    /// 9: a imagem parada de quem transmite a tela. Desde a 0.25.0.
     /// 8: mensagens fechadas, à espera de quem não está aqui. Desde a 0.24.0.
     /// 7: o som ao vivo de um bot. Desde a 0.22.0.
     /// 6: em um servidor na casa de alguém, as pessoas se ligam direto. Desde a 0.21.0.
@@ -95,7 +99,7 @@ impl Hello {
     /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.18.0.
     /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
-    pub const LEVEL: u32 = 8;
+    pub const LEVEL: u32 = 9;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -166,9 +170,15 @@ pub struct Member {
     /// Está à vista, com um programa que recebe recados fechados. Desde a 0.24.0.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whispers: bool,
+    /// Até quando está em silêncio, por uma punição. [`Member::FOREVER`] não acaba sozinho. Desde a
+    /// 0.25.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muted: Option<u64>,
 }
 
 impl Member {
+    pub const FOREVER: u64 = i64::MAX.cast_unsigned();
+    /// Em todos os canais de voz.
     pub const EVERYWHERE: i64 = 0;
 
     /// Se a administração a calou neste canal de voz.
@@ -257,6 +267,35 @@ pub enum Sign {
     Text(i64),
     /// Atrás do nome deste canal de voz.
     Voice(i64),
+}
+
+/// Uma imagem parada do que alguém transmite. O servidor não a grava, e a esquece quando a
+/// transmissão acaba.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Glimpse {
+    pub who: PublicKey,
+    pub voice: i64,
+    /// Um JPEG, em base64. Vazia, não há mais.
+    pub picture: String,
+}
+
+impl Glimpse {
+    /// Em letras.
+    pub const MOST: usize = 40 * 1024;
+
+    pub fn write(jpeg: &[u8]) -> Option<String> {
+        let text = STANDARD.encode(jpeg);
+        Self::is_right(&text).then_some(text)
+    }
+
+    /// Tem o tamanho certo e parece um JPEG. Quem a mostra ainda confere o resto.
+    pub fn is_right(text: &str) -> bool {
+        text.len() <= Self::MOST && text.starts_with("/9j/")
+    }
+
+    pub fn read(&self) -> Option<Vec<u8>> {
+        STANDARD.decode(&self.picture).ok().filter(|_| Self::is_right(&self.picture))
+    }
 }
 
 /// O que alguém está fazendo em um canal de voz, para quem ainda não entrou.
@@ -764,6 +803,18 @@ pub enum Deed {
     Rested {
         place: Option<String>,
     },
+    Punished {
+        who: Named,
+        penalty: Penalty,
+        hours: Option<u32>,
+        reason: String,
+    },
+    /// Voltou a poder falar.
+    Pardoned {
+        who: Named,
+    },
+    /// Mudou as regras do servidor.
+    Ordered,
     /// De um servidor mais novo que este programa.
     #[serde(other)]
     Unknown,
@@ -928,6 +979,25 @@ pub enum Ask {
     PlaySound {
         id: i64,
     },
+    /// Pune alguém, com um motivo que a pessoa lê. Só para servidores de nível 9, como os de baixo.
+    Punish {
+        key: PublicKey,
+        penalty: Penalty,
+        /// `None`: até alguém mudar de ideia.
+        hours: Option<u32>,
+        reason: String,
+    },
+    /// Volta a poder falar.
+    Pardon(PublicKey),
+    /// As regras do servidor, e por quantos dias quem chega não manda links nem arquivos.
+    Order {
+        text: String,
+        fresh: u32,
+    },
+    /// Aceito as regras de agora.
+    Accept,
+    /// A administração aceita quem chega, por estas horas.
+    ApprovalFor(u32),
     /// Avisa quem cuida do servidor sobre esta mensagem.
     Report {
         id: i64,
@@ -1104,6 +1174,9 @@ pub enum Ask {
         voice: i64,
         piece: String,
     },
+    /// Uma imagem parada e pequena do que transmito no canal de voz em que estou, a quem pode entrar
+    /// nele. Vazia, tira a que está lá. Só para servidores de nível 9. Ver [`Glimpse`].
+    Glimpse(String),
     /// Deixa uma mensagem para esta pessoa. Só para servidores de nível 8, como os de baixo.
     Letter {
         to: PublicKey,
@@ -1216,6 +1289,12 @@ pub enum Tell {
         voice: i64,
         piece: String,
     },
+    /// Fui punido. Só para programas de nível 9, como os de baixo até `Members`.
+    Punished(Sentence),
+    Order(Order),
+    /// Todas as que há agora.
+    Glimpses(Vec<Glimpse>),
+    Glimpsed(Glimpse),
     Members {
         members: Vec<Member>,
         waiting: Vec<Member>,
@@ -1354,6 +1433,12 @@ pub enum Trouble {
     WrongCode,
     /// O PIN deste canal é outro.
     WrongPin,
+    /// Estou em silêncio por uma punição. Só para o nível 9, como os dois de baixo.
+    Muted,
+    /// Falta aceitar as regras.
+    Unagreed,
+    /// Quem acabou de chegar ainda não manda links nem arquivos.
+    Fresh,
 }
 
 #[cfg(test)]

@@ -52,6 +52,8 @@ pub struct Profile<'a> {
     pub is_bot: bool,
     /// Está transmitindo na chamada em que estou, e se já assisto.
     pub screen: Option<(PeerId, bool)>,
+    /// A imagem parada do que transmite em um canal de voz.
+    pub glimpse: Option<&'a Handle>,
     /// Como aparece. `None` para quem está fora.
     pub mood: Option<Mood>,
     /// O jogo aberto, e o ícone dele.
@@ -140,6 +142,12 @@ fn tune<'a>(t: &'a Texts, tune: &'a Listening, cover: Option<&'a Handle>) -> Ele
     container(all).padding(10).width(Fill).style(theme::inset).into()
 }
 
+/// O que alguém transmite, em uma imagem parada desta largura.
+pub fn glimpse<'a>(picture: &Handle, width: f32) -> Element<'a, Message> {
+    let picture = iced::widget::image(picture).width(width).height(width * 9.0 / 16.0);
+    container(picture.border_radius(theme::SMALL_RADIUS)).style(theme::inset).into()
+}
+
 /// A miniatura: largura, foto, altura da imagem larga e quanto a foto sobe nela.
 const SMALL: f32 = 300.0;
 const SMALL_FACE: f32 = 60.0;
@@ -189,7 +197,8 @@ impl<'a> Profile<'a> {
         let about = (phrase.is_some() || playing.is_some())
             .then(|| column![].push(phrase).push(playing).spacing(3));
         let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover));
-        let body = column![].push(about).push(tune);
+        let glimpse = self.glimpse.map(|it| glimpse(it, SMALL - 30.0));
+        let body = column![].push(about).push(glimpse).push(tune);
         let body = body.push(mine.map(|mine| self.mine(mine))).spacing(12);
         let body = container(body).padding(Padding::new(14.0).top(10));
         let content = scrollable(column![head, super::halo::front(body)]);

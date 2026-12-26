@@ -769,6 +769,27 @@ pub fn input(theme: &Theme, status: text_input::Status) -> text_input::Style {
     }
 }
 
+pub fn editor(
+    theme: &Theme,
+    status: iced::widget::text_editor::Status,
+) -> iced::widget::text_editor::Style {
+    let c = colors(theme);
+    let edge = match status {
+        iced::widget::text_editor::Status::Focused { .. } => c.accent,
+        iced::widget::text_editor::Status::Hovered => c.muted,
+        iced::widget::text_editor::Status::Active | iced::widget::text_editor::Status::Disabled => {
+            c.strong_edge
+        }
+    };
+    iced::widget::text_editor::Style {
+        background: c.inset.into(),
+        border: frame(edge),
+        placeholder: c.muted,
+        value: c.text,
+        selection: c.accent.scale_alpha(0.35),
+    }
+}
+
 pub fn select(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
     let c = colors(theme);
     let edge = match status {

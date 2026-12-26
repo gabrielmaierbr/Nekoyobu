@@ -323,6 +323,8 @@ pub struct Video {
     /// programa escolher.
     pub bitrate: u32,
     pub sound: SharedSound,
+    /// Uma imagem parada, a quem ainda não entrou no canal de voz.
+    pub glimpse: bool,
     /// Identificador da webcam. `None` usa a primeira.
     pub camera: Option<String>,
     pub camera_height: u32,
@@ -381,6 +383,7 @@ impl Default for Video {
             // Fica boa em 1440p a 60 FPS com AV1.
             bitrate: 8000,
             sound: SharedSound::default(),
+            glimpse: true,
             camera: None,
             camera_height: 720,
             camera_fps: 30,
@@ -1287,6 +1290,7 @@ mod tests {
                 bitrate: 4500,
                 upload: 5,
                 sound: SharedSound::Computer,
+                glimpse: false,
                 camera: Some("\\\\?\\usb#vid".into()),
                 camera_height: 480,
                 camera_fps: 60,

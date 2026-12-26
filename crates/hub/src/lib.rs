@@ -8,6 +8,7 @@ mod client;
 mod doors;
 mod extra;
 mod guard;
+mod justice;
 mod key;
 mod line;
 mod message;
@@ -22,12 +23,13 @@ pub use client::{
 pub use doors::{Apart, Circles, Proposal, is_pin};
 pub use extra::{Category, Poll, Reaction, Reply, Report, Sieve, Sort, Sound, Tally};
 pub use guard::Guard;
+pub use justice::{Order, Penalty, Sentence, clean_reason};
 pub use key::{Key, sha256};
 pub use line::{Bell, Line, Packet, accept, connect};
 pub use message::{
-    Access, Ask, Attached, Channel, Deed, Doing, Edit, Face, Grade, Hello, Letter, Likeness,
-    Limits, LinkPreview, MOST_COUNTED, Member, Mode, Named, Post, Power, Purpose, Record, Refusal,
-    Role, Rules, Said, Sign, Tell, Trouble, VERSION, VoiceChannel, clean_title,
+    Access, Ask, Attached, Channel, Deed, Doing, Edit, Face, Glimpse, Grade, Hello, Letter,
+    Likeness, Limits, LinkPreview, MOST_COUNTED, Member, Mode, Named, Post, Power, Purpose, Record,
+    Refusal, Role, Rules, Said, Sign, Tell, Trouble, VERSION, VoiceChannel, clean_title,
 };
 
 pub use more::{BotKey, Invitation, Music, Piece, Rest, Stream};

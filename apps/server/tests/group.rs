@@ -8,9 +8,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nekoyobu_hub::{
     Access, Address, Ask, Attached, BotKey, Channel, Client, Deed, Doing, Edit, Event, Face, Grade,
-    Guard, Hello, Key, Likeness, LinkPreview, Mode, Mood, Music, Packet, Phase, Piece, Poll, Post,
-    Power, Purpose, Refusal, Rest, Role, Said, Setup, Sign, Sound, State, Tell, Trouble, VERSION,
-    connect, download, fetch, upload, upload_bytes,
+    Guard, Hello, Key, Likeness, LinkPreview, Mode, Mood, Music, Packet, Penalty, Phase, Piece,
+    Poll, Post, Power, Purpose, Refusal, Rest, Role, Said, Setup, Sign, Sound, State, Tell,
+    Trouble, VERSION, connect, download, fetch, upload, upload_bytes,
 };
 use nekoyobu_protocol::{Linked, Pair, READY_WORD, Roster, Ticket, wrap_relayed};
 use nekoyobu_server::Server;
@@ -2789,4 +2789,125 @@ fn an_account_is_active_on_one_computer_at_a_time() {
     until(&old, "o antigo", is_open);
     thread::sleep(Duration::from_millis(100));
     assert!(again.with(is_open) && leo.with(is_open));
+}
+
+/// Do aviso ao banimento, sempre com o motivo, e só sobre quem está abaixo.
+#[test]
+fn a_penalty_says_why_and_until_when() {
+    let place = Place::new("punir");
+    let (server, [ana, bia, leo]) = three(&place);
+    let who = key(3).public();
+    let punish = |penalty, hours, reason: &str| Ask::Punish {
+        key: who,
+        penalty,
+        hours,
+        reason: reason.into(),
+    };
+    bia.ask(punish(Penalty::Mute, None, ""));
+    assert_eq!(trouble(&bia), Trouble::NotAllowed);
+    leo.ask(Ask::Punish {
+        key: key(1).public(),
+        penalty: Penalty::Ban,
+        hours: None,
+        reason: String::new(),
+    });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    // O aviso só avisa.
+    ana.ask(punish(Penalty::Warn, Some(3), "  sem\ngritar "));
+    until(&leo, "o aviso", |it| {
+        it.sentence.as_ref().is_some_and(|it| {
+            (it.penalty, it.until, it.reason.as_str(), it.by.as_str())
+                == (Penalty::Warn, None, "sem gritar", "Ana")
+        })
+    });
+    say(&leo, 3, 1, "desculpa");
+    until(&bia, "ainda fala", |it| texts(it, 1) == ["desculpa"]);
+    // Em silêncio, não escreve nem é ouvido, e todos sabem até quando.
+    ana.ask(punish(Penalty::Mute, Some(24), "de novo"));
+    let muted = |it: &State| it.members.iter().find(|it| it.key == who).and_then(|it| it.muted);
+    until(&bia, "em silêncio", |it| {
+        let member = it.members.iter().find(|it| it.key == who).unwrap();
+        member.is_hushed(1) && muted(it).is_some_and(|until| until > now() + 23 * 3_600_000)
+    });
+    say(&leo, 3, 2, "mas");
+    assert_eq!(trouble(&leo), Trouble::Muted);
+    ana.ask(Ask::Pardon(who));
+    until(&bia, "perdoado", |it| muted(it).is_none());
+    say(&leo, 3, 3, "obrigado");
+    until(&bia, "fala de novo", |it| texts(it, 1) == ["desculpa", "obrigado"]);
+    // Quem está fora lê ao voltar.
+    drop(leo);
+    until(&ana, "saiu", |it| it.members.iter().any(|it| it.key == who && !it.online));
+    ana.ask(punish(Penalty::Warn, None, "enquanto você dormia"));
+    ana.ask(Ask::Log { before: None });
+    until(&ana, "no registro", |it| {
+        let log = it.log.as_ref();
+        log.is_some_and(|(all, _)| {
+            matches!(&all[0].deed, Deed::Punished { penalty: Penalty::Warn, reason, .. }
+                if reason == "enquanto você dormia")
+        })
+    });
+    let leo = enter(&server, 3, "Leo", None);
+    until(&leo, "o recado", |it| {
+        it.sentence.as_ref().is_some_and(|it| it.reason == "enquanto você dormia")
+    });
+    // Expulso, pode voltar. Banido, não, e a cada tentativa lê por quê.
+    ana.ask(punish(Penalty::Kick, None, "chega"));
+    until(&leo, "expulso", |it| it.phase == Phase::Refused(Refusal::No));
+    assert_eq!(leo.with(|it| it.sentence.clone()).unwrap().reason, "chega");
+    drop(leo);
+    let leo = enter(&server, 3, "Leo", None);
+    until(&leo, "de volta", |it| it.phase == Phase::Open);
+    ana.ask(punish(Penalty::Ban, Some(48), "não dá mais"));
+    until(&leo, "banido", |it| it.phase == Phase::Refused(Refusal::Banned));
+    drop(leo);
+    let leo = enter(&server, 3, "Leo", None);
+    until(&leo, "continua fora", |it| {
+        it.phase == Phase::Refused(Refusal::Banned)
+            && it.sentence.as_ref().is_some_and(|it| {
+                it.reason == "não dá mais" && it.until.is_some_and(|until| until > now())
+            })
+    });
+    drop(leo);
+    ana.ask(Ask::Ban { key: who, on: false });
+    until(&ana, "liberado", |it| it.banned.is_empty());
+    let leo = enter(&server, 3, "Leo", None);
+    until(&leo, "entrou de novo", |it| it.phase == Phase::Open);
+}
+
+#[test]
+fn rules_are_accepted_before_speaking_and_newcomers_wait_to_share() {
+    let place = Place::new("regras");
+    let (_server, [ana, _bia, leo]) = three(&place);
+    let rules = |it: &State| it.order.clone().unwrap_or_default();
+    until(&leo, "sem regras", |it| it.order.as_ref().is_some_and(|it| it.text.is_empty()));
+    leo.ask(Ask::Order { text: "vale tudo".into(), fresh: 0 });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    ana.ask(Ask::Order { text: "Sem gritar.\nSem spam.".into(), fresh: 3 });
+    until(&leo, "as regras", |it| {
+        let it = rules(it);
+        it.text == "Sem gritar.\nSem spam." && !it.agreed && it.fresh == 3
+    });
+    // Quem as escreveu não precisa aceitar.
+    until(&ana, "as dela", |it| rules(it).agreed && rules(it).fresh == 3);
+    say(&leo, 3, 1, "oi");
+    assert_eq!(trouble(&leo), Trouble::Unagreed);
+    leo.ask(Ask::Accept);
+    until(&leo, "aceitou", |it| rules(it).agreed);
+    say(&leo, 3, 2, "oi");
+    until(&ana, "agora fala", |it| texts(it, 1) == ["oi"]);
+    say(&leo, 3, 3, "olhem https://exemplo.com");
+    assert_eq!(trouble(&leo), Trouble::Fresh);
+    say(&ana, 1, 4, "https://exemplo.com");
+    until(&leo, "a dona pode", |it| texts(it, 1).len() == 2);
+    // Outras regras, outro aceite.
+    ana.ask(Ask::Order { text: "Sem gritar.".into(), fresh: 0 });
+    until(&leo, "as novas", |it| !rules(it).agreed && rules(it).fresh == 0);
+    // A aprovação pode ter prazo.
+    ana.ask(Ask::ApprovalFor(24));
+    until(&ana, "com prazo", |it| {
+        it.approval == Some(true) && rules(it).approval_until.is_some_and(|until| until > now())
+    });
+    ana.ask(Ask::Approval(false));
+    until(&ana, "sem ela", |it| it.approval == Some(false) && rules(it).approval_until.is_none());
 }

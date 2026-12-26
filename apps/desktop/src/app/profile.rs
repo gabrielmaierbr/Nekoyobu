@@ -54,6 +54,8 @@ impl App {
             || self.unlinking.is_some()
             || self.recovery.is_some()
             || self.renaming.is_some()
+            || !self.hubs.justice.unread.is_empty()
+            || self.unagreed().is_some()
     }
 
     /// Enquanto a foto do fundo não chega, a tela continua como estava.
@@ -285,6 +287,7 @@ impl App {
             screen: person
                 .filter(|person| person.stream.screen.is_some())
                 .map(|person| (person.id, person.watched.screen)),
+            glimpse: self.hubs.glimpses.anywhere(key),
             mood: if is_me {
                 Some(self.mood())
             } else {

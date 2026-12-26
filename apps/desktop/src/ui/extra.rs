@@ -522,8 +522,8 @@ impl<'a> HubView<'a> {
         let member = live.state.members.iter().find(|it| it.key == report.about.key);
         let index = self.hubs.lives.iter().position(|it| std::ptr::eq(it, live));
         let ban = member.filter(|it| self.can_rule(live, it)).zip(index).map(|(member, index)| {
-            small(t.ban_here, Kind::Danger, theme::MEDIUM)
-                .on_press(open(HubDialog::Ban(index, member.key)))
+            let (label, dialog) = self.punishing(live, index, member.key);
+            small(label, Kind::Danger, theme::MEDIUM).on_press(open(dialog))
         });
         let delete = small(t.delete, Kind::Secondary, theme::MEDIUM)
             .on_press(send(HubMessage::Delete(report.message)));

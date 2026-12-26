@@ -111,6 +111,7 @@ pub enum HubMessage {
     Door(DoorMessage),
     /// Convites, apelidos, bots e lembretes.
     More(MoreMessage),
+    Justice(super::JusticeMessage),
     /// Copiar um servidor que fica aqui, e trazer de volta.
     Backup(BackupMessage),
     /// Marca esta pessoa no que está sendo escrito neste servidor.
@@ -276,6 +277,10 @@ pub enum HubDialog {
     Host,
     /// Banir esta pessoa deste servidor da lista?
     Ban(usize, PublicKey),
+    /// Punir esta pessoa deste servidor da lista.
+    Punish(usize, PublicKey),
+    /// As regras do servidor à vista, para escrever.
+    Order,
     /// Apagar esta mensagem do servidor à vista?
     Delete(i64),
     /// Os textos que esta mensagem já teve.
@@ -416,6 +421,8 @@ pub struct Guarding {
 pub struct Hubs {
     /// Na mesma ordem da lista salva.
     pub lives: Vec<Live>,
+    pub glimpses: super::glimpses::Glimpses,
+    pub justice: super::justice::Justice,
     pub page: Option<HubPage>,
     /// A lista de amigos no lugar da de membros.
     pub friends: bool,
@@ -933,6 +940,11 @@ impl App {
                 self.play(Cue::JoinRequest);
             }
             Event::Carried(channel, by, keep) => self.carried(index, *channel, by, *keep),
+            Event::Punished(sentence) => {
+                let server = live.state.server.clone();
+                self.hubs.justice.unread.push((server, (**sentence).clone()));
+                self.play(Cue::JoinRequest);
+            }
             // Só um bot pede para ouvir isto.
             Event::Skipped(..) => {}
             Event::Whispered(from, data) => self.heard_whisper(*from, data),
@@ -954,6 +966,9 @@ impl App {
                     Trouble::TooFast => t.too_fast.to_owned(),
                     Trouble::Broken => t.broken.to_owned(),
                     Trouble::Old => t.their_old.to_owned(),
+                    Trouble::Muted => self.t().justice.muted_now.to_owned(),
+                    Trouble::Unagreed => self.t().justice.agree_first.to_owned(),
+                    Trouble::Fresh => self.t().justice.too_fresh.to_owned(),
                 };
                 self.news = Topic::Trouble.tell(words);
             }
@@ -1041,6 +1056,7 @@ impl App {
                 (self.hubs.guarding, self.hubs.proof) = (None, String::new());
                 extra::open(self, dialog);
                 more::open(self, dialog);
+                super::justice::open(self, dialog);
                 backup::open(self, dialog);
                 match dialog {
                     Some(HubDialog::Guard) => {
@@ -1266,6 +1282,7 @@ impl App {
             HubMessage::Extra(message) => return self.extra(message),
             HubMessage::Door(message) => return self.door(message),
             HubMessage::More(message) => return self.more(message),
+            HubMessage::Justice(message) => return self.justice(message),
             HubMessage::Bot(index, key, on) => {
                 if let Some(live) = self.hubs.lives.get(index) {
                     live.ask(Ask::Bot { key, on });
@@ -2824,6 +2841,68 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// Leo transmite, e Ana vê uma imagem parada sem entrar no canal. Quando ele para, ela some.
+    #[test]
+    fn a_still_picture_shows_what_is_on_before_going_in() {
+        use crate::app::Stage;
+        let (mut ana, mut leo, server, folder) = toca("parada");
+        let voice = leo.hubs.lives[0].state.voices[0].id;
+        let who = leo.identity.as_ref().unwrap().key();
+        let here = ana.hubs.lives[0].state.key.unwrap();
+        let shot = image::RgbImage::from_pixel(384, 216, image::Rgb([200, 30, 90]));
+        let mut file = std::io::Cursor::new(Vec::new());
+        shot.write_to(&mut file, image::ImageFormat::Jpeg).unwrap();
+        leo.hubs.glimpses.fake = Some(file.into_inner());
+        press(&mut leo, HubMessage::JoinVoice(0, voice));
+        until([&mut ana, &mut leo], "Leo no canal", |ana, _| {
+            ana.hubs.lives[0].state.voices[0].people == [who]
+        });
+        let share = |app: &mut App, window| {
+            let Stage::Call(call) = &mut app.stage else { panic!("fora da chamada") };
+            call.share(choice(window));
+        };
+        let sees = |app: &App| app.hubs.glimpses.of(here, who).is_some();
+        share(&mut leo, 1);
+        assert!(!sees(&ana));
+        until([&mut ana, &mut leo], "a imagem", |ana, _| sees(ana));
+        // Quem chega depois também a vê, e a de outra janela tira a anterior na hora.
+        assert!(ana.hubs.glimpses.anywhere(who).is_some());
+        share(&mut leo, 2);
+        until([&mut ana, &mut leo], "a de antes some", |ana, _| !sees(ana));
+        until([&mut ana, &mut leo], "a da outra janela", |ana, _| sees(ana));
+        // Desligada, ela sai de lá.
+        leo.settings.video.glimpse = false;
+        until([&mut ana, &mut leo], "desligada", |ana, _| !sees(ana));
+        leo.settings.video.glimpse = true;
+        until([&mut ana, &mut leo], "de volta", |ana, _| sees(ana));
+        let Stage::Call(call) = &mut leo.stage else { panic!("fora da chamada") };
+        call.stop_sharing();
+        until([&mut ana, &mut leo], "a transmissão acabou", |ana, _| !sees(ana));
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn choice(window: isize) -> crate::sharing::Choice {
+        crate::sharing::Choice {
+            source: nekoyobu_video::Source {
+                id: nekoyobu_video::SourceId::Window(window),
+                name: "Jogo".into(),
+                size: (1920, 1080),
+                hertz: 0,
+                process: None,
+                is_primary: false,
+            },
+            region: None,
+            quality: nekoyobu_video::Quality { height: Some(720), fps: 90 },
+            format: nekoyobu_storage::VideoFormat::default(),
+            device: nekoyobu_video::Device::Automatic,
+            sound: crate::sharing::Sound::Nothing,
+            upload: 20_000_000,
+            bitrate: 5_000_000,
+            picture: None,
+        }
+    }
+
     /// Ana leva Leo a outro canal: ele muda sozinho, continua mudo e fica sabendo quem foi.
     #[test]
     fn someone_is_carried_to_another_voice_channel() {
@@ -2867,24 +2946,7 @@ mod tests {
         // Transmitindo, quem leva escolhe se ela continua.
         let share = |app: &mut App| {
             let Stage::Call(call) = &mut app.stage else { panic!("fora da chamada") };
-            call.share(crate::sharing::Choice {
-                source: nekoyobu_video::Source {
-                    id: nekoyobu_video::SourceId::Window(1),
-                    name: "Jogo".into(),
-                    size: (1920, 1080),
-                    hertz: 0,
-                    process: None,
-                    is_primary: false,
-                },
-                region: None,
-                quality: nekoyobu_video::Quality { height: Some(720), fps: 90 },
-                format: nekoyobu_storage::VideoFormat::default(),
-                device: nekoyobu_video::Device::Automatic,
-                sound: crate::sharing::Sound::Nothing,
-                upload: 20_000_000,
-                bitrate: 5_000_000,
-                picture: None,
-            });
+            call.share(choice(1));
         };
         let sharing = |app: &App| match &app.stage {
             Stage::Call(call) => call.sharing().map(|it| it.choice.quality.fps),

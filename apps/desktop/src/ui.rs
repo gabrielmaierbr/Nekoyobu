@@ -25,6 +25,7 @@ pub mod hint;
 pub mod home;
 pub mod hubs;
 pub mod icons;
+pub mod justice;
 pub mod loader;
 pub mod lobby;
 pub mod menu;

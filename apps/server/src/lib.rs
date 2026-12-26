@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nekoyobu_hub::{Result, Setup};
 use nekoyobu_protocol::PublicKey;
@@ -29,6 +29,8 @@ pub use crate::store::Standing;
 pub const DATABASE: &str = "servidor.db";
 /// Intervalo entre as arrumações: prazos dos canais e arquivos que ninguém citou.
 const SWEEP: Duration = Duration::from_secs(3600);
+/// De quanto em quanto tempo se olham os prazos das punições.
+const TICK: Duration = Duration::from_secs(15);
 
 /// Leva para outra pasta tudo o que um servidor guardou, mesmo com ele ligado. O que for escrito
 /// depois não vai junto. A configuração, com a chave, é escrita à parte.
@@ -88,9 +90,14 @@ impl Server {
         threads.extend(relay(&hub, places, address.port()));
         let sweeper = hub.clone();
         threads.push(thread::spawn(move || {
+            let mut swept: Option<Instant> = None;
             while !sweeper.is_closed.load(Ordering::Relaxed) {
-                sweeper.sweep();
-                thread::park_timeout(SWEEP);
+                if swept.is_none_or(|at| at.elapsed() >= SWEEP) {
+                    swept = Some(Instant::now());
+                    sweeper.sweep();
+                }
+                sweeper.tick();
+                thread::park_timeout(TICK);
             }
         }));
         let code = hub.code();

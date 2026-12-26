@@ -182,7 +182,13 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
         line.send(&Tell::Kept(kept.clone()))?;
     }
     match standing {
-        Ok(Standing::Banned) => return Ok(line.send(&Tell::Refused(Refusal::Banned))?),
+        Ok(Standing::Banned) => {
+            // Até quando, e por quê.
+            if let Some(sentence) = hub.sentence(me).filter(|_| hello.level > 8) {
+                line.send(&Tell::Punished(sentence))?;
+            }
+            return Ok(line.send(&Tell::Refused(Refusal::Banned))?);
+        }
         Ok(Standing::Waiting) => line.send(&Tell::Waiting { server: hub.name() })?,
         Ok(Standing::In(_)) => match hub.welcome(me, knows_new) {
             Ok(welcome) => line.send(&welcome)?,
@@ -256,6 +262,9 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
                 let why = match why {
                     Trouble::Slow(_) if hello.level == 0 => Trouble::TooFast,
                     Trouble::NeedsGuard | Trouble::WrongCode if hello.level == 0 => {
+                        Trouble::NotAllowed
+                    }
+                    Trouble::Muted | Trouble::Unagreed | Trouble::Fresh if hello.level < 9 => {
                         Trouble::NotAllowed
                     }
                     why => why,
