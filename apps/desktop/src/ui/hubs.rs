@@ -23,7 +23,7 @@ use super::icons::Icon;
 use super::loader::loader;
 use super::menu::{self, Item, Target, Wish};
 use super::motion::{enter, fold, glide, slide};
-use super::peek::{Whom, peek};
+use super::peek::{Whom, keep, peek};
 use super::reach::toggle;
 use super::shell::{GAP, Shell, block, line};
 use super::stage::{Status, voice_of};
@@ -35,7 +35,7 @@ use super::widgets::{
 use super::{fonts, hint};
 use crate::app::{
     Broken, Editing, Hosted, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message, MoreMessage,
-    ProfileMessage, passing, read_place, to_other,
+    passing, read_place, to_other,
 };
 use crate::chat::ChatMessage;
 use crate::emoji::flat;
@@ -284,13 +284,9 @@ pub fn seen<'a>(
     })
 }
 
-const fn profile_of(key: PublicKey) -> Message {
-    Message::Profile(ProfileMessage::Open(key))
-}
-
-/// Clicar abre a prévia do perfil desta pessoa.
+/// Clicar mostra o cartão desta pessoa. O perfil fica no botão direito.
 fn known_by<'a>(who: impl Into<Element<'a, Message>>, key: PublicKey) -> Element<'a, Message> {
-    let who = mouse_area(who).on_press(profile_of(key));
+    let who = mouse_area(who).on_press(keep(key));
     peek(who.interaction(iced::mouse::Interaction::Pointer), Whom::Key(key))
 }
 
@@ -1187,7 +1183,7 @@ impl<'a> HubView<'a> {
         button(iced::widget::stack![entry].push(ring)).kind(Kind::Quiet).padding(0).width(Fill)
     }
 
-    /// Alguém em um canal de voz. Clicar abre o perfil, e o botão direito, as opções.
+    /// Alguém em um canal de voz. Clicar mostra o cartão, e o botão direito, as opções.
     fn seated(
         self,
         index: usize,
@@ -1212,7 +1208,7 @@ impl<'a> HubView<'a> {
             .spacing(6)
             .align_y(Center);
         let person = button(line).kind(Kind::Quiet).padding([2, 7]).width(Fill);
-        let person = container(person.on_press(profile_of(member.key))).padding(1);
+        let person = container(person.on_press(keep(member.key))).padding(1);
         let state = if is_quiet && !sound.silenced { Voice::Muted } else { state };
         let person = peek(person.style(theme::seat(state)), Whom::Key(member.key));
         menu::spot(person, Target::Member(index, member.key))
@@ -1711,7 +1707,7 @@ impl<'a> HubView<'a> {
             .kind(Kind::Quiet)
             .padding([5, 8])
             .width(Fill)
-            .on_press(profile_of(member.key));
+            .on_press(keep(member.key));
         let line = peek(line, Whom::Key(member.key));
         match self.hubs.lives.iter().position(|it| std::ptr::eq(it, live)) {
             Some(place) => menu::spot(line, Target::Member(place, member.key)),

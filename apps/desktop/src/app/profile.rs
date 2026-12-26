@@ -29,8 +29,10 @@ pub enum ProfileMessage {
     Copy,
     /// Abre a conversa.
     Talk,
-    /// Assiste à transmissão desta pessoa, ou para de assistir.
-    Watch(PeerId, bool),
+    /// Assiste à transmissão desta pessoa. Se ela está em outro canal de voz, entra nele.
+    Watch(PublicKey),
+    /// Para de assistir.
+    Unwatch(PeerId),
 }
 
 async fn pause(time: Duration) {
@@ -112,9 +114,15 @@ impl App {
                     return clipboard::write(code(key));
                 }
             }
-            ProfileMessage::Watch(id, on) => {
+            ProfileMessage::Watch(key) => {
                 self.close_profile();
-                return self.stage(StageMessage::Watch(Feed::Screen, id, on));
+                self.peek = None;
+                return self.go_watch(key);
+            }
+            ProfileMessage::Unwatch(id) => {
+                self.close_profile();
+                self.peek = None;
+                return self.stage(StageMessage::Watch(Feed::Screen, id, false));
             }
             ProfileMessage::Talk => {
                 let Some(key) = self.profile else { return Task::none() };
@@ -193,8 +201,18 @@ impl App {
         }
     }
 
-    /// Mostra a miniatura de alguém, ou a tira.
+    /// Mostra a miniatura de alguém, ou a tira. A que abriu com um clique só sai com outro.
     pub(super) fn peek(&mut self, peek: Option<Peek>) {
+        let kept = self.peek.filter(|it| it.is_kept);
+        let peek = match (kept, peek) {
+            (Some(kept), Some(new)) if !new.is_kept => Some(kept),
+            // De novo na mesma pessoa.
+            (Some(kept), Some(new)) if kept == new => None,
+            (_, peek) => peek,
+        };
+        if peek == self.peek {
+            return;
+        }
         self.peek = peek;
         if self.profile.is_none() {
             self.portraits.close_banners();
@@ -205,8 +223,12 @@ impl App {
 
     pub(super) fn peek_view(&self) -> Option<Element<'_, Message>> {
         let peek = self.peek.filter(|_| self.profile.is_none())?;
-        let card = self.profile_of(self.known_as(peek.whom)?).small(None);
-        Some(float(enter(1_u64, card), Spot::Beside(peek.beside)))
+        let who = self.profile_of(self.known_as(peek.whom)?);
+        Some(if peek.is_kept {
+            float(enter(1_u64, who.kept()), Spot::Kept(peek.beside))
+        } else {
+            float(enter(1_u64, who.small(None)), Spot::Beside(peek.beside))
+        })
     }
 
     /// O meu cartão, com o status para escolher.
@@ -287,6 +309,7 @@ impl App {
             screen: person
                 .filter(|person| person.stream.screen.is_some())
                 .map(|person| (person.id, person.watched.screen)),
+            is_live: !is_me && self.streaming_in(key).is_some(),
             glimpse: self.hubs.glimpses.anywhere(key),
             mood: if is_me {
                 Some(self.mood())
@@ -361,7 +384,7 @@ mod tests {
         let mut app = app("Ana");
         let bia = PublicKey([5; 32]);
         let beside = iced::Rectangle::with_size(iced::Size::new(200.0, 40.0));
-        let peek = |whom| Message::Peek(Some(Peek { whom, beside }));
+        let peek = |whom| Message::Peek(Some(Peek { whom, beside, is_kept: false }));
         let _ = app.handle(peek(Whom::Key(bia)));
         assert!(app.peek_view().is_some() && app.faced() == Some(bia) && !app.shows_tune());
         let _ = app.handle(Message::Menu(Some(Menu { target: Target::Me, at: None })));

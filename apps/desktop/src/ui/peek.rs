@@ -1,4 +1,5 @@
-//! O cartão de alguém: aparece ao parar o mouse em cima da pessoa, e some quando ele sai.
+//! O cartão de alguém: aparece ao parar o mouse em cima da pessoa, e some quando ele sai. Nos servidores,
+//! também ao clicar nela, e aí fica até um clique fora.
 
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,14 @@ pub enum Whom {
 pub struct Peek {
     pub whom: Whom,
     pub beside: Rectangle,
+    /// Abriu com um clique: fica, e o que há nele responde.
+    pub is_kept: bool,
+}
+
+/// O que um botão manda para mostrar o cartão. O lugar, quem sabe é o [`peek`] em volta dele.
+pub fn keep(key: PublicKey) -> Message {
+    let beside = Rectangle::default();
+    Message::Peek(Some(Peek { whom: Whom::Key(key), beside, is_kept: true }))
 }
 
 /// Parar o mouse aqui mostra quem é.
@@ -49,6 +58,8 @@ struct Watch {
     is_done: bool,
     /// Onde o mouse está na janela. Dentro de uma lista que rola, o que se recebe é outro lugar.
     at: Point,
+    /// Do lugar na lista ao lugar na janela.
+    rolled: Vector,
 }
 
 impl Widget<Message, Theme, Renderer> for Peeked<'_> {
@@ -108,6 +119,9 @@ impl Widget<Message, Theme, Renderer> for Peeked<'_> {
             Event::Mouse(mouse::Event::CursorLeft) => *watch = Watch::default(),
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 watch.at = *position;
+                if let Some(inside) = over {
+                    watch.rolled = *position - inside;
+                }
                 if over.is_none() {
                     *watch = Watch { at: *position, ..Watch::default() };
                 } else if watch.since.is_none() {
@@ -128,7 +142,8 @@ impl Widget<Message, Theme, Renderer> for Peeked<'_> {
                         watch.is_done = true;
                         // Do lugar na lista ao lugar na janela.
                         let beside = layout.bounds() + (watch.at - inside);
-                        shell.publish(Message::Peek(Some(Peek { whom: self.whom, beside })));
+                        let peek = Peek { whom: self.whom, beside, is_kept: false };
+                        shell.publish(Message::Peek(Some(peek)));
                     } else {
                         shell.request_redraw_at(since + WAIT);
                     }
@@ -136,10 +151,17 @@ impl Widget<Message, Theme, Renderer> for Peeked<'_> {
             }
             _ => {}
         }
+        // O pedido do cartão sai do conteúdo sem o lugar, que só se sabe aqui.
+        let beside = layout.bounds() + watch.rolled;
         let child = &mut tree.children[0];
-        self.content
-            .as_widget_mut()
-            .update(child, event, layout, cursor, renderer, clipboard, shell, viewport);
+        let mut said = Vec::new();
+        let mut inner = Shell::new(&mut said);
+        let content = self.content.as_widget_mut();
+        content.update(child, event, layout, cursor, renderer, clipboard, &mut inner, viewport);
+        shell.merge(inner, |message| match message {
+            Message::Peek(Some(peek)) => Message::Peek(Some(Peek { beside, ..peek })),
+            message => message,
+        });
     }
 
     fn mouse_interaction(
@@ -188,6 +210,8 @@ pub enum Spot {
     At(Option<Point>),
     /// Ao lado da pessoa. Só para olhar: nada nele responde, e some quando o mouse sai dela.
     Beside(Rectangle),
+    /// Ao lado dela também, mas fica: responde, e some com um clique fora.
+    Kept(Rectangle),
 }
 
 /// Um cartão por cima da janela inteira, sem sair dela.
@@ -209,7 +233,7 @@ fn place(size: Size, spot: Spot, window: Size) -> Point {
             let at = at.unwrap_or(middle);
             (at.x, at.y)
         }
-        Spot::Beside(target) => {
+        Spot::Beside(target) | Spot::Kept(target) => {
             let right = target.x + target.width + MARGIN;
             let left = target.x - MARGIN - size.width;
             let has_room = right + size.width + MARGIN <= window.width;
@@ -273,13 +297,26 @@ impl Widget<Message, Theme, Renderer> for Floating<'_> {
         let content = self.content.as_widget_mut();
         let Spot::Beside(target) = self.spot else {
             content.update(child, event, inside, cursor, renderer, clipboard, shell, viewport);
+            if let Spot::Kept(target) = self.spot {
+                let presses = matches!(
+                    event,
+                    Event::Mouse(
+                        mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. }
+                    )
+                );
+                // O clique na própria pessoa também o fecha, mas quem faz isso é ela.
+                if presses && !cursor.is_over(inside.bounds()) && !cursor.is_over(target) {
+                    shell.publish(Message::Peek(None));
+                }
+            }
             return;
         };
         let is_over = match event {
             Event::Mouse(mouse::Event::CursorMoved { position }) => target.contains(*position),
+            // Ao soltar, e não ao apertar: se o clique é para deixá-lo aberto, ele não pisca.
             Event::Mouse(
                 mouse::Event::CursorLeft
-                | mouse::Event::ButtonPressed(_)
+                | mouse::Event::ButtonReleased(_)
                 | mouse::Event::WheelScrolled { .. },
             )
             | Event::Window(window::Event::Unfocused) => false,
@@ -303,7 +340,7 @@ impl Widget<Message, Theme, Renderer> for Floating<'_> {
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> Interaction {
-        let inside = layout.children().next().filter(|_| matches!(self.spot, Spot::At(_)));
+        let inside = layout.children().next().filter(|_| !matches!(self.spot, Spot::Beside(_)));
         let Some(inside) = inside else { return Interaction::None };
         let child = &tree.children[0];
         self.content.as_widget().mouse_interaction(child, inside, cursor, viewport, renderer)
@@ -382,9 +419,44 @@ mod tests {
         };
         assert!(sent(WAIT / 2, false).is_empty() && sent(WAIT, true).is_empty());
         let shown = sent(WAIT, false);
-        let [Message::Peek(Some(Peek { whom, beside }))] = shown[..] else { panic!("{shown:?}") };
+        let [Message::Peek(Some(Peek { whom, beside, is_kept: false }))] = shown[..] else {
+            panic!("{shown:?}")
+        };
         let place = Rectangle { x: 0.0, y: 50.0, width: 200.0, height: 40.0 };
         assert_eq!((whom, beside), (who, place));
+    }
+
+    /// O clique diz onde a pessoa está. O cartão que ele abre fica, até um clique fora.
+    #[test]
+    fn a_click_keeps_it_open() {
+        let key = PublicKey([3; 32]);
+        let place = Rectangle { x: 0.0, y: 50.0, width: 200.0, height: 40.0 };
+        let click = |screen: &mut iced_test::Simulator<'_, Message>, position| {
+            screen.point_at(position);
+            let _ = screen.simulate([
+                Event::Mouse(mouse::Event::CursorMoved { position }),
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            ]);
+        };
+        let person = iced::widget::button("").width(200).height(40).on_press(keep(key));
+        let list =
+            iced::widget::column![iced::widget::space().height(50), peek(person, Whom::Key(key))];
+        let mut screen = iced_test::simulator(list);
+        click(&mut screen, Point::new(20.0, 60.0));
+        let sent: Vec<_> = screen.into_messages().collect();
+        let kept = Peek { whom: Whom::Key(key), beside: place, is_kept: true };
+        assert!(matches!(sent[..], [Message::Peek(Some(it))] if it == kept), "{sent:?}");
+        // Dentro do cartão, quem responde é ele.
+        let sent = |position| {
+            let card = iced::widget::button("").width(100).height(100).on_press(Message::Tick);
+            let mut screen = iced_test::simulator(float(card, Spot::Kept(place)));
+            click(&mut screen, position);
+            screen.into_messages().collect::<Vec<_>>()
+        };
+        assert!(matches!(sent(Point::new(230.0, 80.0))[..], [Message::Tick]));
+        assert!(sent(Point::new(20.0, 60.0)).is_empty());
+        assert!(matches!(sent(Point::new(20.0, 300.0))[..], [Message::Peek(None)]));
     }
 
     /// O cartão some assim que o mouse sai da pessoa.

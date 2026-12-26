@@ -52,6 +52,8 @@ pub struct Profile<'a> {
     pub is_bot: bool,
     /// Está transmitindo na chamada em que estou, e se já assisto.
     pub screen: Option<(PeerId, bool)>,
+    /// Transmite em um canal de voz em que não estou.
+    pub is_live: bool,
     /// A imagem parada do que transmite em um canal de voz.
     pub glimpse: Option<&'a Handle>,
     /// Como aparece. `None` para quem está fora.
@@ -168,6 +170,22 @@ pub struct Mine {
 impl<'a> Profile<'a> {
     /// O perfil em pouco espaço: quem é, como está, o que joga e o que ouve.
     pub fn small(self, mine: Option<Mine>) -> Element<'a, Message> {
+        let mine = mine.map(|mine| self.mine(mine));
+        self.card(None, mine)
+    }
+
+    /// O mesmo, aberto com um clique: dá para assistir ao que ela transmite.
+    pub fn kept(self) -> Element<'a, Message> {
+        let watch = self.watch();
+        iced::widget::opaque(self.card(watch, None))
+    }
+
+    /// `watch` fica junto da imagem do que ela transmite.
+    fn card(
+        self,
+        watch: Option<Element<'a, Message>>,
+        last: Option<Element<'a, Message>>,
+    ) -> Element<'a, Message> {
         let top = border::Radius::default().top(theme::RADIUS - 1.0);
         let tall = if self.effect.is_some() { SMALL_AROUND } else { SMALL_WIDE };
         let wide = container(banner(self.banner, self.index, top)).width(Fill).height(tall);
@@ -198,8 +216,8 @@ impl<'a> Profile<'a> {
             .then(|| column![].push(phrase).push(playing).spacing(3));
         let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover));
         let glimpse = self.glimpse.map(|it| glimpse(it, SMALL - 30.0));
-        let body = column![].push(about).push(glimpse).push(tune);
-        let body = body.push(mine.map(|mine| self.mine(mine))).spacing(12);
+        let body = column![].push(about).push(glimpse).push(watch).push(tune);
+        let body = body.push(last).spacing(12);
         let body = container(body).padding(Padding::new(14.0).top(10));
         let content = scrollable(column![head, super::halo::front(body)]);
         let content = content.style(theme::scroll).height(Shrink);
@@ -320,6 +338,17 @@ impl<'a> Profile<'a> {
             .into()
     }
 
+    /// Ver o que ela transmite. Em um canal em que não estou, entra nele com a imagem já aberta.
+    fn watch(&self) -> Option<Element<'a, Message>> {
+        let t = &self.t.share;
+        let (label, kind, message) = match self.screen {
+            Some((id, true)) => (t.unwatch, Kind::Secondary, ProfileMessage::Unwatch(id)),
+            None if !self.is_live => return None,
+            _ => (t.watch, Kind::Primary, ProfileMessage::Watch(self.key)),
+        };
+        Some(action(label, kind, 0.0).width(Fill).on_press(send(message)).into())
+    }
+
     /// O que dá para fazer com esta pessoa. Escrever vale para todos.
     fn last(&self) -> Option<Element<'a, Message>> {
         let f = &self.t.friends;
@@ -328,13 +357,9 @@ impl<'a> Profile<'a> {
             let configure = self.t.settings.configure;
             return Some(wide(configure, Kind::Primary, Message::OpenProfile).into());
         }
-        let watch = self.screen.map(|(id, on)| {
-            let label = if on { self.t.share.unwatch } else { self.t.share.watch };
-            let kind = if on { Kind::Secondary } else { Kind::Primary };
-            wide(label, kind, send(ProfileMessage::Watch(id, !on)))
-        });
+        let watch = self.watch();
         if !self.has_friends {
-            return watch.map(Into::into);
+            return watch;
         }
         let add = |label| {
             let add = Message::Friends(FriendsMessage::AddKey(self.key));
@@ -347,7 +372,7 @@ impl<'a> Profile<'a> {
             Some(Bond::Refused) | None => (!self.is_bot).then(|| add(f.befriend)),
         };
         // Uma ação principal só.
-        let is_live = self.screen.is_some_and(|(_, on)| !on);
+        let is_live = self.is_live || self.screen.is_some_and(|(_, on)| !on);
         let kind = if is_live { Kind::Secondary } else { Kind::Primary };
         let talk = wide(self.t.hub.open_chat, kind, send(ProfileMessage::Talk));
         let talk = (!self.is_blocked).then_some(talk);

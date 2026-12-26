@@ -2882,6 +2882,64 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// Leo transmite. Do cartão dele, Ana entra no canal já com a tela dele aberta.
+    #[test]
+    fn the_card_of_who_streams_leads_to_the_stream() {
+        use crate::app::{ProfileMessage, Stage};
+        use crate::ui::peek::{Whom, keep};
+        use crate::ui::stage::Owner;
+        let (mut ana, mut leo, server, folder) = toca("assistir");
+        let voice = leo.hubs.lives[0].state.voices[0].id;
+        let who = leo.identity.as_ref().unwrap().key();
+        press(&mut leo, HubMessage::JoinVoice(0, voice));
+        let share = |app: &mut App| {
+            let Stage::Call(call) = &mut app.stage else { panic!("fora da chamada") };
+            call.share(choice(1));
+        };
+        until([&mut ana, &mut leo], "Leo no canal", |ana, _| {
+            ana.hubs.lives[0].state.voices[0].people == [who]
+        });
+        assert!(ana.streaming_in(who).is_none());
+        share(&mut leo);
+        until([&mut ana, &mut leo], "a marca da tela", |ana, _| {
+            ana.streaming_in(who) == Some((0, voice))
+        });
+        // O clique mostra o cartão. Parar o mouse em outra pessoa não o troca, e outro clique o fecha.
+        let mine = ana.identity.as_ref().unwrap().key();
+        let _ = ana.update(keep(who));
+        assert!(ana.profile.is_none() && ana.peek_view().is_some());
+        let Message::Peek(Some(other)) = keep(mine) else { unreachable!() };
+        let passing = crate::ui::peek::Peek { is_kept: false, ..other };
+        let _ = ana.update(Message::Peek(Some(passing)));
+        assert_eq!(ana.peek.map(|peek| peek.whom), Some(Whom::Key(who)));
+        let _ = ana.update(keep(who));
+        assert!(ana.peek.is_none());
+        let _ = ana.update(keep(who));
+        let _ = ana.update(Message::Profile(ProfileMessage::Watch(who)));
+        assert!(ana.peek.is_none() && ana.voice_place() == Some((0, voice)));
+        let opened = |ana: &App| {
+            let Stage::Call(call) = &ana.stage else { return false };
+            let person = call.snapshot.people.iter().find(|it| it.identity == Some(who));
+            person.is_some_and(|it| it.watched.screen && ana.focus == Some(Owner::Peer(it.id)))
+        };
+        until([&mut ana, &mut leo], "a tela aberta", |ana, _| opened(ana));
+        assert!(ana.watching.is_none());
+        // Já na chamada, também serve para voltar a ela.
+        ana.focus = None;
+        let _ = ana.update(Message::Profile(ProfileMessage::Watch(who)));
+        assert!(opened(&ana) || ana.focus.is_some());
+        // Se a transmissão acaba antes, só se entra no canal.
+        let _ = ana.update(Message::Leave);
+        until([&mut ana, &mut leo], "Ana fora", |ana, _| ana.streaming_in(who).is_some());
+        let Stage::Call(call) = &mut leo.stage else { panic!("fora da chamada") };
+        call.stop_sharing();
+        let _ = ana.update(Message::Profile(ProfileMessage::Watch(who)));
+        until([&mut ana, &mut leo], "desistir", |ana, _| ana.watching.is_none());
+        assert!(ana.focus.is_none() && ana.voice_place() == Some((0, voice)));
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     fn choice(window: isize) -> crate::sharing::Choice {
         crate::sharing::Choice {
             source: nekoyobu_video::Source {

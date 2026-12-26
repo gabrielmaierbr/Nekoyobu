@@ -739,6 +739,8 @@ pub struct App {
     tunes: tunes::Tunes,
     /// A miniatura de alguém, ao lado de onde o mouse parou.
     peek: Option<crate::ui::peek::Peek>,
+    /// De quem abrir a transmissão ao entrar, e em que canal de voz.
+    watching: Option<(PublicKey, Option<(usize, i64)>)>,
     moods: mood::Moods,
     looks: looks::Looks,
     leaving: Leaving,
@@ -855,6 +857,7 @@ impl App {
             games: games::Games::default(),
             tunes: tunes::Tunes::default(),
             peek: None,
+            watching: None,
             moods: mood::Moods::default(),
             looks: looks::Looks::default(),
             leaving: Leaving::default(),
@@ -3126,7 +3129,10 @@ impl App {
         if self.recording.is_some() || !self.focused {
             return Task::none();
         }
-        if self.menu.take().is_some() || self.picker.take().is_some() {
+        if self.menu.take().is_some()
+            || self.picker.take().is_some()
+            || self.peek.take_if(|peek| peek.is_kept).is_some()
+        {
             return Task::none();
         }
         if self.report.take().is_some()
@@ -3988,6 +3994,7 @@ impl App {
             self.follow_unlinked(),
             self.follow_elsewhere(),
             self.follow_lender(),
+            self.follow_watching(),
         ]);
         self.follow_list();
         self.follow_voice();

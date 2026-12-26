@@ -6,14 +6,17 @@ use std::time::{Duration, Instant};
 use iced::Task;
 use nekoyobu_hub::{Address, Ask, Doing, Phase, Role, State, VoiceChannel};
 use nekoyobu_network::{
-    About, Invite, Keeping, Key as RoomKey, Lent, Network, PublicKey, RelayPass, Ticket,
+    About, Feed, Invite, Keeping, Key as RoomKey, Lent, Network, PublicKey, RelayPass, Ticket,
 };
 use nekoyobu_session::MuteState;
 
 use super::alerts::{Lead, Topic};
 use super::hubs::Place;
-use super::{App, CallPlace, Goal, Going, HubDialog, HubPage, Message, Stage, in_background};
+use super::{
+    App, CallPlace, Goal, Going, HubDialog, HubMessage, HubPage, Message, Stage, in_background,
+};
 use crate::call::Images;
+use crate::ui::stage::{Owner, StageMessage};
 
 /// O canal em que estou.
 #[derive(Debug)]
@@ -152,6 +155,60 @@ impl App {
             self.stage = Stage::Home;
             self.leave_voice();
         }
+    }
+
+    /// O canal de voz em que esta pessoa transmite, fora aquele em que estou.
+    pub(super) fn streaming_in(&self, key: PublicKey) -> Option<(usize, i64)> {
+        let mut lives = self.hubs.lives.iter().enumerate();
+        let found = lives.find_map(|(index, live)| {
+            let is_on =
+                |voice: &&VoiceChannel| voice.people.contains(&key) && voice.doing(key).screen;
+            Some((index, live.state.voices.iter().find(is_on)?.id))
+        });
+        found.filter(|place| self.voice_place() != Some(*place))
+    }
+
+    /// Assiste ao que esta pessoa transmite, com a imagem já aberta. Se for preciso, entra no canal dela.
+    pub(super) fn go_watch(&mut self, key: PublicKey) -> Task<Message> {
+        let place = self.streaming_in(key);
+        self.watching = Some((key, place));
+        match place {
+            Some((index, id)) => self.hub(HubMessage::JoinVoice(index, id)),
+            None => {
+                self.place_call(CallPlace::Large);
+                self.follow_watching()
+            }
+        }
+    }
+
+    /// Entrei para ver a transmissão de alguém: ela se abre assim que a pessoa aparece na chamada.
+    pub(super) fn follow_watching(&mut self) -> Task<Message> {
+        let Some((key, place)) = self.watching else { return Task::none() };
+        // Ainda pergunta se troca de chamada, ou qual é o PIN.
+        if matches!(self.hubs.dialog, Some(HubDialog::Switch | HubDialog::Pin(..))) {
+            return Task::none();
+        }
+        let Stage::Call(call) = &self.stage else {
+            self.watching = None;
+            return Task::none();
+        };
+        let people = &call.snapshot.people;
+        let person = people.iter().find(|person| person.identity == Some(key));
+        if let Some(id) = person.filter(|it| it.stream.screen.is_some()).map(|person| person.id) {
+            self.watching = None;
+            self.focus = Some(Owner::Peer(id));
+            return self.stage(StageMessage::Watch(Feed::Screen, id, true));
+        }
+        // Desistiu do canal, ou a transmissão acabou antes.
+        let is_on = place.is_some_and(|(index, id)| {
+            let voices = self.hubs.lives.get(index).map(|live| &live.state.voices);
+            let voice = voices.and_then(|voices| voices.iter().find(|voice| voice.id == id));
+            self.voice_place() == place && voice.is_some_and(|voice| voice.doing(key).screen)
+        });
+        if !is_on {
+            self.watching = None;
+        }
+        Task::none()
     }
 
     /// Alguém do servidor me levou a outro canal. Só vale para quem já está em um dele.

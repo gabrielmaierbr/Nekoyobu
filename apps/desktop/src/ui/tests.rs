@@ -29,6 +29,7 @@ use super::home::Home;
 use super::hubs::HubView;
 use super::lobby::Lobby;
 use super::menu::{Item, Menu, Target};
+use super::peek::Whom;
 use super::preferences::{NatTest, Preferences, ServersTest, Tab};
 use super::profile::{Place, Profile};
 use super::safety::{self, Safety};
@@ -1881,10 +1882,10 @@ fn people_are_dragged_between_voice_channels() {
         let is_carried =
             matches!(sent[..], [Message::Hub(HubMessage::Carry(0, who, 2))] if who == leo);
         assert_eq!(is_carried, moves, "{role:?} {running} {sent:?}");
-        // Sem arrastar, continua abrindo o perfil.
+        // Sem arrastar, mostra o cartão.
         let sent = play(view(), &[(from.0, from.1, down), (from.0, from.1, up)]);
         assert!(
-            matches!(sent[..], [Message::Profile(ProfileMessage::Open(who))] if who == leo),
+            matches!(sent[..], [Message::Peek(Some(it))] if it.is_kept && it.whom == Whom::Key(leo)),
             "{sent:?}"
         );
         // Solto no mesmo canal, nada muda.
@@ -2309,9 +2310,9 @@ fn friends_channels_and_members_can_be_found() {
     assert!(!has(&hubs, &staff));
 }
 
-/// No servidor, o nome abre o perfil: na conversa, entre os membros e no canal de voz.
+/// No servidor, o nome mostra o cartão: na conversa, entre os membros e no canal de voz.
 #[test]
-fn names_in_a_server_open_the_profile() {
+fn names_in_a_server_show_the_card() {
     let t = Language::PortugueseBrazil.texts();
     let (servers, hubs) = hub(nekoyobu_hub::Role::Member);
     let mut screen = simulate(hub_view(t, &servers, &hubs).view(HubPage::Talk(0)), USUAL);
@@ -2319,7 +2320,7 @@ fn names_in_a_server_open_the_profile() {
     let sent: Vec<_> = screen.into_messages().collect();
     let bia = PublicKey([3; 32]);
     assert!(
-        matches!(sent[..], [Message::Profile(ProfileMessage::Open(key))] if key == bia),
+        matches!(sent[..], [Message::Peek(Some(it))] if it.is_kept && it.whom == Whom::Key(bia)),
         "{sent:?}"
     );
 }
@@ -2337,6 +2338,7 @@ fn stranger(t: &'static Texts, is_bot: bool) -> Profile<'static> {
         effect: None,
         is_me: false,
         is_bot,
+        is_live: false,
         glimpse: None,
         screen: None,
         mood: None,
@@ -4712,6 +4714,7 @@ fn photos() {
         effect: None,
         is_me: false,
         is_bot: false,
+        is_live: false,
         glimpse: None,
         screen: None,
         mood: Some(Mood::Busy),
@@ -4800,6 +4803,16 @@ fn photos() {
     let who = Profile { glimpse: Some(&still), ..shown(pt, Some(&wide), Some(Bond::Friends)) };
     let corner = super::peek::Spot::At(Some((20.0, 20.0).into()));
     photo("parada-perfil", true, USUAL, super::peek::float(who.small(None), corner));
+    // O cartão que o clique deixa aberto, ao lado de quem transmite em um canal de voz.
+    let beside = iced::Rectangle { x: 34.0, y: 190.0, width: 225.0, height: 28.0 };
+    let kept = |t| {
+        let who = Profile { is_live: true, glimpse: Some(&still), ..shown(t, Some(&wide), None) };
+        super::peek::float(who.kept(), super::peek::Spot::Kept(beside))
+    };
+    let over = iced::widget::stack![shows.view(), kept(pt)];
+    photo("cartao-transmite", true, USUAL, over.into());
+    let over = iced::widget::stack![Home { t: es, dark: false, ..shows }.view(), kept(es)];
+    photo("cartao-transmite-min-es", false, SMALLEST, over.into());
     let (just, mut court) = lively_hub();
     let rules = "Respeite todo mundo.\nSem spam nem links suspeitos.\nBrigas ficam fora da voz.";
     let order =
