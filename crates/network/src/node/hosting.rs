@@ -20,6 +20,9 @@ use crate::snapshot::{About, Event, Reach};
 /// Tempo para uma troca de anfitrião em andamento terminar.
 const CONFLICT_LIMIT: Duration = Duration::from_secs(5);
 
+/// Quem foi aceito tem este tempo para voltar com os endereços.
+const CALLED: Duration = Duration::from_secs(30);
+
 /// Existe enquanto esta pessoa for a anfitriã.
 pub struct Hosting {
     pub invite: Invite,
@@ -35,6 +38,8 @@ pub struct Hosting {
     /// Quem chega precisa ser aceito.
     pub approval: bool,
     waiting: Vec<(PeerId, Knock, Instant)>,
+    /// Aceitos, que ainda vão dizer onde estão: o lugar, a senha de uma vez só, e quem são.
+    called: Vec<(PeerId, String, Option<PublicKey>, Instant)>,
 }
 
 /// A chave de quem bate, se a prova confere.
@@ -61,6 +66,7 @@ impl Hosting {
             conflict: None,
             approval: network.approval,
             waiting: Vec::new(),
+            called: Vec::new(),
         }
     }
 
@@ -227,6 +233,24 @@ impl Node {
             let _ = knock.answer(Err(Refusal::Denied));
             return;
         }
+        // Já aceito, quando ainda não dizia onde estava. O pedido é outro, e quem bate precisa ser a
+        // mesma pessoa.
+        if let Some(token) = request.token.clone() {
+            let key = proven_key(request);
+            let Some(hosting) = &mut self.hosting else { return };
+            hosting.called.retain(|(.., at)| at.elapsed() < CALLED);
+            let is_it = |(_, known, who, _): &(PeerId, String, Option<PublicKey>, Instant)| {
+                same_secret(known, &token) && *who == key
+            };
+            match hosting.called.iter().position(is_it) {
+                Some(index) => {
+                    let (id, ..) = hosting.called.remove(index);
+                    self.admit(id, knock);
+                }
+                None => _ = knock.answer(Err(Refusal::Denied)),
+            }
+            return;
+        }
         let is_known = proven_key(request).is_some_and(|key| self.network.known.contains(&key));
         // Em um canal, quem decide é o servidor. A dois, a porta já é só do amigo.
         let is_open = is_known || self.network.only.is_some() || self.network.pair;
@@ -282,6 +306,12 @@ impl Node {
     /// Responde com uma conexão. A pessoa só aparece na sala quando ela se formar.
     fn admit(&mut self, id: PeerId, knock: Knock) {
         let request = &knock.request;
+        if request.shy {
+            let (Some(hosting), Ok(token)) = (&mut self.hosting, random_secret()) else { return };
+            hosting.called.push((id, token.clone(), proven_key(request), Instant::now()));
+            let _ = knock.call_in(token);
+            return;
+        }
         let member =
             Member { id, name: request.name.clone(), addresses: request.addresses.clone() };
         let answer = Peer::answer(member, (self.sinks)(id), &self.sockets, &request.offer);

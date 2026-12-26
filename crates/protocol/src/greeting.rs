@@ -40,6 +40,13 @@ pub struct Request {
     /// Só na porta de uma pessoa, e não na de uma sala.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approach: Option<Approach>,
+    /// A proposta veio sem endereço nenhum. Quem aceita responde [`Response::Come`], e só então eles
+    /// vêm. Falta nas versões até a 0.24.1, como o de baixo.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shy: bool,
+    /// O que veio nesse [`Response::Come`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
 }
 
 /// O que se deixa na porta de alguém, que se acha pelo ID.
@@ -93,6 +100,8 @@ pub enum Response {
     Accepted(Box<Reply>),
     /// Na porta de uma pessoa: o recado chegou.
     Noted,
+    /// Pode entrar: bata de novo com isto, e com os seus endereços. Só para um pedido tímido.
+    Come(String),
 }
 
 /// Letras de uma mensagem escrita.
@@ -209,6 +218,8 @@ mod tests {
                 signature: "ab".into(),
                 call: String::new(),
             }),
+            shy: true,
+            token: Some("uma vez".into()),
         };
         let mut data = Vec::new();
         request.write(&mut data).unwrap();

@@ -21,7 +21,7 @@ use crate::meeting;
 use crate::node::{
     Chat, Command, Continuity, Cue, Files, Hosting, MyVideo, Node, Outgoing, TOGETHER,
 };
-use crate::peer::Peer;
+use crate::peer::{Peer, without_ways};
 use crate::snapshot::{
     self, About, Board, End, Event, FileId, Key, Phase, Snapshot, Standing, View,
 };
@@ -603,10 +603,12 @@ impl Visitor {
         sockets.explore(&self.network);
         // O anfitrião só diz quem é na resposta. Até lá, um lugar vazio.
         let nobody = Member { id: PeerId(0), name: String::new(), addresses: Vec::new() };
-        let (offer, mut peer) =
-            Peer::offer(nobody, Box::new(LateSink), &sockets).map_err(|error| failed(&error))?;
+        let offer = || {
+            Peer::offer(nobody.clone(), Box::new(LateSink), &sockets)
+                .map_err(|error| failed(&error))
+        };
         let identity = self.network.identity.as_ref();
-        let request = Request {
+        let request = |offer: String, shy, token| Request {
             proof: identity.and_then(|identity| identity.knock(&invite.secret, &offer)),
             secret: invite.secret.clone(),
             returning: None,
@@ -615,15 +617,41 @@ impl Visitor {
             offer,
             key: identity.map(|identity| identity.key()),
             approach: None,
+            shy,
+            token,
         };
         let waiting = || self.board.update(|snapshot| snapshot.phase = Phase::Waiting);
         // Sempre os nossos servidores: um convite não escolhe com quem este programa fala.
-        let answer = self.network.knock(&invite.secret, &request, waiting);
+        let knock = |request: &Request| self.network.knock(&invite.secret, request, waiting);
+        // Em uma sala, só digo onde estou depois de me aceitarem. Em um canal, o servidor já me
+        // conhece, e um amigo também. Escondido, não há o que contar.
+        let is_shy = self.network.only.is_none() && self.network.door.is_none() && !sockets.hidden;
+        let (own, mut peer) = offer()?;
+        let answer = if is_shy {
+            match knock(&request(without_ways(&own), true, None)) {
+                Ok(Response::Come(token)) => {
+                    self.board.update(|snapshot| snapshot.phase = Phase::Entering);
+                    knock(&request(own, false, Some(token)))
+                }
+                // Um anfitrião de antes da 0.25.0 aceitou, mas não tem como me achar. Bato de novo, com
+                // outra proposta: a primeira já ficou com ele.
+                Ok(Response::Accepted(_)) => {
+                    let again = offer()?;
+                    peer = again.1;
+                    knock(&request(again.0, false, None))
+                }
+                answer => answer,
+            }
+        } else {
+            knock(&request(own, false, None))
+        };
         let reply = match answer {
             Ok(Response::Accepted(reply)) => *reply,
             Ok(Response::Refused(refusal)) => return Err(Door::Shut(End::Refused(refusal))),
             // Nenhuma sala responde assim.
-            Ok(Response::Wait | Response::Noted) => return Err(Door::Shut(End::Unreachable)),
+            Ok(Response::Wait | Response::Noted | Response::Come(_)) => {
+                return Err(Door::Shut(End::Unreachable));
+            }
             Err(error) => {
                 return Err(match error.kind() {
                     ErrorKind::NotFound => Door::Empty,
@@ -708,5 +736,77 @@ pub struct LateSink;
 impl Sink for LateSink {
     fn voice(&mut self, _: u64, _: &[u8], _: u64) -> u32 {
         0
+    }
+}
+
+#[cfg(test)]
+mod shy {
+    use super::*;
+    use crate::meeting::Meeting;
+
+    /// Quem bate só diz onde está depois do sim, e o sim não traz endereço nenhum.
+    #[test]
+    fn nobody_says_where_they_are_before_being_let_in() {
+        let server = nekoyobu_meeting_point::Server::start();
+        let network = Network { meeting: vec![server.address.clone()], ..Network::default() };
+        let secret = nekoyobu_protocol::random_secret().unwrap();
+        let (commands, heard) = channel();
+        let place = (0, server.address.clone());
+        let _host = Meeting::open(place, secret.clone(), "senha", false, 1, commands).unwrap();
+        let next = || loop {
+            let command = heard.recv_timeout(Duration::from_secs(10)).expect("ninguém bateu");
+            if let Command::Knock(knock) = command {
+                return *knock;
+            }
+        };
+        let invite = Invite {
+            addresses: Vec::new(),
+            secret,
+            server: Some(server.address.clone()),
+            lent: None,
+        };
+        std::thread::sleep(Duration::from_millis(500));
+        let (again, same) = (invite.clone(), network.clone());
+        let _leo = Room::join(invite, "Leo", (false, false), network, deaf());
+        let first = next();
+        assert!(first.request.shy && first.request.token.is_none());
+        assert!(first.request.addresses.is_empty());
+        let offer = &first.request.offer;
+        assert!(offer.contains("ice-ufrag") && !offer.contains("candidate"), "{offer}");
+        // Nenhum número de quatro partes, a não ser o vazio.
+        let is_ip = |word: &str| {
+            word.parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| !ip.is_unspecified() && !ip.is_loopback())
+        };
+        let words = |offer: &str| -> Vec<String> {
+            offer.split([' ', '\r', '\n', '=', ':']).map(str::to_owned).collect()
+        };
+        assert!(!words(offer).iter().any(|word| is_ip(word)), "{offer}");
+        first.call_in("senha-de-uma-vez".into()).unwrap();
+        let second = next();
+        assert!(!second.request.shy);
+        assert_eq!(second.request.token.as_deref(), Some("senha-de-uma-vez"));
+        assert!(second.request.offer.contains("a=candidate:"));
+        // Um anfitrião antigo aceita logo, sem saber por onde me achar: bato de novo, por inteiro e com
+        // outra proposta.
+        let member = Member { id: PeerId(1), name: "Ana".into(), addresses: Vec::new() };
+        let old = || Reply {
+            room: "Sala".into(),
+            owner: None,
+            keeping: Keeping::default(),
+            host: member.clone(),
+            you: PeerId(2),
+            epoch: 1,
+            pass: "x".into(),
+            answer: String::new(),
+        };
+        let bia = Room::join(again, "Bia", (false, false), same, deaf());
+        let first = next();
+        let before = first.request.offer.clone();
+        first.answer(Ok(old())).unwrap();
+        let second = next().request;
+        assert!(!second.shy && second.token.is_none() && second.offer.contains("a=candidate:"));
+        assert_ne!(without_ways(&second.offer), before);
+        drop(bia);
     }
 }

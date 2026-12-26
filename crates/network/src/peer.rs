@@ -96,6 +96,17 @@ fn relayed_only(sdp: &str) -> String {
         .fold(String::with_capacity(sdp.len()), |all, line| all + line.trim_end() + "\r\n")
 }
 
+/// A mesma proposta, sem dizer onde estou.
+pub fn without_ways(sdp: &str) -> String {
+    let is_kept = |line: &&str| {
+        let line = line.trim();
+        !line.starts_with("a=candidate:") && main_count(line).is_none()
+    };
+    sdp.lines()
+        .filter(is_kept)
+        .fold(String::with_capacity(sdp.len()), |all, line| all + line.trim_end() + "\r\n")
+}
+
 /// Tipo e metade do endereço de cada caminho do outro lado, para o registro.
 fn offered(sdp: &str) -> String {
     let mut known = HashSet::new();

@@ -802,10 +802,14 @@ impl Digger {
             proof: me.knock(&self.code, &offer),
             offer,
             approach: None,
+            shy: false,
+            token: None,
         };
         let reply = match meeting::knock(&self.network.meeting, &self.code, &request, || {}) {
             Ok(Response::Accepted(reply)) => reply,
-            Ok(Response::Noted | Response::Wait) => return (Way::Waiting, false),
+            Ok(Response::Noted | Response::Wait | Response::Come(_)) => {
+                return (Way::Waiting, false);
+            }
             Ok(Response::Refused(_)) => return (Way::Refused, false),
             Err(error) => {
                 let is_absent = matches!(error.kind(), ErrorKind::NotFound | ErrorKind::TimedOut);

@@ -32,6 +32,11 @@ impl Knock {
         Self { request, ..self }
     }
 
+    /// Pode vir, desta vez com os endereços.
+    pub fn call_in(self, token: String) -> io::Result<()> {
+        self.line.write(&Response::Come(token))
+    }
+
     /// O recado chegou.
     pub fn note(self) -> io::Result<()> {
         self.line.write(&Response::Noted)

@@ -69,6 +69,6 @@ pub struct Order {
 }
 
 impl Order {
-    pub const LONGEST: usize = 4000;
+    pub const LONGEST: usize = nekoyobu_protocol::MAX_TEXT_LETTERS;
     pub const MOST_FRESH: u32 = 30;
 }

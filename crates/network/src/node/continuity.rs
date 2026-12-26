@@ -323,6 +323,8 @@ impl Node {
             key: self.network.identity.as_ref().map(|identity| identity.key()),
             proof: None,
             approach: None,
+            shy: false,
+            token: None,
         };
         let (commands, network) = (self.commands.clone(), self.network.clone());
         thread::spawn(move || {

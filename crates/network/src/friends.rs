@@ -201,6 +201,8 @@ fn empty(secret: &str, name: &str) -> Request {
         key: None,
         proof: None,
         approach: None,
+        shy: false,
+        token: None,
     }
 }
 
