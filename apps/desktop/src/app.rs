@@ -111,6 +111,7 @@ mod overlay;
 pub mod picker;
 mod places;
 mod profile;
+mod recovery;
 mod rings;
 mod shelf;
 mod tunes;
@@ -136,6 +137,7 @@ pub use more::{HOURS, MoreMessage, USES, Which, left as invite_left};
 pub use overlay::OverlayMessage;
 use picker::{Making, Picker, PickerMessage};
 pub use profile::ProfileMessage;
+pub use recovery::{Asking, Out, Recovery, RecoveryMessage};
 pub use rings::Called;
 pub use shelf::HUB;
 
@@ -393,6 +395,7 @@ pub enum Message {
     HideChannels(bool),
     /// Abre ou fecha as opções de status, no meu cartão.
     ShowMoods(bool),
+    Recovery(recovery::RecoveryMessage),
     /// Desfoca as conversas recentes da tela inicial.
     BlurTalks(bool),
     /// Entrar sem a tela que vem antes, daqui para a frente.
@@ -653,7 +656,13 @@ pub struct App {
     forgetting: Option<usize>,
     computers: computers::Computers,
     /// Computador que a pessoa talvez queira desvincular.
-    unlinking: Option<PublicKey>,
+    unlinking: Option<recovery::Asking>,
+    /// O código de recuperação à mostra.
+    recovery: Option<recovery::Recovery>,
+    /// Já foi oferecido desde que entrei.
+    code_offered: bool,
+    /// Não fui eu quem entrou no outro computador.
+    suspects: bool,
     /// A lista que passa a valer quando o arquivo dela for salvo.
     new_links: Option<nekoyobu_storage::Links>,
     /// Sala com o nome sendo trocado, e o que já foi escrito.
@@ -784,6 +793,7 @@ impl App {
             });
             trace_to(&path, &format!("Nekoyobu {} aberto em {when}", update::version()));
         }
+        self.follow_suspicion();
         let back = self.resume();
         let past = self.recall();
         let name = self.focus_name();
@@ -931,6 +941,9 @@ impl App {
             forgetting: None,
             computers,
             unlinking: None,
+            recovery: None,
+            code_offered: false,
+            suspects: false,
             new_links: None,
             renaming: None,
             saved_as: None,
@@ -1467,6 +1480,7 @@ impl App {
             }
             Message::OpenSettings => self.open_settings(Tab::ALL[0]),
             Message::OpenVoice => self.open_settings(Tab::Voice),
+            Message::Recovery(message) => return self.recovery(message),
             Message::OpenProfile => {
                 self.close_profile();
                 self.open_settings(Tab::Profile);
@@ -3077,6 +3091,7 @@ impl App {
             || self.circle.naming.take().is_some()
             || self.forgetting.take().is_some()
             || self.unlinking.take().is_some()
+            || self.recovery.take().is_some()
             || self.renaming.take().is_some()
         {
             return Task::none();
@@ -3920,6 +3935,7 @@ impl App {
             self.follow_elsewhere(),
             self.follow_lender(),
         ]);
+        self.follow_list();
         self.follow_voice();
         self.follow_faces();
         self.talk.journal.stamp(false);

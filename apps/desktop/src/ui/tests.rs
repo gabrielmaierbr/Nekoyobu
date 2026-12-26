@@ -2565,8 +2565,8 @@ fn a_profile_leaves_and_arrives_by_the_buttons() {
         // Vincular pede um nome antes. Só o principal vincula, copia a conta e desvincula.
         let sent = press(&Carry::Idle, false, s.link);
         assert!(matches!(sent[..], [Message::Carry(CarryMessage::Link)]), "{sent:?}");
-        assert!(press(&Carry::Naming(" ".into()), false, s.link).is_empty());
-        let sent = press(&Carry::Naming("Notebook".into()), false, s.link);
+        assert!(press(&naming(" "), false, s.link).is_empty());
+        let sent = press(&naming("Notebook"), false, s.link);
         assert!(matches!(sent[..], [Message::Carry(CarryMessage::Make)]), "{sent:?}");
         for is_main in [true, false] {
             let computers = computers(is_main);
@@ -2577,7 +2577,10 @@ fn a_profile_leaves_and_arrives_by_the_buttons() {
             }
             if is_main {
                 let sent = click(page.view(), tall, s.unlink);
-                let asks = matches!(sent[..], [Message::Carry(CarryMessage::AskUnlink(Some(_)))]);
+                let asks = matches!(
+                    sent[..],
+                    [Message::Recovery(crate::app::RecoveryMessage::Ask(Some(_)))]
+                );
                 assert!(asks, "{sent:?}");
             }
         }
@@ -2585,6 +2588,10 @@ fn a_profile_leaves_and_arrives_by_the_buttons() {
 }
 
 /// Dois computadores na conta, vistos do principal ou do outro.
+fn naming(name: &str) -> Carry {
+    Carry::Naming { name: name.into(), key: "AAAA".into(), is_wrong: false }
+}
+
 fn computers(is_main: bool) -> crate::app::Computers {
     let one = |key: u8, name: &str, is_here| {
         let (since, name) = (1_790_000_000, name.to_owned());
@@ -2592,7 +2599,7 @@ fn computers(is_main: bool) -> crate::app::Computers {
         (PublicKey([key; 32]), computer, is_here)
     };
     let all = vec![one(1, "GABRIEL-PC", is_main), one(2, "Notebook da sala", !is_main)];
-    crate::app::Computers { all, is_main }
+    crate::app::Computers { all, is_main, is_locked: is_main }
 }
 
 /// O que a rede precisa está à mão nas preferências, na menor janela.
@@ -4740,11 +4747,16 @@ fn photos() {
         let some = talking.iter().take(people).copied().collect();
         photo(name, dark, super::overlay::size(people), super::overlay::view(some, portraits()));
     }
-    let naming = Carry::Naming("Notebook".into());
+    let naming = naming("Notebook");
     photo("computadores-nome", true, TALL, page(pt, &naming).view());
     let linked = Carry::Saved { code: "K7QW-MRT4-XH2P-ZN8C".into(), copied: None, links: true };
     photo("computadores-codigo", true, TALL, page(pt, &linked).view());
-    let ask = super::preferences::unlink(pt, (PublicKey([2; 32]), "Notebook da sala"), None);
+    let asking = crate::app::Asking {
+        out: crate::app::Out::One(PublicKey([2; 32])),
+        typed: String::new(),
+        is_wrong: false,
+    };
+    let ask = super::recovery::remove(pt, &asking, "Notebook da sala", true, None);
     let layers = iced::widget::stack![of(pt, &main).view(), ask];
     photo("computadores-desvincular", true, USUAL, layers.into());
     let out = crate::app::Gate { step: crate::app::Step::Unlinked, ..Default::default() };

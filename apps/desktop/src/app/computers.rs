@@ -6,7 +6,7 @@ use iced::Task;
 use nekoyobu_network::{Linked, Pair, PublicKey, Roster, Rosters, clean_name};
 use nekoyobu_storage::{Computer, KnownRoster, Links, Store};
 
-use super::alerts::Topic;
+use super::recovery::unlock;
 use super::{App, Message, now};
 
 /// Contas de que se guarda a lista. As mais antigas saem.
@@ -33,11 +33,13 @@ pub struct Shown {
     pub all: Vec<(PublicKey, Computer, bool)>,
     /// Este é o que muda a lista.
     pub is_main: bool,
+    /// Mudar a lista pede o código de recuperação.
+    pub is_locked: bool,
 }
 
 impl Default for Shown {
     fn default() -> Self {
-        Self { all: Vec::new(), is_main: true }
+        Self { all: Vec::new(), is_main: true, is_locked: false }
     }
 }
 
@@ -100,9 +102,22 @@ impl Computers {
         self.known.iter().cloned().collect()
     }
 
-    /// Sem lista, qualquer um pode começar uma. Com ela, só o principal a muda.
+    /// Sem lista, qualquer um pode começar uma. Com ela, só quem tem a chave que a assina a muda.
     fn is_main(&self) -> bool {
-        self.links.as_ref().is_none_or(|links| links.keeper.is_some())
+        self.links.as_ref().is_none_or(|links| links.keeper.is_some() || links.locked.is_some())
+    }
+
+    pub const fn is_out(&self) -> bool {
+        self.is_out
+    }
+
+    fn is_locked(&self) -> bool {
+        self.links.as_ref().is_some_and(|links| links.keeper.is_none() && links.locked.is_some())
+    }
+
+    /// Este código deixa mudar a lista. Destrancada, qualquer um serve.
+    pub fn opens(&self, code: &str) -> bool {
+        self.links.as_ref().is_none_or(|links| unlock(links, code).is_some())
     }
 
     fn show(&self) -> Shown {
@@ -112,52 +127,70 @@ impl Computers {
             let key = it.key.parse().ok()?;
             Some((key, it.clone(), Some(key) == here))
         });
-        Shown { all: all.collect(), is_main: self.is_main() }
+        Shown { all: all.collect(), is_main: self.is_main(), is_locked: self.is_locked() }
     }
 
     pub fn is_full(&self) -> bool {
         self.links.as_ref().is_some_and(|links| links.computers.len() >= Roster::MOST)
     }
 
+    /// A primeira lista, só com este.
+    pub fn first(&self, account: [u8; 32], here: &str) -> Option<Links> {
+        let keeper = hex(Pair::random()?.seed());
+        self.signed(self.only(here)?, &keeper, &Pair::from_seed(account)?)
+            .map(|links| Links { keeper: Some(keeper), ..links })
+    }
+
+    /// Este computador com uma chave nova, e mais ninguém. Falta a lista assinada.
+    fn only(&self, here: &str) -> Option<Links> {
+        let device = Pair::random()?;
+        let key = device.public().to_string();
+        let one = Computer { key, name: this_name(here), since: now() };
+        Some(Links { device: hex(device.seed()), computers: vec![one], ..Links::default() })
+    }
+
     /// A lista com mais um computador: a que fica aqui, e a que vai para ele.
-    pub fn with(&self, account: [u8; 32], name: &str, here: &str) -> Option<(Links, Links)> {
-        let account = Pair::from_seed(account)?;
+    pub fn with(
+        &self,
+        account: [u8; 32],
+        (name, here): (&str, &str),
+        code: &str,
+    ) -> Option<(Links, Links)> {
         let mut mine = match &self.links {
             Some(links) => links.clone(),
-            None => {
-                let (device, keeper) = (Pair::random()?, Pair::random()?);
-                let main = Computer {
-                    key: device.public().to_string(),
-                    name: this_name(here),
-                    since: now(),
-                };
-                Links {
-                    device: hex(device.seed()),
-                    keeper: Some(hex(keeper.seed())),
-                    roster: String::new(),
-                    computers: vec![main],
-                }
-            }
+            None => self.first(account, here)?,
         };
+        let keeper = unlock(&mine, code)?;
         let device = Pair::random()?;
         let key = device.public().to_string();
         mine.computers.push(Computer { key, name: name.to_owned(), since: now() });
-        let mine = self.signed(mine, &account)?;
+        let mine = self.signed(mine, &keeper, &Pair::from_seed(account)?)?;
+        // Trancada, a chave vai junto: com o código, qualquer um deles tira os outros.
         let theirs = Links { device: hex(device.seed()), keeper: None, ..mine.clone() };
         Some((mine, theirs))
     }
 
-    /// A lista sem este. O principal não sai dela.
-    pub fn without(&self, account: [u8; 32], key: PublicKey) -> Option<Links> {
+    /// A lista sem este. O que a muda não sai dela.
+    pub fn without(&self, account: [u8; 32], key: PublicKey, code: &str) -> Option<Links> {
         let here = self.linked.as_ref()?.device.public();
         let mut mine = self.links.clone().filter(|_| key != here)?;
+        let keeper = unlock(&mine, code)?;
         let gone = key.to_string();
         mine.computers.retain(|it| it.key != gone);
-        self.signed(mine, &Pair::from_seed(account)?)
+        self.signed(mine, &keeper, &Pair::from_seed(account)?)
     }
 
-    fn signed(&self, links: Links, account: &Pair) -> Option<Links> {
-        let keeper = pair(links.keeper.as_ref()?)?;
+    /// Só este, e com uma chave nova: quem copiou a dele também fica de fora.
+    pub fn alone(&self, account: [u8; 32], here: &str, code: &str) -> Option<Links> {
+        let old = self.links.as_ref()?;
+        let keeper = unlock(old, code)?;
+        let mine = self.only(here)?;
+        let mine = Links { keeper: old.keeper.clone(), locked: old.locked.clone(), ..mine };
+        self.signed(mine, &keeper, &Pair::from_seed(account)?)
+    }
+
+    fn signed(&self, links: Links, keeper: &str, account: &Pair) -> Option<Links> {
+        let keeper = pair(keeper)?;
         let version = self.linked.as_ref().map_or(1, |linked| linked.roster.version + 1);
         let keys = links.computers.iter().filter_map(|it| it.key.parse().ok()).collect();
         let roster = Roster::new(account, &keeper, version, keys);
@@ -239,15 +272,6 @@ impl App {
         self.show_unlinked();
         left
     }
-
-    /// Tira um computador da lista.
-    pub(super) fn unlink(&mut self, key: PublicKey) {
-        let links = self.seed.and_then(|seed| self.computers.without(seed, key));
-        let is_done = links.is_some_and(|links| self.set_links(Some(links)));
-        let t = &self.t().settings;
-        let words = if is_done { t.unlink_done } else { t.carry_failed };
-        self.news = Topic::done(is_done).tell(words);
-    }
 }
 
 #[cfg(test)]
@@ -256,6 +280,7 @@ mod tests {
 
     use super::super::carry::{Carry, CarryMessage, Luggage};
     use super::super::gate::Step;
+    use super::super::recovery::{Out, RecoveryMessage};
     use super::super::tests::{app, until};
     use super::*;
     use crate::ui::friends::FriendsMessage as Said;
@@ -305,10 +330,12 @@ mod tests {
     fn link(main: &mut App, name: &str) -> (Vec<u8>, String) {
         say(main, CarryMessage::Link);
         say(main, CarryMessage::Name(name.into()));
-        let Carry::Naming(name) = main.carrying.clone() else { panic!("{:?}", main.carrying) };
-        let (mine, theirs) = main.computers.with(main.seed.unwrap(), &name, "aqui").unwrap();
+        let Carry::Naming { name, .. } = main.carrying.clone() else {
+            panic!("{:?}", main.carrying)
+        };
+        let (mine, theirs) = main.computers.with(main.seed.unwrap(), (&name, "aqui"), "").unwrap();
         main.new_links = Some(mine);
-        let (file, code) = main.luggage_with(Some(theirs)).unwrap();
+        let (file, code) = main.luggage_with(Some(theirs), false).unwrap();
         say(main, CarryMessage::Saved(Some(code.clone())));
         assert!(matches!(&main.carrying, Carry::Saved { links: true, .. }));
         say(main, CarryMessage::Close);
@@ -344,8 +371,8 @@ mod tests {
         let shown = &other.computers.shown;
         assert!(!shown.is_main && shown.all.len() == 2 && shown.all[1].2);
         let main_key = shown.all[0].0;
-        assert!(other.computers.without(other.seed.unwrap(), main_key).is_none());
-        assert!(other.computers.with(other.seed.unwrap(), "x", "y").is_none());
+        assert!(other.computers.without(other.seed.unwrap(), main_key, "").is_none());
+        assert!(other.computers.with(other.seed.unwrap(), ("x", "y"), "").is_none());
         // O que se salvou vale ao abrir de novo.
         let saved = Computers::load(other.store.as_ref(), Some(a));
         assert!(saved.shown.all == other.computers.shown.all && !saved.shown.is_main);
@@ -364,10 +391,10 @@ mod tests {
 
         // Desvincular pergunta antes. O principal não sai da própria lista.
         let laptop = main.computers.shown.all[1].0;
-        say(&mut main, CarryMessage::AskUnlink(Some(laptop)));
+        let _ = main.recovery(RecoveryMessage::Ask(Some(Out::One(laptop))));
         assert!(main.has_dialog() && main.computers.shown.all.len() == 2);
-        assert!(main.computers.without(main.seed.unwrap(), main_key).is_none());
-        say(&mut main, CarryMessage::Unlink(laptop));
+        assert!(main.computers.without(main.seed.unwrap(), main_key, "").is_none());
+        let _ = main.recovery(RecoveryMessage::Remove);
         assert!(!main.has_dialog() && main.computers.shown.all.len() == 1);
         until([&mut main, &mut leo], "lista nova", |_, leo| {
             leo.computers.rosters().values().all(|roster| roster.devices.len() == 1)

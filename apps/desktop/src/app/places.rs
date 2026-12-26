@@ -119,6 +119,7 @@ impl App {
             || self.picker.is_some()
             || self.forgetting.is_some()
             || self.unlinking.is_some()
+            || self.recovery.is_some()
             || self.renaming.is_some()
             || self.pin_form.is_some()
             || self.hubs.arranging.is_some()

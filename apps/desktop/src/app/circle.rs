@@ -1140,12 +1140,15 @@ impl App {
         let profile = profile.map(|profile| {
             dialog::over(frost, profile.view(), Some(Message::Profile(ProfileMessage::Close)))
         });
-        let unlink = self.unlinking.and_then(|key| {
-            let all = &self.computers.shown.all;
-            let (_, it, _) = all.iter().find(|(it, ..)| *it == key)?;
-            Some(crate::ui::preferences::unlink(self.t(), (key, &it.name), frost))
+        let unlink = self.unlinking.as_ref().map(|asking| {
+            let shown = &self.computers.shown;
+            let one = shown.all.iter().find(|(it, ..)| asking.out == crate::app::Out::One(*it));
+            let name = one.map_or("", |(_, it, _)| it.name.as_str());
+            crate::ui::recovery::remove(self.t(), asking, name, shown.is_locked, frost)
         });
-        let room = unlink.or_else(|| self.home().question(frost));
+        let recovery = self.recovery.as_ref();
+        let recovery = recovery.map(|it| crate::ui::recovery::code(self.t(), it, frost));
+        let room = unlink.or(recovery).or_else(|| self.home().question(frost));
         let dialog = dialog.or(profile).or(room).filter(|_| self.is_dialog_ready());
         // A tela de trás é sempre a mesma peça: abrir um quadro não a refaz.
         let is_busy = is_enlarged || is_choosing || dialog.is_some();

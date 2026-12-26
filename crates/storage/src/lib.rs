@@ -685,6 +685,8 @@ pub struct Links {
     /// Os segredos, em hexadecimal: o deste computador e, só no principal, o que assina a lista.
     pub device: String,
     pub keeper: Option<String>,
+    /// O mesmo segredo, trancado pelo código de recuperação. Então ele não fica mais em `keeper`.
+    pub locked: Option<String>,
     /// A lista assinada, em JSON.
     pub roster: String,
     pub computers: Vec<Computer>,

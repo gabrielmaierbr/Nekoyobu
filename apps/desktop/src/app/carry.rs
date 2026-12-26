@@ -35,11 +35,10 @@ pub enum CarryMessage {
     /// Dá um nome ao computador que vai ser vinculado.
     Link,
     Name(String),
+    /// O código de recuperação, que muda a lista.
+    Key(String),
     /// Salva o arquivo que o vincula.
     Make,
-    /// Pergunta antes de desvincular este, ou desiste.
-    AskUnlink(Option<PublicKey>),
-    Unlink(PublicKey),
     /// Salvo, com o código que o abre. `None` se não deu.
     Saved(Option<String>),
     Copy,
@@ -56,7 +55,12 @@ pub enum CarryMessage {
 pub enum Carry {
     #[default]
     Idle,
-    Naming(String),
+    Naming {
+        name: String,
+        /// O código de recuperação, se a lista o pede.
+        key: String,
+        is_wrong: bool,
+    },
     Saved {
         code: String,
         copied: Option<Instant>,
@@ -99,6 +103,9 @@ pub struct Luggage {
     servers: Vec<SavedServer>,
     /// Os computadores da conta. As versões até a 0.16.1 a ignoram.
     links: Option<Links>,
+    /// É uma cópia da conta, e não o arquivo que vincula um computador. As versões até a 0.23.0 não
+    /// o mandam: nelas, só a cópia levava a chave da lista.
+    is_copy: bool,
     /// Em que pasta fica cada amigo já vai com ele.
     folders: Vec<Folder>,
     /// O nome e o conteúdo, em base64.
@@ -120,7 +127,7 @@ impl Luggage {
 
     /// Veio do computador principal, para vincular este.
     pub fn is_link(&self) -> bool {
-        self.links.as_ref().is_some_and(|links| links.keeper.is_none())
+        !self.is_copy && self.links.as_ref().is_some_and(|links| links.keeper.is_none())
     }
 }
 
@@ -185,25 +192,36 @@ impl App {
                 let words = (self.t().settings.link_full)(&Roster::MOST.to_string());
                 self.news = Topic::Trouble.tell(words);
             }
-            CarryMessage::Link => self.carrying = Carry::Naming(String::new()),
+            CarryMessage::Link => {
+                let (name, key) = Default::default();
+                self.carrying = Carry::Naming { name, key, is_wrong: false };
+            }
             CarryMessage::Name(typed) => {
-                if let Carry::Naming(name) = &mut self.carrying {
+                if let Carry::Naming { name, .. } = &mut self.carrying {
                     *name = typed.chars().take(32).collect();
                 }
             }
+            CarryMessage::Key(typed) => {
+                if let Carry::Naming { key, is_wrong, .. } = &mut self.carrying {
+                    (*key, *is_wrong) = (typed, false);
+                }
+            }
             CarryMessage::Make => {
-                let Carry::Naming(name) = &self.carrying else { return Task::none() };
+                let Carry::Naming { name, key, is_wrong } = &mut self.carrying else {
+                    return Task::none();
+                };
+                if !self.computers.opens(key) {
+                    *is_wrong = true;
+                    return Task::none();
+                }
+                let key = key.clone();
                 let (name, here) = (clean_name(name), self.t().settings.link_here);
-                let both = self.seed.and_then(|seed| self.computers.with(seed, &name, here));
+                let both =
+                    self.seed.and_then(|seed| self.computers.with(seed, (&name, here), &key));
                 let (mine, theirs) = both.unzip();
                 self.new_links = mine;
-                let luggage = theirs.and_then(|theirs| self.luggage_with(Some(theirs)));
+                let luggage = theirs.and_then(|theirs| self.luggage_with(Some(theirs), false));
                 return self.save_luggage(luggage);
-            }
-            CarryMessage::AskUnlink(key) => self.unlinking = key,
-            CarryMessage::Unlink(key) => {
-                self.unlinking = None;
-                self.unlink(key);
             }
             // Só vale depois de o arquivo existir: antes, a lista teria um computador que ninguém usa.
             CarryMessage::Saved(Some(code)) => {
@@ -253,7 +271,7 @@ impl App {
 
     /// O arquivo e o código. `None` quando a identidade não está guardada.
     pub(super) fn luggage(&self) -> Option<(Vec<u8>, String)> {
-        self.luggage_with(self.computers.links.clone())
+        self.luggage_with(self.computers.links.clone(), true)
     }
 
     fn save_luggage(&mut self, luggage: Option<(Vec<u8>, String)>) -> Task<Message> {
@@ -275,7 +293,11 @@ impl App {
         })
     }
 
-    pub(super) fn luggage_with(&self, links: Option<Links>) -> Option<(Vec<u8>, String)> {
+    pub(super) fn luggage_with(
+        &self,
+        links: Option<Links>,
+        is_copy: bool,
+    ) -> Option<(Vec<u8>, String)> {
         let store = self.store.as_ref()?;
         let (banner, moving_banner) = store.banner();
         let (effect, moving_effect) = store.effect();
@@ -302,6 +324,7 @@ impl App {
             // O que fica aqui continua aqui. De lá, chega-se pelo código.
             servers: self.settings.servers.iter().cloned().map(away).collect(),
             links,
+            is_copy,
             folders: self.settings.folders.clone(),
             stickers: stickers.map(|(name, it)| (name, STANDARD.encode(it))).collect(),
             pin: store.folder().as_deref().and_then(pin::pack),
@@ -422,8 +445,10 @@ impl App {
         self.code = Some(code(identity.key()));
         self.identity = Some(Arc::new(identity));
         self.circle.erased.clear();
-        // A lista que valia aqui era a da outra conta.
-        self.set_links(luggage.links.take());
+        // A lista que valia aqui era a da outra conta. Da mesma, um arquivo sem lista não a tira.
+        if !known || luggage.links.is_some() {
+            self.set_links(luggage.links.take());
+        }
         self.wear_luggage(&mut luggage);
         unpack_into(&mut self.settings, &mut luggage);
         self.blocked = blocked(&self.settings.people);

@@ -184,9 +184,10 @@ fn unlinked(t: &Texts) -> Element<'_, Message> {
 /// Por que a tela voltou à escolha.
 fn elsewhere(t: &Texts) -> Element<'_, Message> {
     let p = &t.profiles;
+    let not_me = action(p.not_me, Kind::Danger, theme::MEDIUM).on_press(send(GateMessage::NotMe));
     let back = action(t.actions.dismiss, Kind::Primary, theme::MEDIUM);
-    let back = container(back.on_press(send(GateMessage::Back))).align_right(Fill);
-    let content = column![title(p.elsewhere), quiet(p.elsewhere_text), back].spacing(18);
+    let buttons = footer(not_me, back.on_press(send(GateMessage::Back)));
+    let content = column![title(p.elsewhere), quiet(p.elsewhere_text), buttons].spacing(18);
     container(card(content)).max_width(440).into()
 }
 

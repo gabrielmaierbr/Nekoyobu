@@ -67,6 +67,8 @@ pub struct Gate {
 
 #[derive(Debug, Clone)]
 pub enum GateMessage {
+    /// Não fui eu quem entrou no outro computador: volta aqui para tirá-lo.
+    NotMe,
     Pick(String),
     Typed(String),
     /// Confirma o que está escrito.
@@ -208,7 +210,12 @@ impl App {
                 (gate.typed, gate.trouble, gate.is_wrong) = (typed, None, false);
             }
             GateMessage::Enter => return self.confirm(),
+            GateMessage::NotMe => {
+                self.suspects = true;
+                return self.gate(GateMessage::Pick(profiles::last(&root)));
+            }
             GateMessage::Back => {
+                self.suspects = false;
                 let all = show(&root);
                 let managing = gate.managing && all.len() > 1;
                 *gate = Gate { managing, all, ..Gate::default() };
@@ -297,6 +304,7 @@ impl App {
         next.main = self.main;
         next.tray = self.tray.take();
         next.starts = self.starts;
+        next.suspects = self.suspects;
         next.servers = std::mem::take(&mut self.servers);
         (next.focused, next.away) = (self.focused, self.away);
         next.maximized = self.maximized;

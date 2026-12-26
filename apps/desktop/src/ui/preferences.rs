@@ -24,8 +24,8 @@ use super::widgets::{
     segmented, select, shorten, slide, small, title, volume,
 };
 use crate::app::{
-    Carry, CarryMessage, Computers, GameMessage, HubMessage, Hubs, Message, OverlayMessage,
-    PhotoMessage, PinForm, PinMessage,
+    Carry, CarryMessage, Computers, GameMessage, HubMessage, Hubs, Message, Out, OverlayMessage,
+    PhotoMessage, PinForm, PinMessage, RecoveryMessage,
 };
 use crate::effect::Ready;
 use crate::portraits::{Portraits, Shape};
@@ -125,28 +125,6 @@ impl std::fmt::Display for Place {
 fn day(at: u64) -> String {
     nekoyobu_window::local_moment(at)
         .map_or_else(String::new, |it| format!("{:02}/{:02}/{}", it.day, it.month, it.year))
-}
-
-/// Pergunta antes de tirar um computador da conta.
-pub fn unlink<'a>(
-    t: &'a Texts,
-    (key, name): (PublicKey, &str),
-    frost: Option<&iced::widget::image::Handle>,
-) -> Element<'a, Message> {
-    let s = &t.settings;
-    let close = Message::Carry(CarryMessage::AskUnlink(None));
-    let buttons = footer(
-        action(t.actions.cancel, Kind::Secondary, theme::MEDIUM).on_press(close.clone()),
-        action(s.unlink, Kind::Danger, theme::MEDIUM)
-            .on_press(Message::Carry(CarryMessage::Unlink(key))),
-    );
-    let content = column![
-        text((s.unlink_ask)(&shorten(name, 24))).size(18).font(fonts::BOLD),
-        super::widgets::quiet(s.unlink_text),
-        buttons
-    ];
-    let content = card(content.spacing(14)).width(Fill);
-    super::dialog::over(frost, container(content).width(440), Some(close))
 }
 
 #[derive(Clone, Copy)]
@@ -434,7 +412,7 @@ impl<'a> Preferences<'a> {
         let icon = super::icons::icon(Icon::Screen, 18.0, |c| c.secondary);
         let words = column![text(shorten(&it.name, 28)).size(14), caption(detail)].spacing(1);
         let unlink = (self.computers.is_main && !is_here).then(|| {
-            let ask = Message::Carry(CarryMessage::AskUnlink(Some(*key)));
+            let ask = Message::Recovery(RecoveryMessage::Ask(Some(Out::One(*key))));
             small(t.unlink, Kind::Secondary, theme::MEDIUM).on_press(ask)
         });
         let line = row![icon, words.width(Fill)].push(unlink).spacing(12).align_y(Center);
@@ -457,18 +435,40 @@ impl<'a> Preferences<'a> {
                 if self.computers.is_main {
                     let link = action(t.link, Kind::Secondary, theme::LARGE);
                     let copy = small(t.carry_out, Kind::Quiet, theme::LARGE);
+                    let copy = copy.on_press(send(CarryMessage::Export));
+                    let ask = |message| Message::Recovery(message);
+                    // Ainda não salvo, o código pode ser visto. Depois, só ele muda a lista.
+                    let is_open = !self.computers.all.is_empty() && !self.computers.is_locked;
+                    let code = is_open.then(|| {
+                        small(t.recovery, Kind::Secondary, theme::LARGE)
+                            .on_press(ask(RecoveryMessage::Show))
+                    });
+                    let others = (self.computers.all.len() > 1).then(|| {
+                        small(t.others, Kind::Danger, theme::LARGE)
+                            .on_press(ask(RecoveryMessage::Ask(Some(Out::Others))))
+                    });
+                    let rest = row![copy, space::horizontal()].push(others).push(code);
                     content
                         .push(footer(import, link.on_press(send(CarryMessage::Link))))
-                        .push(copy.on_press(send(CarryMessage::Export)))
+                        .push(rest.spacing(8).align_y(Center))
                 } else {
                     content.push(footer(space(), import))
                 }
             }
-            Carry::Naming(name) => {
-                let ready = (!name.trim().is_empty()).then(|| send(CarryMessage::Make));
+            Carry::Naming { name, key, is_wrong } => {
+                let needs_key = self.computers.is_locked;
+                let is_ready = !name.trim().is_empty() && !(needs_key && key.trim().is_empty());
+                let ready = is_ready.then(|| send(CarryMessage::Make));
+                let typed_key = needs_key.then(|| {
+                    input(t.recovery, key, move |key| send(CarryMessage::Key(key)))
+                        .on_submit_maybe(ready.clone())
+                });
+                let wrong =
+                    is_wrong.then(|| caption(t.carry_wrong).style(theme::tinted(|c| c.danger)));
                 let typed = input(t.link_name, name, move |name| send(CarryMessage::Name(name)))
                     .on_submit_maybe(ready.clone());
-                column![head, field(t.link_name, typed)].push(footer(
+                let fields = column![head, field(t.link_name, typed)];
+                fields.push(typed_key).push(wrong).push(footer(
                     action(self.t.actions.cancel, Kind::Quiet, theme::MEDIUM)
                         .on_press(send(CarryMessage::Close)),
                     action(t.link, Kind::Primary, theme::LARGE).on_press_maybe(ready),

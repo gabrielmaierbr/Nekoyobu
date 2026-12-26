@@ -52,6 +52,7 @@ impl App {
             || self.camera_page.is_some()
             || self.forgetting.is_some()
             || self.unlinking.is_some()
+            || self.recovery.is_some()
             || self.renaming.is_some()
     }
 
