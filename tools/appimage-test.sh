@@ -22,6 +22,8 @@ join() {
     xdotool windowfocus --sync "$(xdotool getmouselocation --shell | sed -n 's/^WINDOW=//p')" || true
     xdotool key shift+Tab; sleep 0.3; xdotool key Return; sleep 0.5
 }
+# O código de recuperação aparece em uma conta nova. O botão Depois o fecha.
+calm() { press 501 485; sleep 1; }
 window() { xdotool search --sync --onlyvisible --name Nekoyobu | head -1; }
 
 echo "== abre e traz os dados que estavam ao lado"
@@ -35,6 +37,7 @@ timeout 30 bash -c "$(declare -f window); window" > /dev/null || fail "nenhuma j
 sleep 5; photo inicio
 kill -0 $pid || { cat "$photos/saida.txt"; fail "fechou sozinho"; }
 id=$(window); xdotool windowfocus --sync "$id" || true
+calm
 # Nove controles até “Criar sala”. Prova também o teclado.
 for _ in 1 2 3 4 5 6 7 8 9; do xdotool key Tab; sleep 0.15; done; xdotool key Return; sleep 3; photo antes
 join; sleep 8; photo sala
@@ -60,7 +63,7 @@ printf 'version = 2\nterms = 4\nnickname = "Amiga"\nauto_update = false\nlanguag
     > "$other/Data/Settings/interface.toml"
 # É outra pessoa, que na vida real estaria em outro computador.
 NEKO_OUTRO=amiga "$other/$(basename "$real")" > "$photos/saida-amiga.txt" 2>&1 & friend=$!
-sleep 6; press 785 240; press 873 240; sleep 2; photo amiga-antes; join
+sleep 6; calm; press 785 240; press 873 240; sleep 2; photo amiga-antes; join
 for _ in $(seq 30); do [ -s "$own/Settings/people.toml" ] && break; sleep 1; done
 sleep 8; photo amiga-na-sala
 grep -q Amiga "$own/Settings/people.toml" || fail "a primeira não viu a segunda"
@@ -102,7 +105,7 @@ printf 'version = 2\nterms = 4\nnickname = "Volta"\n' > "$call/Data/Settings/int
 # Só há o que trocar depois que a versão nova chega.
 for _ in $(seq 60); do [ -e "$call/Nekoyobu-atualizacao/update.json" ] && break; sleep 0.5; done
 [ -e "$call/Nekoyobu-atualizacao/update.json" ] || fail "não baixou"
-sleep 4; press 398 160; sleep 2; join; sleep 8; press 263 753; press 103 632; sleep 1; photo atualizar-na-chamada
+sleep 4; calm; press 398 160; sleep 2; join; sleep 8; press 263 753; press 103 596; sleep 1; photo atualizar-na-chamada
 press 665 210
 for _ in $(seq 40); do cmp -s "$call/Neko.AppImage" "$real" && break; sleep 0.5; done
 cmp "$call/Neko.AppImage" "$real" || fail "não trocou no meio da chamada"
