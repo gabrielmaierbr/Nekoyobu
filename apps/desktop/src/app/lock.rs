@@ -170,6 +170,10 @@ mod tests {
         });
         let _ = ana.update(Message::Leave);
         let _ = leo.update(Message::Leave);
+        let key: RoomKey = ana.settings.rooms[0].key.parse().unwrap();
+        until([&mut ana, &mut leo], "vazia", |ana, _| {
+            is_open(&ana.servers, &key.invite.secret) == Some(false)
+        });
         // Nem quem a criou abre sem ele, e desistir não deixa nada aberto.
         let reopen = |app: &mut App| {
             let _ = app.update(Message::Reopen(0));
