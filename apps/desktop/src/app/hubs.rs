@@ -354,6 +354,10 @@ pub struct Live {
     opened: Vec<i64>,
     /// De cada canal, o que já pedi para o servidor contar.
     asked: HashMap<i64, (i64, i64)>,
+    /// As mensagens fechadas que mandei para cá, e que ele ainda não confirmou.
+    pub posted: HashSet<String>,
+    /// E as que já disse que recebi, ou que não quero mais aqui.
+    pub settled: HashSet<String>,
     tickets: u64,
     /// O caminho até ele, se estiver no computador de alguém.
     pub way: Option<Way>,
@@ -806,6 +810,8 @@ impl App {
             }
         } else {
             live.asked.clear();
+            live.posted.clear();
+            live.settled.clear();
         }
         let has_changed = *saved != before;
         if over {

@@ -68,7 +68,26 @@ impl Likeness {
     pub const MOST: usize = 8 * 1024;
 }
 
+/// Uma mensagem entre dois amigos, à espera de quem não está aqui. Só ele a abre.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Letter {
+    pub from: PublicKey,
+    /// O número que ela tem para os dois.
+    pub mark: String,
+    pub sealed: String,
+}
+
+impl Letter {
+    /// Em letras.
+    pub const MOST: usize = 64 * 1024;
+    /// De uma pessoa, à espera de todas as outras.
+    pub const MOST_EACH: u32 = 200;
+    /// As que não chegam a ninguém somem.
+    pub const DAYS: u64 = 180;
+}
+
 impl Hello {
+    /// 8: mensagens fechadas, à espera de quem não está aqui. Desde a 0.24.0.
     /// 7: o som ao vivo de um bot. Desde a 0.22.0.
     /// 6: em um servidor na casa de alguém, as pessoas se ligam direto. Desde a 0.21.0.
     /// 5: convites, apelidos, bots, música, canal de ausentes e quem está digitando. Desde a 0.20.0.
@@ -76,7 +95,7 @@ impl Hello {
     /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.18.0.
     /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
-    pub const LEVEL: u32 = 7;
+    pub const LEVEL: u32 = 8;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1066,6 +1085,16 @@ pub enum Ask {
         voice: i64,
         piece: String,
     },
+    /// Deixa uma mensagem para esta pessoa. Só para servidores de nível 8, como os de baixo.
+    Letter {
+        to: PublicKey,
+        mark: String,
+        sealed: String,
+    },
+    /// Já tenho estas, que eram para mim.
+    TookLetters(Vec<String>),
+    /// Esquece estas, que eu deixei.
+    DropLetters(Vec<String>),
     Ping,
 }
 
@@ -1104,6 +1133,11 @@ pub enum Tell {
     Refused(Refusal),
     /// A conta tem esta lista, e este computador não está nela. Só para programas de nível 2.
     Unlinked(Roster),
+    /// As que esperam por mim, da mais antiga à mais nova. Pode haver outras depois destas. Só para
+    /// programas de nível 8, como o de baixo.
+    Letters(Vec<Letter>),
+    /// As que eu deixei aqui, e se a pessoa já a tem.
+    MyLetters(Vec<(String, bool)>),
     /// Só para programas de nível 3, como os de baixo até `Members`.
     Pinned {
         id: i64,

@@ -104,6 +104,7 @@ mod guide;
 mod hosting;
 mod hubs;
 mod leaving;
+mod letters;
 mod looks;
 mod mood;
 mod more;
@@ -2228,6 +2229,7 @@ impl App {
                         number,
                         preview: None,
                         waits_for: None,
+                        letter: None,
                         seems_late,
                     });
                     self.talk.chat.draft.clear();
@@ -2916,6 +2918,7 @@ impl App {
             number,
             preview: None,
             waits_for: None,
+            letter: None,
             seems_late: None,
         });
     }

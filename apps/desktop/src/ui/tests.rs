@@ -1082,6 +1082,7 @@ fn busy_chat() -> Chat {
             number: 0,
             preview: None,
             waits_for: None,
+            letter: None,
             seems_late: None,
         });
     };
@@ -1147,6 +1148,7 @@ fn files_chat() -> (Chat, Vec<Transfer>) {
                 number: 0,
                 preview: None,
                 waits_for: None,
+                letter: None,
                 seems_late: None,
             });
             transfers.extend(states.iter().map(|(peer, done, state)| Transfer {
@@ -2406,6 +2408,7 @@ fn talked() -> Circle {
             number: 1,
             preview: None,
             waits_for: None,
+            letter: None,
             seems_late: None,
         });
         live.talk.chat.unread = unread;
@@ -5025,6 +5028,7 @@ fn photos() {
         number: 0,
         preview: None,
         waits_for: None,
+        letter: None,
         seems_late: None,
     };
     talk.chat.add(said(Author::Peer(PeerId(1)), "Leo", "Bora jogar hoje?"));

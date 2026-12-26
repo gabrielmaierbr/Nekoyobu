@@ -509,6 +509,9 @@ pub struct Friend {
     /// O que escrevi e ainda espera por ela. Cifrado no arquivo.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub waiting: Vec<String>,
+    /// O que já espera por ela em um servidor dos dois.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub letters: Vec<SavedLetter>,
     /// Até quando as mensagens dela não avisam, em segundos desde 1970.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quiet_until: Option<u64>,
@@ -521,6 +524,23 @@ pub struct Friend {
     /// Avisa quando ela ficar online.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub tells: bool,
+}
+
+/// Uma mensagem deixada em um servidor, até a pessoa a receber.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedLetter {
+    /// O número dela lá.
+    pub mark: String,
+    /// A chave do servidor.
+    pub server: String,
+    /// Em milésimos desde 1970.
+    pub at: u64,
+    /// Cifrado no arquivo.
+    pub text: String,
+    /// Já foi por outro caminho: falta só o servidor a esquecer.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
 }
 
 /// Uma mensagem que pedi para lembrar, em `reminders.toml`. Vai cifrada: é um pedaço de conversa.
@@ -1043,14 +1063,19 @@ impl Store {
         for friend in &mut friends {
             let open = friend.waiting.iter().map(|text| secret::unprotect(text));
             friend.waiting = open.filter(|text| !text.is_empty()).collect();
+            for letter in &mut friend.letters {
+                letter.text = secret::unprotect(&letter.text);
+            }
+            friend.letters.retain(|letter| letter.gone || !letter.text.is_empty());
         }
         (friends, folders)
     }
 
     fn write_friends(&self, friends: &[Friend], folders: &[Folder]) -> io::Result<()> {
         // A cifra só muda quando a mensagem muda.
-        let saved =
-            self.read::<FriendsFile>("friends").friends.into_iter().flat_map(|it| it.waiting);
+        let saved = self.read::<FriendsFile>("friends").friends.into_iter().flat_map(|it| {
+            it.waiting.into_iter().chain(it.letters.into_iter().map(|letter| letter.text))
+        });
         let saved: Vec<_> = saved.map(|hidden| (secret::unprotect(&hidden), hidden)).collect();
         let hide = |text: &String| {
             let known = saved.iter().find(|(open, _)| open == text);
@@ -1059,7 +1084,12 @@ impl Store {
         let hidden = friends.iter().map(|friend| {
             // Sem um cofre do sistema, ela só espera enquanto o programa estiver aberto.
             let waiting = friend.waiting.iter().map(hide).filter(|text| !text.is_empty());
-            Friend { waiting: waiting.collect(), ..friend.clone() }
+            let letters = friend.letters.iter().map(|it| {
+                let text = if it.gone { String::new() } else { hide(&it.text) };
+                SavedLetter { text, ..it.clone() }
+            });
+            let letters = letters.filter(|it| it.gone || !it.text.is_empty()).collect();
+            Friend { waiting: waiting.collect(), letters, ..friend.clone() }
         });
         self.write("friends", &FriendsFile { friends: hidden.collect(), folders: folders.to_vec() })
     }
@@ -1287,6 +1317,13 @@ mod tests {
                 name: "Bia".into(),
                 bond: Bond::Wants,
                 waiting: vec!["até “amanhã”".into()],
+                letters: vec![SavedLetter {
+                    mark: "ab".into(),
+                    server: "cd".into(),
+                    at: 1_800_000_000_000,
+                    text: "leva o “mapa”".into(),
+                    gone: false,
+                }],
                 quiet_until: Some(Friend::FOREVER),
                 pinned: true,
                 folder: "Time".into(),

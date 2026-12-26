@@ -13,9 +13,9 @@ use aws_lc_rs::constant_time::verify_slices_are_equal;
 use aws_lc_rs::pbkdf2;
 use nekoyobu_hub::{
     Apart, Ask, Bell, Category, Channel, Circles, Deed, Doing, Edit, Face, Grade, Guard,
-    Invitation, Likeness, Limits, LinkPreview, MOST_COUNTED, Member, Mode, Music, Named, Piece,
-    Poll, Post, Power, Proposal, Reaction, Refusal, Report, Result, Role, Rules, Said, Setup, Sign,
-    Sound, Switch, Tell, Trouble, VoiceChannel, clean_title, is_pin, sha256,
+    Invitation, Letter, Likeness, Limits, LinkPreview, MOST_COUNTED, Member, Mode, Music, Named,
+    Piece, Poll, Post, Power, Proposal, Reaction, Refusal, Report, Result, Role, Rules, Said,
+    Setup, Sign, Sound, Switch, Tell, Trouble, VoiceChannel, clean_title, is_pin, sha256,
 };
 use nekoyobu_protocol::{
     Badge, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text, group_letters,
@@ -570,7 +570,9 @@ impl Hub {
                 tell,
                 Tell::Invites(_) | Tell::Typing { .. } | Tell::Rest(_) | Tell::Musics(_)
             );
-            let is_known = (seat.knows_voice || !is_new)
+            let is_letter = matches!(tell, Tell::Letters(_) | Tell::MyLetters(_));
+            let is_known = (seat.level > 7 || !is_letter)
+                && (seat.knows_voice || !is_new)
                 && (seat.level > 4 || !is_latest)
                 && (seat.level > 0 || !is_newer)
                 && (seat.level > 2 || !is_newest);
@@ -1533,6 +1535,9 @@ impl Hub {
                     self.tell_seats(&tell, |seat| seat.key == key && seat.level > 3);
                 }
             }
+            Ask::Letter { to, mark, sealed } => self.letter(key, to, mark, sealed)?,
+            Ask::TookLetters(marks) => self.took_letters(key, &marks)?,
+            Ask::DropLetters(marks) => self.drop_letters(key, &marks)?,
             Ask::Name(name) => {
                 let name = clean_name(&name);
                 if !name.is_empty() && !self.is_made(key) {
@@ -2071,9 +2076,69 @@ impl Hub {
     fn show_newest(&self, key: PublicKey) {
         self.show_rest(|other| other == key);
         self.show_musics(|other| other == key);
+        self.show_letters(key);
+        self.show_my_letters(key);
         if self.rights_of(key).is_some_and(|it| it.can(Power::People)) {
             self.show_invites();
         }
+    }
+
+    /// As mensagens fechadas à espera desta pessoa, algumas por vez.
+    fn show_letters(&self, key: PublicKey) {
+        const EACH: u32 = 20;
+        if self.rights_of(key).is_some() {
+            let all = lock(&self.store).letters(key, EACH).unwrap_or_default();
+            self.tell(&Tell::Letters(all), |other| other == key);
+        }
+    }
+
+    /// E o que foi feito das que ela deixou.
+    fn show_my_letters(&self, key: PublicKey) {
+        if self.rights_of(key).is_some() {
+            let all = lock(&self.store).letters_by(key).unwrap_or_default();
+            self.tell(&Tell::MyLetters(all), |other| other == key);
+        }
+    }
+
+    fn letter(&self, from: PublicKey, to: PublicKey, mark: String, sealed: String) -> Answer {
+        if !is_hash(&mark) || sealed.is_empty() || sealed.len() > Letter::MOST {
+            return Err(Trouble::TooBig);
+        }
+        if from == to || self.rights_of(to).is_none() {
+            return Err(Trouble::Gone);
+        }
+        let letter = Letter { from, mark, sealed };
+        if !lock(&self.store).add_letter(&letter, to, now()).map_err(broken)? {
+            return Err(Trouble::Full);
+        }
+        self.show_letters(to);
+        self.show_my_letters(from);
+        Ok(())
+    }
+
+    /// A pessoa já tem estas.
+    fn took_letters(&self, key: PublicKey, marks: &[String]) -> Answer {
+        let mut authors = Vec::new();
+        for mark in marks.iter().take(Letter::MOST_EACH as usize) {
+            authors.extend(lock(&self.store).take_letter(key, mark).map_err(broken)?);
+        }
+        authors.sort_unstable();
+        authors.dedup();
+        authors.into_iter().for_each(|author| self.show_my_letters(author));
+        self.show_letters(key);
+        Ok(())
+    }
+
+    fn drop_letters(&self, key: PublicKey, marks: &[String]) -> Answer {
+        let mut whose = Vec::new();
+        for mark in marks.iter().take(Letter::MOST_EACH as usize) {
+            whose.extend(lock(&self.store).drop_letter(key, mark).map_err(broken)?);
+        }
+        whose.sort_unstable();
+        whose.dedup();
+        whose.into_iter().for_each(|other| self.show_letters(other));
+        self.show_my_letters(key);
+        Ok(())
     }
 
     fn show_rest(&self, wants: impl Fn(PublicKey) -> bool) {

@@ -66,6 +66,7 @@ fn waiting_line(text: String, name: String, time: Option<(u16, u16)>) -> Line {
     Line {
         author: Author::Me(0),
         waits_for: Some(name.clone()),
+        letter: None,
         seems_late: None,
         name,
         private: true,
@@ -226,6 +227,12 @@ impl App {
                 let name = friend.map(|friend| friend.name.clone()).unwrap_or_default();
                 talk.chat.add(waiting_line(text.clone(), name, None));
             }
+            for letter in friend.into_iter().flat_map(|it| &it.letters).filter(|it| !it.gone) {
+                let name = friend.map(|friend| friend.name.clone()).unwrap_or_default();
+                let since = Some(letter.at / 1000);
+                let line = waiting_line(letter.text.clone(), name, None);
+                talk.chat.add(Line { letter: Some(letter.mark.clone()), since, ..line });
+            }
             self.circle.lives.insert(key, Live { talk, ..Live::default() });
         }
         self.circle.open = self.circle.open.filter(|key| self.circle.lives.contains_key(key));
@@ -259,6 +266,7 @@ impl App {
         self.circle.erased.insert(key);
         if let Some(friend) = self.settings.friends.iter_mut().find(|it| key_of(it) == Some(key)) {
             friend.waiting.clear();
+            friend.letters.iter_mut().for_each(|letter| letter.gone = true);
         }
         let journal = self.talk.journal.another();
         if let Some(live) = self.circle.lives.get_mut(&key) {
@@ -322,6 +330,7 @@ impl App {
                 }
             }
         }
+        self.follow_letters();
         let keys: Vec<_> = self.circle.lives.keys().copied().collect();
         let mut tasks = Vec::new();
         for key in keys {
@@ -361,7 +370,7 @@ impl App {
         }
         let person = live.snapshot.people.first().cloned();
         if let Some(person) = person.filter(|person| live.peer != Some(person.id)) {
-            live.peer = Some(person.id);
+            (live.peer, live.met) = (Some(person.id), Some(Instant::now()));
             self.met_friend(key, &person);
         }
         let peer = self.circle.lives.get(&key).and_then(|live| live.peer);
@@ -442,7 +451,8 @@ impl App {
         let to = Recipient { id: Some(person.id), name: person.name.clone() };
         live.talk.chat.choose(to);
         // O que ficou pelo caminho na ligação anterior.
-        for line in live.talk.chat.lines.iter_mut().filter(|line| line.waits_for.is_some()) {
+        let all = live.talk.chat.lines.iter_mut();
+        for line in all.filter(|line| line.waits_for.is_some() && line.letter.is_none()) {
             line.waits_for = None;
             line.number = room.say(Some(person.id), line.text.clone());
             line.author = Author::Me(line.number);

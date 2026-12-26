@@ -113,6 +113,8 @@ pub struct Live {
     pub snapshot: Snapshot,
     /// Quem ele é nesta ligação.
     pub peer: Option<PeerId>,
+    /// Desde quando.
+    pub met: Option<Instant>,
 }
 
 impl Live {
@@ -147,6 +149,7 @@ impl Live {
     pub fn relink(&mut self, link: Option<(u64, Room)>, name: &str) {
         self.talk.settle(&self.snapshot, name);
         (self.link, self.snapshot, self.peer) = (link, Snapshot::default(), None);
+        self.met = None;
     }
 }
 
@@ -208,6 +211,8 @@ pub struct Circle {
     pub asking: Option<(String, Doubt)>,
     /// Amigos cujas mensagens não avisam agora.
     pub quiet: HashSet<PublicKey>,
+    /// As mensagens fechadas que já recebi, para nenhuma aparecer duas vezes.
+    pub took: HashSet<String>,
     /// O nome com que me apresento.
     pub name: String,
 }

@@ -173,6 +173,7 @@ impl Live {
                     .filter(|card| said.text().contains(&card.link))
                     .cloned(),
                 waits_for: None,
+                letter: None,
                 seems_late: None,
             }
         });

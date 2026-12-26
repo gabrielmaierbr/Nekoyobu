@@ -97,6 +97,7 @@ pub fn recall(record: &Record, me: PublicKey, before: u64) -> HashMap<PublicKey,
             number: 0,
             preview: None,
             waits_for: None,
+            letter: None,
             seems_late: None,
         });
     }

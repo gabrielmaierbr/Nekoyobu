@@ -84,6 +84,8 @@ pub struct Line {
     pub preview: Option<LinkCard>,
     /// Não chegou a esta pessoa antes de a ligação cair. Vai de novo quando ela voltar.
     pub waits_for: Option<String>,
+    /// Enquanto espera, está fechada em um servidor dos dois, com este número.
+    pub letter: Option<String>,
     /// Já chegou, mas a pessoa quer parecer fora: aparece como se esperasse por ela.
     pub seems_late: Option<String>,
 }
@@ -491,6 +493,7 @@ mod tests {
             number: 0,
             preview: None,
             waits_for: None,
+            letter: None,
             seems_late: None,
         };
         let (me, leo) = (Author::Me(1), Author::Peer(PeerId(1)));
@@ -549,6 +552,7 @@ mod tests {
                 number,
                 preview: None,
                 waits_for: None,
+                letter: None,
                 seems_late: None,
             });
         }

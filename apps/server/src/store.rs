@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use nekoyobu_hub::{
-    Access, Attached, Category, Channel, Deed, Edit, Face, Grade, Invitation, Likeness,
+    Access, Attached, Category, Channel, Deed, Edit, Face, Grade, Invitation, Letter, Likeness,
     LinkPreview, Member, Mode, Named, Poll, Post, Reaction, Record, Reply, Report, Rest, Result,
     Role, Said, Sign, Sound, Tally, VoiceChannel,
 };
@@ -153,6 +153,10 @@ CREATE TABLE IF NOT EXISTS nicks (
 CREATE TABLE IF NOT EXISTS invites (
     code TEXT PRIMARY KEY, by TEXT NOT NULL, name TEXT NOT NULL, until INTEGER, left INTEGER,
     grade INTEGER REFERENCES grades (id) ON DELETE CASCADE) STRICT;
+CREATE TABLE IF NOT EXISTS letters (
+    id INTEGER PRIMARY KEY, mark TEXT NOT NULL UNIQUE, at INTEGER NOT NULL,
+    author TEXT NOT NULL REFERENCES members (key) ON DELETE CASCADE,
+    whose TEXT NOT NULL REFERENCES members (key) ON DELETE CASCADE, sealed TEXT) STRICT;
 CREATE TABLE IF NOT EXISTS rosters (key TEXT PRIMARY KEY, roster TEXT NOT NULL) STRICT;
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5 (
     text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2');
@@ -1167,6 +1171,58 @@ impl Store {
         Ok(all.iter().filter_map(|key| key.parse().ok()).collect())
     }
 
+    /// Guarda uma mensagem fechada. Falso se a pessoa já deixou demais.
+    pub fn add_letter(&self, letter: &Letter, to: PublicKey, now: u64) -> Answer<bool> {
+        let author = letter.from.to_string();
+        let query = "SELECT count(*) FROM letters WHERE author = ?";
+        let count: u32 = self.0.query_row(query, [&author], |row| row.get(0))?;
+        if count >= Letter::MOST_EACH {
+            return Ok(false);
+        }
+        let query = "INSERT OR IGNORE INTO letters (mark, at, author, whose, sealed) \
+            VALUES (?, ?, ?, ?, ?)";
+        let row = params![letter.mark, signed(now), author, to.to_string(), letter.sealed];
+        self.0.execute(query, row)?;
+        Ok(true)
+    }
+
+    /// As primeiras que esperam por esta pessoa.
+    pub fn letters(&self, key: PublicKey, most: u32) -> Answer<Vec<Letter>> {
+        let query = "SELECT author, mark, sealed FROM letters \
+            WHERE whose = ? AND sealed IS NOT NULL ORDER BY id LIMIT ?";
+        let mut query = self.0.prepare_cached(query)?;
+        let rows = query.query_map(params![key.to_string(), most], |row| {
+            Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        let all: Vec<_> = rows.collect::<Answer<_>>()?;
+        let all = all.into_iter().filter_map(|(from, mark, sealed)| {
+            Some(Letter { from: from.parse().ok()?, mark, sealed })
+        });
+        Ok(all.collect())
+    }
+
+    /// As que esta pessoa deixou, e se já chegaram.
+    pub fn letters_by(&self, key: PublicKey) -> Answer<Vec<(String, bool)>> {
+        let query = "SELECT mark, sealed IS NULL FROM letters WHERE author = ? ORDER BY id";
+        let mut query = self.0.prepare_cached(query)?;
+        query.query_map([key.to_string()], |row| Ok((row.get(0)?, row.get(1)?)))?.collect()
+    }
+
+    /// Chegou: o conteúdo some, e fica só o aviso para quem a escreveu. Devolve quem foi.
+    pub fn take_letter(&self, key: PublicKey, mark: &str) -> Answer<Option<PublicKey>> {
+        let query =
+            "UPDATE letters SET sealed = NULL WHERE whose = ? AND mark = ? RETURNING author";
+        let author = self.0.query_row(query, [&key.to_string(), mark], |row| row.get(0));
+        Ok(author.optional()?.and_then(|author: String| author.parse().ok()))
+    }
+
+    /// Quem a deixou desistiu, ou já soube que ela chegou. Devolve para quem era, se ela esperava.
+    pub fn drop_letter(&self, key: PublicKey, mark: &str) -> Answer<Option<PublicKey>> {
+        let query = "DELETE FROM letters WHERE author = ? AND mark = ? RETURNING whose";
+        let whose = self.0.query_row(query, [&key.to_string(), mark], |row| row.get(0));
+        Ok(whose.optional()?.and_then(|whose: String| whose.parse().ok()))
+    }
+
     /// Os computadores que podem usar esta conta, se ela tiver uma lista.
     pub fn roster(&self, key: PublicKey) -> Answer<Option<Roster>> {
         let query = "SELECT roster FROM rosters WHERE key = ?";
@@ -1577,6 +1633,8 @@ impl Store {
         )?;
         let old = signed(now.saturating_sub(Report::DAYS * DAY));
         self.0.execute("DELETE FROM reports WHERE at < ?", [old])?;
+        let old = signed(now.saturating_sub(Letter::DAYS * DAY));
+        self.0.execute("DELETE FROM letters WHERE at < ?", [old])?;
         let query = "DELETE FROM messages WHERE id IN (SELECT messages.id FROM messages \
             JOIN channels ON channels.id = channel \
             WHERE arrived < ?1 - keep_days * ?2) RETURNING id, channel, whose";

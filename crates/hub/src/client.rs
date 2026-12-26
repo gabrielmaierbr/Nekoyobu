@@ -18,9 +18,9 @@ use crate::extra::Category;
 use crate::line::Packet;
 use crate::{
     Address, Ask, Attached, Bell, Channel, Doing, Edit, Face, Grade, Hello, Invitation, Key,
-    Likeness, Limits, Line, Member, Music, Piece, Post, Power, Purpose, Record, Refusal, Report,
-    Rest, Result, Role, Rules, Said, Sign, Sound, Stream, Tell, Trouble, VERSION, VoiceChannel,
-    connect, sha256,
+    Letter, Likeness, Limits, Line, Member, Music, Piece, Post, Power, Purpose, Record, Refusal,
+    Report, Rest, Result, Role, Rules, Said, Sign, Sound, Stream, Tell, Trouble, VERSION,
+    VoiceChannel, connect, sha256,
 };
 
 /// Espera antes de cada nova tentativa.
@@ -158,6 +158,10 @@ pub struct State {
     pub kept: Option<Likeness>,
     /// O dele é mais novo que o que eu tinha ao chegar. Até eu dizer como apareço, ninguém me vê.
     pub is_behind: bool,
+    /// As mensagens fechadas que esperam por mim aqui.
+    pub letters: Vec<Letter>,
+    /// As que deixei aqui, e se já chegaram. `None` em um servidor de antes da 0.24.0.
+    pub my_letters: Option<Vec<(String, bool)>>,
 }
 
 impl State {
@@ -597,6 +601,8 @@ impl Worker {
                 }
                 (state.keeps, state.kept) = (true, kept);
             }
+            Tell::Letters(all) => state.letters = all,
+            Tell::MyLetters(all) => state.my_letters = Some(all),
             Tell::Waiting { server } => (state.phase, state.server) = (Phase::Waiting, server),
             Tell::Refused(why) => state.phase = Phase::Refused(why),
             Tell::Elsewhere => state.phase = Phase::Elsewhere,
