@@ -29,7 +29,7 @@ mod shared;
 pub use desktop::{
     beside_mouse, claim_thread, downloads, harden, hide_from_capture, local_moment, local_time,
     open_file, open_link, open_page, primary, reopen, reveal, show_quietly, videos,
-    wants_animations, wants_contrast,
+    wants_animations, wants_contrast, write_mail,
 };
 #[cfg(windows)]
 pub use shared::{forget_later, is_guarded, note_version, run_as_administrator};
@@ -39,11 +39,27 @@ mod linux;
 #[cfg(not(windows))]
 pub use linux::{
     copy, downloads, hide_from_capture, local_moment, local_time, open_file, open_link, open_page,
-    paste, reveal, show_quietly, videos,
+    paste, reveal, show_quietly, videos, write_mail,
 };
 #[cfg(target_os = "linux")]
 pub use linux::{wants_animations, wants_contrast};
 mod crash;
+
+/// O endereço que abre uma mensagem pronta no programa de e-mail da pessoa.
+fn mail(subject: &str, body: &str) -> String {
+    use std::fmt::Write;
+    let safe = |text: &str| {
+        text.bytes().fold(String::new(), |mut out, byte| {
+            if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                out.push(char::from(byte));
+            } else {
+                let _ = write!(out, "%{byte:02X}");
+            }
+            out
+        })
+    };
+    format!("mailto:?subject={}&body={}", safe(subject), safe(body))
+}
 pub use crash::{fail, frames, watch};
 mod firewall;
 pub use firewall::{Firewall, ask_firewall, firewall, open_firewall};

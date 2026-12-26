@@ -15,27 +15,64 @@ const fn send(message: RecoveryMessage) -> Message {
     Message::Recovery(message)
 }
 
+/// O campo em que se repete o código.
+pub const REPEAT: &str = "repetir-codigo";
+
+/// Mostra o código e, depois, pede que a pessoa o digite: só vale quando ela mostra que o tem.
 pub fn code<'a>(
     t: &'a Texts,
     recovery: &'a Recovery,
     frost: Option<&Handle>,
 ) -> Element<'a, Message> {
     let s = &t.settings;
-    let copy = send(RecoveryMessage::Copy);
-    let copy = super::done::done(Icon::Copy, recovery.copied, t.friends.copy, theme::CONTROL, copy);
-    let code = text(&recovery.code).size(18).font(fonts::BOLD).width(Fill);
-    let code = container(row![code, copy].spacing(12).align_y(Center));
-    let buttons = footer(
-        action(s.code_later, Kind::Secondary, theme::MEDIUM).on_press(send(RecoveryMessage::Later)),
-        action(s.code_keep, Kind::Primary, theme::MEDIUM).on_press(send(RecoveryMessage::Keep)),
-    );
-    let content = column![
-        text(s.recovery).size(18).font(fonts::BOLD),
-        quiet(s.recovery_text),
-        code.padding([10, 12]).width(Fill).style(theme::inset),
-        caption(s.recovery_note).style(theme::tinted(|c| c.warning)),
-        buttons
-    ];
+    let title = text(s.recovery).size(18).font(fonts::BOLD);
+    let content = match &recovery.repeated {
+        None => {
+            let copy = send(RecoveryMessage::Copy);
+            let copy = (Icon::Copy, recovery.copied, t.friends.copy, theme::CONTROL, copy);
+            let copy = super::done::done(copy.0, copy.1, copy.2, copy.3, copy.4);
+            let code = text(&recovery.code).size(18).font(fonts::BOLD).width(Fill);
+            let code = container(row![code, copy].spacing(12).align_y(Center));
+            let way = |icon, label, message| {
+                let size = (0.0, theme::CONTROL);
+                super::widgets::with_icon(icon, label, (14.0, 8.0), Kind::Secondary, size)
+                    .width(Fill)
+                    .on_press(send(message))
+            };
+            let ways = row![
+                way(Icon::Mail, s.code_mail, RecoveryMessage::ToMail),
+                way(Icon::Document, s.code_file, RecoveryMessage::ToFile),
+            ];
+            let later = action(s.code_later, Kind::Secondary, theme::MEDIUM);
+            let go = action(s.code_keep, Kind::Primary, theme::MEDIUM);
+            column![
+                title,
+                quiet(s.recovery_text),
+                code.padding([10, 12]).width(Fill).style(theme::inset),
+                ways.spacing(10),
+                caption(s.recovery_note).style(theme::tinted(|c| c.warning)),
+                footer(
+                    later.on_press(send(RecoveryMessage::Later)),
+                    go.on_press(send(RecoveryMessage::Check(true))),
+                )
+            ]
+        }
+        Some(typed) => {
+            let ready = (!typed.trim().is_empty()).then(|| send(RecoveryMessage::Keep));
+            let field = input("", typed, |typed| send(RecoveryMessage::Repeat(typed)));
+            let wrong =
+                recovery.is_wrong.then(|| caption(s.code_wrong).style(theme::tinted(|c| c.danger)));
+            let back = action(s.back, Kind::Secondary, theme::MEDIUM);
+            let go = action(s.code_confirm, Kind::Primary, theme::MEDIUM);
+            column![title, quiet(s.code_check)]
+                .push(field.id(REPEAT).on_submit_maybe(ready.clone()))
+                .push(wrong)
+                .push(footer(
+                    back.on_press(send(RecoveryMessage::Check(false))),
+                    go.on_press_maybe(ready),
+                ))
+        }
+    };
     let content = card(content.spacing(14)).width(Fill);
     super::dialog::over(frost, container(content).width(460), None)
 }

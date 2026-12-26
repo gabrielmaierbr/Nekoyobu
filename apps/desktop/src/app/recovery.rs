@@ -13,7 +13,8 @@ use nekoyobu_network::{PublicKey, pack, unpack};
 use nekoyobu_storage::Links;
 
 use super::alerts::Topic;
-use super::{App, Message, Stage, TERMS};
+use super::{App, Message, Stage, TERMS, dialog, in_background};
+use crate::ui::recovery::REPEAT;
 
 /// Quanto se espera, já ligado a alguém, por uma lista que outro computador meu possa ter feito.
 const WAIT: Duration = Duration::from_secs(60);
@@ -23,7 +24,14 @@ pub enum RecoveryMessage {
     /// Mostra um código novo.
     Show,
     Copy,
-    /// Está salvo: a chave passa a precisar dele.
+    /// Em um arquivo de texto, ou no e-mail da própria pessoa: nada passa por nós.
+    ToFile,
+    Filed(bool),
+    ToMail,
+    /// Diz que salvou, e volta a ver.
+    Check(bool),
+    Repeat(String),
+    /// Digitou o mesmo: a chave passa a precisar dele.
     Keep,
     Later,
     /// Pergunta antes de tirar um computador, ou todos os outros. `None` desiste.
@@ -47,6 +55,18 @@ pub struct Recovery {
     /// A chave fechada por ele.
     locked: String,
     pub copied: Option<Instant>,
+    /// O que a pessoa digita para mostrar que o tem. Um clique errado não pode bastar: depois de valer,
+    /// ele não volta.
+    pub repeated: Option<String>,
+    pub is_wrong: bool,
+}
+
+impl Recovery {
+    #[cfg(test)]
+    pub fn sample(code: &str) -> Self {
+        let (code, locked) = (code.to_owned(), String::new());
+        Self { code, locked, copied: None, repeated: None, is_wrong: false }
+    }
 }
 
 /// A pergunta aberta.
@@ -106,7 +126,7 @@ impl App {
         let keeper = self.computers.links.as_ref().and_then(|links| links.keeper.clone());
         self.recovery = keeper.and_then(|keeper| {
             let (locked, code) = lock(&keeper)?;
-            Some(Recovery { code, locked, copied: None })
+            Some(Recovery { code, locked, copied: None, repeated: None, is_wrong: false })
         });
     }
 
@@ -120,6 +140,13 @@ impl App {
                 }
             }
             RecoveryMessage::Keep => {
+                let Some(it) = &mut self.recovery else { return Task::none() };
+                let sealed = Links { locked: Some(it.locked.clone()), ..Links::default() };
+                let has_it = it.repeated.as_ref().is_some_and(|it| unlock(&sealed, it).is_some());
+                if !has_it {
+                    it.is_wrong = true;
+                    return Task::none();
+                }
                 let Some(it) = self.recovery.take() else { return Task::none() };
                 let links = self.computers.links.clone();
                 let links =
@@ -128,6 +155,31 @@ impl App {
                 let t = &self.t().settings;
                 let words = if is_done { t.code_kept } else { t.carry_failed };
                 self.news = Topic::done(is_done).tell(words);
+            }
+            RecoveryMessage::Check(on) => {
+                if let Some(it) = &mut self.recovery {
+                    (it.repeated, it.is_wrong) = (on.then(String::new), false);
+                    if on {
+                        return iced::widget::operation::focus(REPEAT);
+                    }
+                }
+            }
+            RecoveryMessage::Repeat(typed) => {
+                if let Some(it) = &mut self.recovery {
+                    (it.repeated, it.is_wrong) = (Some(typed), false);
+                }
+            }
+            RecoveryMessage::ToFile => return self.code_to_file(),
+            RecoveryMessage::Filed(is_done) => {
+                let t = &self.t().settings;
+                let words = if is_done { t.code_filed } else { t.carry_failed };
+                self.news = Topic::done(is_done).tell(words);
+            }
+            RecoveryMessage::ToMail => {
+                if let Some(it) = &self.recovery {
+                    let title = self.code_title();
+                    nekoyobu_window::write_mail(&title, &format!("{title}: {}", it.code));
+                }
             }
             RecoveryMessage::Later => self.recovery = None,
             RecoveryMessage::Ask(out) => {
@@ -142,6 +194,24 @@ impl App {
             RecoveryMessage::Remove => self.remove_computers(),
         }
         Task::none()
+    }
+
+    fn code_title(&self) -> String {
+        format!("{} · {}", brand::NOW.name, self.t().settings.recovery)
+    }
+
+    fn code_to_file(&self) -> Task<Message> {
+        let Some(it) = &self.recovery else { return Task::none() };
+        let content = format!("{}: {}\r\n", self.code_title(), it.code);
+        let name = format!("{}.txt", self.t().settings.code_file_name);
+        let chosen = dialog(self.main, move |dialog| {
+            dialog.set_file_name(&name).add_filter("TXT", &["txt"]).save_file()
+        });
+        chosen.and_then(move |chosen| {
+            let (path, content) = (chosen.path().to_owned(), content.clone());
+            in_background(move || std::fs::write(path, content).is_ok())
+                .map(|done| Message::Recovery(RecoveryMessage::Filed(done == Some(true))))
+        })
     }
 
     fn remove_computers(&mut self) {
@@ -188,6 +258,37 @@ const fn can_offer(links: &Option<Links>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Um clique errado não perde o código: só vale depois de a pessoa mostrar que o tem.
+    #[test]
+    fn the_code_only_counts_after_being_repeated() {
+        let mut app = super::super::tests::app("Ana");
+        let folder = std::env::temp_dir().join(format!("turma-codigo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        app.store = Some(nekoyobu_storage::Store::at(&folder));
+        let (identity, seed) = super::super::identity(app.store.as_ref()).unwrap();
+        (app.identity, app.seed) = (Some(std::sync::Arc::new(identity)), Some(seed));
+        let links = app.computers.first(seed, "aqui");
+        assert!(app.set_links(links));
+        app.show_code();
+        let code = app.recovery.as_ref().unwrap().code.clone();
+        let say = |app: &mut App, message| drop(app.recovery(message));
+        let is_open = |app: &App| can_offer(&app.computers.links);
+        say(&mut app, RecoveryMessage::Keep);
+        assert!(app.recovery.as_ref().unwrap().is_wrong && is_open(&app));
+        say(&mut app, RecoveryMessage::Check(true));
+        say(&mut app, RecoveryMessage::Repeat("AAAA-AAAA-AAAA-AAAA".into()));
+        say(&mut app, RecoveryMessage::Keep);
+        assert!(app.recovery.as_ref().unwrap().is_wrong && is_open(&app));
+        // Volta, vê o mesmo código, e agora copia direito.
+        say(&mut app, RecoveryMessage::Check(false));
+        assert_eq!(app.recovery.as_ref().unwrap().code, code);
+        say(&mut app, RecoveryMessage::Check(true));
+        say(&mut app, RecoveryMessage::Repeat(code.to_lowercase()));
+        say(&mut app, RecoveryMessage::Keep);
+        assert!(app.recovery.is_none() && !is_open(&app) && app.computers.opens(&code));
+        let _ = std::fs::remove_dir_all(folder);
+    }
 
     #[test]
     fn only_the_code_opens_the_keeper() {

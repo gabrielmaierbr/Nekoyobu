@@ -134,6 +134,11 @@ pub fn open_link(link: &str) -> bool {
     is_web
 }
 
+/// Abre uma mensagem pronta no programa de e-mail da pessoa. Quem escolhe para onde ela vai é ela.
+pub fn write_mail(subject: &str, body: &str) {
+    open(crate::mail(subject, body).as_ref());
+}
+
 /// Abre uma página no navegador da pessoa. Só para endereços escritos no programa.
 pub fn open_page(address: &'static str) {
     open(address.as_ref());

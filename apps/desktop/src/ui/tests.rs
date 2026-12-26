@@ -4826,6 +4826,17 @@ fn photos() {
     photo("computadores-nome", true, TALL, page(pt, &naming).view());
     let linked = Carry::Saved { code: "K7QW-MRT4-XH2P-ZN8C".into(), copied: None, links: true };
     photo("computadores-codigo", true, TALL, page(pt, &linked).view());
+    let mut recovery = crate::app::Recovery::sample("K7QW-MRT4-XH2P-ZN8C");
+    for (name, repeated, is_wrong) in
+        [("codigo", None, false), ("codigo-repete", Some("K7QW".to_owned()), true)]
+    {
+        (recovery.repeated, recovery.is_wrong) = (repeated, is_wrong);
+        let shown = super::recovery::code(pt, &recovery, None);
+        photo(name, true, USUAL, iced::widget::stack![of(pt, &main).view(), shown].into());
+        let shown = super::recovery::code(es, &recovery, None);
+        let layers = iced::widget::stack![of(es, &main).view(), shown];
+        photo(&format!("{name}-min-es"), false, SMALLEST, layers.into());
+    }
     let asking = crate::app::Asking {
         out: crate::app::Out::One(PublicKey([2; 32])),
         typed: String::new(),

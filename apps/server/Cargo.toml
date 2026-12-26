@@ -24,6 +24,7 @@ ogg = { path = "../../crates/ogg" }
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+socket2 = "0.6"
 
 [lints]
 workspace = true

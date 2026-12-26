@@ -3123,6 +3123,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "socket2",
  "str0m",
  "tungstenite",
 ]
@@ -3156,6 +3157,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "socket2",
 ]
 
 [[package]]

@@ -187,6 +187,8 @@ pub struct Peer {
     /// Eu disse que por mim podia, e ela disse que por ela também.
     near: (bool, bool),
     is_ample: bool,
+    /// Quanto da minha imagem cabia, da última vez que anotei.
+    noted_fit: u32,
     /// Desde quando se procura uma porta.
     digs_since: Instant,
     /// O caminho dos pacotes soltos, em um túnel.
@@ -291,6 +293,7 @@ impl Peer {
             is_near: false,
             near: (false, false),
             is_ample: sockets.is_ample,
+            noted_fit: 0,
             digs_since: now,
             packets: None,
             offer: None,
@@ -859,8 +862,22 @@ impl Peer {
     }
 
     /// Diz quanto as minhas imagens precisam, em bits por segundo. Com zero, nada é sondado.
-    pub fn need_video(&mut self, bitrate: u32, now: Instant) {
-        self.band.need(bitrate, now, &mut self.rtc);
+    /// `hope`: o que já coube na conexão com outra pessoa.
+    pub fn need_video(&mut self, bitrate: u32, hope: Option<f64>, now: Instant) {
+        self.band.need(bitrate, hope, now, &mut self.rtc);
+        // Para o registro da conexão: por causa de quem a imagem de todos piorou, e quando.
+        let fits = if bitrate == 0 { 0 } else { self.video_limit(bitrate) };
+        if self.noted_fit.abs_diff(fits) > bitrate / 5 {
+            self.noted_fit = fits;
+            let tenths = |bits: u32| f64::from(bits / 100_000) / 10.0;
+            let (fits, wanted) = (tenths(fits), tenths(bitrate));
+            note(format_args!("{}: cabem {fits} de {wanted} Mb/s da imagem", self.tag()));
+        }
+    }
+
+    /// O que já coube nesta.
+    pub fn proven_band(&self) -> Option<f64> {
+        self.band.proven()
     }
 
     /// Quanto do que elas pedem cabe nesta conexão.

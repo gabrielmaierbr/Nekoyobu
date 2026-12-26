@@ -16,6 +16,8 @@ struct Received {
     faces: Vec<Picture>,
     sounds: usize,
     voices: usize,
+    /// Quando cada imagem chegou, quanto demorou, em milésimos, e se nenhuma se perdeu antes dela.
+    came: Vec<(Instant, f64, bool)>,
 }
 
 type Shared = Arc<Mutex<Received>>;
@@ -36,7 +38,12 @@ impl Sink for Eye {
     fn picture(&mut self, feed: Feed, picture: Picture) {
         let mut received = self.0.lock().unwrap();
         match feed {
-            Feed::Screen => received.pictures.push(picture),
+            Feed::Screen => {
+                #[allow(clippy::cast_precision_loss)]
+                let age = clock::now().saturating_sub(picture.captured_at) as f64 / 1e6;
+                received.came.push((Instant::now(), age, picture.contiguous));
+                received.pictures.push(picture);
+            }
             Feed::Camera => received.faces.push(picture),
         }
     }
@@ -217,5 +224,74 @@ fn camera_and_screen_travel_side_by_side() {
             let watches = person(from, me)?.watches_me;
             (watches.screen && !watches.camera).then_some(())
         });
+    }
+}
+
+/// Uma tela a 1440p e 90 FPS, e uma segunda pessoa que passa a assistir no meio.
+///
+/// `cargo test --release -p nekoyobu-network --test screen second_viewer -- --ignored --nocapture`
+#[test]
+#[ignore = "leva vinte segundos e mede este computador"]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn a_second_viewer_does_not_disturb_the_first() {
+    const WANTED: u32 = 24_000_000;
+    const WHOLE: usize = 280_000;
+    let boxes: [Shared; 3] = Default::default();
+    let host = Room::host("Ana", "Sala", (false, false), network(), sinks(&boxes[0])).unwrap();
+    let invite = until("convite", || host.snapshot().invite);
+    let join = |name, index: usize| {
+        Room::join(invite.clone(), name, (false, false), network(), sinks(&boxes[index]))
+    };
+    let (bia, leo) = (join("Bia", 1), join("Leo", 2));
+    let ana_id = |room: &Room| {
+        until("Ana", || {
+            let people = room.snapshot().people;
+            people.iter().find(|it| it.name == "Ana" && it.connected).map(|it| it.id)
+        })
+    };
+    let (for_bia, for_leo) = (ana_id(&bia), ana_id(&leo));
+    let stream = Stream { size: (2560, 1440), fps: 90, has_sound: false };
+    host.share(Feed::Screen, Some(stream), WANTED);
+    until("aviso", || person(&bia, for_bia)?.stream.screen);
+    bia.watch(Feed::Screen, for_bia, true);
+    let (media, start) = (host.media(), Instant::now());
+    let (mut index, mut has_two, mut limits) = (0_u32, false, Vec::new());
+    let mut wanted = Instant::now();
+    let mut is_wanted = true;
+    while start.elapsed() < Duration::from_secs(20) {
+        if !has_two && start.elapsed() > Duration::from_secs(10) {
+            leo.watch(Feed::Screen, for_leo, true);
+            has_two = true;
+        }
+        while let Some(event) = host.poll() {
+            is_wanted |= event == Event::KeyframeWanted(Feed::Screen);
+        }
+        let limit = host.snapshot().video_limit.screen.unwrap_or(WANTED);
+        let is_whole = is_wanted && wanted.elapsed() > Duration::from_secs(1) || index == 0;
+        if is_whole {
+            (is_wanted, wanted) = (false, Instant::now());
+        }
+        // Metade dos quadros pesa mais que a outra, como em um jogo.
+        let usual = f64::from(limit) / 720.0 * if index % 2 == 0 { 1.4 } else { 0.6 };
+        let len = if is_whole { WHOLE } else { usual as usize };
+        media.picture(Feed::Screen, clock::now(), Codec::H264, picture(is_whole, len));
+        limits.push((start.elapsed().as_secs_f64(), limit));
+        index += 1;
+        let next = start + Duration::from_secs_f64(f64::from(index) / 90.0);
+        thread::sleep(next.saturating_duration_since(Instant::now()));
+    }
+    for second in 0..20 {
+        let is_in = |at: f64| (f64::from(second)..f64::from(second + 1)).contains(&at);
+        let least = limits.iter().filter(|it| is_in(it.0)).map(|it| it.1).min();
+        let seen = [1, 2].map(|who: usize| {
+            let seen = boxes[who].lock().unwrap();
+            let at = |it: &&(Instant, f64, bool)| is_in(it.0.duration_since(start).as_secs_f64());
+            let mut ages: Vec<_> = seen.came.iter().filter(at).map(|it| it.1).collect();
+            ages.sort_by(f64::total_cmp);
+            let broken = seen.came.iter().filter(at).filter(|it| !it.2).count();
+            let slowest = ages.last().copied().unwrap_or_default();
+            format!("{} quadros, {broken} falhas, pior {slowest:.0} ms", ages.len())
+        });
+        println!("{second:2} s: {:?} Mb/s; {}; {}", least.map(|it| it / 100_000), seen[0], seen[1]);
     }
 }

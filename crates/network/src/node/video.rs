@@ -157,10 +157,12 @@ impl Node {
 
     /// Procura banda só para quem está assistindo.
     pub(super) fn tune_video(&mut self, now: Instant) {
+        let proven = self.peers.iter().filter_map(crate::peer::Peer::proven_band);
+        let hope = proven.max_by(f64::total_cmp);
         for index in 0..self.peers.len() {
             if self.peers[index].connected {
                 let needs = self.needs(self.peers[index].watches_me);
-                self.peers[index].need_video(needs.screen.saturating_add(needs.camera), now);
+                self.peers[index].need_video(needs.screen.saturating_add(needs.camera), hope, now);
             }
         }
     }

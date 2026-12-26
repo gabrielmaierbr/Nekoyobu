@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use nekoyobu_hub::{Result, Setup};
 use nekoyobu_protocol::PublicKey;
+use socket2::SockRef;
 
 use crate::hub::Hub;
 pub use crate::store::Standing;
@@ -118,6 +119,9 @@ impl Server {
     }
 }
 
+/// Pacotes à espera de serem lidos ou de sair, em bytes.
+const QUEUE: usize = 4 * 1024 * 1024;
+
 /// A mesma porta, em UDP. Sem ela, o resto do servidor continua.
 fn relay(hub: &Arc<Hub>, places: &[IpAddr], port: u16) -> Vec<JoinHandle<()>> {
     if hub.switch.is_none() {
@@ -126,6 +130,11 @@ fn relay(hub: &Arc<Hub>, places: &[IpAddr], port: u16) -> Vec<JoinHandle<()>> {
     let open = |ip: &IpAddr| {
         let socket = UdpSocket::bind(SocketAddr::new(*ip, port)).ok()?;
         socket.set_read_timeout(Some(Duration::from_millis(500))).ok()?;
+        // Aqui passam as telas de todos. O usual do sistema é menos que uma imagem completa, e o que
+        // não cabe se perde. O sistema pode dar menos.
+        let options = SockRef::from(&socket);
+        let _ = options.set_recv_buffer_size(QUEUE);
+        let _ = options.set_send_buffer_size(QUEUE);
         Some(socket)
     };
     let sockets: Arc<Vec<_>> = Arc::new(places.iter().filter_map(open).collect());

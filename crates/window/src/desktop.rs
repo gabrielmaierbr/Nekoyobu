@@ -132,6 +132,15 @@ pub fn open_link(link: &str) -> bool {
     is_web
 }
 
+/// Abre uma mensagem pronta no programa de e-mail da pessoa. Quem escolhe para onde ela vai é ela.
+pub fn write_mail(subject: &str, body: &str) {
+    let address = windows::core::HSTRING::from(crate::mail(subject, body));
+    // SAFETY: os textos vivem durante a chamada.
+    unsafe {
+        ShellExecuteW(None, w!("open"), &address, None, None, SW_SHOWNORMAL);
+    }
+}
+
 /// Abre uma página no navegador da pessoa. Só para endereços escritos no programa.
 pub fn open_page(address: &'static str) {
     let address = windows::core::HSTRING::from(address);

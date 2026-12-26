@@ -232,7 +232,8 @@ impl Sharing {
         self.follow_size();
         self.send_keyframe();
         let codecs = common(self.choice.format, &watching);
-        let used = self.stats().and_then(|stats| stats.codec).unwrap_or(codecs[0]);
+        let on_air = self.stats().and_then(|stats| stats.codec);
+        let used = on_air.unwrap_or(codecs[0]);
         let target = self.choice.bitrate;
         self.announce(room, target);
         if !watching.is_empty() {
@@ -267,7 +268,10 @@ impl Sharing {
         let most = quality.bitrate(self.choice.size(), used);
         let bitrate = if self.fit.is_reduced() { available.min(most) } else { available };
         match &self.publisher {
-            Some((publisher, current)) if *current == codecs => {
+            Some((publisher, current))
+                if *current == codecs
+                    || on_air.is_some_and(|it| still_serves(it, current, &codecs)) =>
+            {
                 if is_noticeable(self.bitrate, bitrate) {
                     publisher.set_bitrate(bitrate);
                     self.bitrate = bitrate;
@@ -392,6 +396,13 @@ pub fn common(format: VideoFormat, watching: &[&Person]) -> Vec<Codec> {
     if codecs.is_empty() { vec![Codec::H264] } else { codecs }
 }
 
+/// O formato em uso continua sendo o melhor para quem assiste agora. Recomeçar faria a imagem de todos
+/// parar por um instante.
+fn still_serves(used: Codec, before: &[Codec], now: &[Codec]) -> bool {
+    let better = now.iter().take_while(|codec| **codec != used);
+    now.contains(&used) && better.into_iter().all(|codec| before.contains(codec))
+}
+
 /// Taxa para cada pessoa: a desejada, se couber no limite de envio e na conexão mais lenta.
 pub fn share(target: u32, upload: u32, watching: usize, slowest: Option<u32>) -> u32 {
     let people = u32::try_from(watching).unwrap_or(1).max(1);
@@ -416,6 +427,17 @@ mod tests {
         // Chegou cedo: espera a vez, sem precisar de outro pedido.
         assert!(!at(true, 300) && !at(true, 600) && !at(false, 900));
         assert!(at(false, 1000) && !at(false, 2500) && at(true, 2600));
+    }
+
+    #[test]
+    fn whoever_arrives_only_restarts_the_picture_when_needed() {
+        const ALL: [Codec; 2] = [Codec::Av1, Codec::H264];
+        const LEAST: [Codec; 1] = [Codec::H264];
+        assert!(still_serves(Codec::Av1, &ALL, &ALL) && still_serves(Codec::H264, &ALL, &LEAST));
+        // A placa não fez AV1: a lista maior não muda nada. Quem chegou não abre o que está no ar.
+        assert!(still_serves(Codec::H264, &ALL, &ALL) && !still_serves(Codec::Av1, &ALL, &LEAST));
+        // Saiu quem não abria o melhor.
+        assert!(!still_serves(Codec::H264, &LEAST, &ALL));
     }
 
     #[test]

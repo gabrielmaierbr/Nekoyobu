@@ -4,8 +4,13 @@ use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
+use socket2::SockRef;
+
 /// Para o roteador de mentira, o endereço de verdade vai na frente: quatro bytes e a porta.
 const HEAD: usize = 6;
+/// Uma imagem completa em 1440p chega de uma vez, e às vezes de duas pessoas. O usual no Windows são
+/// 64 KB: o que passa disso se perde antes de o programa ler.
+const QUEUE: usize = 2 * 1024 * 1024;
 
 pub struct Wire {
     socket: UdpSocket,
@@ -14,7 +19,12 @@ pub struct Wire {
 
 impl Wire {
     pub fn open(ip: IpAddr, gateway: Option<SocketAddr>) -> io::Result<Self> {
-        Ok(Self { socket: UdpSocket::bind((ip, 0))?, gateway })
+        let socket = UdpSocket::bind((ip, 0))?;
+        // O sistema pode dar menos, e então fica como estava.
+        let options = SockRef::from(&socket);
+        let _ = options.set_recv_buffer_size(QUEUE);
+        let _ = options.set_send_buffer_size(QUEUE);
+        Ok(Self { socket, gateway })
     }
 
     pub fn local_addr(&self) -> io::Result<SocketAddr> {

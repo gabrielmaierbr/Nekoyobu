@@ -19,6 +19,10 @@ const VIDEO_SHARE: u64 = 80;
 const MIN_VIDEO_BPS: u32 = 300_000;
 /// Intervalo para tentar de novo quando a banda medida é menor que a desejada.
 const PROBE_EVERY: Duration = Duration::from_secs(3);
+/// Por quanto tempo o que coube na conexão com outra pessoa ainda é só esperança nesta, e de onde ela
+/// recomeça se não couber.
+const HOPING: Duration = Duration::from_secs(10);
+const CAUTIOUS: f64 = 4_000_000.0;
 /// O que fica acima desta parte do provado não conta como queda.
 const FELL: f64 = 0.9;
 /// Espera na fila que ainda é variação normal.
@@ -58,6 +62,8 @@ pub struct Band {
     is_losing: bool,
     /// Quando o provado voltou a valer.
     returns: VecDeque<Instant>,
+    /// Desde quando esta conexão vale pelo que coube na de outra pessoa.
+    hoped: Option<Instant>,
 }
 
 /// Tempo de alguns ecos, em conexões longas.
@@ -79,6 +85,7 @@ impl Band {
             asked: None,
             is_losing: false,
             returns: VecDeque::new(),
+            hoped: None,
         }
     }
 
@@ -146,6 +153,12 @@ impl Band {
         if self.is_losing || echo > floor + CLEAR.max(floor / 4) {
             // A fila está enchendo: nada fica provado agora.
             self.proving = None;
+            if self.hoped.take().is_some_and(|at| now.duration_since(at) < HOPING) {
+                // A internet dela é menor que a dos outros: recomeça de baixo.
+                rtc.bwe().reset(Bitrate::from(CAUTIOUS));
+                (self.estimate, self.lowered) = (Some(CAUTIOUS), true);
+                return self.give_up();
+            }
             let is_late = |since| now.duration_since(since) > doubt(floor);
             if self.fell.is_some_and(|since| self.is_losing || is_late(since)) {
                 self.give_up();
@@ -187,9 +200,24 @@ impl Band {
         self.returns.clear();
     }
 
+    /// O que já coube aqui de verdade, enquanto as minhas imagens saem.
+    pub fn proven(&self) -> Option<f64> {
+        self.proven.filter(|_| self.needed > 0)
+    }
+
     /// Diz quanto as minhas imagens precisam, em bits por segundo. Com zero, nada é sondado.
-    pub fn need(&mut self, bitrate: u32, now: Instant, rtc: &mut Rtc) {
+    ///
+    /// `hope` é o que já coube na conexão com outra pessoa. A imagem é a mesma para todos: se quem
+    /// chega começasse do palpite, a de quem já assiste pioraria até esta ser medida.
+    pub fn need(&mut self, bitrate: u32, hope: Option<f64>, now: Instant, rtc: &mut Rtc) {
         let needed = u32::try_from(u64::from(bitrate) * 100 / VIDEO_SHARE).unwrap_or(u32::MAX);
+        let is_new = self.needed == 0 && needed > 0 && self.proven.is_none();
+        let known = self.estimate.unwrap_or_else(|| f64::from(START_BPS));
+        if let Some(hope) = hope.filter(|hope| is_new && *hope > known) {
+            let hope = hope.min(f64::from(needed));
+            rtc.bwe().reset(Bitrate::from(hope));
+            (self.estimate, self.hoped) = (Some(hope), Some(now));
+        }
         let is_short = self.estimate.is_some_and(|estimate| estimate < f64::from(needed));
         let full = Bitrate::from(f64::from(needed));
         // Só um pedido maior que o anterior faz a conexão procurar mais banda. O menor precisa
@@ -470,7 +498,7 @@ mod tests {
             }
             if is_usual {
                 tick += 0.5;
-                band.need(TARGET, at, &mut both[0]);
+                band.need(TARGET, None, at, &mut both[0]);
                 if now > 10.0 {
                     let part = limit / f64::from(TARGET);
                     poor.push(part < 0.85);
@@ -572,7 +600,7 @@ mod tests {
             }
             if now >= tick {
                 tick += 0.1;
-                band.need(TARGET, at, &mut both[0]);
+                band.need(TARGET, None, at, &mut both[0]);
             }
             if now >= frame {
                 frame += 1.0 / 60.0;
@@ -653,6 +681,91 @@ mod tests {
                 assert!(seen.poor > 0.4 && seen.worst < 0.6, "{seen:?}");
                 assert!(seen.wait < 0.16 && seen.lost < 0.03, "{seen:?}");
             }
+        }
+    }
+
+    /// A transmissão já ia bem para outra pessoa quando esta chegou. Devolve por quantos segundos, dos
+    /// primeiros vinte, a imagem de todos fica pior, a menor parte da taxa e o que se perdeu.
+    fn join(net: Net, hope: Option<f64>, target: u32) -> (f64, f64, f64) {
+        let start = Instant::now();
+        let places = ["1.1.1.1:1000", "2.2.2.2:2000"].map(|place| place.parse().unwrap());
+        let (mut both, video) = connect(start, places);
+        let ways =
+            [(); 2].map(|()| Way { free: 0.0, last: 0.0, paused_until: 0.0, next_pause: 1e9 });
+        let (luck, flying) = (Luck(0x9E37_79B9_7F4A_7C15), BinaryHeap::new());
+        let mut lab = Lab { start, net, luck, ways, flying, count: 0, sent: 0.0, lost: 0.0 };
+        let mut band = Band::new(start);
+        let (mut frame, mut tick, mut now) = (1.0, 0.0, 0.0_f64);
+        let mut echoes: Vec<(f64, f64)> = Vec::new();
+        let (mut poor, mut worst) = (0.0, 1.0_f64);
+        while now < 21.0 {
+            let [a, b] = &mut both;
+            let wakes = [lab.drain(0, a, &mut band, now), lab.drain(1, b, &mut band, now)];
+            #[allow(clippy::cast_precision_loss)]
+            let arrives = lab.flying.peek().map_or(f64::MAX, |it| it.0.0 as f64 / 1e9);
+            let echo = echoes.iter().map(|echo| echo.0).fold(f64::MAX, f64::min);
+            let next = [wakes[0], wakes[1], arrives, echo, frame, tick];
+            now = next.into_iter().fold(f64::MAX, f64::min).max(now + 0.000_05);
+            let at = lab.at(now);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let nanos = (now * 1e9) as u64;
+            while lab.flying.peek().is_some_and(|it| it.0.0 <= nanos) {
+                let Some(Reverse((_, _, to, data))) = lab.flying.pop() else { break };
+                let (source, destination) = (places[1 - to], places[to]);
+                let contents = data.as_slice().try_into().unwrap();
+                let packet = Receive { proto: Protocol::Udp, source, destination, contents };
+                let _ = both[to].handle_input(Input::Receive(at, packet));
+                lab.drain(to, &mut both[to], &mut band, now);
+            }
+            for (rtc, wake) in both.iter_mut().zip(wakes) {
+                if wake <= now {
+                    rtc.handle_input(Input::Timeout(at)).unwrap();
+                }
+            }
+            let is_usual = now >= tick;
+            if band.wants_echo(at) || is_usual {
+                let there = lab.ways[0].carry(net, &mut lab.luck, now, 60);
+                let back = there.and_then(|at| lab.ways[1].carry(net, &mut lab.luck, at, 60));
+                echoes.extend(back.map(|back| (back, now)));
+            }
+            echoes.retain(|(back, sent)| {
+                if *back <= now {
+                    band.heard(Duration::from_secs_f64(now - sent), at, &mut both[0]);
+                }
+                *back > now
+            });
+            if is_usual {
+                tick += 0.1;
+                if now > 1.0 {
+                    band.need(target, hope, at, &mut both[0]);
+                }
+            }
+            if now >= frame {
+                frame += 1.0 / 90.0;
+                let limit = f64::from(band.limit(target, at));
+                let part = limit / f64::from(target);
+                poor += f64::from(u8::from(part < 0.85)) / 90.0;
+                worst = worst.min(part);
+                let bytes = limit / 720.0 * (0.7 + lab.luck.around(0.3));
+                show(&mut both[0], video, (at, now), bytes);
+            }
+        }
+        (poor, worst, lab.lost / lab.sent)
+    }
+
+    #[test]
+    fn whoever_arrives_does_not_spoil_it_for_the_others() {
+        for (name, net) in [
+            ("sobra", Net { capacity: [100e6; 2], ..FAST }),
+            ("50 Mbps", FAST),
+            ("10 Mbps", Net { capacity: [10e6; 2], ..FAST }),
+            ("4 Mbps", Net { capacity: [4e6; 2], ..FAST }),
+        ] {
+            let [alone, hoping] = [None, Some(30e6)].map(|hope| join(net, hope, 24_000_000));
+            println!("{name}: {alone:.2?} sem esperança, {hoping:.2?} com ela");
+            // Se cabe, ninguém nota. Se não cabe, quase nada a mais se perde.
+            assert!(hoping.2 < alone.2 + 0.03, "{name}: {hoping:?}");
+            assert!(net.capacity[0] < 50e6 || hoping.0 < alone.0, "{name}: {hoping:?}");
         }
     }
 }
