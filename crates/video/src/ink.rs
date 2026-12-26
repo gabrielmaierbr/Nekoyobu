@@ -84,7 +84,8 @@ mod elsewhere {
     pub struct Ink;
 
     impl Ink {
-        pub const fn show(&mut self, _: Place, _: Vec<Trace>) {}
+        #[allow(clippy::needless_pass_by_value)]
+        pub fn show(&mut self, _: Place, _: Vec<Trace>) {}
         pub const fn hide(&mut self) {}
     }
 
