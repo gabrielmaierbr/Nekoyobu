@@ -45,6 +45,7 @@ pub mod ring;
 pub mod safety;
 pub mod screen;
 pub mod share;
+pub mod sheet;
 pub mod shell;
 pub mod sieve;
 pub mod sketch;

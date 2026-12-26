@@ -193,33 +193,20 @@ fn collection<'a>(t: &'a Texts, all: Option<&'a [Sticker]>) -> Element<'a, Messa
     scroll(column![rows.push(line), none, space().height(4)].width(Fill))
 }
 
-/// O campo de escrever, com o botão que a abre na ponta.
-pub fn beside<'a>(
-    field: iced::widget::TextInput<'a, Message, iced::Theme>,
-    t: &'a Texts,
-    wish: super::menu::Wish,
-) -> Element<'a, Message> {
-    let field = field.padding(Padding::from(super::widgets::FIELD).right(70));
-    let target = super::menu::Target::Style(wish);
-    let style = button(iced::widget::center(mark(Icon::Aa, 17.0)))
-        .kind(Kind::Quiet)
-        .padding(0)
-        .width(30)
-        .height(30)
-        .on_press(Message::Menu(Some(super::menu::Menu { target, at: None })));
-    let style = hint(super::menu::opener(style, target), t.chat.style, Side::Above);
-    let tools = iced::widget::row![style, opener(t, wish)].spacing(2);
-    let smile = container(tools).align_right(Fill).center_y(theme::CONTROL);
-    iced::widget::stack![field, smile.padding(Padding::ZERO.right(5))].into()
+/// Os botões do campo de escrever: o estilo do texto, se couber, e os emojis.
+pub fn tools<'a>(t: &'a Texts, wish: super::menu::Wish, has_style: bool) -> Element<'a, Message> {
+    let style = has_style.then(|| {
+        let target = super::menu::Target::Style(wish);
+        let style = super::hubs::tool(Icon::Aa, Kind::Quiet)
+            .on_press(Message::Menu(Some(super::menu::Menu { target, at: None })));
+        hint(super::menu::opener(style, target), t.chat.style, Side::Above)
+    });
+    iced::widget::row![].push(style).push(opener(t, wish)).spacing(2).into()
 }
 
 fn opener<'a>(t: &'a Texts, wish: super::menu::Wish) -> Element<'a, Message> {
     let target = super::menu::Target::Emoji(wish);
-    let smile = button(iced::widget::center(mark(Icon::Smile, 18.0)))
-        .kind(Kind::Quiet)
-        .padding(0)
-        .width(30)
-        .height(30)
+    let smile = super::hubs::tool(Icon::Smile, Kind::Quiet)
         .on_press(Message::Menu(Some(super::menu::Menu { target, at: None })));
     hint(super::menu::opener(smile, target), t.picker.open, Side::Above)
 }

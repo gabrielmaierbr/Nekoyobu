@@ -14,7 +14,7 @@ use nekoyobu_storage::{Bond, Folder, Friend};
 use super::alerts::{Lead, Topic};
 use super::leaving::{passing, slot};
 use super::{
-    App, HubMessage, HubPage, Message, MoreMessage, ProfileMessage, Stage, TERMS, Which,
+    App, CallPlace, HubMessage, HubPage, Message, MoreMessage, ProfileMessage, Stage, TERMS, Which,
     in_background, line,
 };
 use crate::chat::{Author, ChatMessage, Line, Recipient};
@@ -95,9 +95,10 @@ impl App {
     /// A conversa à vista, se for com um amigo.
     pub(super) fn visible_friend(&self) -> Option<PublicKey> {
         let has_panel = match self.stage {
-            Stage::Home => true,
             Stage::Lobby(..) => false,
-            Stage::Call(_) => !self.is_call_large() || self.side == Some(Side::Friends),
+            Stage::Call(_) if self.is_call_large() => self.side == Some(Side::Friends),
+            // Na tela inicial, ela só aparece no meio.
+            _ => self.hubs.page.is_some() || self.circle.is_large,
         };
         let is_hub = self.is_hub_shown() && !self.has_friends_beside();
         let is_covered = self.tab.is_some() || self.page.is_some() || is_hub;
@@ -681,13 +682,37 @@ impl App {
             FriendsMessage::Draft(text) => {
                 (self.circle.draft, self.circle.trouble) = (text, None);
             }
+            FriendsMessage::Adding(on) => {
+                (self.circle.adding, self.circle.trouble) = (on, None);
+                self.circle.draft.clear();
+                if on {
+                    return operation::focus(crate::ui::friends::NEW_FRIEND);
+                }
+            }
+            FriendsMessage::Seek(text) => self.circle.seek = text,
+            FriendsMessage::Shut(part, on) => {
+                if on {
+                    self.circle.shut.insert(part);
+                } else {
+                    self.circle.shut.remove(&part);
+                }
+            }
+            FriendsMessage::Aside(key) => {
+                self.circle.is_large = false;
+                self.place_call(CallPlace::Large);
+                self.side = Some(Side::Friends);
+                return self.talk_to(key);
+            }
             FriendsMessage::UseHere => {
                 if let Some(desk) = &self.circle.desk {
                     desk.claim();
                 }
                 self.computers.elsewhere = false;
             }
-            FriendsMessage::Add => self.circle.trouble = self.add_friend(),
+            FriendsMessage::Add => {
+                self.circle.trouble = self.add_friend();
+                self.circle.adding = self.circle.trouble.is_some();
+            }
             FriendsMessage::AddKey(key) => {
                 if self.ask_friend(code(key)).is_none() {
                     self.know_friend(key);
@@ -724,6 +749,8 @@ impl App {
                 // Com uma no meio da tela, a outra toma o lugar dela.
                 self.circle.is_large &= self.circle.open.is_some();
                 self.circle.open = Some(key).filter(|key| self.circle.lives.contains_key(key));
+                // Na tela inicial ela ocupa o meio: a lista já está ao lado.
+                self.circle.is_large |= self.circle.open.is_some() && self.is_home_seen();
                 if let Some(live) = self.circle.lives.get_mut(&key) {
                     live.talk.chat.read();
                 }
@@ -896,6 +923,7 @@ impl App {
             | Target::Line(..)
             | Target::Remind(_)
             | Target::Style(_)
+            | Target::Attach(_)
             | Target::Category(..)
             | Target::Folder(_)
             | Target::Filing(_)
@@ -1034,6 +1062,17 @@ impl App {
                 let tomorrow = Item::Action(t.chat.remind_tomorrow, remind(24 * 3600));
                 let items = soon.into_iter().chain([tomorrow]).collect();
                 Some((t.chat.remind.to_owned(), items))
+            }
+            Target::Attach(wish) => {
+                let attach = match wish {
+                    crate::ui::menu::Wish::Friend(key) => Message::Friend(key, ChatMessage::Attach),
+                    _ => Message::Chat(ChatMessage::Attach),
+                };
+                let items = vec![
+                    Item::Action(t.files.attach, attach),
+                    Item::More(t.chat.style, Target::Style(wish)),
+                ];
+                Some((t.chat.more.to_owned(), items))
             }
             Target::Style(wish) => {
                 let items = marks::Sign::OFFERED.map(|sign| {

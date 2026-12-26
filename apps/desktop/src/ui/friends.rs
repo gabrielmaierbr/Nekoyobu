@@ -21,7 +21,7 @@ use super::widgets::{
     action, avatar, caption, card, footer, input, quiet, scroll, shorten, small, title, with_count,
 };
 use crate::app::{Message, ProfileMessage, mood_name, to_friend};
-use crate::friends::{Circle, Doubt, Live, Naming, Trouble};
+use crate::friends::{Circle, Doubt, Live, Naming, Part, Trouble};
 use crate::past::Past;
 use crate::portraits::Portraits;
 
@@ -31,6 +31,7 @@ const FACE: f32 = 36.0;
 /// O máximo de uma imagem na conversa do meio da tela.
 const LARGE: f32 = 400.0;
 pub const FOLDER_FIELD: &str = "pasta";
+pub const NEW_FRIEND: &str = "amigo-novo";
 /// Aceitar e Recusar, lado a lado.
 pub const ANSWER: f32 = 126.0;
 
@@ -72,6 +73,14 @@ pub enum FriendsMessage {
     /// O ID que a pessoa está escrevendo.
     Draft(String),
     Add,
+    /// Abre ou fecha o campo do ID.
+    Adding(bool),
+    /// Procura alguém na lista.
+    Seek(String),
+    /// Recolhe ou abre uma parte dela.
+    Shut(Part, bool),
+    /// Leva a conversa para o lado da chamada.
+    Aside(PublicKey),
     /// Atende os amigos neste computador, no lugar do outro.
     UseHere,
     /// Alguém de um servidor.
@@ -142,7 +151,7 @@ pub struct FriendsView<'a> {
     pub elsewhere: bool,
 }
 
-/// “Seu ID:”, o ID em destaque e o botão que o copia, em uma linha.
+/// O meu ID em destaque, e o botão que o copia.
 pub fn id_line<'a>(
     t: &'a Texts,
     code: &'a str,
@@ -150,9 +159,8 @@ pub fn id_line<'a>(
     side: f32,
 ) -> Element<'a, Message> {
     let f = &t.friends;
-    let words = text(format!("{}:", f.your_id)).size(13).style(theme::tinted(|c| c.secondary));
-    let code = text(code).size(15).font(fonts::BOLD).style(theme::tinted(|c| c.accent));
-    let words = row![words, code.wrapping(text::Wrapping::None)].spacing(8).align_y(Center);
+    let code = text(code).size(14).font(fonts::BOLD).style(theme::tinted(|c| c.accent));
+    let words = column![caption(f.your_id), code.wrapping(text::Wrapping::None)].spacing(2);
     let copy = super::done::done(Icon::Copy, copied, f.copy, side, send(FriendsMessage::CopyId));
     row![words.width(Fill), copy].spacing(8).align_y(Center).into()
 }
@@ -209,7 +217,7 @@ impl<'a> FriendsView<'a> {
         let (number, content) = match open {
             _ if !self.is_on => (0, self.off()),
             Some((key, live)) => (number(key), self.talk(key, live, false)),
-            None => (1, self.list()),
+            None => (1, self.list(true)),
         };
         let content = super::motion::enter(number, content);
         container(content).width(PANEL).height(Fill).clip(true).style(theme::block).into()
@@ -221,12 +229,11 @@ impl<'a> FriendsView<'a> {
         open.filter(|key| self.circle.lives.contains_key(key))
     }
 
-    /// Na tela inicial: com uma conversa no meio, a lista continua aqui.
+    /// Na tela inicial, ao lado das salas ou da conversa que ocupa o meio. Clicar em alguém troca o
+    /// que está lá, e por isso não há outro botão para escrever.
     pub fn beside(self) -> Element<'a, Message> {
-        if self.large().is_none() {
-            return self.view();
-        }
-        let content = super::motion::enter(1_u64, self.list());
+        let list = if self.is_on { self.list(false) } else { self.off() };
+        let content = super::motion::enter(1_u64, list);
         container(content).width(PANEL).height(Fill).clip(true).style(theme::block).into()
     }
 
@@ -271,17 +278,22 @@ impl<'a> FriendsView<'a> {
         container(stack![face, dot]).width(FACE).height(FACE).into()
     }
 
-    /// Quem eu sou, como adicionar alguém, e todos.
-    fn list(self) -> Element<'a, Message> {
-        let t = &self.t.friends;
-        let circle = self.circle;
-        let id = self.code.map(|code| id_line(self.t, code, circle.copied, theme::CONTROL_SMALL));
-        let ready = (!circle.draft.trim().is_empty()).then(|| send(FriendsMessage::Add));
-        let field = input(t.add_hint, &circle.draft, |text| send(FriendsMessage::Draft(text)));
-        let add = row![
-            field.on_submit_maybe(ready.clone()),
-            action(t.add, Kind::Secondary, theme::SMALL).on_press_maybe(ready),
-        ];
+    /// O nome da lista, a busca e, aberto, o campo do ID de alguém novo.
+    fn above(self) -> Element<'a, Message> {
+        let (t, circle) = (&self.t.friends, self.circle);
+        let folder = super::hubs::tool(Icon::Folder, Kind::Quiet)
+            .on_press(send(FriendsMessage::Name(Some(Naming::default()))));
+        let add = super::hubs::tool(Icon::Friend, Kind::Primary)
+            .on_press(send(FriendsMessage::Adding(!circle.adding)));
+        let name = text(t.title).size(17).font(fonts::BOLD).width(Fill);
+        let head = row![name, hinted(folder, t.folder_new), hinted(add, t.add_title)].spacing(6);
+        let elsewhere = self.elsewhere.then(|| {
+            let here = small(t.use_here, Kind::Primary, theme::SMALL);
+            let here = here.on_press(send(FriendsMessage::UseHere));
+            let words = text(t.elsewhere).size(13).width(Fill);
+            let content = row![words, here].spacing(8).align_y(Center);
+            container(content).padding(10).width(Fill).style(theme::panel)
+        });
         let trouble = circle.trouble.map(|trouble| {
             caption(match trouble {
                 Trouble::BadId => t.bad_id,
@@ -291,29 +303,44 @@ impl<'a> FriendsView<'a> {
             })
             .style(theme::tinted(|c| c.warning))
         });
-        let elsewhere = self.elsewhere.then(|| {
-            let here = small(t.use_here, Kind::Primary, theme::SMALL);
-            let here = here.on_press(send(FriendsMessage::UseHere));
-            let words = text(t.elsewhere).size(13).width(Fill);
-            let content = row![words, here].spacing(8).align_y(Center);
-            container(content).padding(10).width(Fill).style(theme::panel)
+        let form = circle.adding.then(|| {
+            let ready = (!circle.draft.trim().is_empty()).then(|| send(FriendsMessage::Add));
+            let field = input(t.add_hint, &circle.draft, |text| send(FriendsMessage::Draft(text)));
+            let field = field.id(NEW_FRIEND).on_submit_maybe(ready.clone());
+            let add = action(t.add, Kind::Primary, theme::SMALL).on_press_maybe(ready);
+            column![row![field, add].spacing(8)].push(trouble).spacing(6)
         });
-        let folder = super::hubs::tool(Icon::Folder, Kind::Quiet)
-            .on_press(send(FriendsMessage::Name(Some(Naming::default()))));
-        let head = row![title(t.title), space::horizontal(), hinted(folder, t.folder_new)];
-        let top = column![head.align_y(Center)]
+        let seek =
+            super::sheet::find(t.seek, &circle.seek, |text| send(FriendsMessage::Seek(text)));
+        column![head.align_y(Center)]
             .push(elsewhere)
-            .push(id)
-            .push(column![add.spacing(8)].push(trouble).spacing(6))
+            .push(form)
+            .push(seek)
             .spacing(14)
-            .padding(16);
-        let edge = container(space()).width(Fill).height(1).style(theme::plain(|c| c.edge));
+            .padding(Padding::new(16.0).bottom(10))
+            .into()
+    }
 
-        let all = || self.friends.iter().enumerate();
+    /// `has_talk`: ao lado de cada um, o botão que abre a conversa aqui mesmo.
+    fn list(self, has_talk: bool) -> Element<'a, Message> {
+        let t = &self.t.friends;
+        let circle = self.circle;
+        let edge = || container(space()).width(Fill).height(1).style(theme::plain(|c| c.edge));
+
+        // Com um nome procurado, só quem o tem, e tudo aberto.
+        let wanted = crate::emoji::flat(circle.seek.trim());
+        let is_seeking = !wanted.is_empty();
+        let fits = |friend: &Friend| {
+            !is_seeking
+                || crate::emoji::flat(&friend.name).contains(&wanted)
+                || crate::emoji::flat(&friend.code).contains(&wanted)
+        };
+        let all = || self.friends.iter().enumerate().filter(|(_, friend)| fits(friend));
         let with = |bond| all().filter(move |(_, friend)| friend.bond == bond);
         let wants: Vec<_> =
             with(Bond::Wants).map(|(index, friend)| self.wants(index, friend)).collect();
-        let asked: Vec<_> = with(Bond::Asked).map(|(_, friend)| self.asked(friend)).collect();
+        let asked: Vec<_> =
+            with(Bond::Asked).map(|(_, friend)| self.asked(friend, has_talk)).collect();
         let is_online =
             |friend: &Friend| self.live(friend).is_some_and(|(_, live)| live.is_online());
         // Os de cada parte, quem está aberto primeiro e, entre iguais, pelo nome.
@@ -323,7 +350,7 @@ impl<'a> FriendsView<'a> {
             some
         };
         let shown = |some: Vec<(usize, &'a Friend)>| -> Vec<_> {
-            some.into_iter().map(|(index, friend)| self.friend(index, friend)).collect()
+            some.into_iter().map(|(index, friend)| self.friend(index, friend, has_talk)).collect()
         };
         // Um fixado aparece uma vez só, no alto, mesmo que esteja em uma pasta.
         let is_loose =
@@ -332,38 +359,48 @@ impl<'a> FriendsView<'a> {
         let pinned = shown(sorted(&|it| it.pinned));
         let online = shown(sorted(&|it| is_loose(it) && is_online(it)));
         let offline = shown(sorted(&|it| is_loose(it) && !is_online(it)));
-        let head = |name: &'a str, count: String| {
-            let name = text(name).size(12).font(fonts::BOLD).style(theme::tinted(|c| c.secondary));
-            row![name.wrapping(text::Wrapping::None), caption(count)].spacing(6)
+        let is_empty = |rows: &[Element<'a, Message>]| rows.is_empty();
+        let mut found = !is_empty(&requests) || !is_empty(&pinned);
+        found |= !is_empty(&online) || !is_empty(&offline);
+        let below = |is_shut: bool, rows: Vec<Element<'a, Message>>| {
+            let rows = container(column(rows).spacing(2)).padding(Padding::ZERO.top(4));
+            super::motion::fold(is_shut, rows)
         };
-        let part = |name: &'a str, rows: Vec<Element<'a, Message>>| {
+        let part = |name: &'a str, part: Part, rows: Vec<Element<'a, Message>>| {
             (!rows.is_empty()).then(|| {
-                let head = container(head(name, rows.len().to_string()));
-                column![head.padding(Padding::ZERO.left(8)), column(rows).spacing(2)].spacing(6)
+                let is_shut = !is_seeking && circle.shut.contains(&part);
+                let press = send(FriendsMessage::Shut(part, !is_shut));
+                let head = format!("{name} · {}", rows.len());
+                column![super::sheet::folding(head, is_shut, press), below(is_shut, rows)]
             })
         };
-        let folders = self.folders.iter().enumerate().map(|(index, folder)| {
+        let mut folders = Vec::new();
+        for (index, folder) in self.folders.iter().enumerate() {
             let inside = sorted(&|it| !it.pinned && it.folder == folder.name);
+            if is_seeking && inside.is_empty() {
+                continue;
+            }
+            found |= !inside.is_empty();
             let open = inside.iter().filter(|(_, it)| is_online(it)).count();
-            let icon = if folder.folded { Icon::Forward } else { Icon::ChevronDown };
-            let icon = super::icons::icon(icon, 11.0, |c| c.secondary);
-            let count = format!("{open}/{}", inside.len());
-            let line = row![icon, head(&folder.name, count)].spacing(6).align_y(Center);
-            let line = button(line)
-                .kind(Kind::Quiet)
-                .padding([4, 8])
-                .width(Fill)
-                .on_press(send(FriendsMessage::Fold(index)));
-            let rows = container(column(shown(inside)).spacing(2)).padding(Padding::ZERO.top(4));
-            let rows = super::motion::fold(folder.folded, rows);
-            column![spot(line, Target::Folder(index)), rows].into()
+            let head = format!("{} · {open}/{}", folder.name, inside.len());
+            let is_shut = !is_seeking && folder.folded;
+            let line = super::sheet::folding(head, is_shut, send(FriendsMessage::Fold(index)));
+            let line = spot(line, Target::Folder(index));
+            folders.push(column![line, below(is_shut, shown(inside))].into());
+        }
+        let list = column![].push(part(t.requests, Part::Requests, requests));
+        let list = list.push(part(t.pinned, Part::Pinned, pinned)).extend(folders);
+        let list = list.push(part(t.online, Part::Online, online));
+        let list = list.push(part(t.offline, Part::Offline, offline)).spacing(12);
+        let has_none = self.friends.iter().all(|friend| friend.bond == Bond::Refused);
+        let none = if has_none { Some(t.none) } else { (!found).then_some(t.nobody) };
+        let list = list.push(none.map(|words| container(quiet(words)).padding([0, 8])));
+        let id = self.code.map(|code| {
+            let id = id_line(self.t, code, circle.copied, theme::CONTROL_SMALL);
+            column![edge(), container(id).padding([12, 16])]
         });
-        let is_empty = self.friends.iter().all(|friend| friend.bond == Bond::Refused);
-        let list = column![].push(part(t.requests, requests)).push(part(t.pinned, pinned));
-        let list = list.extend(folders).push(part(t.online, online)).push(part(t.offline, offline));
-        let list = list.spacing(16);
-        let list = list.push(is_empty.then(|| container(quiet(t.none)).padding([0, 8])));
-        column![top, edge, scroll(container(list).padding([12, 8]))].into()
+        let list = container(scroll(container(list).padding([4, 8]))).height(Fill);
+        column![self.above(), list].push(id).into()
     }
 
     /// Alguém quer entrar na lista.
@@ -384,7 +421,7 @@ impl<'a> FriendsView<'a> {
     }
 
     /// Pedi, e falta a pessoa aceitar.
-    fn asked(self, friend: &'a Friend) -> Element<'a, Message> {
+    fn asked(self, friend: &'a Friend, has_talk: bool) -> Element<'a, Message> {
         let t = &self.t.friends;
         let has_arrived = self.circle.delivered.contains(&friend.code);
         let status = if has_arrived { t.waiting_answer } else { t.waiting_open };
@@ -397,7 +434,7 @@ impl<'a> FriendsView<'a> {
         // De quem só se tem o ID, não há nome nem como escrever antes de ela aceitar.
         let name = if friend.name.is_empty() { &friend.code } else { &friend.name };
         let words = column![self.name(name), caption(status)].spacing(2);
-        let talk = self.live(friend).map(|(key, _)| self.talk_with(key));
+        let talk = self.live(friend).filter(|_| has_talk).map(|(key, _)| self.talk_with(key));
         row![words.width(Fill)]
             .push(talk)
             .push(hinted(give_up, self.t.actions.cancel))
@@ -412,32 +449,41 @@ impl<'a> FriendsView<'a> {
         name.wrapping(text::Wrapping::None).into()
     }
 
-    fn friend(self, index: usize, friend: &'a Friend) -> Element<'a, Message> {
-        let t = &self.t.friends;
+    fn friend(self, index: usize, friend: &'a Friend, has_talk: bool) -> Element<'a, Message> {
         if let Some((_, doubt)) =
             self.circle.asking.as_ref().filter(|(code, _)| *code == friend.code)
         {
             return self.doubt(friend, *doubt);
         }
+        let key = friend.key.parse::<PublicKey>().ok();
         let live = self.live(friend);
         let is_online = live.is_some_and(|(_, live)| live.is_online());
         let mood = live.and_then(|(_, live)| live.mood()).filter(|mood| mood.is_visible());
         let icon = live.and_then(|(key, _)| self.portraits.icon(Some(key)));
         let status = match live.and_then(|(_, live)| live.playing()) {
-            Some(playing) => playing_line(playing, icon, 118.0),
+            Some(playing) => Some(playing_line(playing, icon, 118.0)),
             None => match live.and_then(|(_, live)| live.listening()) {
-                Some(tune) => tune_line(tune),
+                Some(tune) => Some(tune_line(tune)),
                 None => {
                     let phrase = live.and_then(|(_, live)| live.phrase());
-                    let mood = || mood_line(self.t, mood, t.offline);
-                    phrase.map_or_else(mood, |it| phrase_line(it, 28))
+                    // Estar online ou fora já diz o nome do grupo, e a cor ao lado da foto.
+                    let mood = mood.filter(|mood| *mood != Mood::Online);
+                    let mood = || mood.map(|mood| mood_line(self.t, Some(mood), ""));
+                    phrase.map(|it| phrase_line(it, 28)).or_else(mood)
                 }
             },
         };
         let unread = live.map_or(0, |(_, live)| live.talk.chat.unread);
         let unread = super::widgets::count(unread);
-        let words = column![self.name(&friend.name), status].spacing(1).width(Fill);
-        let key = friend.key.parse::<PublicKey>().ok();
+        let name = text(shorten(&friend.name, 22)).size(14).font(fonts::BOLD);
+        let is_open = key.is_some() && key == self.large();
+        let color: Pick = match (is_open, is_online) {
+            (true, _) => |c| c.accent,
+            (_, true) => |c| c.text,
+            _ => |c| c.secondary,
+        };
+        let name = name.wrapping(text::Wrapping::None).style(theme::tinted(color));
+        let words = column![name].push(status).spacing(1).width(Fill);
         let face = self.face(&friend.name, index + 1, key, live.map(|(_, live)| live), mood);
         let quiet = key.filter(|key| self.circle.quiet.contains(key));
         let quiet = quiet.map(|_| super::icons::icon(Icon::BellOff, 14.0, |c| c.secondary));
@@ -447,8 +493,7 @@ impl<'a> FriendsView<'a> {
             Some(_) => send(FriendsMessage::Expand(key)),
             None => Message::Profile(ProfileMessage::Open(key)),
         });
-        let talk = live.map(|(key, _)| self.talk_with(key));
-        let is_open = key.is_some() && key == self.large();
+        let talk = live.filter(|_| has_talk).map(|(key, _)| self.talk_with(key));
         let entry = button(container(content).center_y(Fill))
             .kind(if is_open { Kind::Selected } else { Kind::Quiet })
             .padding([0, 8])
@@ -554,7 +599,13 @@ impl<'a> FriendsView<'a> {
                 .on_press(send(FriendsMessage::Expand(key)));
             hinted(expand, self.t.hub.open_chat)
         });
-        let head = row![back, who].push(invite).push(expand).spacing(6);
+        // De volta ao lado da chamada, quando há uma.
+        let aside = (is_large && self.can_invite).then(|| {
+            let size = (theme::MEDIUM, theme::CONTROL_SMALL);
+            super::widgets::with_icon(Icon::Aside, t.aside, (13.0, 8.0), Kind::Secondary, size)
+                .on_press(send(FriendsMessage::Aside(key)))
+        });
+        let head = row![back, who].push(invite).push(aside).push(expand).spacing(6);
         let head = head.padding([10, 6]).align_y(Center);
         let edge = container(space()).width(Fill).height(1).style(theme::plain(|c| c.edge));
         let chat = ChatView {
@@ -574,7 +625,7 @@ impl<'a> FriendsView<'a> {
             }),
         };
         let chat = chat.view().map(move |message| to_friend(key, message));
-        column![head, edge, space().height(12), chat].into()
+        column![head, edge, chat].into()
     }
 }
 

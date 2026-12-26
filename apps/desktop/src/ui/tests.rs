@@ -328,7 +328,7 @@ fn members_are_grouped_by_grade() {
     assert_eq!(names(&hubs)[0], "Administração: Leo Ótimo");
     hubs.page = Some(HubPage::Talk(0));
     let page = hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
-    assert!(simulate(page, USUAL).find("BOTs — 1").is_ok());
+    assert!(simulate(page, USUAL).find("BOTS · 1").is_ok());
 }
 
 /// Quem atende vê só a conversa com quem escolheu, e quem não cuida não escreve nos avisos.
@@ -404,7 +404,7 @@ fn categories_fold_and_channels_move_between_them() {
         let t = language.texts();
         let view = || hub_view(t, &servers, &hubs);
         let page = || view().view(HubPage::Talk(0));
-        let sent = click(page(), USUAL, "Counter-Strike");
+        let sent = click(page(), USUAL, "COUNTER-STRIKE · 4");
         assert!(matches!(sent[..], [Message::Hub(HubMessage::Fold(0, 1))]), "{sent:?}");
         let has = |words: &str| simulate(page(), USUAL).find(words).is_ok();
         assert!(has("# clipes") && has("time dois"), "aberta");
@@ -507,7 +507,7 @@ fn a_voice_channel_hides_who_is_in_it() {
             assert!(
                 matches!(sent[..], [Message::Hub(HubMessage::JoinVoice(0, id))] if id == voice)
             );
-            let sent = click(list(), USUAL, t.hub.voices);
+            let sent = click(list(), USUAL, &format!("{} · 2", t.hub.voices.to_uppercase()));
             assert!(matches!(sent[..], [Message::Hub(HubMessage::Shut(0, None))]), "{sent:?}");
             let by_key = keyboard::sent_by(list(), USUAL);
             let is_arrow = |it: &Message| matches!(it, Message::Hub(HubMessage::Shut(0, Some(id))) if *id == voice);
@@ -517,7 +517,7 @@ fn a_voice_channel_hides_who_is_in_it() {
             let (_, items) = view.sign_options(0, Sign::Voice(voice)).unwrap();
             assert!(items.iter().any(|it| matches!(it, Item::Action(name, _) if *name == label)));
             // Na tela inicial, o canal continua ali, com a seta que o abre de novo.
-            let side = || Home { servers: &servers, hubs: &hubs, ..home(t) }.list();
+            let side = || Home { servers: &servers, hubs: &hubs, ..home(t) }.list(true);
             assert!(simulate(side(), USUAL).find("voz").is_ok());
             assert_eq!(simulate(side(), USUAL).find("Leo").is_err(), is_shut);
             assert!(keyboard::sent_by(side(), USUAL).iter().any(is_arrow));
@@ -1276,11 +1276,14 @@ fn friends_are_reachable() {
             let nameless = Home { nickname: "", ..home(t) }.view();
             let sent = click(nameless, size, t.settings.configure);
             assert!(matches!(sent[..], [Message::OpenProfile]), "{sent:?}");
-            // Sem um ID escrito, não há o que adicionar.
+            // O campo abre pelo botão. Sem um ID escrito, não há o que adicionar.
+            assert!(simulate(with_friends(t, &all), size).find(f.add).is_err());
+            all.adding = true;
             assert!(click(with_friends(t, &all), size, f.add).is_empty());
             all.draft = "9be7".into();
             let sent = click(with_friends(t, &all), size, f.add);
             assert!(matches!(sent[..], [Message::Friends(Said::Add)]), "{sent:?}");
+            all.adding = false;
             for (label, yes) in [(f.accept, true), (f.refuse, false)] {
                 let sent = click(with_friends(t, &all), tall, label);
                 let is_it = |it: &Message| matches!(it, Message::Friends(Said::Answer(_, on)) if *on == yes);
@@ -1306,6 +1309,7 @@ fn friends_are_reachable() {
             all.asking = None;
             // A conversa: escrever vai para ela, e não para a sala.
             all.open = Some(leo);
+            all.is_large = true;
             let chat = &mut all.lives.get_mut(&leo).unwrap().talk.chat;
             chat.choose(Recipient { id: Some(PeerId(1)), name: "Leo".into() });
             chat.write("bora?");
@@ -1618,7 +1622,7 @@ fn a_voice_channel_folds_little_by_little() {
         is_shut.set(false);
         let view = iced::widget::responsive(|_| {
             let home = Home { servers: servers(is_shut.get()), hubs: &hubs, ..home(t) };
-            if name == "inicio" { home.list() } else { home.hub().view(HubPage::Talk(0)) }
+            if name == "inicio" { home.list(true) } else { home.hub().view(HubPage::Talk(0)) }
         });
         let mut screen = simulate(Element::new(Nudge(view.into(), &changed)), USUAL);
         let draw = |screen: &mut Simulator<'_, Message>| {
@@ -1748,7 +1752,7 @@ fn minimizing_waits_for_the_mouse_and_floating_has_a_name() {
         Some(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)),
         Some(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)),
     );
-    let corner = (1248.0, 74.0);
+    let corner = (1242.0, 94.0);
     let sent = play(view(), &[(corner.0, corner.1, down), (corner.0, corner.1, up)]);
     assert!(matches!(sent[..], [Message::PlaceCall(CallPlace::Small)]), "{sent:?}");
 }
@@ -1961,7 +1965,7 @@ fn minimizing_never_covers_anyone() {
                 assert!(found.bounds().x < size.width - 44.0, "{count} {size:?} {name}");
             }
             // No canto de cima da direita do palco, e só com o mouse na chamada.
-            let at = (size.width - 10.0 - 6.0 - 16.0, 52.0 + 6.0 + 16.0);
+            let at = (size.width - 16.0 - 6.0 - 16.0, 56.0 + 16.0 + 6.0 + 16.0);
             let press = Some(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left));
             let lift = Some(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left));
             let mut screen = simulate(view(), size);
@@ -2069,8 +2073,8 @@ fn friends_open_beside_a_server() {
             hubs.friends = false;
             let view = |hubs: &Hubs| {
                 let mut screen = simulate(hub_view(t, &servers, hubs).view(HubPage::Talk(0)), size);
-                let id = format!("{}:", t.friends.your_id);
-                let staff = format!("{} — 2", t.hub.staff);
+                let id = t.friends.your_id.to_owned();
+                let staff = format!("{} · 2", t.hub.staff.to_uppercase());
                 [id, staff].map(|it| screen.find(it.as_str()).is_ok())
             };
             assert_eq!(view(&hubs), [false, size == USUAL]);
@@ -2225,7 +2229,7 @@ fn voices_show_only_who_the_person_wants() {
     let t = Language::PortugueseBrazil.texts();
     let (servers, mut hubs) = hub(nekoyobu_hub::Role::Owner);
     let has = |hubs: &Hubs, only_friends, me, name: &str| {
-        let view = Home { servers: &servers, hubs, only_friends, me, ..home(t) }.list();
+        let view = Home { servers: &servers, hubs, only_friends, me, ..home(t) }.list(true);
         simulate(view, USUAL).find(name).is_ok()
     };
     let (ana, me) = (Some(PublicKey([9; 32])), Some(PublicKey([1; 32])));
@@ -2249,8 +2253,8 @@ fn voices_show_only_who_the_person_wants() {
     assert!(!has(&hubs, true, ana, "Leo") && !has(&hubs, true, ana, "voz"));
 }
 
-/// Clicar em um amigo abre a conversa no meio da tela, e o ícone ao lado, no lugar da lista. Com o
-/// teclado também.
+/// Clicar em um amigo abre a conversa no meio da tela. O ícone ao lado, que a abre no lugar da lista,
+/// só existe fora da tela inicial. Com o teclado também.
 #[test]
 fn friends_open_a_talk_in_the_middle_or_beside() {
     let t = Language::PortugueseBrazil.texts();
@@ -2262,6 +2266,8 @@ fn friends_open_a_talk_in_the_middle_or_beside() {
         |it: &Message| matches!(it, Message::Friends(FriendsMessage::Expand(key)) if *key == leo);
     let talks =
         |it: &Message| matches!(it, Message::Friends(FriendsMessage::Open(key)) if *key == leo);
+    assert!(sent.iter().any(opens) && !sent.iter().any(talks), "{sent:?}");
+    let sent = keyboard::sent_by(friends(t, &circle).view(), Size::new(300.0, 800.0));
     assert!(sent.iter().any(opens) && sent.iter().any(talks), "{sent:?}");
     let sent = click(view(), USUAL, "Leo");
     assert!(matches!(&sent[..], [one] if opens(one)), "{sent:?}");
@@ -2517,7 +2523,8 @@ fn friends_are_kept_in_folders_and_pinned_on_top() {
             found.map(|it| it.visible_bounds().unwrap().y)
         };
         // Um fixado vem antes das pastas, e uma pasta, antes de quem não está em nenhuma.
-        let (pinned, folder) = (place("Bia Fernandes").unwrap(), place("Time do CS").unwrap());
+        let (pinned, folder) =
+            (place("Bia Fernandes").unwrap(), place("TIME DO CS · 1/1").unwrap());
         let (inside, loose) =
             (place("Leo").unwrap(), place(&super::widgets::shorten("Um nome comprido demais", 22)));
         assert!(pinned < folder && folder < inside);
@@ -2572,7 +2579,7 @@ fn a_profile_leaves_and_arrives_by_the_buttons() {
             Preferences { carrying: &saved, ..preferences(t, Tab::Profile, &sounds, &devices) };
         assert!(simulate(page.view(), tall).find("K7QW-MRT4-XH2P-ZN8C").is_ok());
         // Vincular pede um nome antes. Só o principal vincula, copia a conta e desvincula.
-        let sent = press(&Carry::Idle, false, s.link);
+        let sent = press(&Carry::Idle, false, t.prefs.link);
         assert!(matches!(sent[..], [Message::Carry(CarryMessage::Link)]), "{sent:?}");
         assert!(press(&naming(" "), false, s.link).is_empty());
         let sent = press(&naming("Notebook"), false, s.link);
@@ -2581,7 +2588,7 @@ fn a_profile_leaves_and_arrives_by_the_buttons() {
             let computers = computers(is_main);
             let page = preferences(t, Tab::Profile, &sounds, &devices);
             let page = Preferences { computers: &computers, ..page };
-            for label in [s.unlink, s.link, s.carry_out] {
+            for label in [s.unlink, t.prefs.link, s.carry_out] {
                 assert_eq!(simulate(page.view(), tall).find(label).is_ok(), is_main, "{label}");
             }
             if is_main {
@@ -2783,7 +2790,6 @@ fn preferences<'a>(
         pin_form: None,
         has_pin: false,
         t,
-        dark: true,
         tab,
         language: Language::Spanish,
         theme: ThemeChoice::Dark,
@@ -2816,6 +2822,7 @@ fn preferences<'a>(
         servers_test: None,
         safety: Safety { calls: Some(&[]), blocked: &[], friends: true, approval: true },
         show_level: true,
+        seeking: Box::leak(Box::default()),
     }
 }
 
@@ -2897,6 +2904,21 @@ fn tiles() -> Vec<Tile> {
     ]
 }
 
+/// O mesmo, como em uma chamada de verdade: cada pessoa também tem o próprio quadro.
+fn everyone_and(tiles: &[Tile]) -> Vec<Tile> {
+    let who = [(None, "Gabriel"), (Some(0), "Leo"), (Some(1), "Bia"), (Some(2), "Ana Clara")];
+    let people = who.into_iter().chain([(Some(3), "Mateus")]).map(|(id, name)| Tile {
+        owner: Owner::Person(id.map(PeerId)),
+        name: name.into(),
+        screen: None,
+        picture: None,
+        volume: id.map(|_| 100),
+        watchers: Vec::new(),
+        ..tiles[0].clone()
+    });
+    people.chain(tiles.iter().cloned()).collect()
+}
+
 /// Eventos do mouse no palco, um depois do outro.
 fn mouse(tiles: &[Tile], steps: &[(f32, f32, Option<iced::mouse::Event>)]) -> Vec<Message> {
     let snapshot = room(4);
@@ -2972,8 +2994,8 @@ fn stage_is_arranged_with_the_mouse() {
     use iced::mouse::{Button, Event::ButtonPressed, Event::ButtonReleased};
     let tiles = tiles();
     let (down, up) = (Some(ButtonPressed(Button::Left)), Some(ButtonReleased(Button::Left)));
-    // Leo à esquerda, Bia à direita e a minha embaixo, como na foto “palco”.
-    let (leo, mine) = ((550.0, 150.0), (780.0, 480.0));
+    // Leo à esquerda, Bia à direita e a minha embaixo, sem as pessoas.
+    let (leo, mine) = ((550.0, 180.0), (780.0, 500.0));
     let sent = mouse(&tiles, &[(leo.0, leo.1, down), (leo.0 + 2.0, leo.1, up)]);
     let first = Owner::Peer(PeerId(0));
     assert!(
@@ -2986,9 +3008,9 @@ fn stage_is_arranged_with_the_mouse() {
         "{sent:?}"
     );
     // Soltar fora de todas não muda nada, e nem conta como clique.
-    assert!(mouse(&tiles, &[(leo.0, leo.1, down), (420.0, 500.0, up)]).is_empty());
+    assert!(mouse(&tiles, &[(leo.0, leo.1, down), (400.0, 600.0, up)]).is_empty());
     // Pelo canto, ela cresce.
-    let corner = (768.0, 338.0);
+    let corner = (775.0, 380.0);
     let sent = mouse(&tiles, &[(corner.0, corner.1, down), (corner.0 + 200.0, corner.1, up)]);
     assert!(
         matches!(sent[..], [Message::Stage(StageMessage::Size(owner, size))]
@@ -2996,7 +3018,7 @@ fn stage_is_arranged_with_the_mouse() {
         "{sent:?}"
     );
     // Sozinha, também muda de tamanho. Aqui, pela borda de baixo.
-    let low = (780.0, 614.0);
+    let low = (780.0, 649.0);
     let sent = mouse(&tiles[..1], &[(low.0, low.1, down), (low.0, low.1 - 120.0, up)]);
     assert!(
         matches!(sent[..], [Message::Stage(StageMessage::Size(owner, size))]
@@ -3011,13 +3033,13 @@ fn stage_is_arranged_with_the_mouse() {
         "{sent:?}"
     );
     // Clicar em qualquer lugar de uma que não assisto também começa a assistir.
-    let sent = mouse(&tiles, &[(900.0, 120.0, down), (900.0, 120.0, up)]);
+    let sent = mouse(&tiles, &[(900.0, 150.0, down), (900.0, 150.0, up)]);
     assert!(
         matches!(sent[..], [Message::Stage(StageMessage::Watch(Feed::Screen, PeerId(1), true))]),
         "{sent:?}"
     );
     // “Assistir” não amplia nem arrasta.
-    let sent = mouse(&tiles, &[(1003.0, 189.0, down), (1003.0, 189.0, up)]);
+    let sent = mouse(&tiles, &[(1003.0, 231.0, down), (1003.0, 231.0, up)]);
     assert!(
         matches!(sent[..], [Message::Stage(StageMessage::Watch(Feed::Screen, PeerId(1), true))]),
         "{sent:?}"
@@ -3053,9 +3075,9 @@ fn links_answer_to_the_mouse() {
     let sent = press(Some("youtu.be"), (100.0, -60.0));
     assert!(is_link(&sent), "{sent:?}");
     // No próprio link, dentro do texto. Ao lado dele, copia a mensagem inteira.
-    let sent = press(None, (1130.0, 143.0));
+    let sent = press(None, (1130.0, 170.0));
     assert!(is_link(&sent), "{sent:?}");
-    let sent = press(None, (1030.0, 143.0));
+    let sent = press(None, (1010.0, 170.0));
     assert!(matches!(sent[..], [Message::Chat(ChatMessage::Copy(0))]), "{sent:?}");
 }
 
@@ -3141,11 +3163,11 @@ fn films_answer_to_the_mouse() {
         screen.into_messages().collect::<Vec<_>>()
     };
     let mine = films.lines[3].files[0].id;
-    let sent = press(1130.0, 496.0, Button::Left);
+    let sent = press(1114.0, 469.0, Button::Left);
     assert!(matches!(sent[..], [Message::Chat(ChatMessage::Play(id))] if id == mine), "{sent:?}");
-    let sent = press(1230.0, 451.0, Button::Left);
+    let sent = press(1233.0, 416.0, Button::Left);
     assert!(matches!(sent[..], [Message::Chat(ChatMessage::Accept(id))] if id == mine), "{sent:?}");
-    let sent = press(1130.0, 496.0, Button::Right);
+    let sent = press(1114.0, 469.0, Button::Right);
     let is_menu = matches!(sent[..], [Message::Menu(Some(Menu { target: Target::File(id), .. }))]
         if id == mine);
     assert!(is_menu, "{sent:?}");
@@ -3331,9 +3353,9 @@ fn main_buttons_are_reachable(language: Language) {
     let (alone, full) = (room(0), room(14));
     let t = language.texts();
     for size in [SMALLEST, USUAL] {
-        // Um botão só: com um convite no campo, ele entra.
-        assert!(simulate(home(t).view(), size).find(t.home.create).is_err());
-        let sent = click(home(t).view(), size, t.home.join_room);
+        // Com um convite no campo, dá para entrar, e criar continua onde estava.
+        assert!(matches!(click(home(t).view(), size, t.home.create)[..], [Message::PrepareRoom]));
+        let sent = click(home(t).view(), size, t.home.join);
         assert!(matches!(sent[..], [Message::PrepareJoin]), "{sent:?}");
         let saved = saved_rooms();
         let view = |forgetting| asked(Home { rooms: &saved, forgetting, ..home(t) });
@@ -3353,7 +3375,7 @@ fn main_buttons_are_reachable(language: Language) {
         assert!(matches!(sent[..], [Message::Forget(0)]), "{sent:?}");
         // Sem convite, só dá para criar.
         let uninvited = || Home { invite: "", ..home(t) }.view();
-        assert!(simulate(uninvited(), size).find(t.home.join_room).is_err());
+        assert!(click(uninvited(), size, t.home.join).is_empty());
         assert!(matches!(click(uninvited(), size, t.home.create)[..], [Message::PrepareRoom]));
         for snapshot in [&alone, &full] {
             let view = || call(t, snapshot, &[]).view();
@@ -3567,7 +3589,7 @@ fn every_label_fits_its_fixed_button() {
         labels.push((r.float, super::call::FLOAT_NARROW, 13.0, SEMIBOLD, 25.0));
         labels.push((cam.start, theme::LARGE, 14.0, BOLD, 0.0));
         let f = &t.files;
-        labels.push((f.accept, super::files::ACCEPT, 12.0, BOLD, 0.0));
+        labels.push((f.accept, 141.0, 12.0, BOLD, 0.0));
         labels.push((f.show, theme::MEDIUM, 12.0, BOLD, 0.0));
         labels.extend([f.pause, f.resume].map(|label| (label, theme::SMALL, 12.0, BOLD, 0.0)));
         labels.push((cam.search, theme::LARGE, 12.0, BOLD, 0.0));
@@ -4605,7 +4627,7 @@ fn photos() {
     let voices = CallView { side: Some(Side::People), ..base(&channel) };
     photo("canal-voz", true, USUAL, voices.view());
     photo("canal-voz-so", true, USUAL, base(&alone).view());
-    let telas = tiles();
+    let telas = everyone_and(&tiles());
     photo("canal-voz-telas", true, USUAL, CallView { tiles: &telas, ..base(&channel) }.view());
     let (with_pictures, pictures) = hub_with_pictures();
     let pictures = |t| hub_view(t, &with_pictures, &pictures).view(HubPage::Talk(0));
@@ -5101,7 +5123,7 @@ fn photos() {
         [("efeitos-escolher", pt, true, USUAL), ("efeitos-escolher-min-es", es, false, SMALLEST)]
     {
         let page = preferences(t, Tab::Profile, &sounds, &devices);
-        let page = Preferences { portraits: around, dark, ..page };
+        let page = Preferences { portraits: around, ..page };
         photo(name, dark, size, page.view());
     }
     photo("amigos-chat-largo", true, WIDE, amid(&saved, &all).view());
@@ -5275,8 +5297,9 @@ fn photos() {
         sharing: Some(Some(false)),
         ..call(pt, &some, &speaking)
     };
-    photo("palco", true, USUAL, staged(None, &shown).view());
-    photo("palco-min", true, SMALLEST, staged(None, &shown).view());
+    let everyone = everyone_and(&shown);
+    photo("palco", true, USUAL, staged(None, &everyone).view());
+    photo("palco-min", true, SMALLEST, staged(None, &everyone).view());
     let leo = Some(Owner::Peer(PeerId(0)));
     photo("palco-destaque", true, USUAL, staged(leo, &shown).view());
     photo("palco-destaque-min", true, SMALLEST, staged(leo, &shown).view());
@@ -5312,6 +5335,9 @@ fn photos() {
         camera(Owner::Camera(Some(PeerId(2))), "Ana Clara"),
     ];
     sized.extend(extra.clone());
+    let three = tiles();
+    photo("palco-tres", true, USUAL, staged(None, &three).view());
+    photo("palco-uma", true, USUAL, staged(None, &three[..1]).view());
     photo("palco-tamanhos", true, USUAL, staged(None, &sized).view());
     let mut faces = extra.to_vec();
     faces.extend(
@@ -5322,7 +5348,8 @@ fn photos() {
     );
     let only = CallView { sharing: None, camera_on: true, ..staged(None, &faces) };
     photo("palco-cameras", true, USUAL, only.view());
-    let mine = CallView { dark: false, sharing: Some(Some(true)), ..staged(None, &watched[2..]) };
+    let alone_on_air = everyone_and(&watched[2..]);
+    let mine = CallView { dark: false, sharing: Some(Some(true)), ..staged(None, &alone_on_air) };
     photo("palco-minha", false, USUAL, mine.view());
     let full = CallView { full_screen: Some(true), ..staged(leo, &shown) };
     photo("palco-cheia", true, USUAL, full.view());
@@ -5405,16 +5432,17 @@ fn bots_are_not_counted_as_people() {
         let page = hub_view(t, &servers, hubs).view(HubPage::Talk(0));
         simulate(page, USUAL).find(words).is_ok()
     };
-    let staff = |count: usize| format!("{} — {count}", t.hub.staff);
+    let staff = |count: usize| format!("{} · {count}", t.hub.staff.to_uppercase());
+    let bots = |count: usize| format!("{} · {count}", t.hub.bots.to_uppercase());
     hubs.lives[0].state.members[2].online = true;
     assert_eq!(hubs.lives[0].state.online(), 3);
-    assert!(has(&hubs, &staff(2)) && has(&hubs, &format!("{} — 1", t.moods.online)));
+    assert!(has(&hubs, &staff(2)) && has(&hubs, &format!("{} · 1", t.moods.online.to_uppercase())));
     hubs.lives[0].state.members[1].bot = true;
     hubs.lives[0].state.members[2].bot = true;
     assert_eq!(hubs.lives[0].state.online(), 1);
-    assert!(has(&hubs, &(t.hub.online)("1")) && has(&hubs, &staff(1)));
-    // Só com bots, o grupo fica sem número.
-    assert!(has(&hubs, t.moods.online) && has(&hubs, "Bia Fernandes"));
+    // Quem cuida do servidor continua com quem cuida. Os outros bots têm um grupo só deles.
+    assert!(has(&hubs, &(t.hub.online)("1")) && has(&hubs, &staff(2)));
+    assert!(has(&hubs, &bots(1)) && has(&hubs, "Bia Fernandes"));
 }
 
 /// Um bot tem a marca ao lado do nome, e ninguém lhe pede amizade por ali. A de antes da 0.20.0 dá

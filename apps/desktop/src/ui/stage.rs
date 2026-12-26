@@ -240,16 +240,12 @@ impl<'a> Stage<'a> {
     pub fn view(self) -> Element<'a, Message> {
         let focus = self.focused().map(|tile| tile.owner);
         responsive(move |size| {
-            // Ao lado das câmeras, as pessoas já estão no mosaico.
-            let has_everyone = self
-                .tiles
-                .iter()
-                .all(|tile| matches!(tile.owner, Owner::Camera(_) | Owner::Person(_)));
-            let has_strip = !has_everyone && size.height > ROOM_FOR_STRIP;
+            // No mosaico, as pessoas já têm o próprio quadro. Com uma tela ampliada, ficam embaixo.
+            let has_strip = matches!(focus, Some(Owner::Me | Owner::Peer(_)));
             let tiles = self.tiles.iter();
             let tiles = tiles
                 .map(|tile| (tile.owner, tile.size, self.tile(tile, focus == Some(tile.owner))));
-            let strip = has_strip.then(|| {
+            let strip = (has_strip && size.height > ROOM_FOR_STRIP).then(|| {
                 let strip = self.strip(size.width - 32.0);
                 container(strip).padding(Padding::from([0, 16]).bottom(12)).into()
             });

@@ -19,7 +19,7 @@ use crate::app::Message;
 /// O Linux desenha a própria moldura.
 pub const IS_OURS: bool = cfg!(windows);
 /// Altura da barra do topo, a mesma em todas as telas.
-pub const BAR: f32 = 52.0;
+pub const BAR: f32 = 56.0;
 /// Minimizar, maximizar e fechar.
 const CONTROL: f32 = 46.0;
 /// Largura dos três, que cada tela deixa livre no canto.
@@ -52,11 +52,17 @@ pub fn settled<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Mess
 }
 
 pub fn bar<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    bar_from(16.0, content)
+}
+
+/// O mesmo, com o conteúdo a partir daqui: onde começa a tela embaixo dele.
+pub fn bar_from<'a>(left: f32, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     let content = container(content)
-        .center_y(BAR)
+        .center_y(BAR - 1.0)
         .width(Fill)
-        .padding(iced::Padding::ZERO.left(16).right(16.0 + CONTROLS))
+        .padding(iced::Padding::ZERO.left(left).right(16.0 + CONTROLS))
         .style(theme::plain(|c| c.background));
+    let content = column![content, super::shell::line()];
     if !IS_OURS {
         return content.into();
     }

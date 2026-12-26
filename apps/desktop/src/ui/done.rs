@@ -29,8 +29,19 @@ pub fn done<'a>(
     size: f32,
     message: Message,
 ) -> Element<'a, Message> {
+    done_as(Kind::Secondary, (icon, done), words, size, message)
+}
+
+/// O mesmo, com outro botão.
+pub fn done_as<'a>(
+    kind: Kind,
+    (icon, done): (Icon, Option<Instant>),
+    words: &'a str,
+    size: f32,
+    message: Message,
+) -> Element<'a, Message> {
     let face = iced::widget::center(Element::new(Flip { icon, done }));
-    let button = button(face).kind(Kind::Secondary).padding(0).width(size).height(size);
+    let button = button(face).kind(kind).padding(0).width(size).height(size);
     hint(button.on_press(message), words, Side::Above)
 }
 

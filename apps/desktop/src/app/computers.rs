@@ -389,6 +389,8 @@ mod tests {
         assert!(main.gate.is_none());
         until([&mut main, &mut leo], "com Leo", |main, leo| online(main, l) && online(leo, a));
 
+        // O código de recuperação foi oferecido, e fica para depois.
+        let _ = main.recovery(RecoveryMessage::Later);
         // Desvincular pergunta antes. O principal não sai da própria lista.
         let laptop = main.computers.shown.all[1].0;
         let _ = main.recovery(RecoveryMessage::Ask(Some(Out::One(laptop))));

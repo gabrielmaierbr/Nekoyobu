@@ -30,7 +30,7 @@ use crate::portraits::Portraits;
 
 /// Abaixo desta largura, a lista da esquerda vira uma faixa só de ícones.
 const ROOMY: f32 = 1080.0;
-const CENTER: f32 = 880.0;
+const CENTER: f32 = 940.0;
 /// Salas lado a lado, e o convite e o botão em uma linha, a partir desta largura do centro.
 const PAIR: f32 = 560.0;
 /// Entre uma parte da tela e outra.
@@ -39,12 +39,16 @@ const APART: f32 = 18.0;
 const FACE: f32 = 28.0;
 const MOST_FACES: usize = 5;
 /// Altura de uma conversa recente.
-const TALK: f32 = 56.0;
+const TALK: f32 = 66.0;
 /// Sem isto no centro, a lista de amigos dá lugar.
 const NARROWEST: f32 = 400.0;
 /// De cada servidor na faixa, e na lista.
 const LARGE: f32 = 40.0;
-const SMALL: f32 = 32.0;
+const SMALL: f32 = 35.0;
+/// De cada linha da lista.
+const LINE: f32 = 54.0;
+/// A altura da arte no alto, que acompanha a largura do centro.
+const ART: [f32; 2] = [130.0, 162.0];
 
 #[derive(Clone, Copy)]
 pub struct Home<'a> {
@@ -153,13 +157,11 @@ fn names<'a>(all: impl Iterator<Item = &'a str>) -> String {
 impl<'a> Home<'a> {
     pub fn view(self) -> Element<'a, Message> {
         let is_start = self.friends.large().is_none();
-        let shell = Shell { home: self, server: None, roomy: ROOMY, is_start };
+        let shell = Shell { home: self, server: None, roomy: ROOMY, is_start, is_call: false };
         let body = responsive(move |size| {
             let center = shell.center(size);
             let has_friends = center - PANEL - GAP >= NARROWEST;
-            // Sem lugar para os dois, a conversa aberta fica sempre no meio.
-            let is_talking = !is_start || !has_friends;
-            let talk = is_talking.then(|| self.friends.middle()).flatten();
+            let talk = (!is_start).then(|| self.friends.middle()).flatten();
             let middle = talk.unwrap_or_else(|| {
                 let middle = if has_friends { center - PANEL - GAP } else { center };
                 enter(1_u64, widgets::scroll(self.center(middle)))
@@ -240,12 +242,19 @@ impl<'a> Home<'a> {
     }
 
     /// Os servidores, e quem está conversando em cada um.
-    pub fn list(self) -> Element<'a, Message> {
-        let label = text(self.t.hub.title).size(12).font(fonts::BOLD);
-        let label = label.style(theme::tinted(|c| c.secondary));
+    pub fn list(self, is_start: bool) -> Element<'a, Message> {
+        let start = text(self.t.home.start).size(14).font(fonts::BOLD);
+        let start = row![mark(Icon::Home, 17.0), widgets::level(start)].spacing(11);
+        let start = button(container(start.align_y(Center)).center_y(Fill))
+            .kind(if is_start { Kind::Selected } else { Kind::Quiet })
+            .padding([0, 13])
+            .width(Fill)
+            .height(theme::CONTROL_LARGE - 2.0)
+            .on_press(go(None));
+        let label = super::sheet::group(self.t.hub.title);
         let head = row![label, space::horizontal(), self.add(theme::CONTROL_SMALL)];
-        let head = container(head.align_y(Center)).padding(Padding::from([0, 8]).top(2));
-        let mut rows = vec![head.into()];
+        let head = container(head.align_y(Center)).padding(Padding::from([0, 8]).top(8));
+        let mut rows = vec![start.into(), head.into()];
         if self.servers.is_empty() {
             let choices =
                 [(self.t.hub.join, HubDialog::Enter), (self.t.hub.create, HubDialog::Create)];
@@ -268,7 +277,7 @@ impl<'a> Home<'a> {
                 rows.push(container(column(voices)).padding(Padding::ZERO.left(26)).into());
             }
         }
-        widgets::scroll(container(column(rows).spacing(4)).padding(10))
+        widgets::scroll(container(column(rows).spacing(4)).padding(12))
     }
 
     /// Embaixo de tudo, do começo ao fim da coluna.
@@ -306,7 +315,7 @@ impl<'a> Home<'a> {
 
     fn add(self, size: f32) -> Element<'a, Message> {
         let add =
-            button(iced::widget::center(mark(Icon::Plus, 16.0)))
+            button(iced::widget::center(mark(Icon::Add, 17.0)))
                 .kind(Kind::Quiet)
                 .padding(0)
                 .width(size)
@@ -356,14 +365,14 @@ impl<'a> Home<'a> {
         detail: Element<'a, Message>,
         end: Option<Element<'a, Message>>,
     ) -> Button<'a, Message> {
-        let name = text(name).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
+        let name = text(name).size(14).font(fonts::BOLD).wrapping(text::Wrapping::None);
         let words = container(column![name, detail].spacing(1)).width(Fill).clip(true);
         let line = row![face, words].push(end).spacing(10).align_y(Center);
         button(container(line).center_y(Fill))
             .kind(Kind::Quiet)
             .padding([0, 8])
             .width(Fill)
-            .height(theme::CONTROL_LARGE)
+            .height(LINE)
     }
 
     fn server(self, index: usize, saved: &'a SavedServer) -> Element<'a, Message> {
@@ -408,7 +417,7 @@ impl<'a> Home<'a> {
     }
 
     /// Só os ícones: na janela estreita, e ao lado dos canais.
-    pub fn rail(self, shown: Option<usize>) -> Element<'a, Message> {
+    pub fn rail(self, shown: Option<usize>, is_start: bool) -> Element<'a, Message> {
         let center = |content: Element<'a, Message>| container(content).center_x(Fill).into();
         let tile = |face: Element<'a, Message>, is_shown, name: String, press: Option<Message>| {
             let tile = button(iced::widget::center(face))
@@ -419,7 +428,10 @@ impl<'a> Home<'a> {
                 .on_press_maybe(press);
             hint::hint(tile, name, hint::Side::Below)
         };
-        let mut rows: Vec<Element<'a, Message>> = Vec::new();
+        let start =
+            icons::icon(Icon::Home, 19.0, if is_start { |c| c.accent } else { |c| c.secondary });
+        let start = tile(start.into(), is_start, self.t.home.start.to_owned(), Some(go(None)));
+        let mut rows: Vec<Element<'a, Message>> = vec![center(start)];
         for (index, saved) in self.servers.iter().enumerate() {
             let face = self.server_face(index, saved, LARGE);
             let press = Some(go(Some(Self::page_of(index, saved))));
@@ -438,7 +450,7 @@ impl<'a> Home<'a> {
     fn center(self, width: f32) -> Element<'a, Message> {
         let content = column![]
             .push((!self.has_name()).then(|| self.nameless()))
-            .push(self.start(width >= PAIR))
+            .push(self.start(width))
             .push(self.happening(width >= PAIR))
             .extend(self.saved(if width >= PAIR { 2 } else { 1 }))
             .push(self.recent_talks())
@@ -450,11 +462,12 @@ impl<'a> Home<'a> {
     /// Uma parte da tela: o nome dela solto em cima, e o que há embaixo.
     fn part(
         name: &'a str,
-        beside: Option<Element<'a, Message>>,
+        before: Option<Element<'a, Message>>,
         end: Option<Element<'a, Message>>,
         content: impl Into<Element<'a, Message>>,
     ) -> Element<'a, Message> {
-        let head = row![title(name)].push(beside).push(space::horizontal()).push(end);
+        let name = text(name).size(17).font(fonts::BOLD);
+        let head = row![].push(before).push(name).push(space::horizontal()).push(end);
         let head = head.spacing(10).align_y(Center).height(theme::CONTROL_SMALL);
         column![container(head).padding([0, 4]), content.into()].spacing(8).into()
     }
@@ -484,31 +497,62 @@ impl<'a> Home<'a> {
         card(row![words, self.configure()].spacing(16).align_y(Center)).width(Fill).into()
     }
 
-    /// Entrar com um convite, ou criar uma sala.
-    /// `is_wide`: tudo cabe em uma linha.
-    fn start(self, is_wide: bool) -> Element<'a, Message> {
+    /// Criar uma sala, ou entrar em uma com o convite dela.
+    fn start(self, width: f32) -> Element<'a, Message> {
         let t = &self.t.home;
-        let ready = self.has_invite();
-        let press = if ready { Message::PrepareJoin } else { Message::PrepareRoom };
-        let invite = row![
-            input(t.invite_hint, self.invite, Message::Invite).on_submit(press.clone()),
-            super::done::done(Icon::Paste, self.pasted, t.paste, theme::CONTROL, Message::Paste),
-        ]
-        .spacing(8);
+        let room = width.min(CENTER) - 2.0;
+        let art = (room * 0.2).clamp(ART[0], ART[1]);
+        let size = (theme::MEDIUM, theme::CONTROL);
+        let create = widgets::with_icon(Icon::Add, t.create, (14.0, 8.0), Kind::Strong, size);
+        let create = create.on_press(Message::PrepareRoom);
+        let words = column![text(t.join_title).size(22).font(fonts::BOLD), create].spacing(14);
+        let words = container(words).width(Fill).center_y(art).padding([0, 22]);
+        // Sem lugar ao lado, a arte passa por trás do texto, e escurece ali.
+        let is_tight = room < 560.0;
+        let words = if is_tight { words.style(theme::dusk) } else { words };
+        let above = iced::widget::stack![super::sheet::landscape(art, room), words];
+        let above = container(above).width(Fill).style(theme::night);
+
+        let press = self.has_invite().then_some(Message::PrepareJoin);
+        let field = input(t.invite_hint, self.invite, Message::Invite);
+        let field = field.on_submit_maybe(press.clone());
+        let paste = (Icon::Paste, self.pasted);
+        let paste =
+            super::done::done_as(Kind::Quiet, paste, t.paste, theme::CONTROL_SMALL, Message::Paste);
+        let field = super::sheet::within(Icon::Link, field, Some(paste));
+        let label = text(t.join).size(14).font(fonts::SEMIBOLD);
+        let label = row![widgets::level(label), mark(Icon::Onward, 16.0)].spacing(9);
+        let join = button(iced::widget::center(label.align_y(Center)))
+            .kind(Kind::Secondary)
+            .padding(0)
+            .width(theme::SMALL)
+            .height(theme::CONTROL)
+            .on_press_maybe(press);
+        let invite = row![field, join].spacing(12).align_y(Center);
         let warning = self.bad_invite.then(|| {
             text(t.bad_invite).size(12).font(fonts::MEDIUM).style(theme::tinted(|c| c.danger))
         });
-        // Um botão só: com um convite no campo, entra na sala dele. Sem nada, cria uma.
-        let label = if ready { t.join_room } else { t.create };
-        let go = action(label, Kind::Primary, if is_wide { theme::MEDIUM } else { theme::LARGE });
-        let go = go.on_press(press);
-        let content = column![title(t.join_title)];
-        let content = if is_wide {
-            content.push(invite.push(go)).push(warning)
-        } else {
-            content.push(invite).push(warning).push(row![space::horizontal(), go])
+        let calm = (!self.has_places()).then(|| {
+            let mark = icons::icon(Icon::Pulse, 16.0, |c| c.secondary);
+            let words = row![mark, caption(t.quiet).size(13)].spacing(9).align_y(Center);
+            column![line(), words].spacing(14)
+        });
+        let below = column![invite].push(warning).push(calm).spacing(14);
+        let all = column![above, container(below).padding(Padding::new(20.0).top(18).bottom(16))];
+        container(all).padding(1).width(Fill).style(theme::sheet).into()
+    }
+
+    /// Há gente conversando em algum lugar que conheço.
+    fn has_places(self) -> bool {
+        let here = self.mini.and_then(|mini| mini.place);
+        let is_elsewhere = |room: &SavedRoom| {
+            self.open.contains(&room.key) && self.here != Some(room.key.as_str())
         };
-        card(content.spacing(14)).width(Fill).into()
+        self.mini.is_some()
+            || self.rooms.iter().any(is_elsewhere)
+            || self.lives().any(|(index, _, live)| {
+                self.busy(live).any(|(voice, _)| here != Some((index, voice.id)))
+            })
     }
 
     /// Esquecer uma sala ou trocar o nome dela, no meio da tela.
@@ -582,7 +626,7 @@ impl<'a> Home<'a> {
     }
 
     /// Onde há gente conversando: a minha chamada primeiro, e depois canais de voz e salas.
-    fn happening(self, is_wide: bool) -> Element<'a, Message> {
+    fn happening(self, is_wide: bool) -> Option<Element<'a, Message>> {
         let join = self.t.home.join;
         let mut places: Vec<Element<'a, Message>> = self.my_call(is_wide).into_iter().collect();
         for (index, saved, live) in self.lives() {
@@ -615,20 +659,16 @@ impl<'a> Home<'a> {
                 places.push(self.now(words, Vec::new(), press, is_wide));
             }
         }
-        let name = self.t.home.now;
         if places.is_empty() {
-            let quiet = card(widgets::quiet(self.t.home.quiet)).width(Fill);
-            return Self::part(name, None, None, quiet);
+            return None;
         }
-        let words = text(self.t.home.live).size(12).font(fonts::SEMIBOLD);
-        let dot = container(space()).width(8).height(8);
+        let dot = container(space()).width(9).height(9);
         let dot = dot.style(|theme: &iced::Theme| container::Style {
-            border: iced::border::rounded(2),
+            border: iced::border::rounded(3),
             ..theme::plain(|c| c.success)(theme)
         });
-        let live = row![dot, widgets::level(words)].spacing(6).align_y(Center);
-        let live = container(live).padding([4, 9]).style(theme::badge(|c| c.success));
-        Self::part(name, Some(live.into()), None, column(places).spacing(8))
+        let places = column(places).spacing(8);
+        Some(Self::part(self.t.home.now, Some(dot.into()), None, places))
     }
 
     /// Um lugar com gente: o que é, quem está nele, e como entrar.
@@ -740,7 +780,7 @@ impl<'a> Home<'a> {
             let line = row![talk.face, words].push(unread).spacing(12).align_y(Center);
             button(container(line).center_y(Fill))
                 .kind(Kind::Quiet)
-                .padding([0, 8])
+                .padding([0, 14])
                 .width(Fill)
                 .height(TALK)
                 .on_press(talk.open)
@@ -753,17 +793,20 @@ impl<'a> Home<'a> {
         // Uma linha fina entre uma e outra.
         let mut list = column![].spacing(5);
         for (at, talk) in talks.into_iter().enumerate() {
-            list = list.push((at > 0).then(line)).push(talk);
+            let between = (at > 0).then(|| container(line()).padding([0, 6]));
+            list = list.push(between).push(talk);
         }
-        let (icon, hint) = if self.blurs {
-            (Icon::EyeOff, self.t.home.talks_show)
+        let (icon, label) = if self.blurs {
+            (Icon::EyeOff, self.t.home.talks_hidden)
         } else {
-            (Icon::Eye, self.t.home.talks_blur)
+            (Icon::Eye, self.t.home.talks_seen)
         };
-        let blur = super::hubs::tool(icon, Kind::Quiet).on_press(Message::BlurTalks(!self.blurs));
-        let blur = super::hint::hint(blur, hint, super::hint::Side::Above);
-        let list = container(list).padding(6).width(Fill).style(theme::panel);
-        Some(Self::part(self.t.home.talks, None, Some(blur), list))
+        let label = text(label).size(13).font(fonts::MEDIUM).wrapping(text::Wrapping::None);
+        let blur = row![mark(icon, 16.0), widgets::level(label)].spacing(8).align_y(Center);
+        let blur = button(container(blur).center_y(Fill)).kind(Kind::Quiet).padding([0, 10]);
+        let blur = blur.height(theme::CONTROL_SMALL).on_press(Message::BlurTalks(!self.blurs));
+        let list = container(list).padding(5).width(Fill).style(theme::sheet);
+        Some(Self::part(self.t.home.talks, None, Some(blur.into()), list))
     }
 
     /// Hoje, a hora. Antes disso, há quantos dias.

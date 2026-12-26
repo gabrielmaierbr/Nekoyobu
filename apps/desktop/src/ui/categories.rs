@@ -5,7 +5,6 @@ use iced::{Center, Element, Fill, Padding};
 use nekoyobu_hub::{Category, Channel, Phase, Power, Sign, VoiceChannel};
 use nekoyobu_storage::SavedServer;
 
-use super::button::button;
 use super::carry::{Carry, Row};
 use super::extra::talks;
 use super::hint::{Side, hint};
@@ -52,24 +51,38 @@ impl<'a> HubView<'a> {
         is_free: bool,
     ) -> Element<'a, Message> {
         let t = &self.t.hub;
-        let head = |words: &'a str, above: f32| {
-            let head = text(words).size(12).font(fonts::BOLD);
-            let padding = Padding::from([0, 10]).top(above);
-            let head = head.style(theme::tinted(|c| c.secondary));
-            Element::from(container(head).padding(padding))
-        };
+        let wanted = self.hubs.seek_room.as_deref().map(|seek| crate::emoji::flat(seek.trim()));
+        let wanted = wanted.unwrap_or_default();
+        let is_seeking = !wanted.is_empty();
+        let fits = |name: &str| !is_seeking || crate::emoji::flat(name).contains(&wanted);
         let mut rows = Vec::new();
         for section in sections(live) {
-            let Section { category, texts, voices } = section;
-            let folded = category.is_some_and(|it| !is_free && saved.folded.contains(&it.id));
+            let Section { category, mut texts, mut voices } = section;
+            texts.retain(|it| fits(&it.name));
+            voices.retain(|it| fits(&it.name));
+            if is_seeking && texts.is_empty() && voices.is_empty() {
+                continue;
+            }
+            let loose = format!("textos {index}");
+            let is_shut = match category {
+                Some(category) => saved.folded.contains(&category.id),
+                None => self.hubs.shut_parts.contains(&loose),
+            };
+            let folded = is_shut && !is_free && !is_seeking;
             match category {
                 Some(category) => {
-                    rows.push(Row::Other(self.category_head(index, category, folded)))
+                    let count = texts.len() + voices.len();
+                    rows.push(Row::Other(self.category_head(index, (category, count), folded)));
                 }
-                None if !texts.is_empty() => rows.push(Row::Other(head(t.channels, 0.0))),
+                None if !texts.is_empty() => {
+                    let head = format!("{} · {}", t.texts, texts.len());
+                    let press = send(HubMessage::ShutPart(loose));
+                    rows.push(Row::Other(super::sheet::folding(head, folded, press).into()));
+                }
                 None => {}
             }
-            let has_people = |it: &VoiceChannel| !it.people.is_empty();
+            let voice_count = voices.len();
+            let has_people = |it: &VoiceChannel| !it.people.is_empty() || category.is_none();
             // Fechada, só o que pede atenção: o que há por ler, onde estou e onde há gente.
             let texts: Vec<_> = texts
                 .into_iter()
@@ -80,7 +93,8 @@ impl<'a> HubView<'a> {
             let text_rows =
                 texts.iter().map(|it| hubs::text_room(self, (index, saved, live), it, is_free));
             let has_voice_head = category.is_none() && !voices.is_empty();
-            let voice_head = has_voice_head.then(|| Row::Other(self.voices_head(index, live)));
+            let voice_head =
+                has_voice_head.then(|| Row::Other(self.voices_head(index, live, voice_count)));
             if is_free {
                 let ids: Vec<_> = texts.iter().map(|it| it.id).collect();
                 rows.push(Row::Other(
@@ -114,17 +128,10 @@ impl<'a> HubView<'a> {
     }
 
     /// O título dos canais de voz, que recolhe e abre todos de uma vez.
-    fn voices_head(self, index: usize, live: &HubLive) -> Element<'a, Message> {
+    fn voices_head(self, index: usize, live: &HubLive, count: usize) -> Element<'a, Message> {
         let is_shut = live.state.voices.iter().all(|it| self.is_shut(index, it.id));
-        let icon = if is_shut { Icon::Forward } else { Icon::ChevronDown };
-        let icon = icons::icon(icon, 11.0, |c| c.secondary);
-        let words = text(self.t.hub.voices).size(12).font(fonts::BOLD);
-        let words = words.style(theme::tinted(|c| c.secondary)).width(Fill);
-        let head = button(row![words, icon].spacing(6).align_y(Center))
-            .kind(Kind::Quiet)
-            .padding(Padding::from([4, 10]))
-            .width(Fill)
-            .on_press(send(HubMessage::Shut(index, None)));
+        let head = format!("{} · {count}", self.t.hub.voices);
+        let head = super::sheet::folding(head, is_shut, send(HubMessage::Shut(index, None)));
         container(head).padding(Padding::ZERO.top(8)).into()
     }
 
@@ -137,19 +144,12 @@ impl<'a> HubView<'a> {
     fn category_head(
         self,
         index: usize,
-        category: &'a Category,
+        (category, count): (&'a Category, usize),
         is_folded: bool,
     ) -> Element<'a, Message> {
-        let icon = if is_folded { Icon::Forward } else { Icon::ChevronDown };
-        let icon = icons::icon(icon, 11.0, |c| c.secondary);
-        let name = text(shorten(&category.name, 24)).size(12).font(fonts::BOLD);
-        let name = name.wrapping(text::Wrapping::None).style(theme::tinted(|c| c.secondary));
-        let line = row![icon, name].spacing(6).align_y(Center);
-        let head = button(line)
-            .kind(Kind::Quiet)
-            .padding(Padding::from([4, 8]))
-            .width(Fill)
-            .on_press(send(HubMessage::Fold(index, category.id)));
+        let head = format!("{} · {count}", shorten(&category.name, 24));
+        let press = send(HubMessage::Fold(index, category.id));
+        let head = super::sheet::folding(head, is_folded, press);
         container(head).padding(Padding::ZERO.top(8)).into()
     }
 

@@ -217,6 +217,16 @@ pub enum Tone {
     Contrast,
 }
 
+/// As cores de cada conjunto, para as miniaturas da escolha do tema.
+pub const fn colors_of(tone: Tone) -> &'static Colors {
+    match tone {
+        Tone::Dark => &DARK,
+        Tone::Light => &LIGHT,
+        Tone::Oled => &OLED,
+        Tone::Contrast => &CONTRAST,
+    }
+}
+
 impl Tone {
     pub const fn is_dark(self) -> bool {
         !matches!(self, Self::Light)
@@ -297,6 +307,8 @@ pub fn icon(pick: Pick) -> impl Fn(&Theme, svg::Status) -> svg::Style {
 pub enum Kind {
     /// A ação principal da tela. Uma só, embaixo à direita.
     Primary,
+    /// A que a tela inicial oferece antes de todas, em cor cheia.
+    Strong,
     Secondary,
     /// Ação discreta, sem moldura.
     Quiet,
@@ -395,6 +407,10 @@ pub fn look(kind: Kind, touch: Touch, c: &Colors) -> Look {
             let edge = c.success.scale_alpha(if hovered { 0.85 } else { 0.55 });
             (fill, edge, c.success, c.success)
         }
+        Kind::Strong => {
+            let fill = when(hovered, c.accent_hover, c.accent);
+            (fill, none, c.on_accent, c.on_accent)
+        }
         Kind::Locked => (c.inset, c.edge, c.muted, c.muted),
         Kind::Primary | Kind::Selected | Kind::Badge => {
             let fill = c.accent.scale_alpha(if hovered { 0.22 } else { 0.14 });
@@ -431,10 +447,107 @@ pub fn panel(theme: &Theme) -> container::Style {
     container::Style { border: frame(c.edge), ..container::background(c.surface) }
 }
 
+/// Cantos dos cartões grandes e das partes da tela.
+pub const SHEET: f32 = 13.0;
+
+/// Um cartão grande.
+pub fn sheet(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    let border = border::rounded(SHEET).width(1).color(c.edge);
+    container::Style { border, ..container::background(c.surface) }
+}
+
+/// Uma área funda, sem contorno, para um aviso dentro de um cartão.
+pub fn note(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    container::Style { border: border::rounded(RADIUS - 2.0), ..container::background(c.inset) }
+}
+
+/// Uma tecla.
+pub fn key(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    let border = border::rounded(SMALL_RADIUS).width(1).color(c.strong_edge);
+    container::Style {
+        text_color: Some(c.text),
+        border,
+        shadow: Shadow {
+            color: c.strong_edge,
+            offset: iced::Vector::new(0.0, 1.5),
+            blur_radius: 0.0,
+        },
+        ..container::background(c.elevated)
+    }
+}
+
+/// O que fica escuro à esquerda, para um texto se ler sobre a arte.
+pub fn dusk(_: &Theme) -> container::Style {
+    let dark = |alpha| Color::from_rgba8(14, 13, 20, alpha);
+    let fall = iced::gradient::Linear::new(iced::Degrees(90.0))
+        .add_stop(0.0, dark(0.88))
+        .add_stop(0.65, dark(0.0));
+    container::Style {
+        text_color: Some(Color::WHITE),
+        border: border::rounded(SHEET - 1.0),
+        ..container::background(iced::Background::Gradient(fall.into()))
+    }
+}
+
+/// Atrás da cidade à noite, no alto do Início. Escura em todos os temas, como ela.
+pub fn night(_: &Theme) -> container::Style {
+    let round = border::radius(0).top(SHEET - 1.0);
+    container::Style {
+        text_color: Some(Color::WHITE),
+        border: Border { radius: round, ..Border::default() },
+        ..container::background(Color::from_rgb8(27, 24, 33))
+    }
+}
+
+/// O que se disse: à direita, o meu, com a cor da marca. O canto do lado de quem disse é mais reto.
+pub fn bubble(is_mine: bool, is_private: bool) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let c = colors(theme);
+        let (fill, edge) = match (is_private, is_mine) {
+            (true, _) => (c.info.scale_alpha(0.12), c.info.scale_alpha(0.35)),
+            (_, true) => (c.accent.scale_alpha(0.16), c.accent.scale_alpha(0.32)),
+            _ => (c.elevated, c.edge),
+        };
+        let round = border::radius(12);
+        let round = if is_mine { round.top_right(4) } else { round.top_left(4) };
+        let border = Border { radius: round, width: 1.0, color: edge };
+        container::Style { border, ..container::background(fill) }
+    }
+}
+
+/// O campo de escrever, com os botões dele dentro.
+pub fn writer(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    let border = border::rounded(SHEET - 1.0).width(1).color(c.strong_edge);
+    container::Style { border, ..container::background(c.surface) }
+}
+
+/// O texto dentro dele, sem contorno próprio.
+pub fn bare(theme: &Theme, status: text_input::Status) -> text_input::Style {
+    let none = Color::TRANSPARENT;
+    let style = input(theme, status);
+    text_input::Style { background: none.into(), border: Border::default(), ..style }
+}
+
+/// Em volta de quem está escolhido, por cima de uma imagem.
+pub fn ring(theme: &Theme) -> container::Style {
+    let border = border::rounded(RADIUS).width(2).color(colors(theme).accent);
+    container::Style { border, ..container::Style::default() }
+}
+
+/// O contorno de uma arte que vai até a beira.
+pub fn picture_edge(theme: &Theme) -> container::Style {
+    let border = border::rounded(SHEET).width(1).color(colors(theme).edge);
+    container::Style { border, ..container::Style::default() }
+}
+
 /// As partes da tela, separadas por um respiro.
 pub fn block(theme: &Theme) -> container::Style {
     let c = colors(theme);
-    let border = border::rounded(RADIUS).width(1).color(c.edge);
+    let border = border::rounded(SHEET).width(1).color(c.edge);
     container::Style { border, ..container::background(c.subtle) }
 }
 
@@ -627,7 +740,7 @@ pub fn cover(index: usize, corners: border::Radius) -> impl Fn(&Theme) -> contai
 }
 
 /// Contorno da foto por cima da imagem larga, da cor do quadro.
-pub fn ring(theme: &Theme) -> container::Style {
+pub fn chosen_sign(theme: &Theme) -> container::Style {
     let c = colors(theme);
     container::Style { border: border::rounded(RADIUS + 4.0), ..container::background(c.surface) }
 }

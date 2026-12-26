@@ -6,10 +6,13 @@ use iced::{Center, Element, Fill, Padding};
 use nekoyobu_i18n::Texts;
 use nekoyobu_network::PublicKey;
 
+use super::button::button;
 use super::dialog;
 use super::friends::FriendsMessage;
 use super::icons::{self, Icon};
+use super::preferences::jump;
 use super::reach::toggle;
+use super::sheet::{columns, entry, group, head, head_with, ruled, sheet};
 use super::theme::{self, Kind};
 use super::widgets::{
     action, caption, card, field, footer, option, quiet, select, shorten, small, title,
@@ -91,44 +94,69 @@ pub struct Safety<'a> {
 }
 
 impl<'a> Safety<'a> {
-    pub fn cards(self, t: &'a Texts) -> [Vec<Element<'a, Message>>; 2] {
+    /// `hides_kept`: o que fica registrado está recolhido.
+    pub fn view(self, t: &'a Texts, is_wide: bool, hides_kept: bool) -> Element<'a, Message> {
+        let p = &t.prefs;
         let enable = |on| Message::Friends(FriendsMessage::Enable(on));
-        let friends = option(t.friends.option, t.friends.option_hint, self.friends, enable);
-        let approval =
-            option(t.room.approval, t.room.approval_hint, self.approval, Message::Approval);
-        let options = column![friends, approval].spacing(16);
-        let left = vec![self.record(t), card(options).width(Fill).into()];
-        [left, vec![self.blocked(t), documents(t), your_data(t)]]
+        let options = ruled(
+            [
+                option(p.list, p.list_hint, self.friends, enable),
+                option(p.approve, p.approve_hint, self.approval, Message::Approval),
+            ],
+            14.0,
+        );
+        let access = sheet(column![head(Icon::Person, p.access), options].spacing(16));
+        let left = vec![access.into(), self.blocked(t), documents(t)];
+        columns(is_wide, (47, 53), [left, vec![self.record(t, hides_kept)]])
     }
 
-    fn record(self, t: &'a Texts) -> Element<'a, Message> {
-        let s = &t.safety;
-        let points = [s.record_text, s.record_time, s.record_keeps, s.record_skips, s.record_proof];
-        let points = points.map(|words| {
-            let dot = icons::icon(Icon::Check, 13.0, |c| c.accent);
-            row![dot, caption(words).width(Fill)].spacing(8).align_y(Center).into()
-        });
-        let head = column![text(s.record).size(14).font(fonts::BOLD), column(points).spacing(5)];
-        let head = head.spacing(10);
+    fn record(self, t: &'a Texts, hides_kept: bool) -> Element<'a, Message> {
+        let (s, p) = (&t.safety, &t.prefs);
+        let words =
+            column![text(s.record_time).size(14).font(fonts::SEMIBOLD), caption(s.record_text)];
+        let copy = row![icons::icon(Icon::Screen, 18.0, |c| c.accent), words.spacing(4)];
+        let copy = container(copy.spacing(11)).padding([13, 14]).width(Fill).style(theme::note);
+        let arrow = if hides_kept { Icon::Forward } else { Icon::ChevronDown };
+        let kept =
+            row![super::button::mark(arrow, 12.0), text(p.kept).size(13).font(fonts::SEMIBOLD)];
+        let kept = button(kept.spacing(7).align_y(Center)).kind(Kind::Quiet).padding([4, 4]);
+        let kept = kept.on_press(Message::ShowKept(hides_kept));
+        let points = [s.record_keeps, s.record_skips];
+        let points = column(points.map(|words| caption(words).into())).spacing(7);
+        let points = container(points).padding(Padding::from([0, 4]).top(6));
+        let kept = column![kept, super::motion::fold(hides_kept, points)];
         let content = match self.calls {
             None => column![quiet(s.record_reading)],
             Some([]) => column![quiet(s.record_none)],
             Some(calls) => {
                 let rows = calls.iter().take(MOST).map(|log| line(t, log));
                 let all = (calls.len() > MOST).then(|| {
-                    let all = small(s.record_all, Kind::Secondary, 0.0).width(Fill);
+                    let all = action(s.record_all, Kind::Secondary, 0.0).width(Fill);
                     all.on_press(send(SafetyMessage::All(true)))
                 });
-                column(rows).push(all).spacing(10)
+                column![ruled(rows, 11.0)].push(all).spacing(14)
             }
         };
-        card(column![head, content].spacing(16)).width(Fill).into()
+        let open = small(s.open_folder, Kind::Secondary, theme::SMALL)
+            .on_press(send(SafetyMessage::OpenFolder));
+        let data = entry(s.your_data, Some(caption(s.your_data_text).into()), open);
+        let content = column![
+            head(Icon::History, s.record),
+            copy,
+            kept,
+            group(p.recent),
+            content,
+            super::shell::line(),
+            data
+        ];
+        sheet(content.spacing(14)).into()
     }
 
     fn blocked(self, t: &'a Texts) -> Element<'a, Message> {
         let s = &t.safety;
-        let content = if self.blocked.is_empty() {
-            column![quiet(s.blocked_none)]
+        let content: Element<'a, Message> = if self.blocked.is_empty() {
+            let none = caption(s.blocked_none);
+            container(none).padding([13, 14]).width(Fill).style(theme::note).into()
         } else {
             let rows = self.blocked.iter().map(|(key, name)| {
                 let who = column![
@@ -139,9 +167,10 @@ impl<'a> Safety<'a> {
                     .on_press(send(SafetyMessage::Unblock(*key)));
                 row![who.width(Fill), unblock].spacing(12).align_y(Center).into()
             });
-            column(rows).spacing(10)
+            ruled(rows, 11.0)
         };
-        card(column![heading(s.blocked, s.blocked_text), content].spacing(16)).width(Fill).into()
+        let head = head_with(Icon::Shield, s.blocked, s.blocked_text);
+        sheet(column![head, content].spacing(16)).into()
     }
 }
 
@@ -154,7 +183,7 @@ fn line<'a>(t: &'a Texts, log: &'a CallLog) -> Element<'a, Message> {
     let s = &t.safety;
     let names: Vec<_> = log.others().iter().map(|who| shorten(&who.name, 16)).collect();
     let when = nekoyobu_window::local_moment(log.call / 1000).map_or_else(String::new, |it| {
-        format!("{:04}-{:02}-{:02} {:02}:{:02}", it.year, it.month, it.day, it.hour, it.minute)
+        format!("{:02}/{:02}/{} {:02}:{:02}", it.day, it.month, it.year, it.hour, it.minute)
     });
     let count = (s.messages)(&log.messages().to_string());
     let words = column![
@@ -162,30 +191,20 @@ fn line<'a>(t: &'a Texts, log: &'a CallLog) -> Element<'a, Message> {
         caption(format!("{when} · {count}")),
         caption(names.join(", ")),
     ];
-    let report = small(s.report, Kind::Secondary, theme::MEDIUM)
+    let report = small(s.report, Kind::Secondary, theme::SMALL)
         .on_press(send(SafetyMessage::Report(log.call, None)));
     row![words.spacing(2).width(Fill), report].spacing(12).align_y(Center).into()
 }
 
 fn documents(t: &Texts) -> Element<'_, Message> {
     let s = &t.safety;
-    let link = |label, page| {
-        small(label, Kind::Secondary, 0.0).width(Fill).on_press(Message::OpenPage(page))
-    };
-    let buttons = column![
-        row![link(s.terms, TERMS), link(s.policy, POLICY)].spacing(8),
-        link(s.contact, preferences::TROUBLE),
+    let links = row![
+        jump(Icon::Document, s.terms, TERMS),
+        jump(Icon::Shield, s.policy, POLICY),
+        jump(Icon::Chat, s.contact, preferences::TROUBLE),
     ];
-    let content = column![heading(s.documents, s.documents_text), buttons.spacing(8)];
-    card(content.spacing(16)).width(Fill).into()
-}
-
-fn your_data(t: &Texts) -> Element<'_, Message> {
-    let s = &t.safety;
-    let open = small(s.open_folder, Kind::Secondary, theme::MEDIUM)
-        .on_press(send(SafetyMessage::OpenFolder));
-    let words = container(heading(s.your_data, s.your_data_text)).width(Fill);
-    card(row![words, open].spacing(16).align_y(Center)).width(Fill).into()
+    let head = head_with(Icon::Document, s.documents, s.documents_text);
+    sheet(column![head, links.spacing(8).wrap()].spacing(12)).into()
 }
 
 /// O que os botões, o espaço em volta e as margens ocupam de uma janela por cima de tudo.

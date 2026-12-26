@@ -13,8 +13,8 @@ use super::icons::{self, Icon};
 use super::motion::enter;
 use super::theme::{self, Kind};
 use super::widgets::{
-    action, alert, caption, card, field, footer, input, measured, option, scroll, select,
-    slide_between, title, volume, with_icon,
+    action, alert, caption, card, field, footer, input, option, scroll, select, title, volume,
+    with_icon,
 };
 use crate::app::{DeviceChoice, Message};
 use crate::camera::MyCamera;
@@ -82,15 +82,12 @@ fn chosen(list: &[DeviceChoice], id: Option<&str>) -> Option<DeviceChoice> {
     list.iter().find(|choice| choice.id.as_deref() == id).or(list.first()).cloned()
 }
 
-/// Microfone e medidor. Em Preferências, com `all`, vêm também os filtros.
-pub fn microphone<'a>(lobby: Lobby<'a>, show_level: bool, all: bool) -> Element<'a, Message> {
+/// Microfone e medidor. Os filtros ficam nas Preferências.
+fn microphone(lobby: Lobby<'_>) -> Element<'_, Message> {
     let t = &lobby.t.lobby;
-    let level = show_level.then(|| {
-        let bar = progress_bar(0.0..=1.0, lobby.level).girth(10).style(theme::meter);
-        field(t.level, bar)
-    });
-    let missing = (show_level && !lobby.has_microphone)
-        .then(|| alert(|c| c.warning, "", t.no_microphone, None));
+    let level = progress_bar(0.0..=1.0, lobby.level).girth(10).style(theme::meter);
+    let level = field(t.level, level);
+    let missing = (!lobby.has_microphone).then(|| alert(|c| c.warning, "", t.no_microphone, None));
     column![field(
         t.microphone,
         select(lobby.inputs.to_vec(), chosen(lobby.inputs, lobby.input), Message::Input),
@@ -98,31 +95,13 @@ pub fn microphone<'a>(lobby: Lobby<'a>, show_level: bool, all: bool) -> Element<
     .push(missing)
     .push(volume(t.mic_volume, lobby.mic_volume, lobby.limit, Message::MicVolume))
     .push(option(t.auto_gain, "", lobby.auto_gain, Message::AutoGain))
-    .push(all.then(|| option(t.noise, "", lobby.reduce_noise, Message::ReduceNoise)))
-    .push(all.then(|| option(t.echo, "", lobby.cancel_echo, Message::CancelEcho)))
-    .push(all.then(|| sensitivity(lobby)))
     .push(level)
     .spacing(16)
     .into()
 }
 
-/// O que soa mais baixo que o limite não é enviado. O medidor logo abaixo tem a mesma escala.
-fn sensitivity(lobby: Lobby<'_>) -> Element<'_, Message> {
-    let t = &lobby.t.lobby;
-    let send = |on: bool| Message::Threshold((!on).then_some(Audio::FIRST_THRESHOLD));
-    let choose = option(t.sensitivity, "", lobby.threshold.is_none(), send);
-    let bar = lobby.threshold.map(|limit| {
-        // À esquerda, o que não passa. À direita, o que os outros ouvem.
-        let sides: (theme::Pick, theme::Pick) = (|c| c.warning, |c| c.success);
-        let send = |it| Message::Threshold(Some(it));
-        let bar = slide_between(Audio::THRESHOLDS, limit, sides, send);
-        measured(t.threshold, format!("{limit} dB"), 66.0, send(Audio::FIRST_THRESHOLD), bar)
-    });
-    column![choose].push(bar).spacing(10).into()
-}
-
 /// Saída e o volume do que se ouve.
-pub fn listening<'a>(lobby: Lobby<'a>, all: bool) -> Element<'a, Message> {
+fn listening(lobby: Lobby<'_>) -> Element<'_, Message> {
     let t = &lobby.t.lobby;
     column![
         field(
@@ -131,7 +110,6 @@ pub fn listening<'a>(lobby: Lobby<'a>, all: bool) -> Element<'a, Message> {
         ),
         volume(t.output_volume, lobby.output_volume, lobby.limit, Message::OutputVolume),
     ]
-    .push(all.then(|| option(t.even, "", lobby.even_voices, Message::EvenVoices)))
     .push(option(t.boost, t.boost_hint, lobby.limit > Audio::USUAL_LIMIT, Message::Boost))
     .spacing(16)
     .into()
@@ -180,7 +158,7 @@ impl<'a> Lobby<'a> {
 
     fn audio(self) -> Element<'a, Message> {
         let muted = option(self.t.lobby.join_muted, "", self.muted, Message::JoinMuted);
-        let all = column![microphone(self, true, false), muted, listening(self, false)];
+        let all = column![microphone(self), muted, listening(self)];
         card(all.spacing(16)).width(Fill).into()
     }
 

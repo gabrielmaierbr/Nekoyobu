@@ -388,12 +388,7 @@ impl<'a> HubView<'a> {
     pub fn pins_button(self, live: &HubLive) -> Option<Element<'a, Message>> {
         let is_open = live.state.phase == Phase::Open && live.channel.is_some();
         (is_open && talks(&live.state.running)).then(|| {
-            let pins = button(iced::widget::center(mark(Icon::Pin, 14.0)))
-                .kind(Kind::Quiet)
-                .padding(0)
-                .width(28)
-                .height(28)
-                .on_press(open(HubDialog::Pins));
+            let pins = tool(Icon::Pin, Kind::Quiet).on_press(open(HubDialog::Pins));
             hint::hint(pins, self.t.hub.pins, hint::Side::Below)
         })
     }
@@ -401,10 +396,7 @@ impl<'a> HubView<'a> {
     /// Ao lado de anexar.
     pub fn poll_button(self, live: &HubLive) -> Option<Element<'a, Message>> {
         (live.state.phase == Phase::Open && talks(&live.state.running)).then(|| {
-            let poll = tool(Icon::Poll, Kind::Secondary)
-                .width(theme::CONTROL)
-                .height(theme::CONTROL)
-                .on_press(open(HubDialog::Poll));
+            let poll = tool(Icon::Poll, Kind::Quiet).on_press(open(HubDialog::Poll));
             hint::hint(poll, self.t.hub.poll_new, hint::Side::Above)
         })
     }

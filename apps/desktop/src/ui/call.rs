@@ -79,7 +79,7 @@ pub const FLOAT_NARROW: f32 = 142.0;
 /// Da barra de controles até os botões.
 const EDGE: f32 = 9.0;
 /// Entre eles, e antes de Sair.
-const APART: f32 = 8.0;
+const APART: f32 = 6.0;
 
 /// Os tamanhos da barra de controles. O nome de um botão some antes de algum sair da tela.
 #[derive(Clone, Copy)]
@@ -243,7 +243,7 @@ impl<'a> CallView<'a> {
     fn shell(self) -> Shell<'a> {
         let is_hidden = self.server.is_some() && self.home.hides_channels;
         let roomy = if is_hidden { f32::INFINITY } else { WHOLE_SIDE };
-        Shell { home: self.home, server: self.server, roomy, is_start: false }
+        Shell { home: self.home, server: self.server, roomy, is_start: false, is_call: true }
     }
 
     /// Quem está aqui: sozinho, só vozes, ou com telas e câmeras.
@@ -469,6 +469,7 @@ impl<'a> CallView<'a> {
             | Target::Line(..)
             | Target::Remind(_)
             | Target::Style(_)
+            | Target::Attach(_)
             | Target::Category(..)
             | Target::Emoji(_)
             | Target::Folder(_)
@@ -847,6 +848,7 @@ impl<'a> CallView<'a> {
             index: 0,
             voice: self.my_voice(),
             photo: self.portraits.of(None),
+            effect: self.portraits.effect(None),
             badge: host,
             ping: None,
             waiting: None,
@@ -864,6 +866,7 @@ impl<'a> CallView<'a> {
             index,
             voice: voice_of(person, self.heard),
             photo: self.portraits.of(Some(person.id)),
+            effect: self.portraits.effect(Some(person.id)),
             badge: self.is_host(person).then_some(self.t.room.host),
             ping: self.pings.of(person.id).map(|ping| (ping, self.t.room.ping_hint)),
             waiting: (!person.connected).then_some(if person.returning {
@@ -1307,6 +1310,8 @@ struct Tile<'a> {
     index: usize,
     voice: Voice,
     photo: Option<&'a Handle>,
+    /// O efeito em volta dela.
+    effect: Option<&'a Handle>,
     badge: Option<&'a str>,
     /// Latência em milissegundos, e o que ela quer dizer.
     ping: Option<(u32, &'a str)>,
@@ -1394,6 +1399,8 @@ impl<'a> Tile<'a> {
                 Voice::Quiet,
                 self.photo,
             );
+            // No menor não há lugar em volta para o efeito.
+            let face = super::halo::halo(face, self.effect.filter(|_| !tiny));
             // No menor cartão, o apelido precisa da parte de baixo só para ele.
             if tiny {
                 container(face).center_x(Fill).height(Fill)

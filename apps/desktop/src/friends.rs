@@ -181,6 +181,15 @@ pub struct Naming {
     pub friend: Option<String>,
 }
 
+/// Uma parte da lista de amigos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Part {
+    Requests,
+    Pinned,
+    Online,
+    Offline,
+}
+
 #[derive(Default)]
 pub struct Circle {
     /// `None` com a lista desligada.
@@ -199,6 +208,12 @@ pub struct Circle {
     /// O ID que a pessoa está escrevendo.
     pub draft: String,
     pub trouble: Option<Trouble>,
+    /// O campo do ID de um amigo novo está aberto.
+    pub adding: bool,
+    /// O nome que se procura na lista.
+    pub seek: String,
+    /// As partes dela que estão recolhidas.
+    pub shut: HashSet<Part>,
     pub copied: Option<Instant>,
     /// Pedidos que já chegaram a quem eu pedi.
     pub delivered: HashSet<String>,

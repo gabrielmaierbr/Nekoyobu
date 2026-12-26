@@ -54,6 +54,13 @@ const UPDATE_BAT: &str = include_str!("../../../server/docker/atualizar.bat");
 pub enum HubMessage {
     /// Vai para esta página, ou de volta ao início.
     Go(Option<HubPage>),
+    /// Abre ou fecha a busca da conversa, dos canais e dos membros.
+    Searches(bool),
+    SeekRoom(Option<String>),
+    SeekMember(Option<String>),
+    HideMembers(bool),
+    /// Recolhe ou abre esta parte.
+    ShutPart(String),
     /// Abre este quadro, ou fecha o que estiver aberto.
     Open(Option<HubDialog>),
     Name(String),
@@ -420,6 +427,15 @@ pub struct Hubs {
     /// O campo dele está à vista.
     pub asks_code: bool,
     pub search: String,
+    /// O campo de busca da conversa está aberto.
+    pub searches: bool,
+    /// O que se procura entre os canais e entre os membros. `None` com o campo fechado.
+    pub seek_room: Option<String>,
+    pub seek_member: Option<String>,
+    /// A lista de membros está escondida.
+    pub hides_members: bool,
+    /// As partes recolhidas: as dos membros e a dos canais de texto.
+    pub shut_parts: HashSet<String>,
     pub sifting: Sifting,
     pub new_channel: String,
     /// Canal que a pessoa talvez queira apagar.
@@ -1375,7 +1391,32 @@ impl App {
                     ask(self, Ask::Sift { text, sieve });
                 }
             }
-            HubMessage::StopSearch => {
+            HubMessage::Searches(true) => {
+                self.hubs.searches = true;
+                return iced::widget::operation::focus(crate::ui::hubs::SEARCH);
+            }
+            HubMessage::SeekRoom(text) => {
+                let opens = text.is_some() && self.hubs.seek_room.is_none();
+                self.hubs.seek_room = text;
+                if opens {
+                    return iced::widget::operation::focus(crate::ui::hubs::SEEK_ROOM);
+                }
+            }
+            HubMessage::SeekMember(text) => {
+                let opens = text.is_some() && self.hubs.seek_member.is_none();
+                self.hubs.seek_member = text;
+                if opens {
+                    return iced::widget::operation::focus(crate::ui::hubs::SEEK_MEMBER);
+                }
+            }
+            HubMessage::HideMembers(on) => self.hubs.hides_members = on,
+            HubMessage::ShutPart(part) => {
+                if !self.hubs.shut_parts.remove(&part) {
+                    self.hubs.shut_parts.insert(part);
+                }
+            }
+            HubMessage::Searches(false) | HubMessage::StopSearch => {
+                self.hubs.searches = false;
                 self.hubs.search.clear();
                 self.hubs.sifting = Sifting::default();
                 if let Some(index) = shown {

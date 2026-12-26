@@ -1,8 +1,7 @@
 //! Por cima do jogo: quem está falando agora, e mais nada.
 
-use iced::gradient::Linear;
 use iced::widget::{column, container, row, space, text};
-use iced::{Center, Degrees, Element, Fill, Size, border};
+use iced::{Center, Element, Fill, Size, border};
 use nekoyobu_network::PeerId;
 use nekoyobu_window::Corner;
 
@@ -44,48 +43,39 @@ pub fn view<'a>(people: Vec<Talker<'a>>, portraits: &'a Portraits) -> Element<'a
         .into()
 }
 
-/// Uma amostra nas preferências: dois nomes neste canto de um jogo de mentira.
-pub fn sample<'a>(people: [&'a str; 2], corner: Corner, opacity: f32) -> Element<'a, Message> {
+/// Uma amostra nas preferências, em um jogo de mentira: dois nomes neste canto, com esta opacidade.
+/// `None` com a opção desligada.
+pub fn sample<'a>(people: [&'a str; 2], shown: Option<(Corner, f32)>) -> Element<'a, Message> {
     const FACE: f32 = 18.0;
-    const TALL: f32 = 200.0;
-    let faded = move |pick: theme::Pick| {
-        move |theme: &iced::Theme| pick(theme::colors(theme)).scale_alpha(opacity)
-    };
-    let rows = people.into_iter().map(|name| {
-        let (edge, back) = (faded(|c| c.success), faded(|c| c.accent));
-        let face = container(space()).width(FACE).height(FACE).style(move |theme| {
-            let border = border::rounded(theme::SMALL_RADIUS).color(edge(theme)).width(2);
+    const TALL: f32 = 250.0;
+    let panel = shown.map(|(corner, opacity)| {
+        let faded = move |pick: theme::Pick| {
+            move |theme: &iced::Theme| pick(theme::colors(theme)).scale_alpha(opacity)
+        };
+        let rows = people.into_iter().map(|name| {
+            let (edge, back) = (faded(|c| c.success), faded(|c| c.accent));
+            let face = container(space()).width(FACE).height(FACE).style(move |theme| {
+                let border = border::rounded(theme::SMALL_RADIUS).color(edge(theme)).width(2);
+                container::Style { border, ..container::background(back(theme)) }
+            });
+            let color = faded(|c| c.text);
+            let name = text(shorten(name, 16)).size(12).font(fonts::SEMIBOLD);
+            let name = name.style(move |theme| text::Style { color: Some(color(theme)) });
+            row![face, name.wrapping(text::Wrapping::None)].spacing(6).align_y(Center).into()
+        });
+        let back = faded(|c| c.background);
+        let panel = container(column(rows).spacing(5)).padding(7).width(132).style(move |theme| {
+            let border = border::rounded(theme::RADIUS);
             container::Style { border, ..container::background(back(theme)) }
         });
-        let color = faded(|c| c.text);
-        let name = text(shorten(name, 16)).size(12).font(fonts::SEMIBOLD);
-        let name = name.style(move |theme| text::Style { color: Some(color(theme)) });
-        row![face, name.wrapping(text::Wrapping::None)].spacing(6).align_y(Center).into()
-    });
-    let back = faded(|c| c.background);
-    let panel = container(column(rows).spacing(5)).padding(7).width(132).style(move |theme| {
-        let border = border::rounded(theme::RADIUS);
-        container::Style { border, ..container::background(back(theme)) }
-    });
-    let place = container(panel).padding(12).width(Fill).height(Fill);
-    let place = match corner {
-        Corner::TopLeft => place,
-        Corner::TopRight => place.align_right(Fill),
-        Corner::BottomLeft => place.align_bottom(Fill),
-        Corner::BottomRight => place.align_right(Fill).align_bottom(Fill),
-    };
-    // Cores claras e escuras, para se ver o quanto passa.
-    let game = |theme: &iced::Theme| {
-        let c = theme::colors(theme);
-        let colors = Linear::new(Degrees(115.0))
-            .add_stop(0.0, c.info)
-            .add_stop(0.45, c.success)
-            .add_stop(1.0, c.warning);
-        container::Style {
-            background: Some(colors.into()),
-            border: border::rounded(theme::RADIUS),
-            ..container::Style::default()
+        let place = container(panel).padding(14).width(Fill).height(Fill);
+        match corner {
+            Corner::TopLeft => place,
+            Corner::TopRight => place.align_right(Fill),
+            Corner::BottomLeft => place.align_bottom(Fill),
+            Corner::BottomRight => place.align_right(Fill).align_bottom(Fill),
         }
-    };
-    container(place).width(Fill).height(TALL).style(game).into()
+    });
+    let game = iced::widget::stack![super::sheet::game()].push(panel);
+    container(game).width(Fill).height(TALL).into()
 }

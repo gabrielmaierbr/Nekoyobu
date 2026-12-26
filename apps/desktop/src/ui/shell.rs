@@ -11,7 +11,7 @@ use nekoyobu_session::MuteState;
 
 use super::button::{Button, button};
 use super::call::hinted;
-use super::frame::bar;
+use super::frame::bar_from;
 use super::home::Home;
 use super::hubs::{HubView, tool};
 use super::icons::{self, Icon};
@@ -25,12 +25,26 @@ use super::{fonts, hint};
 use crate::app::{CallPlace, GameMessage, HubMessage, Message};
 
 /// Entre os cartões, e em volta deles.
-pub const GAP: f32 = 10.0;
+pub const GAP: f32 = 16.0;
 /// O botão do gato, no topo.
 const START: f32 = 40.0;
+/// Com o nome ao lado dele, a partir desta largura.
+const NAMED: f32 = 1000.0;
 /// A coluna da esquerda, inteira e só com os ícones.
-pub const SIDE: f32 = 284.0;
+pub const SIDE: f32 = 272.0;
 pub const RAIL: f32 = 66.0;
+/// O máximo que tudo ocupa. A partir daí, sobra dos dois lados.
+pub const WIDEST: f32 = 1650.0;
+
+/// A largura dela, que acompanha a da janela.
+fn side(width: f32) -> f32 {
+    (width * 0.21).clamp(SIDE, 310.0)
+}
+
+/// Onde começa o que não passa de `widest`, no meio de uma janela desta largura.
+pub fn edge(width: f32, widest: f32) -> f32 {
+    ((width - widest) / 2.0).max(0.0) + GAP
+}
 
 /// Para a coluna recolhida surgir com suavidade.
 const FOLDED: u64 = 900;
@@ -138,6 +152,8 @@ pub struct Shell<'a> {
     pub roomy: f32,
     /// Já é a tela inicial. Nas outras, a marca no alto leva a ela.
     pub is_start: bool,
+    /// Em uma chamada: ela ocupa a janela toda, e o topo tem muito o que mostrar.
+    pub is_call: bool,
 }
 
 impl<'a> Shell<'a> {
@@ -152,8 +168,12 @@ impl<'a> Shell<'a> {
 
     /// O que sobra para o conteúdo.
     pub fn center(self, size: Size) -> f32 {
-        let side = if self.is_whole(size.width) { SIDE } else { RAIL };
-        size.width - side - 3.0 * GAP
+        let side = if self.is_whole(size.width) { side(size.width) } else { RAIL };
+        size.width.min(self.widest()) - side - 3.0 * GAP
+    }
+
+    const fn widest(self) -> f32 {
+        if self.is_call { f32::INFINITY } else { WIDEST }
     }
 
     /// `head` vai na barra do topo, e `center` ocupa o resto.
@@ -165,21 +185,28 @@ impl<'a> Shell<'a> {
     ) -> Element<'a, Message> {
         // O gato fica sempre no mesmo lugar e do mesmo tamanho. Só o nome ao lado aparece e some.
         let cat = iced::widget::center(icons::symbol(self.home.dark, icons::CAT));
-        let start: Element<'a, Message> = if self.is_start && size.width >= self.roomy {
+        let cat = cat.width(START).height(START);
+        let brand: Element<'a, Message> = if !self.is_call && size.width >= NAMED {
             let left = (START - icons::CAT) / 2.0 + icons::CAT_TO_NAME;
             let name = container(icons::name(self.home.dark)).padding(Padding::ZERO.left(left));
             // O nome embaixo: é ele que dá a largura. Ao contrário, ficaria espremido na do gato.
-            iced::widget::stack![name.center_y(START), cat.width(START).height(START)].into()
+            iced::widget::stack![name.center_y(START), cat].into()
         } else {
-            let start = button(cat).kind(Kind::Quiet).padding(0).width(START).height(START);
+            cat.into()
+        };
+        let start: Element<'a, Message> = if self.is_start {
+            brand
+        } else {
+            let start = button(brand).kind(Kind::Quiet).padding(0).height(START);
             let start = start.on_press(Message::Hub(HubMessage::Go(None)));
             hint::hint(start, self.home.t.home.start, hint::Side::Below)
         };
         let top = row![start, head.into()].spacing(14).align_y(Center);
         let center = container(center).width(Fill).height(Fill);
         let body = row![self.left(size.width), center].spacing(GAP);
-        let body = container(body).padding(Padding::new(GAP).top(0)).height(Fill);
-        column![bar(top), body].into()
+        let body = container(body).padding(GAP).height(Fill).max_width(self.widest());
+        let body = container(body).center_x(Fill);
+        column![bar_from(edge(size.width, self.widest()), top), body].into()
     }
 
     fn left(self, width: f32) -> Element<'a, Message> {
@@ -194,7 +221,9 @@ impl<'a> Shell<'a> {
             let me = me.push(self.home.gear());
             let me = me.spacing(6).align_x(Center);
             let me = container(me).padding([9, 0]).center_x(Fill).style(theme::block);
-            let all = column![block(self.home.rail(self.server)), me].spacing(GAP).width(RAIL);
+            let all = column![block(self.home.rail(self.server, self.is_start)), me]
+                .spacing(GAP)
+                .width(RAIL);
             return enter(FOLDED, all);
         }
         let hub = self.home.hub();
@@ -205,10 +234,10 @@ impl<'a> Shell<'a> {
         let shown = live.as_ref().map_or(1, |(index, ..)| 2 + *index as u64);
         let list = match live {
             Some((index, saved, live)) => {
-                let rail = container(self.home.rail(self.server)).width(RAIL - 2.0);
+                let rail = container(self.home.rail(self.server, self.is_start)).width(RAIL - 2.0);
                 row![rail, upright(), HubView::channels(hub, index, saved, live)].into()
             }
-            None => self.home.list(),
+            None => self.home.list(self.is_start),
         };
         let mini = self.mini().map(|mini| self.call(mini));
         column![block(enter(shown, list))]
@@ -216,7 +245,7 @@ impl<'a> Shell<'a> {
             .push(mini)
             .push(self.home.me())
             .spacing(GAP)
-            .width(SIDE)
+            .width(side(width))
             .into()
     }
 

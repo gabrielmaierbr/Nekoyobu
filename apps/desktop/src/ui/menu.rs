@@ -66,6 +66,8 @@ pub enum Target {
     Remind(Which),
     /// Negrito e o resto, para o que se escreve nesta conversa.
     Style(Wish),
+    /// Anexar e o estilo, onde só cabe um botão.
+    Attach(Wish),
     /// Alguém da lista de amigos.
     Friend(PublicKey),
     /// Uma pasta da lista de amigos, e em qual pôr um deles.

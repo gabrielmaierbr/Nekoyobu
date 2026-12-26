@@ -145,6 +145,7 @@ where
         .menu_style(theme::menu)
         .text_size(14)
         .padding(FIELD)
+        .handle(pick_list::Handle::None)
         .width(Fill);
     // As setas trocam a opção sem abrir a lista.
     let choose = move |press| {
@@ -157,7 +158,8 @@ where
         };
         all.get(next).cloned().map(|option| on_select(option))
     };
-    reach(list, choose).into()
+    let arrow = container(mark(Icon::ChevronDown, 14.0)).align_right(Fill).center_y(Fill);
+    iced::widget::stack![reach(list, choose), arrow.padding([0, 12])].into()
 }
 
 /// Barra de arrastar, com o desenho da de volume. Só grava ao soltar.

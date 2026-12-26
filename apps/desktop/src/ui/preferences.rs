@@ -1,15 +1,18 @@
 //! Preferências. Tudo vale na hora, sem botão de salvar.
 
-use iced::widget::{column, container, progress_bar, responsive, row, space, text};
-use iced::{Center, Element, Fill};
+use iced::widget::{Column, column, container, progress_bar, responsive, row, space, text};
+use iced::{Center, Element, Fill, Padding};
 use nekoyobu_audio::Cue;
 use nekoyobu_i18n::{Language, Texts};
 use nekoyobu_network::{Nat, PublicKey};
-use nekoyobu_storage::{Computer, SavedServer, Shortcuts, Sounds, ThemeChoice, Video};
+use nekoyobu_storage::{Audio, Computer, SavedServer, Shortcuts, Sounds, ThemeChoice, Video};
 use nekoyobu_window::{Corner, Firewall};
 
+use super::button::button;
+use super::call::hinted;
 use super::fonts;
-use super::frame::bar;
+use super::frame::bar_from;
+use super::friends::FriendsMessage;
 use super::icons::Icon;
 use super::loader::loader;
 use super::lobby::{self, Lobby};
@@ -17,33 +20,33 @@ use super::motion::enter;
 use super::profile;
 use super::safety::{POLICY, Safety};
 use super::share::{self, ShareMessage};
-use super::shell::{GAP, SIDE, block};
-use super::theme::{self, Kind, Pick, Voice};
+use super::sheet::{
+    BETWEEN, INSIDE, columns, counted, entry, find, group, head, head_with, heading, key, ruled,
+    sheet,
+};
+use super::shell::{GAP, block, edge};
+use super::theme::{self, Kind, Pick, Tone, Voice};
 use super::widgets::{
-    action, alert, avatar, caption, card, columns, field, footer, input, measured, option, scroll,
-    segmented, select, shorten, slide, small, title, volume,
+    action, alert, avatar, caption, field, footer, input, measured, option, scroll, segmented,
+    select, shorten, slide, slide_between, small, volume, with_icon,
 };
 use crate::app::{
-    Carry, CarryMessage, Computers, GameMessage, HubMessage, Hubs, Message, Out, OverlayMessage,
-    PhotoMessage, PinForm, PinMessage, RecoveryMessage,
+    Carry, CarryMessage, Computers, DeviceChoice, GameMessage, HubMessage, Hubs, Message, Out,
+    OverlayMessage, PhotoMessage, PinForm, PinMessage, RecoveryMessage,
 };
 use crate::effect::Ready;
 use crate::portraits::{Portraits, Shape};
 use crate::shortcuts::{Action, name};
 use crate::update::{Status, version};
 
-/// A partir destas larguras os cartões ficam lado a lado.
 /// O atalho comum de lá usa outra tecla.
 const IS_MAC: bool = cfg!(target_os = "macos");
-const TWO_COLUMNS: f32 = 1060.0;
-const THREE_COLUMNS: f32 = 1500.0;
-/// Largura da amostra da imagem larga.
-const BANNER: f32 = 200.0;
-/// O lugar da foto, com o efeito em volta dela.
-const EFFECT: f32 = 200.0;
+/// Largura da janela a partir da qual os cartões ficam em duas colunas.
+const TWO_COLUMNS: f32 = 1024.0;
 /// Linhas mais compridas que isto cansam a leitura.
 const ONE_COLUMN: f32 = 720.0;
-const WIDEST: f32 = 1760.0;
+/// O menu e a tela, juntos, no meio de uma janela grande.
+const WIDEST: f32 = 1560.0;
 
 const SITE: &str = "https://nekoyobu.gmaier.com.br/";
 const SOURCE: &str = "https://github.com/gabrielmaierbr/Nekoyobu";
@@ -84,19 +87,24 @@ pub enum Tab {
     About,
 }
 
+/// Os grupos do menu, na ordem em que aparecem.
+const GROUPS: [fn(&nekoyobu_i18n::PrefsTexts) -> &'static str; 4] =
+    [|t| t.account, |t| t.calls, |t| t.app, |t| t.system];
+
 impl Tab {
-    /// Quem eu sou, e depois do que mais se muda durante uma chamada ao que quase nunca se muda.
+    /// Quem eu sou, o que se muda por causa de uma chamada, o programa e, por fim, o que quase nunca
+    /// se abre.
     pub const ALL: [Self; 12] = [
         Self::Profile,
+        Self::Privacy,
+        Self::Security,
         Self::Voice,
         Self::Keys,
         Self::Stream,
-        Self::Games,
         Self::Sounds,
         Self::Look,
+        Self::Games,
         Self::Connection,
-        Self::Security,
-        Self::Privacy,
         Self::Updates,
         Self::About,
     ];
@@ -106,6 +114,112 @@ impl Tab {
         let has_games = nekoyobu_video::KNOWS_GAMES;
         Self::ALL.into_iter().filter(move |tab| has_games || *tab != Self::Games)
     }
+
+    const fn group(self) -> usize {
+        match self {
+            Self::Profile | Self::Privacy | Self::Security => 0,
+            Self::Voice | Self::Keys | Self::Stream | Self::Sounds => 1,
+            Self::Look | Self::Games | Self::Connection => 2,
+            Self::Updates | Self::About => 3,
+        }
+    }
+
+    fn face(self, t: &Texts) -> (Icon, &'static str) {
+        let s = &t.settings;
+        match self {
+            Self::Profile => (Icon::Person, s.profile),
+            Self::Voice => (Icon::Mic, s.voice),
+            Self::Keys => (Icon::Keyboard, t.keys.tab),
+            Self::Stream => (Icon::Screen, t.share.settings),
+            Self::Games => (Icon::Game, t.over.games),
+            Self::Sounds => (Icon::Sound, s.sounds),
+            Self::Look => (Icon::Palette, s.look),
+            Self::Connection => (Icon::Pulse, s.connection),
+            Self::Security => (Icon::Lock, s.security),
+            Self::Privacy => (Icon::Shield, t.safety.tab),
+            Self::Updates => (Icon::Refresh, t.update.tab),
+            Self::About => (Icon::Info, t.about.tab),
+        }
+    }
+}
+
+/// Os grupos dos avisos sonoros.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CueGroup {
+    #[default]
+    Rooms,
+    Audio,
+    Sharing,
+    Camera,
+    Friends,
+    Files,
+}
+
+impl CueGroup {
+    const ALL: [Self; 6] =
+        [Self::Rooms, Self::Audio, Self::Sharing, Self::Camera, Self::Friends, Self::Files];
+
+    const fn face(self, t: &Texts) -> (Icon, &'static str) {
+        let p = &t.prefs;
+        match self {
+            Self::Rooms => (Icon::Headphones, p.rooms),
+            Self::Audio => (Icon::Mic, p.audio),
+            Self::Sharing => (Icon::Screen, p.sharing),
+            Self::Camera => (Icon::Camera, p.camera),
+            Self::Friends => (Icon::Person, p.friends),
+            Self::Files => (Icon::Document, p.files),
+        }
+    }
+}
+
+/// Cada aviso, com o grupo e o nome dele. O que liga vem antes do que desliga.
+fn cues(t: &Texts) -> [(CueGroup, Cue, &'static str); 25] {
+    use CueGroup::{Audio, Camera, Files, Friends, Rooms, Sharing};
+    let c = &t.cues;
+    [
+        (Rooms, Cue::CallJoinSelf, c.join_self),
+        (Rooms, Cue::CallLeaveSelf, c.leave_self),
+        (Rooms, Cue::CallJoinPeer, c.join_peer),
+        (Rooms, Cue::CallLeavePeer, c.leave_peer),
+        (Rooms, Cue::CallEnded, c.ended),
+        (Rooms, Cue::FriendCall, c.friend_call),
+        (Rooms, Cue::JoinRequest, c.join_request),
+        (Audio, Cue::MicOn, c.mic_on),
+        (Audio, Cue::MicOff, c.mic_off),
+        (Audio, Cue::DeafenOff, c.deafen_off),
+        (Audio, Cue::DeafenOn, c.deafen_on),
+        (Sharing, Cue::ScreenStartPeer, c.share_peer),
+        (Sharing, Cue::ScreenStopPeer, c.unshare_peer),
+        (Sharing, Cue::ScreenStopSelf, c.unshare_self),
+        (Sharing, Cue::ScreenAudioOnSelf, c.sound_on),
+        (Sharing, Cue::ScreenAudioOffSelf, c.sound_off),
+        (Camera, Cue::CameraOnSelf, c.camera_on_self),
+        (Camera, Cue::CameraOffSelf, c.camera_off_self),
+        (Camera, Cue::CameraOnPeer, c.camera_on),
+        (Camera, Cue::CameraOffPeer, c.camera_off),
+        (Friends, Cue::FriendRequest, c.friend_request),
+        (Friends, Cue::MessageGroup, c.message_all),
+        (Friends, Cue::MessagePrivate, c.message_private),
+        (Files, Cue::FileOffer, c.file_offer),
+        (Files, Cue::FileComplete, c.file_done),
+    ]
+}
+
+/// O que se procura nas preferências, e o que está aberto em cada tela.
+#[derive(Debug, Clone, Default)]
+pub struct Seeking {
+    /// No menu.
+    pub tab: String,
+    pub cue: String,
+    pub cues: CueGroup,
+    /// O que fica registrado está recolhido.
+    pub hides_kept: bool,
+}
+
+/// Este nome tem o que se procura, sem ligar para acentos nem maiúsculas.
+fn fits(name: &str, wanted: &str) -> bool {
+    let wanted = crate::emoji::flat(wanted.trim());
+    wanted.is_empty() || crate::emoji::flat(name).contains(&wanted)
 }
 
 /// A opacidade de sempre, em porcentagem.
@@ -131,7 +245,6 @@ fn day(at: u64) -> String {
 pub struct Preferences<'a> {
     pub t: &'a Texts,
     pub tab: Tab,
-    pub dark: bool,
     pub language: Language,
     pub theme: ThemeChoice,
     pub nickname: &'a str,
@@ -183,277 +296,326 @@ pub struct Preferences<'a> {
     pub pin_form: Option<&'a PinForm>,
     pub has_pin: bool,
     pub safety: Safety<'a>,
+    pub seeking: &'a Seeking,
     /// O medidor só existe com o microfone aberto.
     pub show_level: bool,
 }
 
+/// Um efeito para escolher em uma lista.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Around(Option<Ready>, bool, &'static str);
+
+impl std::fmt::Display for Around {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.2)
+    }
+}
+
+/// A largura do menu.
+fn side_width(whole: f32) -> f32 {
+    (whole * 0.18).clamp(204.0, 254.0)
+}
+
 impl<'a> Preferences<'a> {
     pub fn view(self) -> Element<'a, Message> {
-        let t = &self.t.settings;
-        let top = row![lobby::back(t.back).on_press(Message::CloseSettings), title(t.title)]
-            .spacing(12)
-            .align_y(Center);
-        let side = responsive(move |size| {
-            // Em uma janela baixa, todas continuam à vista.
-            let gap = if size.height < 480.0 { 2.0 } else { 4.0 };
-            #[allow(clippy::cast_precision_loss)]
-            let count = Tab::shown().count() as f32;
-            let height = ((size.height - 24.0 - gap * (count - 1.0)) / count).floor();
-            let height = height.clamp(26.0, theme::CONTROL);
-            let tabs = Tab::shown().map(|tab| {
-                let (icon, label) = match tab {
-                    Tab::Profile => (Icon::Person, t.profile),
-                    Tab::Voice => (Icon::Mic, t.voice),
-                    Tab::Keys => (Icon::Keyboard, self.t.keys.tab),
-                    Tab::Stream => (Icon::Screen, self.t.share.settings),
-                    Tab::Games => (Icon::Game, self.t.over.games),
-                    Tab::Sounds => (Icon::Sound, t.sounds),
-                    Tab::Look => (Icon::Gear, t.look),
-                    Tab::Connection => (Icon::Pulse, t.connection),
-                    Tab::Security => (Icon::Lock, t.security),
-                    Tab::Privacy => (Icon::Shield, self.t.safety.tab),
-                    Tab::Updates => (Icon::Refresh, self.t.update.tab),
-                    Tab::About => (Icon::Heart, self.t.about.tab),
-                };
-                super::widgets::tab(icon, label, tab == self.tab, height)
-                    .width(Fill)
-                    .on_press(Message::Tab(tab))
-                    .into()
-            });
-            container(column(tabs).spacing(gap)).padding(12).into()
-        });
-        let side = container(block(side)).width(SIDE);
-        let body = responsive(move |size| {
-            let is_wide = size.width > TWO_COLUMNS;
-            let page = match self.tab {
-                Tab::Profile => self.profile(is_wide),
-                Tab::Voice => self.voice(is_wide),
-                Tab::Sounds => self.sounds(size.width),
-                Tab::Keys => self.keys(is_wide),
-                Tab::Stream => self.stream(is_wide),
-                Tab::Games => self.games(is_wide),
-                Tab::Security => self.security(is_wide),
-                Tab::Look => self.look(is_wide),
-                Tab::Connection => self.connection(is_wide),
-                Tab::Privacy => {
-                    Self::page(title(self.t.safety.tab), is_wide, self.safety.cards(self.t))
-                }
-                Tab::Updates => self.updates(is_wide),
-                Tab::About => self.about(is_wide),
-            };
-            let page = column![].push(page).spacing(16).max_width(if is_wide {
-                WIDEST
-            } else {
-                ONE_COLUMN
-            });
-            scroll(page)
-        });
-        let body = row![side, enter(10 + self.tab as u64, body)].spacing(GAP);
-        let body = container(body).padding(iced::Padding::new(GAP).top(0));
-        column![bar(top), body].into()
+        responsive(move |size| self.page(size)).into()
     }
 
-    /// Título e cartões.
-    fn page(
-        heading: impl Into<Element<'a, Message>>,
-        is_wide: bool,
-        cards: [Vec<Element<'a, Message>>; 2],
-    ) -> Element<'a, Message> {
-        column![heading.into(), columns(is_wide, cards)].spacing(16).into()
+    fn page(self, size: iced::Size) -> Element<'a, Message> {
+        let t = &self.t.settings;
+        let divider = container(space()).width(1).height(18).style(theme::plain(|c| c.strong_edge));
+        let name = text(t.title).size(17).font(fonts::BOLD);
+        let top = row![lobby::back(t.back).on_press(Message::CloseSettings), divider, name];
+        let top = top.spacing(17).align_y(Center);
+        let whole = size.width.min(WIDEST);
+        let side = side_width(whole);
+        let gap = (whole * 0.021).clamp(BETWEEN, 34.0);
+        let room = whole - side - gap - 2.0 * GAP;
+        let is_wide = size.width >= TWO_COLUMNS && room >= 740.0;
+        let page = self.page_of(is_wide, room - 6.0);
+        let page = page.max_width(if is_wide { f32::INFINITY } else { ONE_COLUMN });
+        // A barra de rolagem não encosta no conteúdo.
+        let page = container(page).padding(Padding::ZERO.bottom(GAP).right(6));
+        let page = enter(10 + self.tab as u64, scroll(page));
+        let all = row![
+            container(self.side(size.height - super::frame::BAR - 2.0 * GAP)).width(side),
+            page
+        ]
+        .spacing(gap)
+        .width(Fill);
+        let all = container(all).max_width(WIDEST).padding(GAP);
+        column![bar_from(edge(size.width, WIDEST), top), container(all).center_x(Fill)].into()
+    }
+
+    /// `room`: a largura dela.
+    fn page_of(self, is_wide: bool, room: f32) -> Column<'a, Message> {
+        let (_, name) = self.tab.face(self.t);
+        let page = match self.tab {
+            Tab::Profile => self.profile(is_wide, room),
+            Tab::Voice => self.voice(is_wide),
+            Tab::Sounds => self.sounds(is_wide),
+            Tab::Keys => self.keys(is_wide),
+            Tab::Stream => self.stream(is_wide),
+            Tab::Games => self.games(is_wide),
+            Tab::Security => self.security(is_wide),
+            Tab::Look => self.look(is_wide),
+            Tab::Connection => self.connection(is_wide),
+            Tab::Privacy => self.safety.view(self.t, is_wide, self.seeking.hides_kept),
+            Tab::Updates => self.updates(is_wide),
+            Tab::About => self.about(is_wide),
+        };
+        let name = container(heading(name)).padding(Padding::from([4, 0]).bottom(18));
+        column![name, page]
+    }
+
+    /// A busca, as telas em grupos e quem eu sou.
+    fn side(self, height: f32) -> Element<'a, Message> {
+        let p = &self.t.prefs;
+        // Em uma janela baixa, o perfil sai primeiro, e o que não couber rola.
+        let is_low = height < 620.0;
+        let each = if is_low { 31.0 } else { (height * 0.047).clamp(33.0, 40.0) };
+        let shown = Tab::shown().filter(|tab| fits(tab.face(self.t).1, &self.seeking.tab));
+        let shown: Vec<_> = shown.collect();
+        let mut list = column![].spacing(2);
+        for (at, name) in GROUPS.iter().enumerate() {
+            let tabs: Vec<_> = shown.iter().filter(|tab| tab.group() == at).collect();
+            if tabs.is_empty() {
+                continue;
+            }
+            let above = if is_low { 8 } else { 14 };
+            let name = container(group(name(p)));
+            list = list.push(name.padding(Padding::from([4, 11]).top(above)));
+            for tab in tabs {
+                let (icon, label) = tab.face(self.t);
+                let entry = super::widgets::tab(icon, label, *tab == self.tab, each);
+                list = list.push(entry.width(Fill).on_press(Message::Tab(*tab)));
+            }
+        }
+        let none = shown.is_empty().then(|| container(caption(p.find_none)).padding([16, 11]));
+        let me = (!is_low).then(|| {
+            let face = avatar(self.nickname, 0, 38.0, Voice::Quiet, self.portraits.of(None));
+            let name = if self.nickname.trim().is_empty() {
+                self.t.settings.no_name
+            } else {
+                self.nickname
+            };
+            let name = text(shorten(name, 18)).size(13).font(fonts::BOLD);
+            let state = self.in_call.then(|| {
+                let words = caption(p.in_call).style(theme::tinted(|c| c.success));
+                let icon = super::icons::icon(Icon::Pulse, 13.0, |c| c.success);
+                row![icon, words].spacing(5).align_y(Center)
+            });
+            let words = column![name.wrapping(text::Wrapping::None)].push(state).spacing(1);
+            let me = row![face, words].spacing(11).align_y(Center);
+            column![super::shell::line(), container(me).padding(Padding::from([10, 7]).bottom(0))]
+        });
+        let find = find(p.find, &self.seeking.tab, Message::FindTab);
+        let list = column![scroll(list.push(none))].push(me);
+        block(container(column![find, list.height(Fill)].spacing(4)).padding(12))
     }
 
     /// Como os outros me veem, e como me acham.
-    fn profile(self, is_wide: bool) -> Element<'a, Message> {
-        let t = &self.t.settings;
-        let face = avatar(self.nickname, 0, 80.0, Voice::Quiet, self.portraits.of(None));
-        let send = Message::Photo;
-        let choose = small(t.photo_choose, Kind::Secondary, theme::LARGE);
-        let remove = self.portraits.mine().0.map(|_| {
-            let remove = small(t.photo_remove, Kind::Quiet, theme::MEDIUM);
-            remove.on_press(send(PhotoMessage::Remove))
-        });
-        let buttons = row![choose.on_press(send(PhotoMessage::Choose))].push(remove).spacing(8);
-        let trouble =
-            self.bad_photo.then(|| caption(t.photo_bad).style(theme::tinted(|c| c.danger)));
-        let words = column![text(t.photo).size(14).font(super::fonts::SEMIBOLD), buttons];
-        // O efeito cabe em volta da foto, do tamanho que os outros veem.
-        let face = super::halo::halo(face, self.portraits.effect(None));
-        let face = container(face).center(EFFECT).clip(true);
-        let words = column![words.push(trouble).spacing(8), self.effect()].spacing(16);
-        let photo = row![face, words.width(Fill)].spacing(16).align_y(Center);
-        let banner = profile::banner(self.portraits.banner(None), 0, theme::RADIUS.into());
-        let banner = container(banner).width(BANNER).height(BANNER / Shape::Wide.ratio());
-        let choose = small(t.photo_choose, Kind::Secondary, theme::LARGE);
-        let remove = self.portraits.my_banner().still.map(|_| {
-            let remove = small(t.banner_remove, Kind::Quiet, theme::MEDIUM);
-            remove.on_press(send(PhotoMessage::RemoveBanner))
-        });
-        let buttons =
-            row![choose.on_press(send(PhotoMessage::ChooseBanner))].push(remove).spacing(8);
-        let words = column![text(t.banner).size(14).font(super::fonts::SEMIBOLD), buttons];
-        let banner = row![banner, words.spacing(8)].spacing(16).align_y(Center);
+    fn profile(self, is_wide: bool, room: f32) -> Element<'a, Message> {
+        let (t, p) = (&self.t.settings, &self.t.prefs);
         let name = input(self.t.home.nickname_hint, self.nickname, Message::Nickname)
             .on_submit(Message::Persist);
         let later = self.in_call.then(|| caption(t.name_later));
         let name = column![field(t.name, name)].push(later).spacing(6);
         let phrase = input(t.phrase_hint, self.phrase, Message::Phrase).on_submit(Message::Persist);
-        let phrase = field(t.phrase, phrase);
-        let who = card(column![photo, banner, name, phrase].spacing(20)).width(Fill);
-        let f = &self.t.friends;
-        let id = self.code.map(|code| {
-            let line = super::friends::id_line(self.t, code, self.code_copied, theme::CONTROL);
-            card(column![line, caption(f.id_hint)].spacing(6)).width(Fill).into()
+        let who = column![head(Icon::Person, p.who), name, field(t.phrase, phrase)];
+        let who = sheet(who.spacing(16)).into();
+        let music = option(self.t.moods.show_music, p.music_hint, self.show_music, |on| {
+            Message::ShowMusic(on)
         });
-        let music = option(self.t.moods.show_music, "", self.show_music, Message::ShowMusic);
-        let music = card(music).width(Fill).into();
-        let right = id.into_iter().chain([music, self.others(), self.carry()]).collect();
-        Self::page(title(t.profile), is_wide, [vec![who.into()], right])
+        let left = vec![who, self.pictures(), sheet(music).into()];
+        let wide = if is_wide { (room - BETWEEN) * 5.0 / 11.0 } else { room.min(ONE_COLUMN) };
+        let right = vec![self.card(wide), self.carry()];
+        columns(is_wide, (6, 5), [left, right])
+    }
+
+    /// A foto, a imagem larga e o efeito: um botão para trocar, e outro para tirar o que houver.
+    fn pictures(self) -> Element<'a, Message> {
+        let (t, p) = (&self.t.settings, &self.t.prefs);
+        let send = Message::Photo;
+        let side = |icon, label: &'a str, message| {
+            let button = super::hubs::tool(icon, Kind::Quiet).on_press(send(message));
+            hinted(button, label)
+        };
+        let empty = || space().width(theme::CONTROL_SMALL).into();
+        let line =
+            |icon, label: &'a str, control: Element<'a, Message>, side: Element<'a, Message>| {
+                let icon = super::icons::icon(icon, 17.0, |c| c.secondary);
+                let label = text(label).size(14).font(fonts::SEMIBOLD);
+                row![icon, label.width(Fill), container(control).width(148), side]
+                    .spacing(10)
+                    .align_y(Center)
+                    .height(theme::CONTROL)
+            };
+        let change =
+            |label, message| action(label, Kind::Secondary, 148.0).on_press(send(message)).into();
+        let has_photo = self.portraits.mine().0.is_some();
+        let drop = if has_photo {
+            side(Icon::Trash, t.photo_remove, PhotoMessage::Remove)
+        } else {
+            empty()
+        };
+        let photo = line(Icon::Photo, t.photo, change(p.photo_change, PhotoMessage::Choose), drop);
+        let drop = if self.portraits.my_banner().still.is_some() {
+            side(Icon::Trash, t.banner_remove, PhotoMessage::RemoveBanner)
+        } else {
+            empty()
+        };
+        let banner = line(
+            Icon::Picture,
+            t.banner,
+            change(p.banner_change, PhotoMessage::ChooseBanner),
+            drop,
+        );
+        let template = side(Icon::Download, t.effect_template, PhotoMessage::Template);
+        let effect = line(Icon::Sparkles, t.effect, self.effect(), template);
+        let trouble =
+            self.bad_photo.then(|| caption(t.photo_bad).style(theme::tinted(|c| c.danger)));
+        let lines = column![photo, banner, effect].spacing(10);
+        let content = column![head_with(Icon::Picture, p.pictures, p.pictures_hint)];
+        sheet(content.push(trouble).push(lines).spacing(12)).into()
     }
 
     /// O que há em volta da foto: nada, um pronto ou um que a pessoa criou.
     fn effect(self) -> Element<'a, Message> {
         let t = &self.t.settings;
-        let send = |message| Message::Photo(message);
         let mine = self.portraits.my_effect();
         let has_one = mine.still.is_some();
         let ready = mine.motion.as_ref().and_then(|motion| Ready::of(motion));
-        let chip = |label, is_on, message| {
-            let kind = if is_on { Kind::Selected } else { Kind::Secondary };
-            small(label, kind, theme::SMALL).on_press(send(message)).into()
+        let none = Around(None, false, t.effect_none);
+        let all = Ready::ALL.map(|it| Around(Some(it), false, it.name(self.t)));
+        let own = Around(None, true, t.effect_own);
+        let now = match ready {
+            Some(ready) => Around(Some(ready), false, ready.name(self.t)),
+            None if has_one => own.clone(),
+            None => none.clone(),
         };
-        let none = chip(t.effect_none, !has_one, PhotoMessage::Effect(None));
-        let all = Ready::ALL
-            .map(|it| chip(it.name(self.t), ready == Some(it), PhotoMessage::Effect(Some(it))));
-        let own = chip(t.effect_own, has_one && ready.is_none(), PhotoMessage::ChooseEffect);
-        let template = small(t.effect_template, Kind::Quiet, theme::LARGE);
-        let template = template.on_press(send(PhotoMessage::Template)).into();
-        let all = [none].into_iter().chain(all).chain([own, template]);
-        let all = row(all).spacing(8).wrap();
-        let name = text(t.effect).size(14).font(super::fonts::SEMIBOLD);
-        column![name, all.vertical_spacing(8)].spacing(8).into()
+        let all = [none].into_iter().chain(all).chain([own]).collect();
+        select(all, Some(now), |choice| {
+            Message::Photo(match choice {
+                Around(_, true, _) => PhotoMessage::ChooseEffect,
+                Around(ready, ..) => PhotoMessage::Effect(ready),
+            })
+        })
     }
 
-    /// Os outros perfis deste computador.
-    fn others(self) -> Element<'a, Message> {
-        let p = &self.t.profiles;
-        let head = text(p.head).size(14).font(super::fonts::SEMIBOLD).width(Fill);
-        let switch = (!self.in_call).then_some(Message::SwitchProfile);
-        let switch = action(p.switch, Kind::Secondary, theme::LARGE).on_press_maybe(switch);
-        card(row![head, switch].spacing(16).align_y(Center)).width(Fill).into()
-    }
-
-    /// Pôr, trocar ou tirar o PIN deste perfil.
-    fn pin(self) -> Element<'a, Message> {
-        let (p, send) = (&self.t.profiles, Message::Pin);
-        let head = text(p.pin).size(14).font(super::fonts::SEMIBOLD);
-        let Some(form) = self.pin_form else {
-            let label = if self.has_pin { p.pin_change } else { p.pin_put };
-            let (words, color): (_, Pick) = if self.has_pin {
-                (self.t.settings.is_on, |c| c.success)
-            } else {
-                (self.t.settings.is_off, |c| c.secondary)
-            };
-            let words = column![head, caption(words).style(theme::tinted(color))].spacing(2);
-            let put = action(label, Kind::Secondary, theme::LARGE);
-            let put = put.on_press(send(PinMessage::Open));
-            let drop = self.has_pin.then(|| {
-                let drop = action(p.pin_drop, Kind::Quiet, theme::LARGE);
-                drop.on_press(send(PinMessage::AskRemove))
-            });
-            let line = row![words.width(Fill)].push(drop).push(put).spacing(8).align_y(Center);
-            return card(line).width(Fill).into();
-        };
-        if form.drops {
-            let ready = (!form.old.is_empty()).then(|| send(PinMessage::Remove));
-            let old = input(p.pin_old, &form.old, move |old| send(PinMessage::Old(old)));
-            let old = old.secure(true).on_submit_maybe(ready.clone());
-            let trouble = form.trouble.map(|trouble| {
-                caption(super::gate::trouble(self.t, trouble)).style(theme::tinted(|c| c.danger))
-            });
-            let buttons = footer(
-                action(self.t.actions.cancel, Kind::Quiet, theme::MEDIUM)
-                    .on_press(send(PinMessage::Close)),
-                action(p.pin_drop, Kind::Primary, theme::LARGE).on_press_maybe(ready),
-            );
-            let content = column![head, old].push(trouble).push(buttons).spacing(12);
-            return card(content).width(Fill).into();
-        }
-        let is_ready = !form.new.is_empty()
-            && form.new == form.again
-            && (!self.has_pin || !form.old.is_empty());
-        let save = is_ready.then(|| send(PinMessage::Save));
-        let old = self.has_pin.then(|| {
-            input(p.pin_old, &form.old, move |old| send(PinMessage::Old(old))).secure(true)
+    /// Como os outros me veem, e o meu ID.
+    fn card(self, wide: f32) -> Element<'a, Message> {
+        const INSIDE: f32 = 12.0;
+        const FACE: f32 = 73.0;
+        const RAISED: f32 = 36.0;
+        let p = &self.t.prefs;
+        let banner = profile::banner(self.portraits.banner(None), 0, 8.0.into());
+        let tall = (wide - 2.0 * INSIDE) / Shape::Wide.ratio();
+        let banner = container(banner).width(Fill).height(tall);
+        let effect = self.portraits.effect(None);
+        let face = avatar(self.nickname, 0, FACE, Voice::Quiet, self.portraits.of(None));
+        let face = container(super::halo::halo(face, effect)).padding(4).style(theme::ring);
+        let name =
+            if self.nickname.trim().is_empty() { self.t.settings.no_name } else { self.nickname };
+        let phrase = (!self.phrase.is_empty()).then(|| caption(self.phrase));
+        let name = text(shorten(name, 28)).size(19).font(fonts::BOLD);
+        let words = column![name].push(phrase).spacing(2);
+        let words = container(super::halo::front(words)).padding(Padding::ZERO.top(RAISED + 8.0));
+        // Com um efeito, a foto sai da beira para ele caber.
+        let side = if effect.is_some() { 40.0 } else { 8.0 };
+        let above = tall - RAISED;
+        let who = row![face, words].spacing(12).padding(Padding::ZERO.left(side).top(above));
+        let id = self.code.map(|code| {
+            let is_done = self.code_copied.is_some_and(|at| at.elapsed().as_secs() < 2);
+            let (icon, label) =
+                if is_done { (Icon::Check, self.t.room.copied) } else { (Icon::Copy, p.copy_id) };
+            let copy = with_icon(icon, label, (13.0, 8.0), Kind::Secondary, (120.0, 34.0));
+            let copy = copy.on_press(Message::Friends(FriendsMessage::CopyId));
+            let code = text(code).size(16).font(fonts::BOLD).style(theme::tinted(|c| c.accent));
+            let words = column![caption(self.t.friends.your_id), code].spacing(1);
+            let line = row![words.width(Fill), copy].spacing(12).align_y(Center);
+            let all = column![super::shell::line(), line, caption(p.id_hint)].spacing(12);
+            container(all).padding(Padding::from([0, 8]).bottom(4))
         });
-        let new = input(p.pin_new, &form.new, move |new| send(PinMessage::New(new))).secure(true);
-        let again = input(p.pin_again, &form.again, move |new| send(PinMessage::Again(new)));
-        let again = again.secure(true).on_submit_maybe(save.clone());
-        let trouble = form.trouble.map(|trouble| {
-            caption(super::gate::trouble(self.t, trouble)).style(theme::tinted(|c| c.danger))
-        });
-        let buttons = footer(
-            action(self.t.actions.cancel, Kind::Quiet, theme::MEDIUM)
-                .on_press(send(PinMessage::Close)),
-            action(self.t.hub.save, Kind::Primary, theme::MEDIUM).on_press_maybe(save),
-        );
-        let note = caption(p.pin_note).style(theme::tinted(|c| c.warning));
-        let content = column![head].push(old).push(new).push(again).push(trouble).push(note);
-        card(content.push(buttons).spacing(12)).width(Fill).into()
+        let rest = FACE + 8.0 - RAISED;
+        let under = column![banner, space().height(rest)];
+        let content = column![iced::widget::stack![under, who]].push(id).spacing(14);
+        container(content).padding(INSIDE).width(Fill).style(theme::sheet).into()
     }
 
-    /// Um dos computadores que podem usar a conta.
-    fn computer(self, (key, it, is_here): &'a (PublicKey, Computer, bool)) -> Element<'a, Message> {
-        let t = &self.t.settings;
-        let detail = match (is_here, self.computers.is_main) {
-            (true, true) => t.link_here.to_owned(),
-            (true, false) => t.link_guest.to_owned(),
-            _ => (t.link_since)(&day(it.since)),
-        };
-        let icon = super::icons::icon(Icon::Screen, 18.0, |c| c.secondary);
-        let words = column![text(shorten(&it.name, 28)).size(14), caption(detail)].spacing(1);
-        let unlink = (self.computers.is_main && !is_here).then(|| {
-            let ask = Message::Recovery(RecoveryMessage::Ask(Some(Out::One(*key))));
-            small(t.unlink, Kind::Secondary, theme::MEDIUM).on_press(ask)
-        });
-        let line = row![icon, words.width(Fill)].push(unlink).spacing(12).align_y(Center);
-        container(line).padding([8, 12]).width(Fill).style(theme::inset).into()
-    }
-
-    /// Sair deste computador com o perfil, ou chegar com ele.
+    /// Os outros computadores da conta, e os outros perfis deste.
     fn carry(self) -> Element<'a, Message> {
-        let (t, send) = (&self.t.settings, Message::Carry);
-        let head = text(t.carry).size(14).font(super::fonts::SEMIBOLD);
+        let (t, p, send) = (&self.t.settings, &self.t.prefs, Message::Carry);
+        let head = head(Icon::Screen, t.carry);
         let content = match self.carrying {
             Carry::Idle => {
-                let import = action(t.carry_in, Kind::Secondary, theme::LARGE);
+                let import = with_icon(
+                    Icon::Download,
+                    t.carry_in,
+                    (13.0, 8.0),
+                    Kind::Secondary,
+                    (0.0, theme::CONTROL),
+                );
+                let import = import.width(Fill);
                 let import =
                     import.on_press_maybe((!self.in_call).then(|| send(CarryMessage::Import)));
                 let all = self.computers.all.iter().map(|it| self.computer(it)).collect::<Vec<_>>();
                 let all = (!all.is_empty()).then(|| column(all).spacing(4));
-                let content = column![head].push(all);
-                // Só o principal muda a lista, e só a cópia dele serve para alguma coisa.
-                if self.computers.is_main {
-                    let link = action(t.link, Kind::Secondary, theme::LARGE);
-                    let copy = small(t.carry_out, Kind::Quiet, theme::LARGE);
-                    let copy = copy.on_press(send(CarryMessage::Export));
-                    let ask = |message| Message::Recovery(message);
-                    // Ainda não salvo, o código pode ser visto. Depois, só ele muda a lista.
-                    let is_open = !self.computers.all.is_empty() && !self.computers.is_locked;
-                    let code = is_open.then(|| {
-                        small(t.recovery, Kind::Secondary, theme::LARGE)
-                            .on_press(ask(RecoveryMessage::Show))
-                    });
-                    let others = (self.computers.all.len() > 1).then(|| {
-                        small(t.others, Kind::Danger, theme::LARGE)
-                            .on_press(ask(RecoveryMessage::Ask(Some(Out::Others))))
-                    });
-                    let rest = row![copy, space::horizontal()].push(others).push(code);
-                    content
-                        .push(footer(import, link.on_press(send(CarryMessage::Link))))
-                        .push(rest.spacing(8).align_y(Center))
-                } else {
-                    content.push(footer(space(), import))
-                }
+                // Só quem tem a chave muda a lista, e só a cópia dele serve para alguma coisa.
+                let is_main = self.computers.is_main;
+                let link = is_main.then(|| {
+                    let link = with_icon(
+                        Icon::Add,
+                        p.link,
+                        (13.0, 8.0),
+                        Kind::Primary,
+                        (108.0, theme::CONTROL_SMALL),
+                    );
+                    link.on_press(send(CarryMessage::Link))
+                });
+                let other = text(p.other_computer).size(14).font(fonts::SEMIBOLD).width(Fill);
+                let other = row![other].push(link).spacing(12).align_y(Center);
+                let copy = is_main.then(|| {
+                    let copy = with_icon(
+                        Icon::Upload,
+                        t.carry_out,
+                        (13.0, 8.0),
+                        Kind::Secondary,
+                        (0.0, theme::CONTROL),
+                    );
+                    copy.width(Fill).on_press(send(CarryMessage::Export))
+                });
+                let files = row![].push(copy).push(import).spacing(8);
+                let ask = Message::Recovery;
+                // Ainda não salvo, o código pode ser visto. Depois, só ele muda a lista.
+                let is_open =
+                    is_main && !self.computers.all.is_empty() && !self.computers.is_locked;
+                let code = is_open.then(|| {
+                    small(t.recovery, Kind::Secondary, 0.0)
+                        .width(Fill)
+                        .on_press(ask(RecoveryMessage::Show))
+                });
+                let others = (is_main && self.computers.all.len() > 1).then(|| {
+                    small(t.others, Kind::Danger, 0.0)
+                        .width(Fill)
+                        .on_press(ask(RecoveryMessage::Ask(Some(Out::Others))))
+                });
+                let guard = (code.is_some() || others.is_some())
+                    .then(|| row![].push(code).push(others).spacing(8));
+                let switch = action(self.t.profiles.switch, Kind::Secondary, theme::MEDIUM)
+                    .on_press_maybe((!self.in_call).then_some(Message::SwitchProfile));
+                let here = entry(p.this_computer, None, switch);
+                let busy = self.in_call.then(|| {
+                    let icon = super::icons::icon(Icon::Info, 14.0, |c| c.secondary);
+                    row![icon, caption(p.busy).width(Fill)].spacing(7).align_y(Center)
+                });
+                column![head, other]
+                    .push(all)
+                    .push(files)
+                    .push(guard)
+                    .push(super::shell::line())
+                    .push(here)
+                    .push(busy)
             }
             Carry::Naming { name, key, is_wrong } => {
                 let needs_key = self.computers.is_locked;
@@ -478,7 +640,7 @@ impl<'a> Preferences<'a> {
                 let f = &self.t.friends;
                 let copy = send(CarryMessage::Copy);
                 let copy = super::done::done(Icon::Copy, *copied, f.copy, theme::CONTROL, copy);
-                let code = text(code).size(18).font(super::fonts::BOLD).width(Fill);
+                let code = text(code).size(18).font(fonts::BOLD).width(Fill);
                 let words = column![
                     caption(t.carry_code),
                     row![code, copy].spacing(12).align_y(Center),
@@ -503,163 +665,247 @@ impl<'a> Preferences<'a> {
                 ))
             }
         };
-        card(content.spacing(12)).width(Fill).into()
+        sheet(content.spacing(13)).into()
     }
 
     fn voice(self, is_wide: bool) -> Element<'a, Message> {
-        let microphone = card(lobby::microphone(self.devices, self.show_level, true));
-        let listening = card(lobby::listening(self.devices, true));
-        let t = &self.t.lobby;
-        let before = option(t.show_before, "", !self.devices.skips, |on| Message::SkipLobby(!on));
-        let cards = [vec![microphone.into()], vec![listening.into(), card(before).into()]];
-        Self::page(title(self.t.settings.voice), is_wide, cards)
+        let (t, p, lobby) = (&self.t.lobby, &self.t.prefs, self.devices);
+        let missing = (self.show_level && !lobby.has_microphone)
+            .then(|| alert(|c| c.warning, "", t.no_microphone, None));
+        let input =
+            select(lobby.inputs.to_vec(), chosen(lobby.inputs, lobby.input), Message::Input);
+        let microphone = column![head(Icon::Mic, t.microphone), field(p.input, input)]
+            .push(missing)
+            .push(volume(t.mic_volume, lobby.mic_volume, lobby.limit, Message::MicVolume))
+            .push(option(t.auto_gain, "", lobby.auto_gain, Message::AutoGain));
+        let output =
+            select(lobby.outputs.to_vec(), chosen(lobby.outputs, lobby.output), Message::Output);
+        let listening = column![
+            head(Icon::Headphones, t.output),
+            field(p.output, output),
+            volume(t.output_volume, lobby.output_volume, lobby.limit, Message::OutputVolume),
+            option(t.even, "", lobby.even_voices, Message::EvenVoices),
+        ];
+        let quality = ruled(
+            [
+                option(t.noise, p.noise_hint, lobby.reduce_noise, Message::ReduceNoise),
+                option(t.echo, p.echo_hint, lobby.cancel_echo, Message::CancelEcho),
+                option(t.boost, t.boost_hint, lobby.limit > Audio::USUAL_LIMIT, Message::Boost),
+            ],
+            14.0,
+        );
+        let quality = column![head(Icon::Sliders, p.quality), quality].spacing(16);
+        let before = option(t.show_before, "", !lobby.skips, |on| Message::SkipLobby(!on));
+        let icon = super::icons::icon(Icon::Camera, 20.0, |c| c.accent);
+        let before = container(row![icon, before].spacing(12).align_y(Center));
+        let before = before.padding([15.0, INSIDE]).width(Fill).style(theme::sheet);
+        let left = vec![sheet(microphone.spacing(16)).into(), self.sensitivity()];
+        let right = vec![sheet(listening.spacing(16)).into(), sheet(quality).into()];
+        // Em uma coluna, o que se ouve vem logo depois do que se fala.
+        let cards = columns(is_wide, (1, 1), [left, right]);
+        column![cards, before].spacing(BETWEEN).into()
     }
 
-    fn sounds(self, width: f32) -> Element<'a, Message> {
-        let t = &self.t.settings;
+    /// O que soa mais baixo que o limite não é enviado. O medidor logo abaixo tem a mesma escala.
+    fn sensitivity(self) -> Element<'a, Message> {
+        let (t, p, lobby) = (&self.t.lobby, &self.t.prefs, self.devices);
+        let send = |on: bool| Message::Threshold((!on).then_some(Audio::FIRST_THRESHOLD));
+        let choose = option(t.sensitivity, "", lobby.threshold.is_none(), send);
+        let bar = lobby.threshold.map(|limit| {
+            // À esquerda, o que não passa. À direita, o que os outros ouvem.
+            let sides: (Pick, Pick) = (|c| c.warning, |c| c.success);
+            let send = |it| Message::Threshold(Some(it));
+            let bar = slide_between(Audio::THRESHOLDS, limit, sides, send);
+            measured(t.threshold, format!("{limit} dB"), 66.0, send(Audio::FIRST_THRESHOLD), bar)
+        });
+        let (first, last) = (*Audio::THRESHOLDS.start(), *Audio::THRESHOLDS.end());
+        let limit = lobby.threshold.map(|it| f32::from(it - first) / f32::from(last - first));
+        let meter = self.show_level.then(|| {
+            let passes = lobby.level > limit.unwrap_or(0.02);
+            let state = match (lobby.has_microphone, passes) {
+                (false, _) => p.no_mic,
+                (true, true) => p.heard,
+                (true, false) => p.silent,
+            };
+            let name = text(t.level).size(13).style(theme::tinted(|c| c.secondary)).width(Fill);
+            let head = row![name, caption(state)].align_y(Center);
+            column![head, meter(lobby.level, limit)].spacing(9)
+        });
+        let below = lobby.threshold.map(|limit| caption((p.below)(&format!("{limit} dB"))));
+        let content = column![head(Icon::Pulse, p.voice_level), choose].push(bar).push(meter);
+        sheet(content.push(below).spacing(14)).into()
+    }
+
+    fn sounds(self, is_wide: bool) -> Element<'a, Message> {
+        let (t, p) = (&self.t.settings, &self.t.prefs);
         let switch =
             option(t.play_sounds, t.play_sounds_hint, self.sounds.enabled, Message::SoundsEnabled);
         let volume = volume(t.volume, self.sounds.volume.into(), 100, |now| {
             Message::SoundsVolume(u8::try_from(now).unwrap_or(100))
         });
-        let c = &self.t.cues;
-        let cues = [
-            (Cue::MicOff, c.mic_off),
-            (Cue::MicOn, c.mic_on),
-            (Cue::DeafenOn, c.deafen_on),
-            (Cue::DeafenOff, c.deafen_off),
-            (Cue::CallJoinSelf, c.join_self),
-            (Cue::CallLeaveSelf, c.leave_self),
-            (Cue::CallJoinPeer, c.join_peer),
-            (Cue::CallLeavePeer, c.leave_peer),
-            (Cue::CallEnded, c.ended),
-            (Cue::FriendCall, c.friend_call),
-            (Cue::JoinRequest, c.join_request),
-            (Cue::FriendRequest, c.friend_request),
-            (Cue::ScreenStartPeer, c.share_peer),
-            (Cue::ScreenStopPeer, c.unshare_peer),
-            (Cue::ScreenStopSelf, c.unshare_self),
-            (Cue::ScreenAudioOffSelf, c.sound_off),
-            (Cue::ScreenAudioOnSelf, c.sound_on),
-            (Cue::CameraOnSelf, c.camera_on_self),
-            (Cue::CameraOffSelf, c.camera_off_self),
-            (Cue::CameraOnPeer, c.camera_on),
-            (Cue::CameraOffPeer, c.camera_off),
-            (Cue::FileOffer, c.file_offer),
-            (Cue::FileComplete, c.file_done),
-            (Cue::MessageGroup, c.message_all),
-            (Cue::MessagePrivate, c.message_private),
-        ];
-        let cues = cues.into_iter().map(|(cue, name)| {
-            let listen = super::widgets::small(t.listen, Kind::Secondary, theme::SMALL)
-                .on_press(Message::TryCue(cue));
-            row![text(name).size(14).width(Fill), listen].align_y(Center).into()
+        let alerts = column![head(Icon::Sound, p.alerts), switch, volume].spacing(16);
+        let all = cues(self.t);
+        let is_seeking = !self.seeking.cue.trim().is_empty();
+        let groups = CueGroup::ALL.map(|group| {
+            let (icon, name) = group.face(self.t);
+            let count = all.iter().filter(|(it, ..)| *it == group).count();
+            let is_open = !is_seeking && group == self.seeking.cues;
+            let kind = if is_open { Kind::Selected } else { Kind::Quiet };
+            let name = text(name).size(14).font(fonts::SEMIBOLD).width(Fill);
+            let count = text(count.to_string()).size(14).font(fonts::SEMIBOLD);
+            let line = row![super::button::mark(icon, 16.0), name, count].spacing(12);
+            button(container(line.align_y(Center)).center_y(Fill))
+                .kind(kind)
+                .padding([0, 14])
+                .width(Fill)
+                .height(41)
+                .on_press(Message::CueGroup(group))
+                .into()
         });
-        // Em quantas colunas a lista couber, lida de cima para baixo.
-        let count = if width > THREE_COLUMNS { 3 } else { 1 + usize::from(width > TWO_COLUMNS) };
-        let mut cues: Vec<_> = cues.collect();
-        let each = cues.len().div_ceil(count);
-        let mut lists = row![].spacing(40);
-        while !cues.is_empty() {
-            let rest = cues.split_off(each.min(cues.len()));
-            lists = lists.push(column(cues).spacing(8).width(Fill));
-            cues = rest;
-        }
-        column![title(t.sounds), card(column![switch, volume].spacing(16)), card(lists)]
-            .spacing(16)
-            .into()
+        let groups = column![head(Icon::Sliders, p.groups), column(groups).spacing(4)].spacing(16);
+        // A busca olha todos os grupos.
+        let shown = all.iter().filter(|(group, _, name)| {
+            if is_seeking { fits(name, &self.seeking.cue) } else { *group == self.seeking.cues }
+        });
+        let shown: Vec<_> = shown.collect();
+        let name = if is_seeking { p.hear } else { self.seeking.cues.face(self.t).1 };
+        let count = counted(name, shown.len());
+        let rows = shown.iter().map(|(_, cue, name)| {
+            let size = (theme::SMALL - 18.0, 34.0);
+            let listen = with_icon(Icon::Play, t.listen, (13.0, 8.0), Kind::Secondary, size);
+            let listen = listen.on_press(Message::TryCue(*cue));
+            let name = text(*name).size(14).font(fonts::MEDIUM).width(Fill);
+            row![name, listen].spacing(12).align_y(Center).into()
+        });
+        let none = shown.is_empty().then(|| caption(p.find_none));
+        let find =
+            find(&(p.find_sound)(&all.len().to_string()), &self.seeking.cue, Message::FindCue);
+        let hear = column![head(Icon::Headphones, p.hear), find, count];
+        let hear = hear.push(none).push(ruled(rows, 9.0)).spacing(14);
+        let left = vec![sheet(alerts).into(), sheet(groups).into()];
+        columns(is_wide, (2, 3), [left, vec![sheet(hear).into()]])
     }
 
     fn keys(self, is_wide: bool) -> Element<'a, Message> {
-        let t = &self.t.keys;
+        let (t, p) = (&self.t.keys, &self.t.prefs);
         let is_push = self.shortcuts.push_to_talk;
         let modes = [(false, t.open), (true, t.push)];
-        let mode = field(t.mode, segmented(modes, &is_push, Message::PushToTalk));
+        let modes = segmented(modes, &is_push, Message::PushToTalk);
+        let hint = caption(if is_push { p.mode_push } else { p.mode_open });
+        let mode = sheet(column![head(Icon::Mic, p.mode), modes, hint].spacing(12));
         let missing = (is_push && Action::Talk.combo(self.shortcuts).is_none())
             .then(|| alert(|c| c.warning, "", t.missing, None));
         let label = |action| match action {
-            Action::Talk => t.talk,
-            Action::ToggleMic => t.toggle_mic,
-            Action::ToggleDeafen => t.toggle_all,
-            Action::StopDrawing => t.stop_drawing,
+            Action::Talk => (Icon::Pulse, t.talk),
+            Action::ToggleMic => (Icon::Mic, t.toggle_mic),
+            Action::ToggleDeafen => (Icon::Headphones, t.toggle_all),
+            Action::StopDrawing => (Icon::Pencil, t.stop_drawing),
         };
         let all = Action::ALL.into_iter().filter(|action| is_push || *action != Action::Talk);
         let rows = all.map(|action| {
             let combo = action.combo(self.shortcuts);
-            let (words, kind) = if self.recording == Some(action) {
-                (t.press.to_owned(), Kind::Selected)
-            } else {
-                let name = combo.map(|combo| name(&combo, self.t));
-                (name.unwrap_or_else(|| t.choose.to_owned()), Kind::Secondary)
+            let (icon, label) = label(action);
+            let size = (theme::MEDIUM, 36.0);
+            let choose = match combo {
+                _ if self.recording == Some(action) => {
+                    super::widgets::action(t.press, Kind::Selected, 0.0)
+                }
+                Some(combo) => {
+                    let name = text(shorten(&name(&combo, self.t), 22)).size(13);
+                    button(iced::widget::center(name.font(fonts::SEMIBOLD)))
+                        .kind(Kind::Secondary)
+                        .padding([0, theme::BUTTON_PADDING])
+                }
+                None => with_icon(Icon::Add, t.choose, (13.0, 8.0), Kind::Secondary, size),
             };
-            let words = shorten(&words, 26);
-            let choose = super::button::button(iced::widget::center(
-                text(words).size(13).font(super::fonts::SEMIBOLD),
-            ))
-            .kind(kind)
-            .padding([0, theme::BUTTON_PADDING])
-            .width(theme::LARGE)
-            .height(theme::CONTROL)
-            .on_press(Message::Record(action));
-            let clear =
-                super::button::button(iced::widget::center(super::button::mark(Icon::Close, 11.0)))
-                    .kind(Kind::Quiet)
-                    .padding(0)
-                    .width(theme::CONTROL)
-                    .height(theme::CONTROL)
-                    .on_press_maybe(combo.is_some().then_some(Message::ClearShortcut(action)));
-            let clear = super::call::hinted(clear, t.clear);
-            row![text(label(action)).size(14).width(Fill), choose, clear]
-                .spacing(8)
-                .align_y(Center)
-                .into()
+            let choose = choose.width(size.0).height(size.1).on_press(Message::Record(action));
+            // Só há o que tirar quando há uma tecla.
+            let clear = combo.map(|_| {
+                let clear = super::hubs::tool(Icon::Close, Kind::Quiet);
+                hinted(clear.on_press(Message::ClearShortcut(action)), t.clear)
+            });
+            let icon = super::icons::icon(icon, 17.0, |c| c.secondary);
+            let label = text(label).size(14).font(fonts::SEMIBOLD).width(Fill);
+            row![icon, label, choose].push(clear).spacing(10).align_y(Center).into()
         });
-        let robbed = self.robbed.map(|action| caption((t.moved)(label(action))));
-        // O aviso some no mesmo grupo, para não tirar o foco de quem usa o teclado.
-        let mode = column![column![mode].push(missing).spacing(16), column(rows).spacing(12)];
-        let left = card(mode.push(robbed).spacing(20)).into();
-        let fixed = [
-            (if IS_MAC { "Command + M" } else { "Ctrl + M" }, t.toggle_mic),
-            (if IS_MAC { "Command + D" } else { "Ctrl + D" }, t.toggle_all),
-            ("Esc", t.window_escape),
-            ("Tab", t.window_tab),
-            (t.enter, t.window_enter),
-            ("Shift + F10", t.window_menu),
+        let robbed = self
+            .robbed
+            .map(|action| caption((t.moved)(label(action).1)).style(theme::tinted(|c| c.warning)));
+        let global = column![head_with(Icon::Keyboard, p.global, p.global_hint)];
+        let global = global.push(super::shell::line()).push(ruled(rows, 11.0));
+        let global = sheet(global.push(missing).push(robbed).spacing(12));
+        let ctrl = if IS_MAC { "Command" } else { "Ctrl" };
+        let plus = || caption("+").into();
+        let line = |what, keys: Vec<Element<'a, Message>>| {
+            let what = text(what).size(14).width(Fill);
+            row![what, row(keys).spacing(6).align_y(Center)].spacing(8).align_y(Center).into()
+        };
+        let call = [
+            line(t.toggle_mic, vec![key(ctrl), plus(), key("M")]),
+            line(t.toggle_all, vec![key(ctrl), plus(), key("D")]),
         ];
-        let fixed = fixed.into_iter().map(|(keys, what)| {
-            let keys = container(text(keys).size(12).font(super::fonts::SEMIBOLD))
-                .padding([4, 10])
-                .style(theme::inset);
-            row![text(what).size(14).width(Fill), keys].spacing(8).align_y(Center).into()
-        });
-        let words =
-            column![text(t.window).size(14).font(super::fonts::BOLD), caption(t.window_hint)];
-        let right = card(column![words.spacing(2), column(fixed).spacing(12)].spacing(16)).into();
-        Self::page(title(t.tab), is_wide, [vec![left], vec![right]])
+        let moving = [
+            line(t.window_escape, vec![key("Esc")]),
+            line(t.window_tab, vec![key("Tab")]),
+            line(t.window_enter, vec![key("Enter"), caption(p.or).into(), key(p.space)]),
+            line(t.window_menu, vec![key("Shift"), plus(), key("F10")]),
+        ];
+        let fixed = column![
+            head_with(Icon::Window, t.window, t.window_hint),
+            column![group(p.call), ruled(call, 9.0)].spacing(12),
+            column![group(p.moving), ruled(moving, 9.0)].spacing(12),
+        ];
+        let fixed = sheet(fixed.spacing(22));
+        columns(is_wide, (50, 53), [vec![mode.into(), global.into()], vec![fixed.into()]])
     }
 
     fn stream(self, is_wide: bool) -> Element<'a, Message> {
-        let t = &self.t.share;
+        let (t, p, video) = (&self.t.share, &self.t.prefs, self.video);
+        let mega = f64::from(video.bitrate) / 1000.0;
+        let mega = format!("{mega}").replace('.', self.t.files.decimal);
+        let picture = column![
+            head(Icon::Screen, p.picture),
+            share::quality(self.t, video),
+            share::bitrate(self.t, video),
+            caption((p.picture_hint)(&mega)),
+        ];
         let send = |limit| Message::Share(ShareMessage::Upload(limit));
-        let bar = slide(Video::UPLOAD, self.video.upload, 5, send);
+        let bar = slide(Video::UPLOAD, video.upload, 5, send);
         let usual = send(Video::default().upload);
-        let upload = measured(t.upload, format!("{} Mbps", self.video.upload), 88.0, usual, bar);
-        let format = share::format(self.t, self.video);
-        let picture =
-            column![share::quality(self.t, self.video), share::bitrate(self.t, self.video)];
-        let picture = card(picture.spacing(16));
-        let encoding = column![format, share::encoder(self.t, self.video, self.cards)].spacing(16);
-        let right = vec![card(encoding).into()];
-        let cards = [vec![picture.into(), card(upload).into()], right];
-        Self::page(title(t.settings), is_wide, cards)
+        let bar = measured(p.upload, format!("{} Mbps", video.upload), 80.0, usual, bar);
+        let upload = column![head(Icon::Upload, p.sending), bar, caption(p.upload_hint)];
+        let coding = column![
+            head(Icon::Sliders, p.coding),
+            share::format(self.t, video),
+            share::encoder(self.t, video, self.cards),
+        ];
+        let part = |name, value: String| {
+            let words = column![caption(name), text(value).size(18).font(fonts::BOLD)];
+            let edge = container(space()).width(2).height(Fill);
+            let edge = edge.style(theme::plain(|c| c.accent.scale_alpha(0.65)));
+            row![edge, words].spacing(10).height(44).width(Fill).into()
+        };
+        let parts = row([
+            part(t.resolution, share::height_name(self.t, video.height)),
+            part(p.frames, format!("{} FPS", video.fps)),
+            part(t.bitrate, format!("{mega} Mbps")),
+        ]);
+        let summary =
+            column![head(Icon::Pulse, p.summary), parts.spacing(8), caption(p.summary_hint)];
+        let left = vec![sheet(picture.spacing(14)).into(), sheet(upload.spacing(14)).into()];
+        let right = vec![sheet(coding.spacing(16)).into(), sheet(summary.spacing(16)).into()];
+        columns(is_wide, (1, 1), [left, right])
     }
 
     /// O jogo aberto: sugerir a janela dele, mostrar aos amigos e quem fala por cima.
     fn games(self, is_wide: bool) -> Element<'a, Message> {
-        let (t, o) = (&self.t.share, &self.t.over);
+        let p = &self.t.prefs;
         let send = Message::Game;
-        let suggest = option(t.suggest, t.suggest_hint, self.video.suggest_games, |on| {
+        let suggest = option(p.suggest, p.suggest_hint, self.video.suggest_games, |on| {
             Message::Game(GameMessage::Suggest(on))
+        });
+        let show = option(self.t.moods.show_game, p.game_hint, self.show_game, |on| {
+            Message::Game(GameMessage::Show(on))
         });
         let ignored = self.video.not_games.iter().rev().map(|program| {
             let name = text(shorten(program, 30)).size(13).width(Fill);
@@ -668,113 +914,174 @@ impl<'a> Preferences<'a> {
             row![name, drop].align_y(Center).into()
         });
         let ignored: Vec<_> = ignored.collect();
-        let show = option(self.t.moods.show_game, "", self.show_game, |on| {
-            Message::Game(GameMessage::Show(on))
-        });
-        let list =
-            (!ignored.is_empty()).then(|| column![caption(t.not_games)].extend(ignored).spacing(4));
-        let found = card(column![suggest, show].push(list).spacing(14)).width(Fill).into();
+        let list = (!ignored.is_empty())
+            .then(|| column![caption(self.t.share.not_games)].extend(ignored).spacing(4));
+        let found = column![head(Icon::Game, p.game), ruled([suggest, show], 14.0)].push(list);
         let [over, sample] = self.overlay();
-        let sample = sample.into_iter().collect();
-        let left = std::iter::once(found).chain(over).collect();
-        Self::page(title(o.games), is_wide, [left, sample])
+        let left = vec![sheet(found.spacing(16)).into(), over];
+        columns(is_wide, (1, 1), [left, vec![sample]])
     }
 
     /// Quem fala, por cima do jogo, e uma amostra de como fica.
-    fn overlay(self) -> [Option<Element<'a, Message>>; 2] {
-        let (t, send) = (&self.t.over, Message::Overlay);
+    fn overlay(self) -> [Element<'a, Message>; 2] {
+        let (t, p, send) = (&self.t.over, &self.t.prefs, Message::Overlay);
         let on = option(t.on, t.on_hint, self.overlay.is_some(), move |on| {
             send(OverlayMessage::Enable(on))
         });
-        let Some((corner, opacity)) = self.overlay else {
-            return [Some(card(on).width(Fill).into()), None];
-        };
         let name = |corner| match corner {
             Corner::TopLeft => t.top_left,
             Corner::TopRight => t.top_right,
             Corner::BottomLeft => t.bottom_left,
             Corner::BottomRight => t.bottom_right,
         };
-        let all = Corner::ALL.map(|corner| Place(corner, name(corner)));
-        let place = select(all.to_vec(), Some(Place(corner, name(corner))), move |place| {
-            send(OverlayMessage::Corner(place.0))
+        let adjust = self.overlay.map(|(corner, opacity)| {
+            let all = Corner::ALL.map(|corner| Place(corner, name(corner)));
+            let place = select(all.to_vec(), Some(Place(corner, name(corner))), move |place| {
+                send(OverlayMessage::Corner(place.0))
+            });
+            let fade = move |opacity: u16| {
+                send(OverlayMessage::Opacity(u8::try_from(opacity).unwrap_or(100)))
+            };
+            let bar = slide(30..=100, u16::from(opacity), 5, fade);
+            let bar = measured(t.opacity, format!("{opacity}%"), 65.0, fade(OPACITY), bar);
+            column![field(t.place, place), bar].spacing(16)
         });
-        let fade =
-            move |opacity: u16| send(OverlayMessage::Opacity(u8::try_from(opacity).unwrap_or(100)));
-        let bar = slide(30..=100, u16::from(opacity), 5, fade);
-        let bar = measured(t.opacity, format!("{opacity}%"), 53.0, fade(OPACITY), bar);
-        let look = card(column![on, field(t.place, place), bar].spacing(16)).width(Fill);
+        let over = column![head(Icon::Mic, p.over_game), on].push(adjust).spacing(16);
         let people = [self.nickname, t.friend];
-        let sample = super::overlay::sample(people, corner, f32::from(opacity) / 100.0);
-        let head = text(t.sample).size(14).font(fonts::SEMIBOLD);
-        let sample = card(column![head, sample].spacing(12)).width(Fill);
-        [Some(look.into()), Some(sample.into())]
+        let shown = self.overlay.map(|(corner, opacity)| (corner, f32::from(opacity) / 100.0));
+        let sample = column![
+            head(Icon::Screen, p.sample),
+            super::overlay::sample(people, shown),
+            caption(if shown.is_some() { p.sample_on } else { p.sample_off }),
+        ];
+        [sheet(over).into(), sheet(sample.spacing(14)).into()]
     }
 
     /// O PIN deste perfil, e a verificação em duas etapas de cada servidor.
     fn security(self, is_wide: bool) -> Element<'a, Message> {
-        let t = &self.t.hub;
-        let head = text(t.guard).size(14).font(fonts::SEMIBOLD);
+        let (t, p) = (&self.t.hub, &self.t.prefs);
         let mut rows: Vec<Element<'a, Message>> = Vec::new();
         for (index, (saved, live)) in self.servers.iter().zip(&self.hubs.lives).enumerate() {
             let Some(rules) = live.state.rules else { continue };
             let (words, color): (_, Pick) = if rules.guarded {
-                (self.t.settings.is_on, |c| c.success)
+                (p.guard_on, |c| c.success)
             } else {
-                (self.t.settings.is_off, |c| c.secondary)
+                (p.guard_off, |c| c.secondary)
             };
             let label = if rules.guarded { t.guard_off } else { t.guard_on };
             let turn = small(label, Kind::Secondary, theme::SMALL)
                 .on_press(Message::Hub(HubMessage::GuardOf(index)));
+            let photo = live.state.key.and_then(|key| self.portraits.of_member(key));
+            let face = avatar(&saved.name, index + 1, 36.0, Voice::Quiet, photo);
             let words = column![
-                text(shorten(&saved.name, 28)).size(14),
+                text(shorten(&saved.name, 28)).size(14).font(fonts::SEMIBOLD),
                 caption(words).style(theme::tinted(color))
             ];
-            let line = row![words.spacing(1).width(Fill), turn].spacing(12).align_y(Center);
-            rows.push(container(line).padding([8, 12]).width(Fill).style(theme::inset).into());
+            let line = row![face, words.spacing(1).width(Fill), turn].spacing(11);
+            rows.push(line.align_y(Center).into());
         }
         let none = rows.is_empty().then(|| super::widgets::quiet(self.t.settings.guard_none));
-        let guard = column![column![head, caption(t.guard_hint)].spacing(2)].push(none);
-        let guard = card(guard.push(column(rows).spacing(6)).spacing(12)).width(Fill);
-        let cards = [vec![self.pin()], vec![guard.into()]];
-        Self::page(title(self.t.settings.security), is_wide, cards)
+        let guard = column![head_with(Icon::Shield, t.guard, t.guard_hint), group(p.servers)];
+        let guard = sheet(guard.push(none).push(ruled(rows, 12.0)).spacing(14));
+        columns(is_wide, (1, 1), [vec![self.pin()], vec![guard.into()]])
+    }
+
+    /// Pôr, trocar ou tirar o PIN deste perfil.
+    fn pin(self) -> Element<'a, Message> {
+        let (p, s, send) = (&self.t.profiles, &self.t.prefs, Message::Pin);
+        let head = head(Icon::Lock, s.pin);
+        let Some(form) = self.pin_form else {
+            let who = shorten(self.nickname, 24);
+            let (words, hint) =
+                if self.has_pin { (s.pin_on, s.pin_hint) } else { (s.pin_off, s.pin_none) };
+            let color: Pick = if self.has_pin { |c| c.success } else { |c| c.secondary };
+            let icon = if self.has_pin { Icon::Check } else { Icon::Info };
+            let words = text(words).size(14).font(fonts::SEMIBOLD).style(theme::tinted(color));
+            let state = row![super::icons::icon(icon, 16.0, color), words].spacing(8);
+            let state = column![state.align_y(Center), caption(hint(&who))].spacing(6);
+            let label = if self.has_pin { p.pin_change } else { p.pin_put };
+            let put = action(label, Kind::Primary, theme::LARGE - 30.0);
+            let put = put.on_press(send(PinMessage::Open));
+            let drop = self.has_pin.then(|| {
+                let drop = action(p.pin_drop, Kind::Quiet, theme::MEDIUM);
+                drop.on_press(send(PinMessage::AskRemove))
+            });
+            let buttons = row![put].push(drop).spacing(10);
+            return sheet(column![head, state, buttons].spacing(16)).into();
+        };
+        let trouble = form.trouble.map(|trouble| {
+            caption(super::gate::trouble(self.t, trouble)).style(theme::tinted(|c| c.danger))
+        });
+        let cancel = action(self.t.actions.cancel, Kind::Quiet, theme::MEDIUM)
+            .on_press(send(PinMessage::Close));
+        if form.drops {
+            let ready = (!form.old.is_empty()).then(|| send(PinMessage::Remove));
+            let old = input(p.pin_old, &form.old, move |old| send(PinMessage::Old(old)));
+            let old = old.secure(true).on_submit_maybe(ready.clone());
+            let drop = action(p.pin_drop, Kind::Primary, theme::LARGE).on_press_maybe(ready);
+            let content = column![head, old].push(trouble).push(footer(cancel, drop));
+            return sheet(content.spacing(14)).into();
+        }
+        let is_ready = !form.new.is_empty()
+            && form.new == form.again
+            && (!self.has_pin || !form.old.is_empty());
+        let save = is_ready.then(|| send(PinMessage::Save));
+        let old = self.has_pin.then(|| {
+            input(p.pin_old, &form.old, move |old| send(PinMessage::Old(old))).secure(true)
+        });
+        let new = input(p.pin_new, &form.new, move |new| send(PinMessage::New(new))).secure(true);
+        let again = input(p.pin_again, &form.again, move |new| send(PinMessage::Again(new)));
+        let again = again.secure(true).on_submit_maybe(save.clone());
+        let save = action(self.t.hub.save, Kind::Primary, theme::MEDIUM).on_press_maybe(save);
+        let note = caption(p.pin_note).style(theme::tinted(|c| c.warning));
+        let content = column![head].push(old).push(new).push(again).push(trouble).push(note);
+        sheet(content.push(footer(cancel, save)).spacing(14)).into()
+    }
+
+    /// Um dos computadores que podem usar a conta.
+    fn computer(self, (key, it, is_here): &'a (PublicKey, Computer, bool)) -> Element<'a, Message> {
+        let t = &self.t.settings;
+        let detail = match (is_here, self.computers.is_main) {
+            (true, true) => t.link_here.to_owned(),
+            (true, false) => t.link_guest.to_owned(),
+            _ => (t.link_since)(&day(it.since)),
+        };
+        let icon = super::icons::icon(Icon::Screen, 18.0, |c| c.secondary);
+        let words = column![text(shorten(&it.name, 28)).size(14), caption(detail)].spacing(1);
+        let unlink = (self.computers.is_main && !is_here).then(|| {
+            let ask = Message::Recovery(RecoveryMessage::Ask(Some(Out::One(*key))));
+            small(t.unlink, Kind::Secondary, theme::SMALL).on_press(ask)
+        });
+        let line = row![icon, words.width(Fill)].push(unlink).spacing(12).align_y(Center);
+        container(line).padding([8, 12]).width(Fill).style(theme::note).into()
     }
 
     fn connection(self, is_wide: bool) -> Element<'a, Message> {
-        let t = &self.t.settings;
-        let previews = option(t.previews, t.previews_hint, self.previews, Message::Previews);
-        let head = row![
-            text(t.servers).size(14).font(fonts::SEMIBOLD).width(Fill),
-            action(t.meeting_test, Kind::Secondary, theme::LARGE).on_press_maybe(
-                (!matches!(self.servers_test, Some(ServersTest::Running)))
-                    .then_some(Message::TestServers)
-            ),
-        ]
-        .spacing(16)
-        .align_y(Center);
-        let result = self.servers_test.map(|test| match test {
-            ServersTest::Running => column![caption(t.testing)],
-            ServersTest::Done(works) => {
+        let (t, p) = (&self.t.settings, &self.t.prefs);
+        let tinted = |words: &'a str, color: Pick| -> Element<'a, Message> {
+            caption(words).style(theme::tinted(color)).into()
+        };
+        let servers: Element<'a, Message> = match self.servers_test {
+            None => caption(p.both).into(),
+            Some(ServersTest::Running) => caption(t.testing).into(),
+            Some(ServersTest::Done(works)) => {
                 let names = [t.server_main, t.server_backup];
                 let lines = names.iter().zip(works).map(|(name, works)| {
                     let status = if *works {
-                        caption(t.server_ok).style(theme::tinted(|c| c.success))
+                        tinted(t.server_ok, |c| c.success)
                     } else {
-                        caption(t.server_bad).style(theme::tinted(|c| c.warning))
+                        tinted(t.server_bad, |c| c.warning)
                     };
-                    row![caption(*name), space::horizontal(), status].into()
+                    row![caption(format!("{name}:")), status].spacing(6).into()
                 });
-                column(lines).spacing(4)
+                column(lines).spacing(3).into()
             }
-        });
-        let servers = column![head].push(result).spacing(12);
-        // Nome, como está e o que dá para fazer, sempre do mesmo jeito.
-        let line = |name, status: Option<(&'a str, Pick)>, button| {
-            let status = status.map(|(words, color)| caption(words).style(theme::tinted(color)));
-            let words = column![text(name).size(14).font(fonts::SEMIBOLD)].push(status).spacing(4);
-            card(row![words.width(Fill), button].spacing(16).align_y(Center)).width(Fill).into()
         };
-        let nat: (&str, Pick) = match self.nat {
+        let is_free = !matches!(self.servers_test, Some(ServersTest::Running));
+        let test = action(t.meeting_test, Kind::Secondary, theme::MEDIUM)
+            .on_press_maybe(is_free.then_some(Message::TestServers));
+        let servers = entry(t.servers, Some(servers), test);
+        let (words, color): (&str, Pick) = match self.nat {
             None => (t.nat_unknown, |c| c.secondary),
             Some(NatTest::Running) => (t.testing, |c| c.secondary),
             Some(NatTest::Done(Nat::Open)) => (t.nat_open, |c| c.success),
@@ -783,139 +1090,265 @@ impl<'a> Preferences<'a> {
             Some(NatTest::Done(Nat::Strict)) => (t.nat_strict, |c| c.warning),
             Some(NatTest::Done(Nat::Blocked)) => (t.nat_blocked, |c| c.danger),
         };
-        let check = action(t.check, Kind::Secondary, theme::LARGE)
+        let check = action(t.check, Kind::Secondary, theme::MEDIUM)
             .on_press_maybe((self.nat != Some(NatTest::Running)).then_some(Message::CheckNat));
-        let nat = line(t.nat, Some(nat), check);
+        let nat = entry(t.nat, Some(tinted(words, color)), check);
         // Nos outros sistemas não há o que perguntar.
         let firewall = cfg!(windows).then(|| {
-            let (status, label): ((&str, Pick), _) = match self.devices.firewall {
-                Firewall::Open => ((t.firewall_ok, |c| c.success), t.check),
-                Firewall::Unasked => ((t.firewall_no, |c| c.warning), t.firewall_allow),
-                Firewall::Blocked => ((t.firewall_blocked, |c| c.warning), t.firewall_open),
+            let (words, color, label): (&str, Pick, _) = match self.devices.firewall {
+                Firewall::Open => (t.firewall_ok, |c| c.success, t.check),
+                Firewall::Unasked => (t.firewall_no, |c| c.warning, t.firewall_allow),
+                Firewall::Blocked => (t.firewall_blocked, |c| c.warning, t.firewall_open),
             };
-            let button = action(label, Kind::Secondary, theme::LARGE);
-            line(t.firewall, Some(status), button.on_press(Message::AllowFirewall))
+            let button = action(label, Kind::Secondary, theme::MEDIUM);
+            entry(t.firewall, Some(tinted(words, color)), button.on_press(Message::AllowFirewall))
         });
-        let left = [card(servers).into(), nat].into_iter().chain(firewall).collect();
-        let open = action(t.show_log, Kind::Secondary, theme::LARGE);
-        let log = line(t.connection_log, None, open.on_press(Message::ConnectionLog));
-        let cards = [left, vec![card(previews).into(), log]];
-        Self::page(title(t.connection), is_wide, cards)
+        let network = ruled([servers, nat].into_iter().chain(firewall), 16.0);
+        let network = column![head(Icon::Pulse, p.network), network].spacing(16);
+        let previews = option(t.previews, t.previews_hint, self.previews, Message::Previews);
+        let note = row![
+            super::icons::icon(Icon::Info, 17.0, |c| c.accent),
+            caption(p.links_note).width(Fill)
+        ];
+        let note = container(note.spacing(11)).padding([13, 14]).width(Fill).style(theme::note);
+        let links = column![head(Icon::Window, p.talk_links), previews, note].spacing(16);
+        let open = action(t.show_log, Kind::Secondary, theme::MEDIUM);
+        let open = open.on_press(Message::ConnectionLog);
+        let log = entry(p.log, Some(caption(p.log_hint).into()), open);
+        let log = column![head(Icon::Document, t.connection_log), log].spacing(16);
+        let right = vec![sheet(links).into(), sheet(log).into()];
+        columns(is_wide, (1, 1), [vec![sheet(network).into()], right])
     }
 
     fn updates(self, is_wide: bool) -> Element<'a, Message> {
-        let t = &self.t.update;
-        let status = match self.update {
-            Status::Unknown => None,
-            Status::Unavailable => Some(t.unavailable.to_owned()),
-            Status::Checking => Some(t.checking.to_owned()),
-            Status::Latest => Some(t.latest.to_owned()),
-            Status::Failed => Some(t.failed.to_owned()),
-            Status::Found(version) => Some((t.found)(version)),
+        let (t, p) = (&self.t.update, &self.t.prefs);
+        let (status, color): (Option<String>, Pick) = match self.update {
+            Status::Unknown => (None, |c| c.secondary),
+            Status::Unavailable => (Some(t.unavailable.to_owned()), |c| c.secondary),
+            Status::Checking => (Some(t.checking.to_owned()), |c| c.secondary),
+            Status::Latest => (Some(t.latest.to_owned()), |c| c.success),
+            Status::Failed => (Some(t.failed.to_owned()), |c| c.warning),
+            Status::Found(version) => (Some((t.found)(version)), |c| c.fresh),
             Status::Downloading(version, percent) => {
-                Some((t.downloading)(version, &percent.to_string()))
+                (Some((t.downloading)(version, &percent.to_string())), |c| c.secondary)
             }
-            Status::Ready(version) => Some((t.ready)(version)),
-            Status::NotInstalled => Some(t.not_installed.to_owned()),
+            Status::Ready(version) => (Some((t.ready)(version)), |c| c.fresh),
+            Status::NotInstalled => (Some(t.not_installed.to_owned()), |c| c.danger),
         };
         // O mesmo botão, no mesmo lugar e do mesmo tamanho.
         let button = match self.update {
             Status::Ready(_) => {
-                action(t.install, Kind::Primary, theme::LARGE).on_press(Message::InstallUpdate)
+                action(t.install, Kind::Primary, theme::MEDIUM).on_press(Message::InstallUpdate)
             }
             Status::Found(_) => {
-                action(t.get, Kind::Primary, theme::LARGE).on_press(Message::DownloadUpdate)
+                action(t.get, Kind::Primary, theme::MEDIUM).on_press(Message::DownloadUpdate)
             }
-            Status::Downloading(..) => action(t.getting, Kind::Secondary, theme::LARGE),
-            status => action(t.check, Kind::Secondary, theme::LARGE)
+            Status::Downloading(..) => action(t.getting, Kind::Secondary, theme::MEDIUM),
+            status => action(t.check, Kind::Primary, theme::MEDIUM)
                 .on_press_maybe((*status != Status::Checking).then_some(Message::LookForUpdate)),
         };
-        let version = row![
-            text((t.version)(version())).size(14).font(super::fonts::BOLD).width(Fill),
-            button
-        ]
-        .align_y(Center);
+        let status = status.map(|status| {
+            let is_busy = matches!(self.update, Status::Checking | Status::Downloading(..));
+            let is_done = matches!(self.update, Status::Latest);
+            let mark: Option<Element<'a, Message>> = if is_busy {
+                Some(loader(34.0))
+            } else {
+                is_done.then(|| super::icons::icon(Icon::Check, 16.0, color).into())
+            };
+            let words = text(status).size(13).font(fonts::SEMIBOLD).style(theme::tinted(color));
+            row![].push(mark).push(words.width(Fill)).spacing(8).align_y(Center)
+        });
+        let name = text(format!("Nekoyobu {}", version())).size(18).font(fonts::BOLD);
+        let version = column![name].push(status).spacing(4).width(Fill);
+        let version = row![version, button].spacing(12).align_y(Center);
+        let bar = match self.update {
+            Status::Downloading(_, percent) => {
+                Some(progress_bar(0.0..=100.0, f32::from(*percent)).girth(6).style(theme::meter))
+            }
+            _ => None,
+        };
         let is_ready = matches!(self.update, Status::Ready(_));
         let comes_back = (is_ready && self.in_call).then(|| caption(t.comes_back));
-        let updates = column![version]
-            .push(status.map(|status| {
-                let is_busy = matches!(self.update, Status::Checking | Status::Downloading(..));
-                let cat = is_busy.then(|| loader(44.0));
-                row![].push(cat).push(text(status).size(14)).spacing(12).align_y(Center)
-            }))
-            .push(match self.update {
-                Status::Downloading(_, percent) => Some(
-                    progress_bar(0.0..=100.0, f32::from(*percent)).girth(6).style(theme::meter),
-                ),
-                _ => None,
-            })
+        let installed = column![head(Icon::Refresh, p.installed), version]
+            .push(bar)
             .push(comes_back)
+            .push(super::shell::line())
             .push(option(t.auto, t.auto_hint, self.auto_update, Message::AutoUpdate))
             .spacing(16);
-        let news = Self::link(t.news, t.news_hint, t.see_news, NEWS);
-        Self::page(title(t.tab), is_wide, [vec![card(updates).into()], vec![news]])
-    }
-
-    /// Um assunto com o botão que abre a página dele.
-    fn link(
-        name: &'a str,
-        detail: &'a str,
-        button: &'a str,
-        page: &'static str,
-    ) -> Element<'a, Message> {
-        let detail = (!detail.is_empty()).then(|| caption(detail));
-        let words = column![text(name).size(14).font(super::fonts::BOLD)].push(detail);
-        let open = action(button, Kind::Secondary, theme::LARGE).on_press(Message::OpenPage(page));
-        card(row![words.spacing(2).width(Fill), open].spacing(16).align_y(Center)).into()
+        let news = column![
+            head_with(Icon::Sparkles, t.news, t.news_hint),
+            jump(Icon::Document, t.see_news, NEWS),
+        ];
+        let left = vec![sheet(installed).into()];
+        columns(is_wide, (1, 1), [left, vec![sheet(news.spacing(14)).into()]])
     }
 
     fn about(self, is_wide: bool) -> Element<'a, Message> {
-        let t = &self.t.about;
-        let name = column![
-            text("Nekoyobu").size(22).font(super::fonts::BOLD),
-            caption((self.t.update.version)(version())),
+        let (t, p) = (&self.t.about, &self.t.prefs);
+        let words = column![
+            super::icons::name(true),
+            text((self.t.update.version)(version())).size(13).font(fonts::MEDIUM),
         ];
-        let who = row![super::icons::symbol(self.dark, 64.0), name.spacing(2)];
-        let who = column![who.spacing(16).align_y(Center), text(t.what).size(14)].spacing(16);
-        let left = vec![
-            card(who).width(Fill).into(),
-            Self::link(t.site, "", t.see_site, SITE),
-            Self::link(t.source, "", t.see_source, SOURCE),
-            Self::link(t.trouble, "", t.tell, TROUBLE),
-        ];
-        let block = |name, detail| {
-            let words = column![text(name).size(14).font(super::fonts::BOLD), caption(detail)];
-            card(words.spacing(4)).width(Fill).into()
+        // A arte é escura nos dois temas.
+        let over = container(words.spacing(6)).padding(INSIDE).width(Fill).height(Fill);
+        let brand = iced::widget::stack![super::sheet::night(), over.style(theme::dusk)];
+        let brand = container(brand).padding(1).width(Fill).height(240);
+        let brand = brand.style(theme::picture_edge).into();
+        let link = |icon, label: &'a str, page| {
+            let line = row![
+                super::icons::icon(icon, 18.0, |c| c.accent),
+                text(label).size(14).font(fonts::SEMIBOLD).width(Fill),
+                super::icons::icon(Icon::Outside, 15.0, |c| c.secondary),
+            ];
+            let line = container(line.spacing(11).align_y(Center)).center_y(Fill);
+            let line = button(line).kind(Kind::Quiet).padding([0, 6]).width(Fill).height(44);
+            line.on_press(Message::OpenPage(page)).into()
         };
+        let links = ruled(
+            [
+                link(Icon::Globe, t.site, SITE),
+                link(Icon::Code, t.source, SOURCE),
+                link(Icon::Flag, p.report, TROUBLE),
+            ],
+            2.0,
+        );
+        let support = column![head(Icon::Outside, p.support), links].spacing(12);
         // O texto fica em um lugar só, sempre em dia: a política, no repositório.
-        let right =
-            vec![Self::link(t.privacy, "", t.see_policy, POLICY), block(t.license, t.license_text)];
-        Self::page(title(t.tab), is_wide, [left, right])
+        let license = text(t.license).size(14).font(fonts::SEMIBOLD);
+        let license = column![license, caption(t.license_text)].spacing(4);
+        let law = column![
+            head(Icon::Document, p.law),
+            link(Icon::Shield, self.t.safety.policy, POLICY),
+            super::shell::line(),
+            license,
+        ];
+        let right = vec![sheet(support).into(), sheet(law.spacing(12)).into()];
+        columns(is_wide, (1, 1), [vec![brand], right])
     }
 
     fn look(self, is_wide: bool) -> Element<'a, Message> {
-        let t = &self.t.settings;
+        let (t, p) = (&self.t.settings, &self.t.prefs);
         let languages = select(Language::ALL.to_vec(), Some(self.language), Message::Language);
-        let themes = segmented(
-            [
-                (ThemeChoice::Dark, t.dark),
-                (ThemeChoice::Light, t.light),
-                (ThemeChoice::Oled, t.oled),
-                (ThemeChoice::Contrast, t.contrast),
-                (ThemeChoice::System, t.system),
-            ],
-            &self.theme,
-            Message::Theme,
-        );
-        let looks = column![field(t.language, languages), field(t.theme, themes)].spacing(16);
+        let themes = [
+            (ThemeChoice::Dark, t.dark),
+            (ThemeChoice::Light, t.light),
+            (ThemeChoice::Oled, t.oled),
+            (ThemeChoice::Contrast, t.contrast),
+            (ThemeChoice::System, t.system),
+        ];
+        let themes = themes.map(|(choice, name)| swatch(choice, name, choice == self.theme));
+        let themes = iced::widget::grid(themes)
+            .columns(3)
+            .spacing(10)
+            .height(iced::widget::grid::Sizing::EvenlyDistribute(iced::Shrink));
+        let looks = column![
+            head(Icon::Palette, p.personal),
+            field(t.language, languages),
+            column![caption(t.theme), themes].spacing(10),
+        ];
         let tray = &self.t.tray;
         let starts = option(tray.starts, tray.starts_hint, self.starts, Message::StartWithSystem);
         let to_tray =
             self.to_tray.map(|on| option(tray.option, tray.option_hint, on, Message::CloseToTray));
+        let starting = ruled(std::iter::once(starts).chain(to_tray), 16.0);
+        let starting = column![head(Icon::Window, p.starting), starting].spacing(16);
         let friends =
             option(t.only_friends, t.only_friends_hint, self.only_friends, Message::OnlyFriends);
-        let right =
-            vec![card(column![starts].push(to_tray).spacing(16)).into(), card(friends).into()];
-        Self::page(title(t.look), is_wide, [vec![card(looks).into()], right])
+        let home = column![head(Icon::Home, p.home), friends].spacing(16);
+        let right = vec![sheet(starting).into(), sheet(home).into()];
+        columns(is_wide, (1, 1), [vec![sheet(looks.spacing(18)).into()], right])
     }
+}
+
+/// O que abre uma página, em destaque, com a marca de que ela é de fora.
+pub fn jump<'a>(icon: Icon, label: &'a str, page: &'static str) -> Element<'a, Message> {
+    let label = text(label).size(13).font(fonts::SEMIBOLD).style(theme::tinted(|c| c.accent));
+    let line = row![
+        super::icons::icon(icon, 15.0, |c| c.accent),
+        label.wrapping(text::Wrapping::None),
+        super::icons::icon(Icon::Outside, 13.0, |c| c.secondary),
+    ];
+    button(line.spacing(6).align_y(Center))
+        .kind(Kind::Quiet)
+        .padding([6, 4])
+        .on_press(Message::OpenPage(page))
+        .into()
+}
+
+fn chosen(list: &[DeviceChoice], id: Option<&str>) -> Option<DeviceChoice> {
+    list.iter().find(|choice| choice.id.as_deref() == id).or(list.first()).cloned()
+}
+
+/// O medidor em pedaços, na mesma escala da barra de cima. O que não passa do limite fica amarelo.
+#[allow(clippy::cast_precision_loss)]
+fn meter<'a>(level: f32, limit: Option<f32>) -> Element<'a, Message> {
+    const PARTS: usize = 40;
+    let parts = (0..PARTS).map(|at| {
+        let at = (at as f32 + 0.5) / PARTS as f32;
+        let color: Pick = match (at <= level, limit) {
+            (false, _) => |c| c.pressed,
+            (true, Some(limit)) if at < limit => |c| c.warning,
+            (true, _) => |c| c.success,
+        };
+        let part = container(space()).width(Fill).height(9);
+        part.style(move |theme| container::Style {
+            border: iced::border::rounded(2),
+            ..theme::plain(color)(theme)
+        })
+        .into()
+    });
+    row(parts).spacing(2).into()
+}
+
+/// Um tema, em uma miniatura com as cores dele.
+fn swatch<'a>(choice: ThemeChoice, name: &'a str, is_chosen: bool) -> Element<'a, Message> {
+    let tone = match choice {
+        ThemeChoice::Dark | ThemeChoice::System => Tone::Dark,
+        ThemeChoice::Light => Tone::Light,
+        ThemeChoice::Oled => Tone::Oled,
+        ThemeChoice::Contrast => Tone::Contrast,
+    };
+    let bar = |width: f32, height: f32, color: iced::Color| {
+        let bar = container(space()).width(width).height(height);
+        bar.style(move |_: &iced::Theme| container::background(color))
+    };
+    let half = |tone: Tone, content: Element<'a, Message>, width| {
+        let c = theme::colors_of(tone);
+        let edge = if tone == Tone::Contrast { c.strong_edge } else { c.edge };
+        container(content).padding([8, 7]).width(width).height(Fill).style(
+            move |_: &iced::Theme| {
+                let border = iced::border::rounded(4).width(1).color(edge);
+                container::Style { border, ..container::background(c.elevated) }
+            },
+        )
+    };
+    let side = if choice == ThemeChoice::System { Tone::Light } else { tone };
+    let (left, right) = (theme::colors_of(side), theme::colors_of(tone));
+    let menu = half(side, bar(18.0, 5.0, left.accent).into(), iced::Length::FillPortion(1));
+    let lines = column![
+        bar(30.0, 4.0, right.text),
+        bar(46.0, 4.0, right.strong_edge),
+        bar(32.0, 8.0, right.accent)
+    ];
+    let page = half(tone, lines.spacing(6).into(), iced::Length::FillPortion(3));
+    let mini = container(row![menu, page].spacing(6)).padding(8).width(Fill).height(68);
+    let back = if choice == ThemeChoice::System { left.edge } else { right.background };
+    let mini = mini.style(move |_: &iced::Theme| container::Style {
+        border: iced::border::rounded(theme::SMALL_RADIUS),
+        ..container::background(back)
+    });
+    let check = is_chosen.then(|| {
+        let check = super::icons::icon(Icon::Check, 11.0, |c| c.on_accent);
+        let check = container(check).center(19).style(|theme: &iced::Theme| container::Style {
+            border: iced::border::rounded(10),
+            ..theme::plain(|c| c.accent)(theme)
+        });
+        container(check).align_right(Fill)
+    });
+    let name = text(name).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
+    let name = if is_chosen { name.style(theme::tinted(|c| c.accent)) } else { name };
+    let content = column![iced::widget::stack![mini].push(check), name].spacing(8).align_x(Center);
+    let kind = if is_chosen { Kind::Selected } else { Kind::Secondary };
+    let content = container(content).width(Fill).padding(Padding::from([7, 7]).bottom(10));
+    button(content).kind(kind).padding(0).width(Fill).on_press(Message::Theme(choice)).into()
 }

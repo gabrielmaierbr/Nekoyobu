@@ -20,7 +20,7 @@ use super::hint::{self, hint};
 use super::icons::Icon;
 use super::menu::{self, Target, Wish};
 use super::theme::{self, Kind};
-use super::widgets::{caption, input, quiet, select, title};
+use super::widgets::{caption, input, select, title};
 use super::{files, fonts, widgets};
 use crate::app::Message;
 use crate::chat::{Author, Chat, ChatMessage, Line, Recipient};
@@ -54,7 +54,7 @@ pub struct ChatView<'a> {
     /// Quem pode ser marcado com @. Vazio fora dos servidores.
     pub members: &'a [Member],
     pub dark: bool,
-    /// Com espaço, cada um com a foto ao lado do que disse, sem os balões.
+    /// Com espaço, cada um com a foto ao lado do que disse.
     pub pair: Option<Pair<'a>>,
 }
 
@@ -68,19 +68,41 @@ pub struct Pair<'a> {
 /// De cada foto ao lado do que se disse.
 const FACE: f32 = 34.0;
 
-/// A hora, e o dia quando não foi hoje.
+/// O máximo que a conversa ocupa, para uma fala não ficar longe da outra.
+const WIDEST: f32 = 960.0;
+/// E o de cada fala, em relação a ela.
+const PART: f32 = 0.78;
+const PART_NARROW: f32 = 0.88;
+
+/// A que horas foi. O dia está escrito acima.
 fn when(line: &Line) -> String {
-    let Some(it) = line.since.and_then(nekoyobu_window::local_moment) else {
-        return line
-            .time
-            .map_or_else(String::new, |(hour, minute)| format!("{hour:02}:{minute:02}"));
-    };
+    let at = line.since.and_then(nekoyobu_window::local_moment).map(|it| (it.hour, it.minute));
+    let at = at.or_else(|| line.time.map(|(hour, minute)| (hour.into(), minute.into())));
+    at.map_or_else(String::new, |(hour, minute)| format!("{hour:02}:{minute:02}"))
+}
+
+/// O dia em que foi, no relógio daqui. `None` quando não se sabe: é de agora.
+fn day(line: &Line) -> Option<(i64, i64, i64)> {
+    let it = nekoyobu_window::local_moment(line.since?)?;
     let today = nekoyobu_window::local_moment(crate::journal::now() / 1000);
-    let time = format!("{:02}:{:02}", it.hour, it.minute);
-    if today.is_some_and(|now| (now.year, now.month, now.day) == (it.year, it.month, it.day)) {
-        return time;
-    }
-    format!("{:02}/{:02} {time}", it.day, it.month)
+    let day = (it.year, it.month, it.day);
+    let is_today = today.is_some_and(|now| (now.year, now.month, now.day) == day);
+    (!is_today).then_some(day)
+}
+
+/// “25 de dezembro”, e o ano quando não é o de agora.
+fn day_name(t: &Texts, day: Option<(i64, i64, i64)>) -> String {
+    let Some((year, month, day)) = day else { return t.chat.today.to_owned() };
+    let months = t.chat.months.split(',').nth(usize::try_from(month - 1).unwrap_or(0));
+    let name = (t.chat.day)(&day.to_string(), months.unwrap_or_default());
+    let now = nekoyobu_window::local_moment(crate::journal::now() / 1000);
+    if now.is_some_and(|now| now.year == year) { name } else { format!("{name}, {year}") }
+}
+
+fn day_line<'a>(name: String) -> Element<'a, Message> {
+    let edge = || container(super::shell::line()).width(Fill);
+    let name = caption(name).wrapping(text::Wrapping::None);
+    row![edge(), name, edge()].spacing(16).align_y(Center).into()
 }
 
 fn send(message: ChatMessage) -> Message {
@@ -91,11 +113,10 @@ impl<'a> ChatView<'a> {
     pub fn view(self) -> Element<'a, Message> {
         responsive(move |size| {
             let head = title(self.t.chat.title);
-            let edge = container(space()).width(Fill).height(1).style(theme::plain(|c| c.edge));
             // Em uma janela baixa, os anexos cedem lugar ao campo de escrever.
             let room = (size.height - REST).clamp(MANY, LARGEST);
             let head = self.friend.is_none().then(|| container(head).padding(16));
-            column![].push(head).push(self.lines()).push(edge).push(self.compose(room)).into()
+            column![].push(head).push(self.lines()).push(self.compose(room)).into()
         })
         .into()
     }
@@ -109,27 +130,42 @@ impl<'a> ChatView<'a> {
         if self.chat.lines.is_empty() {
             let is_ours = self.friend.is_some();
             let words = if is_ours { self.t.friends.talk_empty } else { self.t.chat.empty };
-            let words = quiet(words).center();
-            return container(words).padding(24).center(Fill).into();
+            return super::sheet::nothing(Icon::Chat, None, words);
         }
+        responsive(move |size| self.said(size)).into()
+    }
+
+    fn said(self, size: iced::Size) -> Element<'a, Message> {
         let all = &self.chat.lines;
-        let (mut groups, mut at) = (Vec::new(), 0);
+        let is_big = self.pair.is_some();
+        let sides = if is_big { 20.0 } else { 14.0 };
+        let faces = if is_big { FACE + 12.0 } else { 0.0 };
+        let part = if is_big { PART } else { PART_NARROW };
+        let widest = ((size.width - 2.0 * sides).min(WIDEST) - faces) * part;
+        let (mut groups, mut at, mut before) = (Vec::new(), 0, None);
         while let Some(first) = all.get(at) {
-            let rest = all[at + 1..].iter().take_while(|line| line.goes_with(first)).count();
-            groups.push(self.group(at, &all[at..=at + rest]));
+            let today = day(first);
+            // Na chamada, tudo é de agora.
+            let is_new = if at == 0 { self.friend.is_some() } else { before != Some(today) };
+            groups.extend(is_new.then(|| day_line(day_name(self.t, today))));
+            before = Some(today);
+            let goes = |line: &&Line| line.goes_with(first) && day(line) == today;
+            let rest = all[at + 1..].iter().take_while(goes).count();
+            groups.push(self.group(at, &all[at..=at + rest], widest));
             at += rest + 1;
         }
-        let lines = column(groups).spacing(if self.pair.is_some() { 14 } else { 8 });
+        let lines = column(groups).spacing(if is_big { 18 } else { 14 }).max_width(WIDEST);
+        let lines = container(lines).center_x(Fill).padding(Padding::new(sides).top(14).bottom(10));
+        // Com pouco escrito, fica embaixo, perto do campo de escrever.
+        let lines = row![space().width(1).height(size.height), lines].align_y(iced::Bottom);
         // Presa embaixo: a mensagem nova aparece, a não ser que a pessoa esteja lendo acima.
-        let top = if self.pair.is_some() { 12 } else { 0 };
-        let padding = Padding::from([0, 16]).top(top).bottom(12);
-        let lines = scrollable(container(lines).padding(padding));
-        super::motion::glide(lines.anchor_bottom().style(theme::scroll).width(Fill).height(Fill))
+        let lines = scrollable(lines).anchor_bottom().style(theme::scroll);
+        super::motion::glide(lines.width(Fill).height(Fill))
     }
 
     /// O que uma pessoa disse de uma vez, com o nome e a hora só no começo. `at` é o lugar da
     /// primeira.
-    fn group(self, at: usize, lines: &'a [Line]) -> Element<'a, Message> {
+    fn group(self, at: usize, lines: &'a [Line], widest: f32) -> Element<'a, Message> {
         let first = &lines[0];
         let is_mine = matches!(first.author, Author::Me(_));
         let t = &self.t.chat;
@@ -143,36 +179,49 @@ impl<'a> ChatView<'a> {
         };
         let size = if self.pair.is_some() { 13 } else { 12 };
         let who = text(who).size(size).font(fonts::BOLD).wrapping(text::Wrapping::None);
-        let who = if is_private { who.style(theme::tinted(|c| c.info)) } else { who };
+        let color: theme::Pick = match (is_private, is_mine) {
+            (true, _) => |c| c.info,
+            (_, true) => |c| c.accent,
+            _ => |c| c.text,
+        };
+        let who = who.style(theme::tinted(color));
         let is_copied = lines.iter().any(|line| self.chat.is_copied(line));
         let when = if is_copied { self.t.room.copied.to_owned() } else { when(first) };
-        let head = match self.pair {
-            Some(_) => row![who, caption(when)].spacing(8),
-            None => row![who, space::horizontal(), caption(when)],
+        let head = row![who, caption(when)].spacing(8).align_y(Center);
+        let side = if is_mine { iced::Alignment::End } else { iced::Alignment::Start };
+        // O que se disse em seguida fica em um balão só. Um arquivo tem o próprio cartão.
+        let mut parts = column![head].spacing(6).align_x(side);
+        let mut words: Vec<Element<'a, Message>> = Vec::new();
+        let bubble = |words: Vec<Element<'a, Message>>| {
+            let inside = container(column(words).spacing(4)).padding([9, 14]).max_width(widest);
+            Element::from(inside.style(theme::bubble(is_mine, is_private)))
         };
-        let mut head = Some(head.align_y(Center).into());
-        let sides = if self.pair.is_some() { 0 } else { 10 };
-        let parts = lines.iter().zip(at..);
-        let parts = parts.map(|(line, index)| self.line(index, line, head.take(), sides));
-        let parts = column(parts).spacing(4).width(Fill);
+        for (line, index) in lines.iter().zip(at..) {
+            words.extend(self.line(index, line));
+            if !line.files.is_empty() {
+                if !words.is_empty() {
+                    parts = parts.push(bubble(std::mem::take(&mut words)));
+                }
+                let files = container(self.files().cards(&line.files));
+                // Os botões de um arquivo precisam da largura toda do painel estreito.
+                let most = if self.pair.is_some() { widest } else { widest / PART_NARROW };
+                parts = parts.push(files.max_width(self.width.max(files::WIDTH * 1.1).min(most)));
+            }
+        }
+        if !words.is_empty() {
+            parts = parts.push(bubble(words));
+        }
         let Some(pair) = self.pair else {
-            let style = move |theme: &iced::Theme| {
-                if is_private { theme::alert(|c| c.info)(theme) } else { theme::panel(theme) }
-            };
-            return container(parts).padding([8, 0]).width(Fill).style(style).into();
+            return container(parts).align_x(side).width(Fill).into();
         };
         let (name, index, photo) = if is_mine { pair.mine } else { pair.theirs };
         let face = widgets::avatar(name, index, FACE, theme::Voice::Quiet, photo);
-        row![face, parts].spacing(10).into()
+        let all = if is_mine { row![parts, face] } else { row![face, parts] };
+        container(all.spacing(12)).align_x(side).width(Fill).into()
     }
 
-    fn line(
-        self,
-        index: usize,
-        line: &'a Line,
-        head: Option<Element<'a, Message>>,
-        sides: u16,
-    ) -> Element<'a, Message> {
+    /// O texto de uma mensagem. Sem ele, só há o que dizer se ela não chegou.
+    fn line(self, index: usize, line: &'a Line) -> Option<Element<'a, Message>> {
         let missing = self.chat.missing(line, self.snapshot);
         let late = (!missing.is_empty()).then(|| {
             let words = (self.t.chat.not_delivered)(&missing.join(", "));
@@ -180,33 +229,23 @@ impl<'a> ChatView<'a> {
         });
         let has_files = !line.files.is_empty();
         let has_words = !line.text.is_empty() || !has_files;
-        let copy = send(ChatMessage::Copy(index));
+        if !has_words && late.is_none() {
+            return None;
+        }
         let words = has_words.then(|| self.words(index, line));
-        let files = has_files.then(|| self.files().cards(&line.files));
-        let files = files.map(|files| container(files).max_width(self.width));
-        // Com arquivos junto, só o texto se copia ao clicar: o resto tem os próprios botões.
-        let words = words.map(|words| {
-            if has_files {
-                let words = mouse_area(container(words).width(Fill)).on_press(copy.clone());
-                words.interaction(mouse::Interaction::Pointer).into()
-            } else {
-                words
-            }
-        });
-        let gap = if has_files { 8 } else { 3 };
-        let content = column![].push(head).push(words).push(files).push(late).spacing(gap);
-        let content = container(content).padding([0, sides]).width(Fill);
-        if has_files {
-            return content.into();
-        }
+        let content = column![].push(words).push(late).spacing(3);
+        let copy = send(ChatMessage::Copy(index));
         let content = mouse_area(content).on_press(copy).interaction(mouse::Interaction::Pointer);
-        if let Wish::Friend(key) = self.wish {
-            return menu::spot(content, Target::Line(key, index));
+        if has_files {
+            return Some(content.into());
         }
-        match line.author {
+        if let Wish::Friend(key) = self.wish {
+            return Some(menu::spot(content, Target::Line(key, index)));
+        }
+        Some(match line.author {
             Author::Peer(id) => menu::spot(content, Target::Said(id)),
             Author::Me(_) => content.into(),
-        }
+        })
     }
 
     /// O texto, com os links sublinhados, o que tem estilo, e a prévia do primeiro link.
@@ -369,24 +408,14 @@ impl<'a> ChatView<'a> {
         let later = self.later.filter(|_| is_alone);
         let ready = self.chat.ready(self.snapshot).or_else(|| later.and(self.chat.for_later()));
         let ready = ready.map(|_| send(ChatMessage::Send));
-        let field = input(t.hint, &self.chat.draft, |draft| send(ChatMessage::Draft(draft)))
+        let hint = match (self.friend, self.pair) {
+            (Some(name), Some(_)) => (t.hint_to)(&widgets::shorten(name, 24)),
+            _ => t.hint.to_owned(),
+        };
+        let field = input(&hint, &self.chat.draft, |draft| send(ChatMessage::Draft(draft)))
             .id(if self.friend.is_some() { TO_FRIEND } else { FIELD })
             .on_submit_maybe(ready.clone());
-        let go = button(iced::widget::center(mark(Icon::Send, 16.0)))
-            .kind(Kind::Primary)
-            .padding(0)
-            .width(theme::CONTROL)
-            .height(theme::CONTROL)
-            .on_press_maybe(ready);
-        let go = self.or_record(go.into(), !is_alone);
-        let clip = button(iced::widget::center(mark(Icon::Clip, 18.0)))
-            .kind(Kind::Secondary)
-            .padding(0)
-            .width(theme::CONTROL)
-            .height(theme::CONTROL)
-            .on_press(send(ChatMessage::Attach));
-        let clip = hinted(clip, self.t.files.attach);
-        let field = super::picker::beside(field, self.t, self.wish);
+        let go = self.go(ready, !is_alone);
         let warning = match self.chat.lost_recipient(self.snapshot) {
             _ if self.friend.is_some() => None,
             Some(name) => Some((t.recipient_left)(name)),
@@ -400,7 +429,7 @@ impl<'a> ChatView<'a> {
         let to = self.friend.is_none().then(|| to.into());
         let line = match &self.chat.recorder {
             Some(recorder) => self.recording(recorder),
-            None => row![clip, field, go].spacing(8).align_y(Center).into(),
+            None => self.writer(self.start(), field, go),
         };
         let below = column![line].push(warning).push(note).spacing(8);
         let content = container(widgets::under([files, to], below)).padding(12);
@@ -410,18 +439,45 @@ impl<'a> ChatView<'a> {
 }
 
 impl<'a> ChatView<'a> {
-    /// Com o campo vazio, o microfone fica no lugar de enviar.
-    pub fn or_record(self, go: Element<'a, Message>, can: bool) -> Element<'a, Message> {
-        if !self.chat.draft.trim().is_empty() || !self.chat.files.is_empty() {
-            return go;
+    /// Enviar ou, com o campo vazio, gravar.
+    pub fn go(self, ready: Option<Message>, can_record: bool) -> Element<'a, Message> {
+        let is_empty = self.chat.draft.trim().is_empty() && self.chat.files.is_empty();
+        if is_empty {
+            let record = super::hubs::tool(Icon::Mic, Kind::Quiet)
+                .on_press_maybe(can_record.then(|| send(ChatMessage::Record)));
+            return hinted(record, self.t.files.record);
         }
-        let record = button(iced::widget::center(mark(Icon::Mic, 16.0)))
-            .kind(Kind::Secondary)
-            .padding(0)
-            .width(theme::CONTROL)
-            .height(theme::CONTROL)
-            .on_press_maybe(can.then(|| send(ChatMessage::Record)));
-        hinted(record, self.t.files.record)
+        super::hubs::tool(Icon::Send, Kind::Primary).on_press_maybe(ready).into()
+    }
+
+    /// Anexar ou, onde não há lugar para tudo, um menu com isso e o estilo do texto.
+    fn start(self) -> Element<'a, Message> {
+        if self.pair.is_some() {
+            return self.clip();
+        }
+        let target = Target::Attach(self.wish);
+        let more = super::hubs::tool(Icon::Add, Kind::Quiet)
+            .on_press(Message::Menu(Some(menu::Menu { target, at: None })));
+        hint(menu::opener(more, target), self.t.chat.more, hint::Side::Above)
+    }
+
+    pub fn clip(self) -> Element<'a, Message> {
+        let clip = super::hubs::tool(Icon::Clip, Kind::Quiet).on_press(send(ChatMessage::Attach));
+        hinted(clip, self.t.files.attach)
+    }
+
+    /// O campo de escrever, com tudo dentro: o que vai antes, o texto, os emojis e enviar.
+    pub fn writer(
+        self,
+        start: impl Into<Element<'a, Message>>,
+        field: iced::widget::TextInput<'a, Message, iced::Theme>,
+        go: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        let has_style = self.pair.is_some() || matches!(self.wish, Wish::Hub(_));
+        let field = field.style(theme::bare).padding([10, 6]);
+        let tools = super::picker::tools(self.t, self.wish, has_style);
+        let all = row![start.into(), field, tools, go].spacing(4).align_y(Center);
+        container(all).padding([5, 8]).width(Fill).style(theme::writer).into()
     }
 
     /// No lugar do campo, enquanto grava: descartar, quanto já foi e enviar.

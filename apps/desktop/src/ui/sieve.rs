@@ -49,7 +49,11 @@ impl<'a> HubView<'a> {
     /// Ao lado das mensagens fixadas.
     pub fn gallery_button(self, live: &HubLive) -> Option<Element<'a, Message>> {
         let is_there = live.sifts() && live.channel.is_some() && live.state.found.is_none();
-        is_there.then(|| tool(Icon::Picture, self.t.hub.gallery, HubMessage::Gallery))
+        is_there.then(|| {
+            let gallery = super::hubs::tool(Icon::Picture, Kind::Quiet);
+            let gallery = gallery.on_press(send(HubMessage::Gallery));
+            hint::hint(gallery, self.t.hub.gallery, hint::Side::Below)
+        })
     }
 
     /// O alto da busca: o que ela precisa ter, quantas achou, e a saída.

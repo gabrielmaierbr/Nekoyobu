@@ -34,9 +34,6 @@ const STICKER: f32 = 148.0;
 /// Entre as imagens de um grupo.
 const CELL_GAP: f32 = 4.0;
 
-/// Aceitar, ao lado de Recusar, na largura do painel.
-pub const ACCEPT: f32 = 132.0;
-
 /// Tamanho como as pessoas leem, com a vírgula ou o ponto do idioma.
 #[allow(clippy::cast_precision_loss)]
 pub fn size(bytes: u64, t: &Texts) -> String {
@@ -63,6 +60,17 @@ pub struct Files<'a> {
     pub showing: Option<&'a Showing>,
     /// O máximo que cada um ocupa.
     pub width: f32,
+}
+
+/// Um arquivo que não se vê aqui mesmo, em um cartão.
+fn framed<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    let card = container(content).padding([11, 12]).width(Fill).max_width(WIDTH * 1.3);
+    card.style(theme::bubble(false, false)).into()
+}
+
+fn is_picture(name: &str) -> bool {
+    let kind = name.rsplit_once('.').map(|(_, kind)| kind.to_lowercase());
+    kind.is_some_and(|kind| crate::pictures::KINDS.contains(&kind.as_str()) || kind == "bmp")
 }
 
 impl<'a> Files<'a> {
@@ -174,12 +182,13 @@ impl<'a> Files<'a> {
         let (t, snapshot) = (self.t, self.snapshot);
         let kind = file.name.rsplit_once('.').map(|(_, kind)| kind.to_uppercase());
         let detail = match kind.filter(|kind| kind.chars().count() <= 8) {
-            Some(kind) => format!("{} · {kind}", size(file.size, t)),
+            Some(kind) => format!("{kind} · {}", size(file.size, t)),
             None => size(file.size, t),
         };
         let name = text(&file.name).size(13).font(fonts::SEMIBOLD);
+        let is_image = is_picture(&file.name);
         let head = row![
-            icons::icon(Icon::File, 22.0, |c| c.secondary),
+            icons::icon(if is_image { Icon::Picture } else { Icon::Document }, 22.0, |c| c.accent),
             column![name.wrapping(text::Wrapping::WordOrGlyph), caption(detail)].width(Fill)
         ];
         if is_sticker(&file.name)
@@ -198,19 +207,19 @@ impl<'a> Files<'a> {
         }
         // Do registro, que não diz o que foi feito dele.
         if file.is_old() {
-            return head.spacing(8).align_y(Center).into();
+            return framed(head.spacing(10).align_y(Center));
         }
         let transfers: Vec<_> = snapshot.transfers.iter().filter(|it| it.id == file.id).collect();
         // Em um servidor não há a quem recusar: ele fica lá até alguém querer.
         let is_offered = transfers.first().is_some_and(|it| it.state == TransferState::Offered);
         if file.id.owner == Some(HUB) && is_offered {
-            let get = super::hubs::tool(Icon::Download, Kind::Secondary)
+            let get = super::hubs::tool(Icon::Download, Kind::Quiet)
                 .on_press(send(ChatMessage::Accept(file.id)));
             let get = hint(get, t.files.save, hint::Side::Above);
             let warning = is_program(&file.name)
                 .then(|| caption(t.files.program).style(theme::tinted(|c| c.warning)));
-            let line = row![head.spacing(8).align_y(Center), get].spacing(8).align_y(Center);
-            return column![line].push(warning).spacing(8).into();
+            let line = row![head.spacing(10).align_y(Center), get].spacing(8).align_y(Center);
+            return framed(column![line].push(warning).spacing(8));
         }
         let body = match (file.id.owner, transfers.first()) {
             (Some(_), Some(transfer)) => received(t, file, transfer, snapshot),
@@ -222,7 +231,7 @@ impl<'a> Files<'a> {
             // Acabou de ser oferecido.
             (_, None) => caption(t.files.waiting).into(),
         };
-        column![head.spacing(8).align_y(Center), body].spacing(8).into()
+        framed(column![head.spacing(10).align_y(Center), body].spacing(10))
     }
 
     /// O que dá para fazer com o arquivo, no botão direito.
@@ -489,7 +498,8 @@ fn over<'a>(file: &FileCard, content: Element<'a, Message>) -> Element<'a, Messa
 }
 
 fn stop(t: &Texts, id: FileId) -> Element<'_, Message> {
-    small(t.actions.cancel, Kind::Secondary, theme::SMALL)
+    small(t.actions.cancel, Kind::Secondary, 0.0)
+        .width(Fill)
         .on_press(send(ChatMessage::Stop(id)))
         .into()
 }
@@ -497,7 +507,8 @@ fn stop(t: &Texts, id: FileId) -> Element<'_, Message> {
 /// Pausar, ou continuar o que eu pausei.
 fn hold(t: &Texts, id: FileId, is_held: bool) -> Element<'_, Message> {
     let label = if is_held { t.files.resume } else { t.files.pause };
-    small(label, Kind::Secondary, theme::SMALL)
+    small(label, Kind::Secondary, 0.0)
+        .width(Fill)
         .on_press(send(ChatMessage::Hold(id, !is_held)))
         .into()
 }
@@ -534,24 +545,30 @@ fn received<'a>(
         TransferState::Offered if file.picture.is_some() => caption(f.waiting).into(),
         // De quem ainda não conheço: aparece quando a pessoa quiser.
         TransferState::Offered if file.is_held(snapshot) => {
-            let show = small(f.see, Kind::Primary, ACCEPT).on_press(send(ChatMessage::Show(id)));
+            let show = small(f.see, Kind::Primary, 0.0).width(Fill);
+            let show = show.on_press(send(ChatMessage::Show(id)));
             row![
-                small(t.room.refuse, Kind::Secondary, theme::SMALL)
+                small(t.room.refuse, Kind::Secondary, 0.0)
+                    .width(iced::Length::FillPortion(2))
                     .on_press(send(ChatMessage::Stop(id))),
-                space::horizontal(),
-                hint(show, f.see_hint, hint::Side::Above),
+                container(hint(show, f.see_hint, hint::Side::Above))
+                    .width(iced::Length::FillPortion(3)),
             ]
+            .spacing(8)
             .into()
         }
         TransferState::Offered => {
             let warning = is_program(&file.name)
                 .then(|| caption(f.program).style(theme::tinted(|c| c.warning)));
             let buttons = row![
-                small(t.room.refuse, Kind::Secondary, theme::SMALL)
+                small(t.room.refuse, Kind::Secondary, 0.0)
+                    .width(iced::Length::FillPortion(2))
                     .on_press(send(ChatMessage::Stop(id))),
-                space::horizontal(),
-                small(f.accept, Kind::Primary, ACCEPT).on_press(send(ChatMessage::Accept(id))),
-            ];
+                small(f.accept, Kind::Primary, 0.0)
+                    .width(iced::Length::FillPortion(3))
+                    .on_press(send(ChatMessage::Accept(id))),
+            ]
+            .spacing(8);
             column![].push(warning).push(buttons).spacing(8).into()
         }
         TransferState::Running | TransferState::Paused { .. } => {
@@ -565,7 +582,7 @@ fn received<'a>(
                 _ => progress,
             };
             let held = transfer.state == TransferState::Paused { by_me: true };
-            let buttons = row![stop(t, id), space::horizontal(), hold(t, id, held)];
+            let buttons = row![stop(t, id), hold(t, id, held)].spacing(8);
             column![bar(transfer.done, file.size), caption(status), buttons].spacing(8).into()
         }
         TransferState::Kept => {

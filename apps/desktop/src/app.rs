@@ -67,7 +67,7 @@ use crate::ui::lobby::Lobby;
 use crate::ui::menu::{Menu, Target};
 use crate::ui::mosaic::SIZES;
 use crate::ui::pip::Spot;
-use crate::ui::preferences::{NatTest, Preferences, ServersTest, Tab};
+use crate::ui::preferences::{CueGroup, NatTest, Preferences, Seeking, ServersTest, Tab};
 use crate::ui::reach::{behind, walk};
 use crate::ui::ring::Ring;
 use crate::ui::safety::{self, Draft as ReportDraft, Safety, SafetyMessage};
@@ -402,6 +402,12 @@ pub enum Message {
     HideChannels(bool),
     /// Abre ou fecha as opções de status, no meu cartão.
     ShowMoods(bool),
+    /// O que se procura no menu das preferências, e entre os avisos sonoros.
+    FindTab(String),
+    FindCue(String),
+    CueGroup(CueGroup),
+    /// Mostra ou recolhe o que fica registrado.
+    ShowKept(bool),
     Recovery(recovery::RecoveryMessage),
     Cinema(CinemaMessage),
     Drawing(DrawingMessage),
@@ -540,6 +546,7 @@ pub struct App {
     call_place: CallPlace,
     audio_menu: bool,
     shows_moods: bool,
+    seeking: Seeking,
     share_menu: bool,
     ctrl: bool,
     /// Painel à vista ao lado do palco.
@@ -881,6 +888,7 @@ impl App {
             call_place: CallPlace::Large,
             audio_menu: false,
             shows_moods: false,
+            seeking: Seeking::default(),
             share_menu: false,
             ctrl: false,
             side: None,
@@ -1150,6 +1158,12 @@ impl App {
             }
             Message::Dismiss(told) => self.told.push(told),
             Message::AnswerCall(key, yes) => return self.answer_call(key, yes),
+            Message::FindTab(text) => self.seeking.tab = text,
+            Message::FindCue(text) => self.seeking.cue = text,
+            Message::CueGroup(group) => {
+                (self.seeking.cues, self.seeking.cue) = (group, String::new());
+            }
+            Message::ShowKept(on) => self.seeking.hides_kept = !on,
             Message::ShowMoods(on) => self.shows_moods = on,
             Message::Mood(mood) => {
                 self.shows_moods = false;
@@ -2994,7 +3008,7 @@ impl App {
         }
     }
 
-    /// O que está no palco: telas, câmeras e, sem telas, quem não ligou a câmera.
+    /// O que está no palco: todas as pessoas, com câmera ou sem, e as telas, em quadros iguais.
     fn refresh_tiles(&mut self) {
         self.tiles.clear();
         let Stage::Call(call) = &self.stage else { return };
@@ -3054,7 +3068,6 @@ impl App {
             });
         }
         let nickname = &self.settings.interface.nickname;
-        let has_screens = !self.tiles.is_empty();
         let volume = |person| Some(volume_of(&self.settings.people, &self.settings.audio, person));
         for face in &self.faces {
             let person = people.iter().find(|person| Some(person.id) == face.id);
@@ -3069,8 +3082,8 @@ impl App {
                 ..usual(Owner::Camera(face.id), name, stream)
             });
         }
-        // Só com câmeras, quem não ligou a sua aparece ao lado. Com telas, fica embaixo.
-        if !has_screens && !self.faces.is_empty() {
+        // Quem não ligou a câmera também aparece, do mesmo tamanho. Só com vozes não há palco.
+        if !self.tiles.is_empty() {
             let everyone = std::iter::once((None, nickname, None));
             let others = people.iter().map(|person| (Some(person.id), &person.name, Some(person)));
             for (id, name, person) in everyone.chain(others) {
@@ -3084,7 +3097,14 @@ impl App {
         }
         // Quem a pessoa ainda não mudou de lugar vem depois, na ordem de sempre.
         let place = |tile: &Tile| self.order.iter().position(|owner| *owner == tile.owner);
-        self.tiles.sort_by_key(|tile| place(tile).unwrap_or(usize::MAX));
+        // Primeiro as pessoas, depois as telas dos outros, e por fim a minha.
+        let group = |tile: &Tile| match tile.owner {
+            Owner::Camera(None) | Owner::Person(None) => 0,
+            Owner::Camera(_) | Owner::Person(_) => 1,
+            Owner::Peer(_) => 2,
+            Owner::Me => 3,
+        };
+        self.tiles.sort_by_key(|tile| (place(tile).unwrap_or(usize::MAX), group(tile)));
         if !self.tiles.iter().any(|tile| Some(tile.owner) == self.focus) {
             self.focus = None;
         }
@@ -3174,6 +3194,7 @@ impl App {
         self.servers_test = None;
         self.carrying = Carry::Idle;
         self.pin_form = None;
+        self.seeking = Seeking::default();
         self.logs = None;
         self.persist();
     }
@@ -4642,7 +4663,6 @@ impl App {
             return Preferences {
                 t,
                 tab,
-                dark: self.tone().is_dark(),
                 language: self.language,
                 theme: self.settings.interface.theme,
                 nickname: &self.settings.interface.nickname,
@@ -4686,6 +4706,7 @@ impl App {
                     approval: self.settings.interface.approval,
                 },
                 show_level: self.engine().is_some(),
+                seeking: &self.seeking,
             }
             .view();
         }
