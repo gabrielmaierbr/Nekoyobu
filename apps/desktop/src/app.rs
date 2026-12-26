@@ -391,6 +391,8 @@ pub enum Message {
     ShowClip(bool),
     /// Recolhe ou mostra os canais do servidor na tela da chamada.
     HideChannels(bool),
+    /// Abre ou fecha as opções de status, no meu cartão.
+    ShowMoods(bool),
     /// Desfoca as conversas recentes da tela inicial.
     BlurTalks(bool),
     /// Entrar sem a tela que vem antes, daqui para a frente.
@@ -525,6 +527,7 @@ pub struct App {
     /// Onde a chamada aparece.
     call_place: CallPlace,
     audio_menu: bool,
+    shows_moods: bool,
     share_menu: bool,
     ctrl: bool,
     /// Painel à vista ao lado do palco.
@@ -853,6 +856,7 @@ impl App {
             leave_menu: false,
             call_place: CallPlace::Large,
             audio_menu: false,
+            shows_moods: false,
             share_menu: false,
             ctrl: false,
             side: None,
@@ -1116,7 +1120,11 @@ impl App {
             }
             Message::Dismiss(told) => self.told.push(told),
             Message::AnswerCall(key, yes) => return self.answer_call(key, yes),
-            Message::Mood(mood) => self.set_mood(mood),
+            Message::ShowMoods(on) => self.shows_moods = on,
+            Message::Mood(mood) => {
+                self.shows_moods = false;
+                self.set_mood(mood);
+            }
             Message::KeepMood(time) => self.keep_mood(time),
             Message::Idle(idle) => self.heard_idle(idle),
             Message::CallAll => self.call_all(),
@@ -1271,7 +1279,10 @@ impl App {
             Message::Menu(Some(Menu { target: Target::Emoji(wish), at })) => {
                 return self.open_picker(wish, at);
             }
-            Message::Menu(menu) => (self.menu, self.peek) = (menu, None),
+            Message::Menu(menu) => {
+                (self.menu, self.peek) = (menu, None);
+                self.shows_moods = false;
+            }
             Message::Picker(message) => return self.pick(message),
             Message::Chosen(message) => {
                 self.menu = None;

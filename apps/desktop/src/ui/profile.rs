@@ -145,11 +145,15 @@ const SMALL: f32 = 300.0;
 const SMALL_FACE: f32 = 60.0;
 const SMALL_WIDE: f32 = 56.0;
 const SMALL_RAISED: f32 = 32.0;
+/// A imagem larga cresce para o efeito em volta da foto caber.
+const SMALL_AROUND: f32 = 86.0;
 
 /// O que só aparece na minha: o status que escolhi, e onde o menu dele se abre.
 #[derive(Debug, Clone, Copy)]
 pub struct Mine {
     pub chosen: Mood,
+    /// As opções de status estão à mostra.
+    pub is_open: bool,
     pub at: Option<iced::Point>,
 }
 
@@ -157,22 +161,25 @@ impl<'a> Profile<'a> {
     /// O perfil em pouco espaço: quem é, como está, o que joga e o que ouve.
     pub fn small(self, mine: Option<Mine>) -> Element<'a, Message> {
         let top = border::Radius::default().top(theme::RADIUS - 1.0);
-        let wide = container(banner(self.banner, self.index, top)).width(Fill).height(SMALL_WIDE);
+        let tall = if self.effect.is_some() { SMALL_AROUND } else { SMALL_WIDE };
+        let wide = container(banner(self.banner, self.index, top)).width(Fill).height(tall);
         let face = avatar(&self.name, self.index, SMALL_FACE, Voice::Quiet, self.photo);
         let face = super::halo::halo(face, self.effect);
         let dot = container(space()).width(16).height(16).style(theme::dot(self.mood));
         let dot = container(dot).align_right(Fill).align_bottom(Fill);
         let face = container(stack![face, dot]).width(SMALL_FACE).height(SMALL_FACE);
         let face = container(face).padding(RING).style(theme::ring);
-        let above = SMALL_WIDE - SMALL_RAISED;
-        let face = container(face).padding(Padding::ZERO.top(above).left(14.0 - RING));
+        // Longe da beira, ele também não é cortado de lado.
+        let side = if self.effect.is_some() { 32.0 } else { 14.0 };
+        let above = tall - SMALL_RAISED;
+        let face = container(face).padding(Padding::ZERO.top(above).left(side - RING));
         let name = text(shorten(&self.name, 22)).size(16).font(fonts::BOLD).line_height(1.2);
         let name = name.wrapping(text::Wrapping::None);
         let name = row![name].push(super::hubs::bot_tag(self.t, self.is_bot));
         let status = mood_line(self.t, self.mood, self.t.friends.offline);
         let who = column![name.spacing(8).align_y(Center), status].spacing(1);
         // Ao lado da foto, embaixo da imagem larga.
-        let beside = Padding::ZERO.top(SMALL_WIDE + 3.0).left(14.0 + SMALL_FACE + RING + 8.0);
+        let beside = Padding::ZERO.top(tall + 3.0).left(side + SMALL_FACE + RING + 8.0);
         let rest = SMALL_FACE + 2.0 * RING - SMALL_RAISED;
         let wide = column![wide, space().height(rest)];
         let head = stack![wide, face, container(who).padding(beside)];
@@ -190,33 +197,46 @@ impl<'a> Profile<'a> {
         container(content).width(SMALL).padding(1).style(theme::panel).into()
     }
 
-    /// Escolher o status, e ir às preferências.
-    fn mine(&self, Mine { chosen, at }: Mine) -> Element<'a, Message> {
-        let moods = Mood::ALL.map(|mood| {
+    /// O status em uma linha, que se abre para escolher outro, e ir às preferências.
+    fn mine(&self, Mine { chosen, at, is_open }: Mine) -> Element<'a, Message> {
+        let t = &self.t.moods;
+        let shown = |mood| {
             let dot = container(space()).width(10).height(10).style(theme::dot(Some(mood)));
             let label = text(mood_name(self.t, mood)).size(13).font(fonts::SEMIBOLD);
-            let line = row![dot, label.wrapping(text::Wrapping::None)].spacing(8).align_y(Center);
+            row![dot, label.wrapping(text::Wrapping::None)].spacing(8).align_y(Center)
+        };
+        let label = text(t.status).size(13).font(fonts::BOLD);
+        let label = label.style(theme::tinted(|c| c.secondary));
+        let icon = if is_open { Icon::ChevronDown } else { Icon::Forward };
+        let icon = icons::icon(icon, 12.0, |c| c.secondary);
+        let line = row![label, space::horizontal(), shown(chosen), icon].spacing(10);
+        let line = button(container(line.align_y(Center)).center_y(Fill))
+            .kind(Kind::Secondary)
+            .padding([0, 12])
+            .width(Fill)
+            .height(theme::CONTROL)
+            .on_press(Message::ShowMoods(!is_open));
+        let moods = Mood::ALL.map(|mood| {
             let kind = if mood == chosen { Kind::Selected } else { Kind::Quiet };
-            button(container(line).center_y(Fill))
+            button(container(shown(mood)).center_y(Fill))
                 .kind(kind)
-                .padding([0, 10])
+                .padding([0, 12])
                 .width(Fill)
                 .height(theme::CONTROL_SMALL)
                 .on_press(Message::Mood(mood))
+                .into()
         });
-        let [online, away, busy, unseen] = moods;
-        let label = text(self.t.moods.status).size(12).font(fonts::BOLD);
-        let label = label.style(theme::tinted(|c| c.secondary));
-        let moods = column![row![online, away].spacing(6), row![busy, unseen].spacing(6)];
         let until = (chosen != Mood::Online).then(|| {
             let menu = Message::Menu(Some(Menu { target: Target::MoodTime, at }));
-            small(self.t.moods.how_long, Kind::Secondary, 0.0).width(Fill).on_press(menu)
+            small(t.how_long, Kind::Secondary, 0.0).width(Fill).on_press(menu)
         });
+        let moods = container(column(moods).spacing(2)).padding(Padding::ZERO.top(6));
+        let moods = super::motion::fold(!is_open, moods);
         let close = |message| Message::Chosen(Box::new(message));
         let configure = small(self.t.settings.configure, Kind::Secondary, 0.0).width(Fill);
         let configure = configure.on_press(close(Message::OpenProfile));
         let ends = row![].push(until).push(configure).spacing(6);
-        column![column![label, moods.spacing(6)].spacing(8), ends].spacing(12).into()
+        column![column![line, moods], ends].spacing(10).into()
     }
 
     pub fn view(self) -> Element<'a, Message> {

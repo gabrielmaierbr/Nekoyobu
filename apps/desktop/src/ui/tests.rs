@@ -4949,7 +4949,14 @@ fn photos() {
             listening: Some((&tune, Some(&sleeve))),
             ..stranger(t, false)
         };
-        super::menu::card(me.small(Some(super::profile::Mine { chosen: Mood::Busy, at })), at)
+        super::menu::card(
+            me.small(Some(super::profile::Mine {
+                chosen: Mood::Busy,
+                is_open: banner.is_some(),
+                at,
+            })),
+            at,
+        )
     };
     let mut quiet = MuteState::new(true);
     let me = Home { mood: Mood::Busy, mute: quiet, ..amid(&saved, &all) };

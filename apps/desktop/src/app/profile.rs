@@ -209,7 +209,11 @@ impl App {
     /// O meu cartão, com o status para escolher.
     pub(super) fn my_view(&self, at: Option<iced::Point>) -> Option<Element<'_, Message>> {
         let me = self.identity.as_ref()?.key();
-        Some(self.profile_of(me).small(Some(Mine { chosen: self.chosen_mood(), at })))
+        Some(self.profile_of(me).small(Some(Mine {
+            chosen: self.chosen_mood(),
+            is_open: self.shows_moods,
+            at,
+        })))
     }
 
     /// Há uma faixa à vista: a barra dela anda.
