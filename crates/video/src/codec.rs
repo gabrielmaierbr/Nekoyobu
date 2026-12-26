@@ -133,6 +133,17 @@ const MAX_WIDTH: u32 = 4096;
 const MIN_SIZE: (u32, u32) = (256, 144);
 
 impl Quality {
+    /// O ritmo que uma câmera consegue neste tamanho, se for menos que o pedido. `modes` são as linhas e
+    /// o ritmo mais rápido de cada formato dela.
+    pub fn within(self, modes: &[(u32, u32)]) -> Self {
+        let wanted = self.height.unwrap_or(u32::MAX);
+        let nearest = modes.iter().map(|(height, _)| *height).min_by_key(|it| it.abs_diff(wanted));
+        let fastest = modes.iter().filter(|(height, _)| Some(*height) == nearest);
+        // Uma câmera de 29 ou 59 quadros é de 30 ou de 60.
+        let most = fastest.map(|(_, fps)| *fps + 2).max().unwrap_or(u32::MAX);
+        if self.fps <= most { self } else { Self { fps: most - 2, ..self } }
+    }
+
     /// Tamanho do vídeo de uma fonte. Nunca aumenta a imagem, só reduz.
     pub fn output(self, (width, height): (u32, u32)) -> (u32, u32) {
         let (width, height) = (width.max(1), height.max(1));
@@ -204,6 +215,17 @@ pub struct Stats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Uma câmera de 1080p a 60 e 4K só a 30.
+    #[test]
+    fn a_camera_gives_only_the_pace_it_has() {
+        let modes = [(2160, 30), (1080, 60), (1080, 30), (720, 59), (480, 15)];
+        let pace = |height, fps| Quality { height: Some(height), fps }.within(&modes).fps;
+        assert_eq!([pace(2160, 60), pace(2160, 30), pace(1080, 60)], [30, 30, 60]);
+        // O mais perto é o que ela usa. Quem anuncia 59 é de 60.
+        assert_eq!([pace(1440, 60), pace(720, 60), pace(480, 30)], [60, 60, 15]);
+        assert_eq!(Quality { height: Some(2160), fps: 60 }.within(&[]).fps, 60, "ainda não abriu");
+    }
 
     #[test]
     fn output_shrinks_and_keeps_the_shape() {

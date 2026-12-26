@@ -41,6 +41,8 @@ pub struct Shared {
     closed: AtomicBool,
     /// Tamanho da imagem, depois de aberta.
     size: Mutex<Option<(u32, u32)>>,
+    /// As linhas de cada imagem que ela entrega, e o ritmo mais rápido. Vazio enquanto não abriu.
+    modes: Mutex<Vec<(u32, u32)>>,
     trouble: Mutex<Option<CameraTrouble>>,
     intake: Mutex<Option<Intake>>,
 }
@@ -96,6 +98,12 @@ impl Camera {
         })
     }
 
+    /// As linhas de cada imagem que esta câmera entrega, e o ritmo mais rápido nela. Vazio enquanto não
+    /// abriu.
+    pub fn modes(&self) -> Vec<(u32, u32)> {
+        lock(&self.shared.modes).clone()
+    }
+
     /// Por que a câmera parou ou não abriu.
     pub fn trouble(&self) -> Option<CameraTrouble> {
         lock(&self.shared.trouble).clone()
@@ -144,7 +152,8 @@ impl Mode {
         f64::from(self.interval.1) / f64::from(self.interval.0.max(1))
     }
 
-    /// Quanto falta para o pedido. O ritmo vale mais que o tamanho.
+    /// Quanto falta para o pedido. O ritmo vale mais que o tamanho, a não ser para quem pede mais de
+    /// 1080p.
     fn distance(&self, quality: Quality) -> (u64, u64, bool) {
         let wanted = f64::from(quality.fps);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -153,7 +162,12 @@ impl Mode {
         let height = u64::from(self.size.1);
         // Pequena demais perde nitidez. Grande demais só gasta.
         let size = if height < lines { (lines - height) * 4 } else { height - lines };
-        (slow, size, self.kind == Kind::Yuyv)
+        let (first, second) = if quality.height.is_some_and(|height| height > 1080) {
+            (size, slow)
+        } else {
+            (slow, size)
+        };
+        (first, second, self.kind == Kind::Yuyv)
     }
 }
 
@@ -169,10 +183,12 @@ fn modes(device: &Raw4) -> std::io::Result<Vec<Mode>> {
             let sizes: Vec<_> = match size.size {
                 FrameSizeEnum::Discrete(size) => vec![(size.width, size.height)],
                 // Aceita qualquer tamanho até um limite.
-                FrameSizeEnum::Stepwise(limit) => [(1920, 1080), (1280, 720), (640, 480)]
-                    .into_iter()
-                    .filter(|size| size.0 <= limit.max_width && size.1 <= limit.max_height)
-                    .collect(),
+                FrameSizeEnum::Stepwise(limit) => {
+                    { [(3840, 2160), (2560, 1440), (1920, 1080), (1280, 720), (640, 480)] }
+                        .into_iter()
+                        .filter(|size| size.0 <= limit.max_width && size.1 <= limit.max_height)
+                        .collect()
+                }
             };
             for size in sizes {
                 let intervals = device.enum_frameintervals(format.fourcc, size.0, size.1);
@@ -192,15 +208,19 @@ fn modes(device: &Raw4) -> std::io::Result<Vec<Mode>> {
     Ok(modes)
 }
 
-fn choose_mode(device: &Raw4, quality: Quality) -> Result<Mode> {
+/// O melhor para o pedido, e as linhas e o ritmo de todos.
+fn choose_mode(device: &Raw4, quality: Quality) -> Result<(Mode, Vec<(u32, u32)>)> {
     let modes = modes(device)?;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let all = modes.iter().map(|mode| (mode.size.1, mode.fps().round() as u32)).collect();
     let best = modes.into_iter().min_by_key(|mode| mode.distance(quality));
-    Ok(best.ok_or("a câmera não oferece nenhum formato conhecido")?)
+    Ok((best.ok_or("a câmera não oferece nenhum formato conhecido")?, all))
 }
 
 fn run(id: &str, quality: Quality, shared: &Shared, screen: &Screen) -> Result<()> {
     let device = Raw4::with_path(Path::new(id))?;
-    let mode = choose_mode(&device, quality)?;
+    let (mode, all) = choose_mode(&device, quality)?;
+    *lock(&shared.modes) = all;
     let fourcc = FourCC::new(if mode.kind == Kind::Jpeg { b"MJPG" } else { b"YUYV" });
     let format = device.set_format(&Format::new(mode.size.0, mode.size.1, fourcc))?;
     if format.fourcc != fourcc {

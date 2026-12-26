@@ -1881,6 +1881,22 @@ impl App {
         Task::none()
     }
 
+    /// A escolha do que compartilhar, por cima da chamada.
+    fn share_view(&self) -> Option<Element<'_, Message>> {
+        let (Some(page), Stage::Call(call)) = (&self.page, &self.stage) else { return None };
+        let view = Share {
+            t: self.t(),
+            page,
+            video: &self.settings.video,
+            cards: &self.cards,
+            live: call.sharing().is_some(),
+            others: call.snapshot.people.len(),
+            glimpse: self.voice.is_some().then_some(self.settings.video.glimpse),
+            frost: self.frost.as_ref(),
+        };
+        Some(view.view())
+    }
+
     fn share(&mut self, message: ShareMessage) -> Task<Message> {
         let video = &mut self.settings.video;
         match message {
@@ -3161,6 +3177,9 @@ impl App {
         if self.full_screen.is_some() {
             return self.set_full_screen(false);
         }
+        if self.page.take().is_some() {
+            return Task::none();
+        }
         if self.camera_page.is_some() {
             return self.camera(CameraMessage::Cancel);
         }
@@ -3188,7 +3207,7 @@ impl App {
         }
         if self.tab.is_some() {
             self.close_settings();
-        } else if self.page.take().is_some() || self.focus.take().is_some() {
+        } else if self.focus.take().is_some() {
             // Já voltou um passo.
         } else if matches!(self.stage, Stage::Lobby(..)) {
             self.stage = Stage::Home;
@@ -4724,18 +4743,6 @@ impl App {
                 },
                 show_level: self.engine().is_some(),
                 seeking: &self.seeking,
-            }
-            .view();
-        }
-        if let (Some(page), Stage::Call(call)) = (&self.page, &self.stage) {
-            return Share {
-                t,
-                page,
-                video: &self.settings.video,
-                cards: &self.cards,
-                live: call.sharing().is_some(),
-                others: call.snapshot.people.len(),
-                glimpse: self.voice.is_some().then_some(self.settings.video.glimpse),
             }
             .view();
         }

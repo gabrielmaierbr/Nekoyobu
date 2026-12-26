@@ -161,6 +161,23 @@ impl Lens {
         }
     }
 
+    /// As linhas de cada imagem que esta câmera entrega, e o ritmo mais rápido nela.
+    pub fn modes(&self) -> Vec<(u32, u32)> {
+        // SAFETY: só leituras.
+        unsafe {
+            let formats = self.device.formats();
+            let mode = |format: Retained<objc2_av_foundation::AVCaptureDeviceFormat>| {
+                let size = CMVideoFormatDescriptionGetDimensions(&format.formatDescription());
+                let ranges = format.videoSupportedFrameRateRanges();
+                let fastest = ranges.iter().map(|range| range.maxFrameRate()).fold(0.0, f64::max);
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let fastest = fastest.round() as u32;
+                (u32::try_from(size.height).unwrap_or(0), fastest)
+            };
+            formats.iter().map(mode).collect()
+        }
+    }
+
     pub fn is_there(&self) -> bool {
         // SAFETY: só leituras.
         unsafe { self.session.isRunning() && self.device.isConnected() }
@@ -174,7 +191,7 @@ impl Drop for Lens {
     }
 }
 
-/// Escolhe o formato da câmera: o ritmo vale mais que o tamanho.
+/// Escolhe o formato da câmera: o ritmo vale mais que o tamanho, até 1080p.
 unsafe fn tune(device: &AVCaptureDevice, height: u32, fps: u32) {
     // SAFETY: a câmera fica presa enquanto muda.
     unsafe {
@@ -184,7 +201,10 @@ unsafe fn tune(device: &AVCaptureDevice, height: u32, fps: u32) {
             let fastest = ranges.iter().map(|range| range.maxFrameRate()).fold(0.0, f64::max);
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let missing = (f64::from(fps) - fastest).max(0.0).round() as u32;
-            (missing, i64::from(size.height).abs_diff(i64::from(height)))
+            let missing = u64::from(missing);
+            let off = i64::from(size.height).abs_diff(i64::from(height));
+            // Quem pede mais de 1080p quer o tamanho.
+            if height > 1080 { (off, missing) } else { (missing, off) }
         };
         let formats = device.formats();
         let Some(best) = formats.iter().min_by_key(|format| distance(format)) else { return };
@@ -192,7 +212,11 @@ unsafe fn tune(device: &AVCaptureDevice, height: u32, fps: u32) {
             return;
         }
         device.setActiveFormat(&best);
-        if distance(&best).0 == 0 {
+        let keeps_pace = |format: &objc2_av_foundation::AVCaptureDeviceFormat| {
+            let ranges = format.videoSupportedFrameRateRanges();
+            ranges.iter().any(|range| range.maxFrameRate() + 0.5 >= f64::from(fps))
+        };
+        if keeps_pace(&best) {
             let pace = CMTime::new(1, i32::try_from(fps).unwrap_or(30).max(1));
             device.setActiveVideoMinFrameDuration(pace);
         }

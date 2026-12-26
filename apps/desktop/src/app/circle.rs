@@ -101,7 +101,7 @@ impl App {
             _ => self.hubs.page.is_some() || self.circle.is_large,
         };
         let is_hub = self.is_hub_shown() && !self.has_friends_beside();
-        let is_covered = self.tab.is_some() || self.page.is_some() || is_hub;
+        let is_covered = self.tab.is_some() || is_hub;
         self.circle.open.filter(|_| has_panel && !is_covered)
     }
 
@@ -1212,7 +1212,8 @@ impl App {
             Some(crate::ui::justice::agree(self.t(), (index, server), order, frost))
         });
         let room = room.or(punished).or(order);
-        let dialog = dialog.or(profile).or(room).filter(|_| self.is_dialog_ready());
+        let sharing = self.share_view();
+        let dialog = dialog.or(profile).or(room).or(sharing).filter(|_| self.is_dialog_ready());
         // A tela de trás é sempre a mesma peça: abrir um quadro não a refaz.
         let is_busy = is_enlarged || is_choosing || dialog.is_some();
         stack![behind(is_busy, self.screen())]

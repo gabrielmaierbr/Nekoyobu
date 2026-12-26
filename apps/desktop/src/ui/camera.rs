@@ -4,19 +4,22 @@ use std::fmt;
 use std::sync::Arc;
 
 use iced::widget::image::Handle;
-use iced::widget::{column, container, row, space, stack, text};
-use iced::{Center, Color, Element, Fill, FillPortion};
+use iced::widget::{column, container, row, stack, text};
+use iced::{Center, Color, Element, Fill};
 use nekoyobu_i18n::Texts;
 use nekoyobu_storage::Video;
 use nekoyobu_video::{CameraInfo, CameraTrouble, Quality, Screen};
 
 use super::icons::{self, Icon};
 use super::theme::{self, Kind};
-use super::widgets::{action, caption, card, field, footer, segmented, select, small};
-use super::{dialog, fonts, screen};
+use super::widgets::{action, caption, field, segmented, select, small, with_icon};
+use super::{dialog, screen};
 use crate::app::Message;
 
-const PREVIEW: f32 = 248.0;
+const PREVIEW: f32 = 256.0;
+/// A imagem em 16 por 9, e as opções ao lado.
+const WIDTH: f32 = 816.0;
+const OPTIONS: f32 = 285.0;
 
 /// Câmera no seletor.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +79,7 @@ pub fn picture<'a>(
     page: &CameraPage,
     preview: Option<Arc<Screen>>,
     trouble: Option<&CameraTrouble>,
+    retry: bool,
 ) -> Element<'a, Message> {
     let state = match (&page.cameras, trouble, &preview) {
         (None, ..) => Some(t.camera.searching.to_owned()),
@@ -86,12 +90,22 @@ pub fn picture<'a>(
     };
     let picture = preview.filter(|_| state.is_none());
     let picture = picture.map(|preview| screen::View::new(preview).mirrored().view());
+    let has_failed = page.cameras.as_ref().is_some_and(Vec::is_empty) || trouble.is_some();
+    let again = (retry && has_failed).then(|| {
+        with_icon(Icon::Refresh, t.camera.search, (12.0, 8.0), Kind::Secondary, (170.0, 34.0))
+            .on_press(Message::Camera(CameraMessage::Search))
+    });
     let words = state.map(|state| {
-        container(text(state).size(14).color(Color::WHITE).center()).padding(24).center(Fill)
+        let words = text(state).size(14).color(Color::WHITE).center();
+        let words = column![words].push(again).spacing(14).align_x(Center);
+        container(words).padding(24).center(Fill)
     });
     container(stack![].push(picture).push(words).width(Fill).height(Fill))
         .clip(true)
-        .style(theme::plain(|_| Color::BLACK))
+        .style(|_| container::Style {
+            border: iced::border::rounded(theme::RADIUS),
+            ..container::background(Color::BLACK)
+        })
         .into()
 }
 
@@ -109,15 +123,31 @@ pub fn device<'a>(t: &'a Texts, page: &CameraPage, video: &Video) -> Element<'a,
     field(t.camera.device, device).into()
 }
 
-/// Resolução e quadros por segundo.
-pub fn measures<'a>(t: &'a Texts, video: &Video) -> [Element<'a, Message>; 2] {
-    let height = segmented(Video::CAMERA_HEIGHTS, &video.camera_height, |height| {
+/// Resolução e quadros por segundo. `modes` é o que a câmera aberta entrega: 1440p e 4K só aparecem em
+/// quem os tem, e um ritmo que ela não alcança naquele tamanho fica apagado.
+pub fn measures<'a>(
+    t: &'a Texts,
+    video: &Video,
+    modes: &[(u32, u32)],
+) -> [Element<'a, Message>; 2] {
+    let most = modes.iter().map(|(height, _)| *height).max().unwrap_or(video.camera_height);
+    let most = most.max(1080);
+    let height = video.camera_height.min(most);
+    let heights = Video::CAMERA_HEIGHTS.into_iter().filter(|(height, _)| *height <= most);
+    let heights = segmented(heights.collect::<Vec<_>>(), &height, |height| {
         Message::Camera(CameraMessage::Height(height))
     });
-    let rate = segmented(Video::CAMERA_RATES, &video.camera_fps, |fps| {
-        Message::Camera(CameraMessage::Rate(fps))
+    let reaches = |fps| Quality { height: Some(height), fps }.within(modes).fps == fps;
+    let slowest = Video::CAMERA_RATES.iter().map(|(fps, _)| *fps).min().unwrap_or(30);
+    let chosen = if reaches(video.camera_fps) { video.camera_fps } else { slowest };
+    let rates = Video::CAMERA_RATES.map(|(fps, label)| {
+        let kind = if fps == chosen { Kind::Selected } else { Kind::Quiet };
+        let can = fps == slowest || reaches(fps);
+        let press = Message::Camera(CameraMessage::Rate(fps));
+        small(label, kind, 0.0).width(Fill).on_press_maybe(can.then_some(press)).into()
     });
-    [field(t.share.resolution, height).into(), field(t.share.rate, rate).into()]
+    let rates = container(row(rates).spacing(4)).padding(4).style(theme::inset);
+    [field(t.share.resolution, heights).into(), field(t.share.rate, rates).into()]
 }
 
 #[derive(Clone)]
@@ -126,6 +156,8 @@ pub struct CameraView<'a> {
     pub page: &'a CameraPage,
     pub video: &'a Video,
     pub preview: Option<Arc<Screen>>,
+    /// O que a câmera aberta entrega.
+    pub modes: Vec<(u32, u32)>,
     pub trouble: Option<CameraTrouble>,
     /// A tela de trás, desfocada.
     pub frost: Option<&'a Handle>,
@@ -136,41 +168,39 @@ impl<'a> CameraView<'a> {
     pub fn view(self) -> Element<'a, Message> {
         let t = &self.t.camera;
         let send = Message::Camera;
-        let heading = row![
-            icons::icon(Icon::Camera, 22.0, |c| c.text),
-            text(t.title).size(18).font(fonts::BOLD)
-        ];
         let is_ready = self.trouble.is_none()
             && self.preview.as_ref().is_some_and(|preview| preview.latest().is_some());
-        let buttons = footer(
-            action(self.t.actions.cancel, Kind::Secondary, theme::MEDIUM)
-                .on_press(send(CameraMessage::Cancel)),
-            action(t.start, Kind::Primary, theme::LARGE)
-                .on_press_maybe(is_ready.then_some(send(CameraMessage::Start))),
+        let cancel = send(CameraMessage::Cancel);
+        let start = with_icon(
+            Icon::Camera,
+            t.start,
+            (14.0, 9.0),
+            Kind::Primary,
+            (theme::LARGE, theme::CONTROL),
         );
-        let shown = picture(self.t, self.page, self.preview.clone(), self.trouble.as_ref());
-        let middle = row![
-            container(shown).width(FillPortion(3)).height(PREVIEW),
-            container(self.clone().options()).width(FillPortion(2)),
+        let start = start.on_press_maybe(is_ready.then_some(send(CameraMessage::Start)));
+        let stop = action(self.t.actions.cancel, Kind::Secondary, theme::MEDIUM);
+        let private = row![icons::icon(Icon::Lock, 16.0, |c| c.secondary), caption(t.private)];
+        let foot = row![
+            private.spacing(9).align_y(Center).width(Fill),
+            stop.on_press(cancel.clone()),
+            start
         ];
-        let content = column![heading.spacing(10).align_y(Center), middle.spacing(16), buttons];
-        let card = card(content.spacing(16)).max_width(760);
-        dialog::over(self.frost, card, Some(send(CameraMessage::Cancel)))
-    }
-
-    fn options(self) -> Element<'a, Message> {
-        let search = || small(self.t.camera.search, Kind::Secondary, 0.0).width(Fill);
-        let last: Element<'_, Message> = if self.trouble.is_some() {
-            search().on_press(Message::Camera(CameraMessage::Search)).into()
-        } else {
-            caption(self.t.camera.private).into()
-        };
-        column![device(self.t, self.page, self.video)]
-            .extend(measures(self.t, self.video))
-            .push(space::vertical())
-            .push(last)
-            .spacing(12)
-            .height(PREVIEW)
-            .into()
+        let shown = picture(self.t, self.page, self.preview.clone(), self.trouble.as_ref(), true);
+        let has_any = self.page.cameras.as_ref().is_some_and(|all| !all.is_empty());
+        let options = column![]
+            .push(has_any.then(|| device(self.t, self.page, self.video)))
+            .extend(measures(self.t, self.video, &self.modes))
+            .spacing(16)
+            .width(OPTIONS);
+        let middle = row![container(shown).width(Fill).height(PREVIEW), options];
+        let middle = container(middle.spacing(24).align_y(Center)).padding([16, 24]);
+        let card = dialog::framed(
+            (Icon::Camera, t.title),
+            cancel.clone(),
+            middle,
+            foot.spacing(12).align_y(Center),
+        );
+        dialog::over(self.frost, card.max_width(WIDTH), Some(cancel))
     }
 }

@@ -129,6 +129,7 @@ impl App {
             || self.profile.is_some()
             || self.full_screen.is_some()
             || self.camera_page.is_some()
+            || self.page.is_some()
             || self.question.is_some()
             || self.leave_menu
             || self.audio_menu
@@ -182,13 +183,8 @@ impl App {
         {
             return Task::none();
         }
-        if !forward {
-            if self.page.take().is_some() {
-                return Task::none();
-            }
-            if self.has_overlay() {
-                return self.escape();
-            }
+        if !forward && self.has_overlay() {
+            return self.escape();
         }
         let now = self.place();
         let trail = &mut self.trail;

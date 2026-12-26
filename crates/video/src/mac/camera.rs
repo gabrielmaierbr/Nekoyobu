@@ -27,6 +27,8 @@ pub struct Shared {
     closed: AtomicBool,
     /// Tamanho da imagem, depois de aberta.
     size: Mutex<Option<(u32, u32)>>,
+    /// As linhas de cada imagem que ela entrega, e o ritmo mais rápido. Vazio enquanto não abriu.
+    modes: Mutex<Vec<(u32, u32)>>,
     trouble: Mutex<Option<CameraTrouble>>,
     intake: Mutex<Option<Intake>>,
     seen: Mutex<Option<Instant>>,
@@ -74,6 +76,12 @@ impl Camera {
         })
     }
 
+    /// As linhas de cada imagem que esta câmera entrega, e o ritmo mais rápido nela. Vazio enquanto não
+    /// abriu.
+    pub fn modes(&self) -> Vec<(u32, u32)> {
+        lock(&self.shared.modes).clone()
+    }
+
     /// Por que a câmera parou ou não abriu.
     pub fn trouble(&self) -> Option<CameraTrouble> {
         lock(&self.shared.trouble).clone()
@@ -119,6 +127,7 @@ fn run(
         Trouble::Gone => CameraTrouble::Gone,
         Trouble::Failed(reason) => CameraTrouble::Failed(reason),
     })?;
+    *lock(&shared.modes) = lens.modes();
     let opened = Instant::now();
     while !shared.closed.load(Ordering::Relaxed) {
         thread::sleep(Duration::from_millis(50));

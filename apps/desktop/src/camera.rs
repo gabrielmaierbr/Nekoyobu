@@ -64,6 +64,11 @@ impl MyCamera {
         self.announced.map(|(stream, _)| stream)
     }
 
+    /// As linhas de cada imagem dela, e o ritmo mais rápido nela. Vazio enquanto não abriu.
+    pub fn modes(&self) -> Vec<(u32, u32)> {
+        self.camera.modes()
+    }
+
     pub fn trouble(&self) -> Option<CameraTrouble> {
         self.camera.trouble()
     }
@@ -103,11 +108,13 @@ impl MyCamera {
         }
         self.send_keyframe();
         let size = self.camera.output().filter(|_| self.on_air)?;
+        // Contar aos outros o que ela entrega, e não o que se pediu.
+        let quality = self.quality.within(&self.camera.modes());
         let watching: Vec<_> = snapshot.people.iter().filter(|it| it.watches_me.camera).collect();
         let codecs = common(VideoFormat::Automatic, &watching);
         let used = self.publisher.as_ref().and_then(|(publisher, _)| publisher.stats().codec);
-        let target = self.quality.bitrate(size, used.unwrap_or(codecs[0])) / 100 * FACE_PART;
-        let stream = Stream { size, fps: self.quality.fps, has_sound: false };
+        let target = quality.bitrate(size, used.unwrap_or(codecs[0])) / 100 * FACE_PART;
+        let stream = Stream { size, fps: quality.fps, has_sound: false };
         if self.announced != Some((stream, target)) {
             self.announced = Some((stream, target));
             room.share(Feed::Camera, Some(stream), target);

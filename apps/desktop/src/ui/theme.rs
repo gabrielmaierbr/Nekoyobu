@@ -307,8 +307,6 @@ pub fn icon(pick: Pick) -> impl Fn(&Theme, svg::Status) -> svg::Style {
 pub enum Kind {
     /// A ação principal da tela. Uma só, embaixo à direita.
     Primary,
-    /// A que a tela inicial oferece antes de todas, em cor cheia.
-    Strong,
     Secondary,
     /// Ação discreta, sem moldura.
     Quiet,
@@ -407,10 +405,6 @@ pub fn look(kind: Kind, touch: Touch, c: &Colors) -> Look {
             let edge = c.success.scale_alpha(if hovered { 0.85 } else { 0.55 });
             (fill, edge, c.success, c.success)
         }
-        Kind::Strong => {
-            let fill = when(hovered, c.accent_hover, c.accent);
-            (fill, none, c.on_accent, c.on_accent)
-        }
         Kind::Locked => (c.inset, c.edge, c.muted, c.muted),
         Kind::Primary | Kind::Selected | Kind::Badge => {
             let fill = c.accent.scale_alpha(if hovered { 0.22 } else { 0.14 });
@@ -455,6 +449,27 @@ pub fn sheet(theme: &Theme) -> container::Style {
     let c = colors(theme);
     let border = border::rounded(SHEET).width(1).color(c.edge);
     container::Style { border, ..container::background(c.surface) }
+}
+
+/// O quadradinho de um ícone de destaque.
+pub fn mark(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    let fill = c.accent.scale_alpha(0.16);
+    container::Style { border: border::rounded(RADIUS), ..container::background(fill) }
+}
+
+/// O contorno do que está escolhido.
+pub fn elected(theme: &Theme) -> container::Style {
+    container::Style {
+        border: border::rounded(RADIUS).width(2).color(colors(theme).accent),
+        ..container::Style::default()
+    }
+}
+
+/// A marca de que isto está escolhido.
+pub fn chosen(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    container::Style { border: border::rounded(12), ..container::background(c.accent) }
 }
 
 /// Uma área funda, sem contorno, para um aviso dentro de um cartão.

@@ -21,7 +21,7 @@ use nekoyobu_video::{CameraInfo, Region, Source, SourceId};
 use nekoyobu_window::Firewall;
 
 use super::call::{CallView, Side};
-use super::camera::{CameraMessage, CameraPage};
+use super::camera::{CameraMessage, CameraPage, CameraView};
 use super::float::Float;
 use super::frame::FrameMessage;
 use super::friends::{FriendsMessage, FriendsView};
@@ -2911,8 +2911,24 @@ fn share_page(kinds: Kinds, selected: Option<SourceId>) -> Page {
     page
 }
 
+/// As mesmas escolhas, com um monitor só.
+fn alone_with(page: &Page) -> ShareMessage {
+    let mut found = page.found().cloned().unwrap();
+    found.sources.retain(|it| it.source.id != SourceId::Monitor(2));
+    ShareMessage::Found(found)
+}
+
 fn share<'a>(t: &'static Texts, page: &'a Page) -> Share<'a> {
-    Share { t, page, video: video(), cards: &[], live: true, others: 4, glimpse: Some(true) }
+    Share {
+        t,
+        page,
+        video: video(),
+        cards: &[],
+        live: true,
+        others: 4,
+        glimpse: Some(true),
+        frost: None,
+    }
 }
 
 const STREAM: Stream = Stream { size: (2560, 1440), fps: 60, has_sound: true };
@@ -3282,6 +3298,32 @@ fn muted_people_never_light_up() {
     assert!(!is_talking(&Person { mic_muted: true, ..leo.clone() }, &speaking));
     assert!(!is_talking(&Person { deafened: true, ..leo.clone() }, &speaking));
     assert!(!is_talking(&Person { connected: false, ..leo }, &speaking));
+}
+
+#[test]
+fn a_camera_offers_only_what_it_can_do() {
+    let t = Language::English.texts();
+    let video = |height| nekoyobu_storage::Video { camera_height: height, ..video().clone() };
+    let press = |height, modes: &[(u32, u32)], label: &str| {
+        let video = video(height);
+        let view = CameraView {
+            t,
+            page: cameras(),
+            video: &video,
+            preview: None,
+            modes: modes.to_vec(),
+            trouble: None,
+            frost: None,
+        };
+        let mut screen = simulate(view.view(), SMALLEST);
+        let is_there = screen.click(label).is_ok();
+        (is_there, screen.into_messages().count())
+    };
+    let good = [(2160, 30), (1080, 60)];
+    assert_eq!(press(1080, &good, "4K"), (true, 1));
+    assert_eq!(press(2160, &good, "60 FPS"), (true, 0), "em 4K ela só vai a 30");
+    assert_eq!(press(1080, &good, "60 FPS"), (true, 1));
+    assert_eq!(press(720, &[(1080, 30), (720, 60)], "4K"), (false, 0), "ela não tem 4K");
 }
 
 #[test]
@@ -5396,6 +5438,31 @@ fn photos() {
     linux.update(ShareMessage::Sound(SoundChoice::Programs));
     photo("tela-linux", true, USUAL, share(pt, &linux).view());
     photo("tela-regiao", true, Size::new(1264.0, 1500.0), share(pt, &page).view());
+    // Com um monitor só, a imagem dele ocupa o lugar da lista.
+    let mut alone = share_page(Kinds::Monitors, None);
+    let found = alone_with(&alone);
+    alone.update(found);
+    let frost = Box::leak(Box::new(blurred(call(pt, &some, &speaking).view())));
+    photo("tela-monitor", true, USUAL, Share { frost: Some(frost), ..share(pt, &alone) }.view());
+    photo("tela-monitor-min-es", false, SMALLEST, share(es, &alone).view());
+    alone.update(ShareMessage::Kinds(Kinds::Region));
+    alone.update(ShareMessage::Region(Region { x: 0.2, y: 0.3, width: 0.5, height: 0.4 }));
+    photo("tela-uma-regiao", true, USUAL, Share { frost: Some(frost), ..share(pt, &alone) }.view());
+    let none = share_page(Kinds::Windows, None);
+    photo("tela-nada", true, WIDE, Share { frost: Some(frost), ..share(pt, &none) }.view());
+    // Uma câmera que em 4K só vai a 30.
+    let video = nekoyobu_storage::Video { camera_height: 2160, ..video().clone() };
+    let choosing = |t| CameraView {
+        t,
+        page: cameras(),
+        video: &video,
+        preview: None,
+        modes: vec![(2160, 30), (1440, 30), (1080, 60)],
+        trouble: None,
+        frost: Some(frost),
+    };
+    photo("camera-4k", true, USUAL, choosing(pt).view());
+    photo("camera-4k-min-es", false, SMALLEST, choosing(es).view());
     let mut shown = tiles();
     shown[0].watchers = vec![None, Some(PeerId(1))];
     let mut watched = tiles();

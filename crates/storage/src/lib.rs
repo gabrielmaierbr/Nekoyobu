@@ -336,8 +336,9 @@ pub struct Video {
 }
 
 impl Video {
-    pub const CAMERA_HEIGHTS: [(u32, &'static str); 3] =
-        [(1080, "1080p"), (720, "720p"), (480, "480p")];
+    /// As duas primeiras, só em câmeras que as têm.
+    pub const CAMERA_HEIGHTS: [(u32, &'static str); 5] =
+        [(2160, "4K"), (1440, "1440p"), (1080, "1080p"), (720, "720p"), (480, "480p")];
     pub const CAMERA_RATES: [(u32, &'static str); 2] = [(60, "60 FPS"), (30, "30 FPS")];
     pub const HEIGHTS: [u32; 5] = [0, 2160, 1440, 1080, 720];
     pub const RATES: [u32; 5] = [90, 75, 60, 30, 15];

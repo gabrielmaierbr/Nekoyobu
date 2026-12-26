@@ -368,6 +368,7 @@ impl<'a> CallView<'a> {
             page,
             video: self.video,
             preview: self.camera_preview.map(|camera| camera.screen.clone()),
+            modes: self.camera_preview.map(MyCamera::modes).unwrap_or_default(),
             trouble: self.camera_preview.and_then(MyCamera::trouble),
             frost: self.frost,
         };

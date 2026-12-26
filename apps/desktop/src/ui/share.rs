@@ -5,7 +5,7 @@ use std::fmt;
 
 use iced::widget::image::{self, Handle};
 use iced::widget::{checkbox, column, container, grid, radio, responsive, row, stack, text};
-use iced::{Center, ContentFit, Element, Fill};
+use iced::{Center, ContentFit, Element, Fill, Size};
 use nekoyobu_i18n::Texts;
 use nekoyobu_storage::{Encoder, SharedSound, Video, VideoFormat};
 use nekoyobu_video::{
@@ -13,29 +13,28 @@ use nekoyobu_video::{
 };
 
 use super::button::button;
-use super::frame::bar;
 use super::icons::{self, Icon};
 use super::motion::enter;
 use super::reach::toggle;
-use super::shell::GAP;
 use super::theme::{self, Kind};
 use super::widgets::{
-    action, alert, caption, card, field, footer, measured, quiet, scroll, segmented, select,
-    shorten, slide, small, title,
+    action, alert, caption, field, measured, quiet, scroll, select, shorten, slide, with_icon,
 };
-use super::{fonts, lobby, region};
+use super::{dialog, fonts, region};
 use crate::app::Message;
 use crate::sharing::{Choice, Sound};
 
 /// Miniatura de janela, e de monitor, que também serve para marcar a região.
 const WINDOW_PICTURE: (u32, u32) = (480, 270);
 const MONITOR_PICTURE: (u32, u32) = (1280, 720);
-/// Altura da imagem em cada cartão.
-const PICTURE: f32 = 132.0;
-/// Largura mínima para três cartões por linha e duas colunas de opções.
-/// Com a janela grande, cabem mais miniaturas por linha.
-const WIDEST: f32 = 1480.0;
-const WIDE: f32 = 760.0;
+/// O tamanho do quadro, com lugar na janela.
+const LARGEST: iced::Size = iced::Size::new(1300.0, 780.0);
+/// Com esta largura, as opções ficam ao lado.
+const WIDE: f32 = 860.0;
+const OPTIONS: f32 = 350.0;
+const PADDING: f32 = 22.0;
+/// Largura mínima para três cartões por linha.
+const THREE: f32 = 600.0;
 /// Letras do nome que cabem em um cartão.
 const LONGEST_NAME: usize = 32;
 
@@ -86,6 +85,8 @@ pub enum ShareMessage {
     Found(Found),
     Pick(SourceId),
     Region(Region),
+    /// Marcar a região de novo.
+    Reset,
     Sound(SoundChoice),
     Program(u32, bool),
     Height(u32),
@@ -227,6 +228,7 @@ impl Page {
                 self.monitor = Some(id);
             }
             ShareMessage::Region(region) => self.region = Some(region),
+            ShareMessage::Reset => self.region = None,
             ShareMessage::Sound(sound) => self.sound = sound,
             ShareMessage::Program(id, true) => {
                 self.programs.insert(id);
@@ -246,6 +248,11 @@ impl Page {
         {
             self.window = Some(id);
         }
+    }
+
+    #[cfg(test)]
+    pub const fn found(&self) -> Option<&Found> {
+        self.found.as_ref()
     }
 
     fn chosen(&self) -> Option<&Choosable> {
@@ -387,78 +394,210 @@ pub struct Share<'a> {
     pub others: usize,
     /// A imagem parada vai ao servidor. `None` fora de um canal de voz.
     pub glimpse: Option<bool>,
+    /// A tela de trás, desfocada.
+    pub frost: Option<&'a Handle>,
 }
 
 impl<'a> Share<'a> {
+    /// Por cima da chamada, que continua atrás.
     pub fn view(self) -> Element<'a, Message> {
-        let t = &self.t.share;
-        let top = row![
-            lobby::back(self.t.settings.back).on_press(Message::Share(ShareMessage::Close)),
-            title(t.title),
-        ]
-        .spacing(12)
-        .align_y(Center);
+        let close = Message::Share(ShareMessage::Close);
         let body = responsive(move |size| {
-            let wide = size.width > WIDE;
-            let options: Element<'_, Message> = if wide {
-                row![self.sound(), self.quality()].spacing(16).into()
+            let is_wide = size.width >= WIDE;
+            let beside = if is_wide { OPTIONS } else { 0.0 };
+            let room = Size::new(size.width - beside - 2.0 * PADDING - 4.0, size.height);
+            let left = enter(3 + self.page.kinds as u64, self.left(room));
+            let left = container(left).padding(PADDING).width(Fill);
+            let right = container(self.right()).padding(PADDING);
+            if is_wide {
+                let edge = container(iced::widget::space()).width(1).height(Fill);
+                let edge = edge.style(theme::plain(|c| c.edge));
+                let right = container(scroll(right.width(Fill))).width(OPTIONS);
+                row![container(scroll(left)).width(Fill), edge, right].into()
             } else {
-                column![self.sound(), self.quality()].spacing(16).into()
-            };
-            let widest = if size.width > WIDEST { WIDEST } else { 960.0 };
-            let content = column![self.tabs(), self.sources(size.width), options];
-            let content = content.spacing(16).max_width(widest);
-            scroll(container(content).padding([16, 24]).center_x(Fill))
+                scroll(column![left, super::shell::line(), right.width(Fill)])
+            }
         });
-        column![bar(top), enter(3 + self.page.kinds as u64, body), self.dock()].into()
+        let card = dialog::framed(
+            (Icon::Screen, self.t.share.title),
+            close.clone(),
+            container(body).height(Fill),
+            self.foot(),
+        );
+        let card = card.max_width(LARGEST.width).max_height(LARGEST.height);
+        dialog::over(self.frost, card, Some(close))
+    }
+
+    fn left(self, room: Size) -> Element<'a, Message> {
+        let t = &self.t.share;
+        let send = |message| Message::Share(message);
+        let is_free = self.page.found.as_ref().is_some_and(|found| !found.system_picks);
+        let tool = |icon, label| {
+            with_icon(icon, label, (12.0, 8.0), Kind::Secondary, (150.0, theme::CONTROL_SMALL))
+        };
+        let tool = match self.page.kinds {
+            Kinds::Windows if is_free => {
+                Some(tool(Icon::Refresh, t.refresh).on_press(send(ShareMessage::Refresh)))
+            }
+            Kinds::Region => {
+                let reset = self.page.region.map(|_| send(ShareMessage::Reset));
+                Some(tool(Icon::Refresh, t.reset).on_press_maybe(reset))
+            }
+            _ => None,
+        };
+        let tabs = container(self.tabs()).width(Fill).max_width(460);
+        let top = row![container(tabs).width(Fill)].push(tool).spacing(12).align_y(Center);
+        column![top, self.sources(room)].spacing(18).into()
     }
 
     fn tabs(self) -> Element<'a, Message> {
         let t = &self.t.share;
-        segmented(
-            [(Kinds::Windows, t.window), (Kinds::Monitors, t.monitor), (Kinds::Region, t.region)],
-            &self.page.kinds,
-            |kinds| Message::Share(ShareMessage::Kinds(kinds)),
-        )
+        let tabs = [
+            (Kinds::Windows, Icon::Window, t.window),
+            (Kinds::Monitors, Icon::Screen, t.monitor),
+            (Kinds::Region, Icon::Crop, t.region),
+        ];
+        let tabs = tabs.map(|(kinds, icon, label)| {
+            let kind = if kinds == self.page.kinds { Kind::Selected } else { Kind::Quiet };
+            with_icon(icon, label, (13.0, 8.0), kind, (0.0, 34.0))
+                .padding(0)
+                .width(Fill)
+                .on_press(Message::Share(ShareMessage::Kinds(kinds)))
+                .into()
+        });
+        container(row(tabs).spacing(4)).padding(4).style(theme::inset).into()
     }
 
-    fn sources(self, width: f32) -> Element<'a, Message> {
+    /// O nome de um grupo ou de um monitor, e algo à direita.
+    fn caption(
+        words: impl text::IntoFragment<'a>,
+        beside: impl Into<Element<'a, Message>>,
+    ) -> iced::widget::Row<'a, Message> {
+        row![text(words).size(15).font(fonts::BOLD), beside.into()].spacing(8).align_y(Center)
+    }
+
+    fn sources(self, room: Size) -> Element<'a, Message> {
         let t = &self.t.share;
         let Some(found) = &self.page.found else {
-            return container(quiet(t.loading)).center_x(Fill).height(PICTURE).into();
+            return container(quiet(t.loading)).center_x(Fill).center_y(132).into();
         };
-        let wants_windows = self.page.kinds == Kinds::Windows;
         if found.system_picks {
-            return self.system_pick();
+            return self.system_pick(room);
         }
+        let wants_windows = self.page.kinds == Kinds::Windows;
         let sources: Vec<_> = found
             .sources
             .iter()
             .filter(|it| matches!(it.source.id, SourceId::Window(_)) == wants_windows)
             .collect();
-        if self.page.kinds == Kinds::Region && sources.len() == 1 {
-            return self.region();
+        if !wants_windows && let [only] = sources[..] {
+            return self.monitor(only, room);
         }
-        let is_empty = sources.is_empty();
-        let cards = sources.into_iter().enumerate().map(|(index, it)| self.source(index, it));
-        let refresh = small(t.refresh, Kind::Secondary, theme::MEDIUM)
-            .on_press(Message::Share(ShareMessage::Refresh));
+        if sources.is_empty() {
+            return quiet(t.no_windows).into();
+        }
+        let count = text(sources.len().to_string()).size(12).font(fonts::SEMIBOLD);
+        let count = container(count).padding([1, 7]).style(theme::note);
+        let head = wants_windows.then(|| Self::caption(t.windows, count));
+        let columns = if wants_windows && room.width >= THREE { 3 } else { 2 };
+        #[allow(clippy::cast_precision_loss)]
+        let width = (room.width - 14.0 * (columns - 1) as f32) / columns as f32;
+        let cards = sources.into_iter().map(|it| self.source(it, width));
+        let grid = grid(cards)
+            .columns(columns)
+            .spacing(14)
+            .height(iced::widget::grid::Sizing::EvenlyDistribute(iced::Shrink));
+        let is_region = self.page.kinds == Kinds::Region;
+        let chosen = self.page.chosen().filter(|_| is_region);
         column![]
-            .push(is_empty.then(|| quiet(t.no_windows)))
-            .push(
-                grid(cards)
-                    .columns(if width > WIDEST { 5 } else { 2 + usize::from(width > WIDE) })
-                    .spacing(12)
-                    .height(iced::widget::grid::Sizing::EvenlyDistribute(iced::Shrink)),
-            )
-            .push((self.page.kinds == Kinds::Region).then(|| self.region()))
-            .push(wants_windows.then_some(refresh))
+            .push(head)
+            .push(grid)
+            .push(chosen.map(|it| self.area(it, room)))
+            .push((self.page.kinds == Kinds::Monitors).then(|| Self::hint(t.whole)))
             .spacing(12)
             .into()
     }
 
+    fn hint(words: &'a str) -> Element<'a, Message> {
+        let icon = icons::icon(Icon::Info, 15.0, |c| c.accent);
+        row![icon, caption(words)].spacing(9).align_y(Center).into()
+    }
+
+    /// O nome dele na lista.
+    fn name(self, it: &Source) -> String {
+        let t = &self.t.share;
+        let is_monitor = matches!(it.id, SourceId::Monitor(_));
+        let found = self.page.found.as_ref();
+        if found.is_some_and(|found| found.system_picks) {
+            return if is_monitor { t.monitor } else { t.window }.to_owned();
+        }
+        if !is_monitor {
+            return shorten(&it.name, LONGEST_NAME);
+        }
+        let monitors = found.into_iter().flat_map(|found| &found.sources);
+        let mut monitors = monitors.filter(|it| matches!(it.source.id, SourceId::Monitor(_)));
+        let number = monitors.position(|other| other.source.id == it.id).unwrap_or(0) + 1;
+        let name = if it.is_primary { t.main_monitor } else { t.monitor_name };
+        name(&number.to_string())
+    }
+
+    fn measures(it: &Source) -> String {
+        let (width, height) = it.size;
+        if matches!(it.id, SourceId::Monitor(_)) && it.hertz > 0 {
+            let hertz = it.hertz.next_multiple_of(5).min(it.hertz + 1);
+            return format!("{width} × {height} · {hertz} Hz");
+        }
+        format!("{width} × {height}")
+    }
+
+    /// Um monitor só: a imagem dele ocupa o lugar da lista.
+    fn monitor(self, it: &'a Choosable, room: Size) -> Element<'a, Message> {
+        let t = &self.t.share;
+        let measures = container(caption(Self::measures(&it.source))).align_right(Fill);
+        let head = Self::caption(self.name(&it.source), measures);
+        let (shown, hint) = if self.page.kinds == Kinds::Region {
+            (self.area(it, room), t.draw)
+        } else {
+            let size = Self::fitting(&it.source, room);
+            let picture = Self::picture(it, size.width, size.height);
+            let chosen = container(picture).padding(2).style(theme::elected);
+            (iced::widget::stack![chosen, Self::tick()].into(), t.whole)
+        };
+        let shown = container(shown).center_x(Fill);
+        column![head, shown, Self::hint(hint)].spacing(12).into()
+    }
+
+    /// O maior tamanho na forma deste monitor, sem precisar rolar.
+    fn fitting(it: &Source, room: Size) -> Size {
+        #[allow(clippy::cast_precision_loss)]
+        let shape = it.size.1.max(1) as f32 / it.size.0.max(1) as f32;
+        let height = (room.height - 2.0 * PADDING - 124.0).max(120.0);
+        let width = (room.width - 4.0).min(height / shape);
+        Size::new(width.floor(), (width * shape).floor())
+    }
+
+    fn picture(it: &'a Choosable, width: f32, height: f32) -> Element<'a, Message> {
+        let picture: Element<'_, Message> = match &it.picture {
+            Some(handle) => image::Image::new(handle.clone())
+                .width(Fill)
+                .height(Fill)
+                .content_fit(ContentFit::Contain)
+                .border_radius(theme::SMALL_RADIUS)
+                .into(),
+            None => icons::icon(Icon::Screen, 30.0, |c| c.muted).into(),
+        };
+        container(picture).center_x(width).center_y(height).style(theme::note).into()
+    }
+
+    /// No canto de cima do que está escolhido.
+    fn tick() -> Element<'a, Message> {
+        let tick = icons::icon(Icon::Check, 14.0, |c| c.on_accent);
+        let tick = container(tick).center(24).style(theme::chosen);
+        container(tick).align_right(Fill).padding(10).into()
+    }
+
     /// No Linux só o sistema conhece as telas e janelas, e é ele que pergunta.
-    fn system_pick(self) -> Element<'a, Message> {
+    fn system_pick(self, room: Size) -> Element<'a, Message> {
         let t = &self.t.share;
         let chosen = self.page.chosen();
         let label = if chosen.is_some() { t.pick_again } else { t.pick };
@@ -468,76 +607,46 @@ impl<'a> Share<'a> {
         let refused = refused.map(|reason| alert(|c| c.warning, "", (t.pick_failed)(reason), None));
         let is_region = self.page.kinds == Kinds::Region;
         let card =
-            chosen.filter(|_| !is_region).map(|it| container(self.source(0, it)).max_width(300));
+            chosen.filter(|_| !is_region).map(|it| container(self.source(it, 300.0)).width(300));
         column![row![pick, quiet(t.pick_hint)].spacing(12).align_y(Center)]
             .push(refused)
             .push(card)
-            .push((is_region && chosen.is_some()).then(|| self.region()))
+            .push(chosen.filter(|_| is_region).map(|it| self.area(it, room)))
             .spacing(12)
             .into()
     }
 
-    fn source(self, index: usize, it: &'a Choosable) -> Element<'a, Message> {
-        let t = &self.t.share;
-        let Source { id, name, size: (width, height), hertz, is_primary, .. } = &it.source;
-        let is_monitor = matches!(id, SourceId::Monitor(_));
-        let system_picks = self.page.found.as_ref().is_some_and(|found| found.system_picks);
-        let name = match (is_monitor, is_primary) {
-            _ if system_picks => if is_monitor { t.monitor } else { t.window }.to_owned(),
-            (false, _) => shorten(name, LONGEST_NAME),
-            (true, true) => (t.main_monitor)(&(index + 1).to_string()),
-            (true, false) => (t.monitor_name)(&(index + 1).to_string()),
-        };
-        let mut detail = format!("{width} × {height}");
-        if is_monitor && *hertz > 0 {
-            detail = format!("{detail} · {} Hz", hertz.next_multiple_of(5).min(hertz + 1));
-        }
-        let picture: Element<'_, Message> = match &it.picture {
-            Some(handle) => {
-                image::Image::new(handle.clone()).content_fit(ContentFit::Contain).into()
-            }
-            None => icons::icon(Icon::Screen, 32.0, |c| c.muted).into(),
-        };
-        let picture = container(picture)
-            .center_x(Fill)
-            .center_y(PICTURE)
-            .padding(4)
-            .style(theme::plain(|c| c.inset));
-        let words = column![
-            text(name).size(13).font(fonts::BOLD).wrapping(text::Wrapping::None),
-            caption(detail)
-        ]
-        .spacing(2);
-        let words = container(words).padding([8, 10]).width(Fill).clip(true);
-        let selected = self.page.chosen().is_some_and(|chosen| chosen.source.id == *id);
-        button(column![picture, words])
+    fn source(self, it: &'a Choosable, width: f32) -> Element<'a, Message> {
+        let id = it.source.id;
+        let name = text(self.name(&it.source)).size(14).font(fonts::BOLD);
+        let is_chosen = self.page.chosen().is_some_and(|chosen| chosen.source.id == id);
+        let picture = Self::picture(it, width - 10.0, ((width - 10.0) * 9.0 / 16.0).floor());
+        let picture = iced::widget::stack![picture].push(is_chosen.then(Self::tick));
+        let nothing = it.picture.is_none().then(|| {
+            let words = caption(self.t.share.no_preview);
+            container(words).center_x(Fill).align_bottom(Fill).padding(14)
+        });
+        let words =
+            column![name.wrapping(text::Wrapping::None), caption(Self::measures(&it.source))];
+        let words = container(words.spacing(2)).padding([8, 10]).width(Fill).clip(true);
+        button(column![picture.push(nothing), words])
             .padding(5)
             .width(Fill)
-            .kind(if selected { Kind::Selected } else { Kind::Secondary })
-            .on_press(Message::Share(ShareMessage::Pick(*id)))
+            .kind(if is_chosen { Kind::Selected } else { Kind::Secondary })
+            .on_press(Message::Share(ShareMessage::Pick(id)))
             .into()
     }
 
     /// A imagem do monitor escolhido, para arrastar em cima.
-    fn region(self) -> Element<'a, Message> {
-        let Some(chosen) = self.page.chosen() else { return iced::widget::space().into() };
-        let (width, height) = chosen.source.size;
-        #[allow(clippy::cast_precision_loss)]
-        let shape = height.max(1) as f32 / width.max(1) as f32;
-        let hint = caption(self.t.share.draw);
-        let area = responsive(move |size| {
-            let picture = chosen.picture.clone().map(|handle| {
-                image::Image::new(handle).width(Fill).height(Fill).content_fit(ContentFit::Fill)
-            });
-            let picker = region::picker(self.page.region, |region| {
-                Message::Share(ShareMessage::Region(region))
-            });
-            let width = size.width.min(size.height / shape);
-            let area = stack![].push(picture).push(picker).width(width).height(width * shape);
-            container(area).center(Fill).into()
-        })
-        .height(400);
-        column![hint, container(area).style(theme::inset).padding(2)].spacing(8).into()
+    fn area(self, it: &'a Choosable, room: Size) -> Element<'a, Message> {
+        let size = Self::fitting(&it.source, room);
+        let picture = it.picture.clone().map(|handle| {
+            image::Image::new(handle).width(Fill).height(Fill).content_fit(ContentFit::Fill)
+        });
+        let picker =
+            region::picker(self.page.region, |region| Message::Share(ShareMessage::Region(region)));
+        let area = stack![].push(picture).push(picker).width(size.width).height(size.height);
+        container(area).style(theme::inset).padding(2).into()
     }
 
     fn sound(self) -> Element<'a, Message> {
@@ -569,7 +678,7 @@ impl<'a> Share<'a> {
             }
         };
         let content = column![
-            text(t.sound).size(14).font(fonts::BOLD),
+            Self::heading(Icon::Sound, t.sound),
             choice(SoundChoice::Nothing, t.sound_none),
             choice(SoundChoice::Window, t.sound_window),
             choice(SoundChoice::Computer, t.sound_all),
@@ -577,16 +686,8 @@ impl<'a> Share<'a> {
         ]
         .push((selected == SoundChoice::Programs).then(|| self.programs()))
         .push((!supported).then(|| caption(t.sound_unsupported)))
-        .push(self.glimpse.map(|on| {
-            let send = |on| Message::Share(ShareMessage::Glimpse(on));
-            column![
-                super::shell::line(),
-                super::widgets::option(t.glimpse, t.glimpse_hint, on, send)
-            ]
-            .spacing(12)
-        }))
         .spacing(12);
-        card(content).width(Fill).into()
+        content.into()
     }
 
     /// Programas com janela aberta, ou tocando algo.
@@ -612,16 +713,30 @@ impl<'a> Share<'a> {
         container(column(boxes).spacing(8)).padding(12).width(Fill).style(theme::inset).into()
     }
 
-    fn quality(self) -> Element<'a, Message> {
-        let heading = text(self.t.share.quality).size(14).font(fonts::BOLD);
-        let content = column![
-            heading,
+    fn heading(icon: Icon, words: &'a str) -> Element<'a, Message> {
+        let icon = icons::icon(icon, 18.0, |c| c.accent);
+        let words = text(words).size(15).font(fonts::BOLD);
+        row![icon, super::widgets::level(words)].spacing(10).align_y(Center).into()
+    }
+
+    /// O som, a qualidade e o que o servidor mostra.
+    fn right(self) -> Element<'a, Message> {
+        let quality = column![
+            Self::heading(Icon::Sliders, self.t.share.quality),
             quality(self.t, self.video),
             bitrate(self.t, self.video),
             encoder(self.t, self.video, self.cards),
-        ]
-        .spacing(12);
-        card(content).width(Fill).into()
+        ];
+        let glimpse = self.glimpse.map(|on| {
+            let t = &self.t.share;
+            let send = |on| Message::Share(ShareMessage::Glimpse(on));
+            let option = super::widgets::option(t.glimpse, t.glimpse_hint, on, send);
+            column![super::shell::line(), option].spacing(18)
+        });
+        column![self.sound(), super::shell::line(), quality.spacing(12)]
+            .push(glimpse)
+            .spacing(18)
+            .into()
     }
 
     /// Cabe na conexão? Mostrar antes, e não depois de travar.
@@ -642,19 +757,46 @@ impl<'a> Share<'a> {
         Some(alert(|c| c.warning, "", format!("{words} {}", t.too_many), None))
     }
 
-    fn dock(self) -> Element<'a, Message> {
+    /// O que vai ser mostrado, com que som e em que qualidade.
+    fn summary(self) -> Element<'a, Message> {
+        let t = &self.t.share;
+        let video = self.video;
+        let chosen = self.page.choice(video);
+        let (icon, missing) = match self.page.kinds {
+            Kinds::Windows => (Icon::Window, t.needs_window),
+            Kinds::Monitors => (Icon::Screen, t.needs_monitor),
+            Kinds::Region => (Icon::Crop, t.needs_region),
+        };
+        let name = chosen.as_ref().map_or_else(|| missing.to_owned(), |it| self.name(&it.source));
+        let is_silent = chosen.is_some_and(|it| it.sound == Sound::Nothing);
+        let sound = match self.page.sound() {
+            _ if is_silent => t.sound_none,
+            SoundChoice::Nothing => t.sound_none,
+            SoundChoice::Window => t.sound_window,
+            SoundChoice::Computer => t.sound_all,
+            SoundChoice::Programs => t.sound_pick,
+        };
+        let height = height_name(self.t, video.height);
+        let height = if video.height == 0 { height } else { (t.up_to)(&height) };
+        let detail = format!("{sound} · {height} · {} FPS", video.fps);
+        let one = |words: text::Text<'a, iced::Theme>| words.wrapping(text::Wrapping::None);
+        let words = column![one(text(name).size(14).font(fonts::BOLD)), one(caption(detail))];
+        let words = container(words.spacing(1)).width(Fill).clip(true);
+        row![dialog::badge(icon, 36.0), words].spacing(12).align_y(Center).width(Fill).into()
+    }
+
+    fn foot(self) -> Element<'a, Message> {
         let t = &self.t.share;
         let send = Message::Share;
         let cancel = action(self.t.actions.cancel, Kind::Secondary, theme::MEDIUM)
             .on_press(send(ShareMessage::Close));
         let label = if self.live { t.update } else { t.start };
         let ready = self.page.choice(self.video).is_some();
-        let main = action(label, Kind::Primary, theme::LARGE)
+        let size = (theme::LARGE, theme::CONTROL);
+        let main = with_icon(Icon::Screen, label, (14.0, 9.0), Kind::Primary, size)
             .on_press_maybe(ready.then_some(send(ShareMessage::Start)));
-        let content = column![].push(self.capacity()).push(footer(cancel, main));
-        let content = content.spacing(10).max_width(WIDEST);
-        let dock = container(container(content).center_x(Fill)).padding([12, 14]);
-        container(dock.style(theme::block)).padding(GAP).into()
+        let last = row![self.summary(), cancel, main].spacing(12).align_y(Center);
+        column![].push(self.capacity()).push(last).spacing(10).into()
     }
 }
 

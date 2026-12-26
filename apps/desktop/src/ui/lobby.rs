@@ -169,7 +169,7 @@ impl<'a> Lobby<'a> {
         let picture = if self.camera_on || has_none {
             let preview = self.preview.map(|camera| camera.screen.clone());
             let trouble = self.preview.and_then(MyCamera::trouble);
-            camera::picture(self.t, self.cameras, preview, trouble.as_ref())
+            camera::picture(self.t, self.cameras, preview, trouble.as_ref(), false)
         } else {
             let words = column![
                 icons::icon(Icon::CameraOff, 28.0, |c| c.secondary),
@@ -183,7 +183,11 @@ impl<'a> Lobby<'a> {
         let content = column![container(picture).height(Fill)]
             .push(switch)
             .push(camera::device(self.t, self.cameras, self.video))
-            .extend(camera::measures(self.t, self.video));
+            .extend(camera::measures(
+                self.t,
+                self.video,
+                &self.preview.map(MyCamera::modes).unwrap_or_default(),
+            ));
         card(content.spacing(16)).width(Fill)
     }
 

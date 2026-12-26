@@ -28,7 +28,24 @@ pub fn blurred<'a, Message: 'a>(
     font: Font,
     color: Pick,
 ) -> Element<'a, Message> {
-    Element::new(Blurred { words, size, font, color })
+    Element::new(Blurred { words: without_pictures(&words), size, font, color })
+}
+
+/// Um emoji vem com as próprias cores: nem quase transparente ele some. No lugar dele vão letras, que
+/// viram borrão como as outras.
+fn without_pictures(words: &str) -> String {
+    let is_picture = |it: char| matches!(it, '\u{2190}'..='\u{2bff}' | '\u{3030}'..='\u{303d}' | '\u{3297}'..='\u{3299}' | '\u{1f000}'..='\u{1faff}' | '©' | '®');
+    // O que só muda o emoji anterior, ou o junta a outro.
+    let is_part = |it: char| matches!(it, '\u{200d}' | '\u{20e3}' | '\u{fe00}'..='\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}' | '\u{e0020}'..='\u{e007f}');
+    let mut plain = String::with_capacity(words.len());
+    for it in words.chars().filter(|it| !is_part(*it)) {
+        if is_picture(it) {
+            plain.push_str("oo");
+        } else {
+            plain.push(it);
+        }
+    }
+    plain
 }
 
 struct Blurred {
@@ -226,5 +243,16 @@ impl<Message> Widget<Message, Theme, Renderer> for Reveal<'_, Message> {
         let inner = layout.children().nth(1)?;
         let view = self.both[1].as_widget_mut();
         view.overlay(&mut tree.children[1], inner, renderer, viewport, translation)
+    }
+}
+
+#[test]
+fn no_emoji_shows_through_the_blur() {
+    let words = "Leo 🥐: até já 👩‍👩‍👧 1️⃣ ❤️ 👍🏽 日本";
+    assert_eq!(without_pictures(words), "Leo oo: até já oooooo 1 oo oo 日本");
+    // Nenhum dos que o programa oferece escapa.
+    for emoji in crate::emoji::GROUPS.iter().flat_map(|group| group.iter()) {
+        let plain = without_pictures(emoji.text);
+        assert!(plain.is_ascii(), "{} {plain}", emoji.text);
     }
 }

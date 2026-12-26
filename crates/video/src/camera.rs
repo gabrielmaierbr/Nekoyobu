@@ -45,6 +45,8 @@ pub struct Shared {
     closed: AtomicBool,
     /// Tamanho da imagem, depois de aberta.
     size: Mutex<Option<(u32, u32)>>,
+    /// As linhas de cada imagem que ela entrega, e o ritmo mais rápido. Vazio enquanto não abriu.
+    modes: Mutex<Vec<(u32, u32)>>,
     /// Quadros por segundo que a câmera entrega.
     fps: AtomicU32,
     trouble: Mutex<Option<CameraTrouble>>,
@@ -131,6 +133,12 @@ impl Camera {
         })
     }
 
+    /// As linhas de cada imagem que esta câmera entrega, e o ritmo mais rápido nela. Vazio enquanto não
+    /// abriu.
+    pub fn modes(&self) -> Vec<(u32, u32)> {
+        lock(&self.shared.modes).clone()
+    }
+
     /// Por que a câmera parou ou não abriu.
     pub fn trouble(&self) -> Option<CameraTrouble> {
         lock(&self.shared.trouble).clone()
@@ -162,6 +170,8 @@ struct Source {
     /// Um arquivo entrega tudo de uma vez: segue a hora de cada quadro.
     paced_from: Option<Instant>,
     fps: u32,
+    /// As linhas e o ritmo de cada formato.
+    modes: Vec<(u32, u32)>,
 }
 
 impl Drop for Source {
@@ -184,7 +194,13 @@ impl Source {
             let file = id.strip_prefix(FILE).filter(|_| cfg!(debug_assertions));
             let mut source = if let Some(path) = file {
                 let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), &options)?;
-                Self { reader, device: None, paced_from: Some(Instant::now()), fps: 0 }
+                Self {
+                    reader,
+                    device: None,
+                    paced_from: Some(Instant::now()),
+                    fps: 0,
+                    modes: Vec::new(),
+                }
             } else {
                 let link = &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK;
                 let all = devices()?;
@@ -195,15 +211,15 @@ impl Source {
                 let reader = reader.inspect_err(|_| {
                     let _ = device.Shutdown();
                 })?;
-                Self { reader, device: Some(device), paced_from: None, fps: 0 }
+                Self { reader, device: Some(device), paced_from: None, fps: 0, modes: Vec::new() }
             };
-            source.fps = source.choose_mode(quality)?;
+            (source.fps, source.modes) = source.choose_mode(quality)?;
             Ok(source)
         }
     }
 
-    /// O modo da câmera mais perto do pedido, entregue em RGB. Devolve o ritmo dele.
-    fn choose_mode(&self, quality: Quality) -> Result<u32> {
+    /// O modo da câmera mais perto do pedido, entregue em RGB. Devolve o ritmo dele, e tudo o que ela tem.
+    fn choose_mode(&self, quality: Quality) -> Result<(u32, Vec<(u32, u32)>)> {
         // SAFETY: percorre os modos até o aparelho avisar que acabaram.
         unsafe {
             let modes: Vec<_> = (0..)
@@ -221,7 +237,7 @@ impl Source {
             rgb.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
             rgb.SetUINT64(&MF_MT_FRAME_SIZE, native.GetUINT64(&MF_MT_FRAME_SIZE)?)?;
             self.reader.SetCurrentMediaType(STREAM, None, &rgb)?;
-            Ok(mode.fps)
+            Ok((mode.fps, modes.iter().map(|(mode, _)| (mode.size.1, mode.fps)).collect()))
         }
     }
 
@@ -288,14 +304,21 @@ fn mode_of(kind: &IMFMediaType) -> Option<Mode> {
 }
 
 impl Mode {
-    /// Menor é melhor: primeiro o ritmo, depois o tamanho, a forma e o custo.
+    /// Menor é melhor: primeiro o ritmo, depois o tamanho, a forma e o custo. Quem pede mais de 1080p
+    /// quer o tamanho, mesmo que a câmera não o entregue tão depressa.
     fn distance(self, wanted: Quality) -> (u32, u32, bool, bool) {
         let (width, height) = self.size;
         let slow = wanted.fps.saturating_sub(self.fps);
         // Abaixo de 24 a imagem engasga. Pouca diferença não vale perder tamanho.
         let slow = if self.fps >= 24 && slow <= 6 { 0 } else { slow };
         let is_wide = width * 9 >= height * 15;
-        (slow, wanted.height.unwrap_or(height).abs_diff(height), !is_wide, self.packed)
+        let off = wanted.height.unwrap_or(height).abs_diff(height);
+        let (first, second) = if wanted.height.is_some_and(|height| height > 1080) {
+            (off, slow)
+        } else {
+            (slow, off)
+        };
+        (first, second, !is_wide, self.packed)
     }
 }
 
@@ -304,6 +327,7 @@ fn run(id: &str, quality: Quality, shared: &Shared, screen: &Screen) -> Result<(
     let mut source = Source::open(id, quality)?;
     let (mut size, mut stride) = source.layout()?;
     shared.fps.store(source.fps, Ordering::Relaxed);
+    *lock(&shared.modes) = std::mem::take(&mut source.modes);
     *lock(&shared.size) = Some(size);
     let started = Instant::now();
     let mut mirror: Option<Mirror> = None;

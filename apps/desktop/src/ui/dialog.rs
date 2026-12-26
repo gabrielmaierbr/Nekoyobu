@@ -12,10 +12,16 @@ use iced::advanced::{Clipboard, Renderer as _, Shell, image, overlay, renderer};
 use iced::keyboard::{self, Key, key};
 use iced::mouse::{self, Cursor, Interaction};
 use iced::widget::image::Handle;
-use iced::widget::opaque;
-use iced::{Color, Element, Event, Fill, Length, Rectangle, Renderer, Size, Theme, Vector, window};
+use iced::widget::{Container, center, column, container, opaque, row, space, text};
+use iced::{
+    Center, Color, Element, Event, Fill, Length, Rectangle, Renderer, Size, Theme, Vector, window,
+};
 
+use super::button::{button, mark};
+use super::fonts;
+use super::icons::{self, Icon};
 use super::motion::{is_on, progress};
+use super::theme::{self, Kind};
 
 const OPEN: Duration = Duration::from_millis(200);
 /// Primeiro o quadro some no desfoque, e depois o desfoque.
@@ -53,6 +59,37 @@ pub fn has_faded() -> bool {
 /// poucos.
 pub fn clearing<'a, Message: 'a>(frost: &Handle) -> Element<'a, Message> {
     Element::new(Clearing(frost.clone()))
+}
+
+/// Um quadro com o título em cima, o que há nele e, embaixo, o que fazer. O título e os botões não rolam.
+pub fn framed<'a, Message: Clone + 'a>(
+    (icon, title): (Icon, &'a str),
+    close: Message,
+    body: impl Into<Element<'a, Message>>,
+    foot: impl Into<Element<'a, Message>>,
+) -> Container<'a, Message> {
+    let line = || container(space()).width(Fill).height(1).style(theme::plain(|c| c.edge));
+    let shut = button(center(mark(Icon::Close, 14.0)))
+        .kind(Kind::Quiet)
+        .padding(0)
+        .width(36)
+        .height(36)
+        .on_press(close);
+    let title = text(title).size(18).font(fonts::BOLD).width(Fill);
+    let head = row![badge(icon, 36.0), title, shut].spacing(12).align_y(Center);
+    let content = column![
+        container(head).padding([11, 24]),
+        line(),
+        body.into(),
+        line(),
+        container(foot).padding([11, 24])
+    ];
+    container(content).padding(1).style(theme::sheet)
+}
+
+/// Um ícone em destaque.
+pub fn badge<'a, Message: 'a>(icon: Icon, size: f32) -> Element<'a, Message> {
+    container(icons::icon(icon, size * 0.55, |c| c.accent)).center(size).style(theme::mark).into()
 }
 
 struct Clearing(Handle);

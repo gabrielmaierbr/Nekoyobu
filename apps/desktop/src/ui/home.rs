@@ -494,7 +494,7 @@ impl<'a> Home<'a> {
         let room = width.min(CENTER) - 2.0;
         let art = (room * 0.2).clamp(ART[0], ART[1]);
         let size = (theme::MEDIUM, theme::CONTROL);
-        let create = widgets::with_icon(Icon::Add, t.create, (14.0, 8.0), Kind::Strong, size);
+        let create = widgets::with_icon(Icon::Add, t.create, (14.0, 8.0), Kind::Primary, size);
         let create = create.on_press(Message::PrepareRoom);
         let words = column![text(t.join_title).size(22).font(fonts::BOLD), create].spacing(14);
         let words = container(words).width(Fill).center_y(art).padding([0, 22]);
