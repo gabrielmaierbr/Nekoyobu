@@ -23,7 +23,7 @@ join() {
     xdotool key shift+Tab; sleep 0.3; xdotool key Return; sleep 0.5
 }
 # O código de recuperação aparece em uma conta nova. O botão Depois o fecha.
-calm() { press 501 485; sleep 1; }
+calm() { press 501 511; sleep 1; }
 window() { xdotool search --sync --onlyvisible --name Nekoyobu | head -1; }
 
 echo "== abre e traz os dados que estavam ao lado"
