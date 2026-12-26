@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
-use nekoyobu_protocol::{Codec, Control, PeerId, Stream};
+use nekoyobu_protocol::{Codec, Control, PeerId, Pens, Stream};
 
 use super::Node;
 use crate::feed::{Each, Feed};
@@ -79,6 +79,10 @@ impl Node {
     pub(super) fn share(&mut self, feed: Feed, stream: Option<Stream>, bitrate: u32) {
         if self.video.mine[feed].stream != stream {
             self.broadcast(&announcement(feed, stream));
+        }
+        // Cada transmissão começa com ninguém podendo desenhar.
+        if feed == Feed::Screen && stream.is_none() {
+            self.let_draw(Pens::Nobody);
         }
         self.video.mine[feed] = Mine { stream, bitrate };
         self.tune_video(Instant::now());

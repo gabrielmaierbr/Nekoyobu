@@ -12,16 +12,19 @@ pub enum Action {
     Talk,
     ToggleMic,
     ToggleDeafen,
+    /// Apaga os desenhos da minha tela, e ninguém mais desenha.
+    StopDrawing,
 }
 
 impl Action {
-    pub const ALL: [Self; 3] = [Self::Talk, Self::ToggleMic, Self::ToggleDeafen];
+    pub const ALL: [Self; 4] = [Self::Talk, Self::ToggleMic, Self::ToggleDeafen, Self::StopDrawing];
 
     fn slot(self, shortcuts: &mut Shortcuts) -> &mut Option<String> {
         match self {
             Self::Talk => &mut shortcuts.talk,
             Self::ToggleMic => &mut shortcuts.toggle_mic,
             Self::ToggleDeafen => &mut shortcuts.toggle_deafen,
+            Self::StopDrawing => &mut shortcuts.stop_drawing,
         }
     }
 
@@ -30,6 +33,7 @@ impl Action {
             Self::Talk => &shortcuts.talk,
             Self::ToggleMic => &shortcuts.toggle_mic,
             Self::ToggleDeafen => &shortcuts.toggle_deafen,
+            Self::StopDrawing => &shortcuts.stop_drawing,
         };
         text.as_ref()?.parse().ok()
     }

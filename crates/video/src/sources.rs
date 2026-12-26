@@ -274,6 +274,32 @@ fn frame(window: HWND) -> Option<RECT> {
     Some(area)
 }
 
+/// Onde isto está na tela agora. Uma janela só conta estando na frente: os desenhos não podem ficar por
+/// cima de outra.
+pub fn place(id: SourceId) -> Option<[i32; 4]> {
+    let area = match id {
+        SourceId::Monitor(id) => {
+            let mut info = MONITORINFO {
+                cbSize: u32::try_from(size_of::<MONITORINFO>()).ok()?,
+                ..Default::default()
+            };
+            // SAFETY: a estrutura informa o próprio tamanho.
+            unsafe { GetMonitorInfoW(HMONITOR(id as *mut c_void), &raw mut info) }.ok().ok()?;
+            info.rcMonitor
+        }
+        SourceId::Window(id) => {
+            let window = HWND(id as *mut c_void);
+            // SAFETY: consulta.
+            let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+            if front != window {
+                return None;
+            }
+            frame(window)?
+        }
+    };
+    Some([area.left, area.top, area.right, area.bottom])
+}
+
 /// Imagem reduzida, que cabe em `limit`. `None` se a janela não responde ou não se mostra.
 ///
 /// Pode levar dezenas de milissegundos: chame fora da thread da janela.

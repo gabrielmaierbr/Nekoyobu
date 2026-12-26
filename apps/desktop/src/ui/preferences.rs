@@ -581,6 +581,7 @@ impl<'a> Preferences<'a> {
             Action::Talk => t.talk,
             Action::ToggleMic => t.toggle_mic,
             Action::ToggleDeafen => t.toggle_all,
+            Action::StopDrawing => t.stop_drawing,
         };
         let all = Action::ALL.into_iter().filter(|action| is_push || *action != Action::Talk);
         let rows = all.map(|action| {

@@ -11,7 +11,9 @@ mod relay;
 mod roster;
 mod who;
 
-pub use control::{Codec, Control, Keeping, Member, PeerId, Reel, Signed, Stream, Ways};
+pub use control::{
+    Codec, Control, Keeping, Member, PeerId, Pens, Reel, Signed, Sketch, Stream, Ways,
+};
 pub use file::{Block, FileNote};
 pub use greeting::{
     Approach, MAX_PHRASE, MAX_TEXT_LETTERS, Refusal, Reply, Request, Response, clean_name,

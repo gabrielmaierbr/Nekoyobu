@@ -42,7 +42,8 @@ pub use meeting::{Online, check as check_meeting, is_open};
 pub use nekoyobu_domain::{Action, Role};
 pub use nekoyobu_protocol::{
     Codec, GAME_ICON, Invite, Keeping, Lent, Linked, MAX_PHRASE, MAX_TEXT_LETTERS, Mood, Pair,
-    PeerId, PublicKey, Reel, Refusal, Roster, Stream, Ticket, clean_name, clean_phrase, clean_text,
+    PeerId, Pens, PublicKey, Reel, Refusal, Roster, Sketch, Stream, Ticket, clean_name,
+    clean_phrase, clean_text,
 };
 /// A capa de uma faixa, em bytes, como ela vai aos amigos.
 pub const MOST_COVER: usize = nekoyobu_protocol::Tune::MOST_COVER;

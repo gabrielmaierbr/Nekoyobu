@@ -895,6 +895,7 @@ pub fn person(id: PeerId, name: &str) -> Person {
         watched: Each::default(),
         watches_me: Each::default(),
         watchers: Vec::new(),
+        lets_draw: false,
         plays: Vec::new(),
         identity: None,
         unproven: false,
@@ -1019,6 +1020,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         absent: 0,
         music: None,
         cinema: None,
+        drawing: Box::leak(Box::default()),
         full_screen: None,
     }
 }
@@ -2750,6 +2752,7 @@ fn shortcuts() -> &'static Shortcuts {
         talk: Some("05".into()),
         toggle_mic: Some("ctrl+shift+4D".into()),
         toggle_deafen: None,
+        stop_drawing: None,
     })
 }
 

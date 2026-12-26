@@ -47,6 +47,7 @@ pub mod screen;
 pub mod share;
 pub mod shell;
 pub mod sieve;
+pub mod sketch;
 pub mod staff;
 pub mod stage;
 pub mod switch;

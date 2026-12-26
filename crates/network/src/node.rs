@@ -4,6 +4,7 @@
 
 mod chat;
 mod continuity;
+mod drawing;
 mod files;
 mod hosting;
 mod together;
@@ -18,8 +19,8 @@ use std::time::{Duration, Instant};
 
 use nekoyobu_domain::MAX_PEOPLE;
 use nekoyobu_protocol::{
-    Codec, Control, Invite, Linked, Member, Mood, PeerId, Presence, PublicKey, Stream, clean_name,
-    clean_phrase, judge, number_of,
+    Codec, Control, Invite, Linked, Member, Mood, PeerId, Pens, Presence, PublicKey, Sketch,
+    Stream, clean_name, clean_phrase, judge, number_of,
 };
 
 pub use chat::Chat;
@@ -143,6 +144,8 @@ pub enum Command {
     Typing(Option<PeerId>),
     Clipped(PeerId),
     Reel(Cue),
+    LetDraw(Pens),
+    Sketch(Sketch),
     /// A lista da minha conta mudou, ou a de outras.
     Link(Option<Arc<Linked>>, Rosters),
     /// Encerra para todos.
@@ -190,6 +193,8 @@ pub struct Node {
     pub born: Instant,
     /// O vídeo que se vê junto, e quando soube dele.
     pub reel: Option<Rolling>,
+    /// Quem pode desenhar na minha tela.
+    pub pens: Pens,
 }
 
 /// Por que esta pessoa deixou de estar na sala.
@@ -440,6 +445,7 @@ impl Node {
         self.repeat_messages(id);
         self.resume_files(id);
         self.show_reel(id);
+        self.show_pens(id);
         if self.is_host() {
             self.welcome(id);
         } else if id == self.host {
@@ -576,6 +582,12 @@ impl Node {
                     self.board.tell(Event::Clipped { by: from, of });
                 }
             }
+            Control::Pens(pens) => {
+                if let Some(peer) = self.peer(from) {
+                    peer.pens = pens;
+                }
+            }
+            Control::Sketch(sketch) => self.hear_sketch(from, sketch),
             Control::Together(reel) => self.hear_reel(from, reel),
             Control::Phrase(text) => {
                 if let Some(peer) = self.peer(from) {
@@ -952,6 +964,8 @@ impl Node {
             Command::Typing(None) => self.broadcast(&Control::Typing),
             Command::Typing(Some(to)) => self.send(to, &Control::Typing),
             Command::Reel(cue) => self.cue(cue),
+            Command::LetDraw(pens) => self.let_draw(pens),
+            Command::Sketch(sketch) => self.sketch(sketch),
             Command::Clipped(of) => self.broadcast(&Control::Clipped(of)),
             Command::Phrase(phrase) => {
                 self.broadcast(&Control::Phrase(phrase.clone()));
@@ -1025,6 +1039,7 @@ impl Node {
                     let mine = self.me.id;
                     peer.watchers.iter().map(|id| Some(*id).filter(|id| *id != mine)).collect()
                 }),
+                lets_draw: peer.is_some_and(|peer| peer.pens.has(self.me.id)),
                 plays: peer.map_or_else(Vec::new, |peer| peer.plays.clone()),
                 identity: peer.and_then(|peer| peer.identity),
                 unproven: peer.is_some_and(|peer| {

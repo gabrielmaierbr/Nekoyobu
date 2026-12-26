@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use nekoyobu_clock as clock;
 use nekoyobu_protocol::{
-    Badge, Block, Codec, Control, Member, Mood, PeerId, PublicKey, Stream, Ways, number_of,
+    Badge, Block, Codec, Control, Member, Mood, PeerId, Pens, PublicKey, Stream, Ways, number_of,
 };
 use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
@@ -153,6 +153,8 @@ pub struct Peer {
     pub watches_me: Each<bool>,
     /// Quem assiste à tela dela.
     pub watchers: Vec<PeerId>,
+    /// Quem pode desenhar na tela dela.
+    pub pens: Pens,
     pub plays: Vec<Codec>,
     pub photo: Photo,
     pub motion: Photo,
@@ -264,6 +266,7 @@ impl Peer {
             stream: Each::default(),
             watches_me: Each::default(),
             watchers: Vec::new(),
+            pens: Pens::default(),
             plays: Vec::new(),
             photo: None,
             motion: None,

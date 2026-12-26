@@ -19,6 +19,7 @@ mod duplicate;
 mod encoder;
 #[cfg(windows)]
 mod gpu;
+mod ink;
 #[cfg(windows)]
 mod mirror;
 #[cfg(windows)]
@@ -34,6 +35,7 @@ mod publisher;
 mod software;
 #[cfg(windows)]
 mod sources;
+pub use ink::{Ink, Place, Trace, place as place_of};
 #[cfg(windows)]
 mod texture;
 #[cfg(windows)]

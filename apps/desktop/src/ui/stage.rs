@@ -229,6 +229,7 @@ pub struct Stage<'a> {
     pub focus: Option<Owner>,
     /// Volume mais alto que se pode escolher.
     pub limit: u16,
+    pub drawing: &'a crate::app::Drawing,
 }
 
 impl<'a> Stage<'a> {
@@ -386,10 +387,44 @@ impl<'a> Stage<'a> {
             .push(detail.map(|detail| caption(detail).wrapping(text::Wrapping::None)))
             .push(mark)
             .push(sound)
+            .push(is_focused.then(|| self.pencil(tile)).flatten())
             .push(is_focused.then(|| self.keep(tile)).flatten())
             .spacing(10)
             .align_y(Center)
             .into()
+    }
+
+    /// Posso desenhar nesta tela.
+    fn may_draw(self, tile: &Tile) -> bool {
+        let Owner::Peer(id) = tile.owner else { return false };
+        tile.screen.is_some() && self.person(Some(id)).is_some_and(|person| person.lets_draw)
+    }
+
+    /// Pega ou solta o lápis.
+    fn pencil(self, tile: &Tile) -> Option<Element<'a, Message>> {
+        let kind = if self.drawing.has_pencil { Kind::Selected } else { Kind::Quiet };
+        self.may_draw(tile).then(|| {
+            let mark = super::button::mark(Icon::Pencil, 14.0);
+            let pencil = super::button::button(iced::widget::center(mark)).kind(kind).padding(0);
+            let pencil = pencil.width(26).height(22);
+            let pencil = pencil.on_press(Message::Drawing(crate::app::DrawingMessage::Pencil));
+            super::hint::hint(pencil, self.t.share.sketch, super::hint::Side::Above)
+        })
+    }
+
+    /// Os traços por cima de uma tela.
+    fn sketches(
+        self,
+        tile: &Tile,
+        size: Option<(u32, u32)>,
+        is_big: bool,
+    ) -> Option<Element<'a, Message>> {
+        let on = match tile.owner {
+            Owner::Me => None,
+            Owner::Peer(id) => Some(id),
+            _ => return None,
+        };
+        super::sketch::board(self.drawing, on, size?, is_big && self.may_draw(tile))
     }
 
     /// O botão que salva o que acabou de acontecer.
@@ -491,7 +526,9 @@ impl<'a> Stage<'a> {
                 // No mosaico o rosto preenche o cartão. Em destaque, aparece inteiro.
                 let fills = matches!(owner, Owner::Camera(_)) && !is_focused;
                 let view = if fills { view.filling() } else { view };
-                stack![view.view()].push(state).into()
+                let size = shown.latest().map(|frame| frame.size);
+                let sketches = self.sketches(tile, size, is_focused);
+                stack![view.view()].push(state).push(sketches).into()
             }
         }
     }
@@ -555,8 +592,9 @@ impl<'a> Stage<'a> {
         let shown = tile.screen.clone()?;
         let view = screen::View::new(shown.clone());
         let view = if tile.owner == Owner::Camera(None) { view.mirrored() } else { view };
-        let picture =
-            container(view.view()).center(Fill).style(theme::plain(|_| iced::Color::BLACK));
+        let size = shown.latest().map(|frame| frame.size);
+        let view = stack![view.view()].push(self.sketches(tile, size, true));
+        let picture = container(view).center(Fill).style(theme::plain(|_| iced::Color::BLACK));
         let bar = controls.then(|| {
             // Um menu pequeno no canto: o que se assiste continua à vista embaixo.
             let title = widgets::shorten(&self.title(tile.owner, &tile.name), 26);
@@ -578,7 +616,14 @@ impl<'a> Stage<'a> {
                 ),
                 _ => None,
             };
-            let content = column![words].push(volume).push(keep).push(leave).spacing(10);
+            let draw = self.may_draw(tile).then(|| {
+                let kind = if self.drawing.has_pencil { Kind::Selected } else { Kind::Secondary };
+                small(self.t.share.sketch, kind, 0.0)
+                    .width(Fill)
+                    .on_press(Message::Drawing(crate::app::DrawingMessage::Pencil))
+            });
+            let content = column![words].push(volume).push(draw).push(keep).push(leave);
+            let content = content.spacing(10);
             let menu = container(content).padding(12).width(FULL_MENU).style(theme::panel);
             container(menu).padding(16).align_right(Fill).align_bottom(Fill)
         });

@@ -752,6 +752,7 @@ pub struct Shortcuts {
     pub talk: Option<String>,
     pub toggle_mic: Option<String>,
     pub toggle_deafen: Option<String>,
+    pub stop_drawing: Option<String>,
 }
 
 /// `rooms.toml`, a mais recente primeiro.
@@ -1275,6 +1276,7 @@ mod tests {
                 talk: Some("05".into()),
                 toggle_mic: Some("ctrl+4D".into()),
                 toggle_deafen: None,
+                stop_drawing: Some("ctrl+2E".into()),
             },
             rooms: vec![SavedRoom {
                 name: "Sala “X”".into(),

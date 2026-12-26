@@ -97,6 +97,7 @@ mod circle;
 mod clips;
 mod computers;
 mod doors;
+mod drawing;
 pub mod extra;
 mod faces;
 mod games;
@@ -129,6 +130,7 @@ pub use cinema::CinemaMessage;
 pub use circle::{to_friend, to_other};
 pub use computers::Shown as Computers;
 pub use doors::DoorMessage;
+pub use drawing::{Drawing, DrawingMessage};
 use faces::Faces;
 pub use hosting::{Broken, Hosted, read_place};
 #[cfg(test)]
@@ -400,6 +402,7 @@ pub enum Message {
     ShowMoods(bool),
     Recovery(recovery::RecoveryMessage),
     Cinema(CinemaMessage),
+    Drawing(DrawingMessage),
     /// Desfoca as conversas recentes da tela inicial.
     BlurTalks(bool),
     /// Entrar sem a tela que vem antes, daqui para a frente.
@@ -665,6 +668,7 @@ pub struct App {
     recovery: Option<recovery::Recovery>,
     /// O vídeo que vejo com quem está na chamada.
     cinema: cinema::Cinema,
+    drawing: Drawing,
     /// Já foi oferecido desde que entrei.
     code_offered: bool,
     /// Não fui eu quem entrou no outro computador.
@@ -949,6 +953,7 @@ impl App {
             unlinking: None,
             recovery: None,
             cinema: cinema::Cinema::default(),
+            drawing: Drawing::default(),
             code_offered: false,
             suspects: false,
             new_links: None,
@@ -1487,6 +1492,7 @@ impl App {
             }
             Message::OpenSettings => self.open_settings(Tab::ALL[0]),
             Message::OpenVoice => self.open_settings(Tab::Voice),
+            Message::Drawing(message) => self.draw(message),
             Message::Cinema(message) => return self.cinema(message),
             Message::Recovery(message) => return self.recovery(message),
             Message::OpenProfile => {
@@ -3369,6 +3375,7 @@ impl App {
             }
             (Action::ToggleMic, true) => return self.update(Message::ToggleMic),
             (Action::ToggleDeafen, true) => return self.update(Message::ToggleDeafen),
+            (Action::StopDrawing, true) => self.draw(DrawingMessage::Clear),
             (_, false) => {}
         }
         Task::none()
@@ -3933,6 +3940,7 @@ impl App {
         self.follow_sounds();
         self.follow_music();
         self.follow_cinema();
+        self.follow_drawing();
         self.follow_speech();
         self.follow_reminders();
         let friends = Task::batch([
@@ -4183,6 +4191,7 @@ impl App {
         match event {
             Event::Listed(key, roster) => self.heard_list(key, *roster),
             Event::Unlinked(roster) => self.heard_unlinked(&roster),
+            Event::Sketched { by, on, sketch } => self.heard_sketch(by, on, &sketch),
             Event::Clipped { by, of } => self.heard_clip(by, of),
             Event::Typing(from) => {
                 let line = line(&self.stage, (&self.circle, &self.hubs), self.talking);
@@ -4748,6 +4757,7 @@ impl App {
             absent: self.absent().len(),
             music: self.my_music(),
             cinema: self.cinema_view(),
+            drawing: &self.drawing,
             full_screen: self.full_screen.map(|moved| moved.elapsed() < CONTROLS),
         })
     }

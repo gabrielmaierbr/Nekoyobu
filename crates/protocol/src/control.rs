@@ -92,6 +92,47 @@ pub struct Reel {
     pub turn: u32,
 }
 
+/// Quem pode desenhar na tela de quem envia.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Pens {
+    #[default]
+    Nobody,
+    All,
+    Some(Vec<PeerId>),
+}
+
+impl Pens {
+    pub fn has(&self, who: PeerId) -> bool {
+        match self {
+            Self::Nobody => false,
+            Self::All => true,
+            Self::Some(all) => all.contains(&who),
+        }
+    }
+}
+
+/// Um pedaço de um traço por cima de uma tela.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sketch {
+    /// De quem é a tela.
+    pub on: PeerId,
+    /// O número do traço, para os pedaços dele se juntarem.
+    pub line: u32,
+    /// A cor de quem desenha.
+    pub tint: u8,
+    /// De 0 a 65535 em cada lado da imagem.
+    pub points: Vec<(u16, u16)>,
+}
+
+impl Sketch {
+    /// Em um pedaço.
+    pub const MOST: usize = 128;
+
+    pub fn is_clean(&self) -> bool {
+        (1..=Self::MOST).contains(&self.points.len())
+    }
+}
+
 /// Assinatura de uma mensagem ou arquivo, e o que quem recebe não teria como saber.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signed {
@@ -230,6 +271,9 @@ pub enum Control {
     Clipped(PeerId),
     /// O vídeo que se vê junto começou, mudou de ponto ou acabou. Desde a 0.24.0.
     Together(Option<Reel>),
+    /// Quem pode desenhar na tela de quem envia. Desde a 0.24.0, como a de baixo.
+    Pens(Pens),
+    Sketch(Sketch),
     /// Onde ninguém vê o endereço de ninguém: por quem envia, os dois podem se ligar direto. Só com
     /// os dois dizendo isto alguém conta o endereço. Desde a 0.21.0, como a de baixo.
     Near,

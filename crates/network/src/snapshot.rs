@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use nekoyobu_domain::Role;
 use nekoyobu_protocol::{
-    Codec, Invite, Keeping, Mood, PeerId, PublicKey, Reel, Refusal, Roster, Stream, Tune,
+    Codec, Invite, Keeping, Mood, PeerId, PublicKey, Reel, Refusal, Roster, Sketch, Stream, Tune,
     clean_name, clean_text,
 };
 
@@ -66,6 +66,8 @@ pub struct Person {
     pub watches_me: Each<bool>,
     /// Quem assiste à tela dela, se o programa dela já conta. `None` sou eu.
     pub watchers: Vec<Option<PeerId>>,
+    /// Ela me deixa desenhar na tela dela.
+    pub lets_draw: bool,
     /// Formatos que o computador dela mostra.
     pub plays: Vec<Codec>,
     /// A chave que ela provou ter. `None` até provar, ou em versões que não têm.
@@ -360,6 +362,12 @@ pub enum Event {
     /// Esta pessoa começou a compartilhar a tela, ou ligou a câmera.
     ShareStarted(Feed, PeerId),
     ShareEnded(Feed, PeerId),
+    /// Alguém desenhou em uma tela. Sem `on`, na minha.
+    Sketched {
+        by: PeerId,
+        on: Option<PeerId>,
+        sketch: Sketch,
+    },
     /// Alguém precisa de uma imagem completa minha.
     KeyframeWanted(Feed),
     /// Mensagem escrita. `private` foi só para mim.

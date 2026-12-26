@@ -211,6 +211,7 @@ pub struct CallView<'a> {
     pub music: Option<(&'a nekoyobu_hub::Music, u64, bool)>,
     /// O vídeo que todos veem juntos.
     pub cinema: Option<super::cinema::CinemaView<'a>>,
+    pub drawing: &'a crate::app::Drawing,
     /// Só a tela em destaque. Dentro, se os controles aparecem.
     pub full_screen: Option<bool>,
 }
@@ -398,6 +399,7 @@ impl<'a> CallView<'a> {
             tiles: self.tiles,
             focus: self.focus,
             limit: self.audio.limit(),
+            drawing: self.drawing,
         }
     }
 
@@ -1018,10 +1020,39 @@ impl<'a> CallView<'a> {
                 .height(34)
                 .on_press(Message::Share(press))
         };
+        // Quem pode desenhar por cima da minha tela. Cada transmissão começa com ninguém.
+        let pen = |label: String, on: bool, message| {
+            let check = on.then(|| icons::icon(Icon::Check, 13.0, |c| c.accent));
+            let label = text(label).size(13).wrapping(text::Wrapping::None);
+            let line = row![container(label).width(Fill).clip(true)].push(check);
+            button(container(line.align_y(Center)).center_y(Fill))
+                .kind(Kind::Quiet)
+                .padding([0, 12])
+                .width(Fill)
+                .height(30)
+                .on_press(Message::Drawing(message))
+                .into()
+        };
+        let pens = &self.drawing.pens;
+        let is_all = *pens == nekoyobu_network::Pens::All;
+        let everyone =
+            pen(t.draw_all.to_owned(), is_all, crate::app::DrawingMessage::AllowAll(!is_all));
+        let people = self.snapshot.people.iter().map(|person| {
+            let on = pens.has(person.id);
+            let message = crate::app::DrawingMessage::AllowOne(person.id, !on);
+            pen(widgets::shorten(&person.name, 22), on, message)
+        });
+        let pens = (!self.snapshot.people.is_empty()).then(|| {
+            let head = container(caption(t.draw_who)).padding(Padding::from([4, 12]).top(8));
+            let people = widgets::scroll(column(people).spacing(2));
+            let people = container(people).max_height(180);
+            column![head, everyone, people].spacing(2)
+        });
         let list = column![
             item(t.change, false, ShareMessage::Open),
             item(t.stop, true, ShareMessage::Stop)
         ];
+        let list = list.push(pens);
         let menu = container(list.spacing(2)).padding(6).width(SHARE_MENU).style(theme::panel);
         let menu = opaque(unfold(1.0, menu));
         let dock = Dock::of(size);
