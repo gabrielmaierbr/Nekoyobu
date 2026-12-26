@@ -141,6 +141,8 @@ pub struct LobbyTexts {
     pub output: &'static str,
     pub system_default: &'static str,
     pub join_muted: &'static str,
+    pub pin: &'static str,
+    pub pin_ask: &'static str,
     pub join_camera: &'static str,
     pub camera_off: &'static str,
     pub keep: &'static str,

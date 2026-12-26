@@ -70,7 +70,7 @@ impl Camera {
     /// Tamanho do vídeo a enviar. `None` enquanto a câmera não abriu.
     pub fn output(&self) -> Option<(u32, u32)> {
         lock(&self.shared.size).map(|size| {
-            let (width, height) = self.quality.output(size);
+            let (width, height) = self.quality.within(&self.modes()).output(size);
             // Os codificadores trabalham em blocos. Fora disto, sobraria uma faixa na borda.
             (width & !7, height & !7)
         })
@@ -121,8 +121,11 @@ fn run(
             screen.publish(Frame { size, texture, captured_at }, delay);
         }
     };
-    let wanted = (quality.height.unwrap_or(1080), quality.fps);
-    let lens = Lens::open(id, wanted, on_image).map_err(|trouble| match trouble {
+    let choose = |modes: &[(u32, u32)]| {
+        let quality = quality.within(modes);
+        (quality.height.unwrap_or(1080), quality.fps)
+    };
+    let lens = Lens::open(id, choose, on_image).map_err(|trouble| match trouble {
         Trouble::Blocked => CameraTrouble::Blocked,
         Trouble::Gone => CameraTrouble::Gone,
         Trouble::Failed(reason) => CameraTrouble::Failed(reason),

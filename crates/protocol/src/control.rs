@@ -225,6 +225,9 @@ pub enum Control {
         owner: Option<PublicKey>,
         #[serde(default)]
         keeping: Keeping,
+        /// Com o que se confere o PIN. Vazio, não há. As versões até a 0.24.2 não o mandam.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pin: Option<String>,
     },
     /// Foto de quem envia, em base64. Vazia, não há.
     Photo(String),
@@ -357,6 +360,7 @@ mod tests {
                 name: "Sala".into(),
                 owner: Some(PublicKey([9; 32])),
                 keeping: Keeping::Owner,
+                pin: Some("sal hash".into()),
             },
             Control::Photo("QUJD".into()),
             Control::Motion { part: 0, of: 2, data: "QUJD".into() },
@@ -389,7 +393,10 @@ mod tests {
         // De uma versão que não conhece a regra, a sala continua sendo de todos.
         let old = Control::decode(br#"{"Room":{"name":"Sala","owner":null}}"#);
         let keeping = Keeping::Everyone;
-        assert_eq!(old, Some(Control::Room { name: "Sala".into(), owner: None, keeping }));
+        assert_eq!(
+            old,
+            Some(Control::Room { name: "Sala".into(), owner: None, keeping, pin: None })
+        );
         let huge = format!("{{\"Ping\":1{}}}", " ".repeat(MAX_MESSAGE));
         for garbage in ["", "{}", "{\"Ping\":-1}", "{\"Apagar\":1}", "\u{0}\u{1}", &huge] {
             assert_eq!(Control::decode(garbage.as_bytes()), None);

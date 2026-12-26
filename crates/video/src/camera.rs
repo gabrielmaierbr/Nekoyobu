@@ -127,7 +127,7 @@ impl Camera {
     /// Tamanho do vídeo a enviar. `None` enquanto a câmera não abriu.
     pub fn output(&self) -> Option<(u32, u32)> {
         lock(&self.shared.size).map(|size| {
-            let (width, height) = self.quality.output(size);
+            let (width, height) = self.quality.within(&self.modes()).output(size);
             // As placas codificam em blocos. Fora disto, sobraria uma faixa na borda.
             (width & !7, height & !7)
         })
@@ -226,6 +226,8 @@ impl Source {
                 .map_while(|index| self.reader.GetNativeMediaType(STREAM, index).ok())
                 .filter_map(|kind| Some((mode_of(&kind)?, kind)))
                 .collect();
+            let all: Vec<_> = modes.iter().map(|(mode, _)| (mode.size.1, mode.fps)).collect();
+            let quality = quality.within(&all);
             let best = modes.iter().min_by_key(|(mode, _)| mode.distance(quality));
             let (mode, native) = best.ok_or("a câmera não oferece nenhum formato")?;
             self.reader
@@ -237,7 +239,7 @@ impl Source {
             rgb.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
             rgb.SetUINT64(&MF_MT_FRAME_SIZE, native.GetUINT64(&MF_MT_FRAME_SIZE)?)?;
             self.reader.SetCurrentMediaType(STREAM, None, &rgb)?;
-            Ok((mode.fps, modes.iter().map(|(mode, _)| (mode.size.1, mode.fps)).collect()))
+            Ok((mode.fps, all))
         }
     }
 
@@ -304,21 +306,14 @@ fn mode_of(kind: &IMFMediaType) -> Option<Mode> {
 }
 
 impl Mode {
-    /// Menor é melhor: primeiro o ritmo, depois o tamanho, a forma e o custo. Quem pede mais de 1080p
-    /// quer o tamanho, mesmo que a câmera não o entregue tão depressa.
+    /// Menor é melhor: primeiro o ritmo, depois o tamanho, a forma e o custo.
     fn distance(self, wanted: Quality) -> (u32, u32, bool, bool) {
         let (width, height) = self.size;
         let slow = wanted.fps.saturating_sub(self.fps);
         // Abaixo de 24 a imagem engasga. Pouca diferença não vale perder tamanho.
         let slow = if self.fps >= 24 && slow <= 6 { 0 } else { slow };
         let is_wide = width * 9 >= height * 15;
-        let off = wanted.height.unwrap_or(height).abs_diff(height);
-        let (first, second) = if wanted.height.is_some_and(|height| height > 1080) {
-            (off, slow)
-        } else {
-            (slow, off)
-        };
-        (first, second, !is_wide, self.packed)
+        (slow, wanted.height.unwrap_or(height).abs_diff(height), !is_wide, self.packed)
     }
 }
 

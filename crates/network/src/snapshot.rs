@@ -263,6 +263,8 @@ pub struct About {
     /// Quem a criou. Pode pedir para ser o anfitrião quando quiser.
     pub owner: Option<PublicKey>,
     pub keeping: Keeping,
+    /// Com o que se confere o PIN dela. Vem de [`crate::seal_pin`].
+    pub pin: Option<String>,
 }
 
 impl From<&str> for About {
@@ -307,6 +309,8 @@ pub struct Snapshot {
     /// Quem criou a sala, se ela tiver dono conhecido.
     pub owner: Option<PublicKey>,
     pub keeping: Keeping,
+    /// Com o que se confere o PIN da sala, se houver um.
+    pub pin: Option<String>,
     pub is_host: bool,
     pub invite: Option<Invite>,
     /// Para voltar outro dia. Só em salas com ponto de encontro.

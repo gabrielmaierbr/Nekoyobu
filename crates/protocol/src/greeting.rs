@@ -47,6 +47,10 @@ pub struct Request {
     /// O que veio nesse [`Response::Come`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
+    /// O PIN da sala, como a pessoa digitou. Vazio, ela ainda não o digitou. Falta nas versões até a
+    /// 0.24.2, que não sabem que há salas com PIN.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
 }
 
 /// O que se deixa na porta de alguém, que se acha pelo ID.
@@ -71,6 +75,8 @@ pub enum Refusal {
     Denied,
     /// Os dois programas são de versões diferentes.
     Version,
+    /// A sala tem um PIN, e não foi o que a pessoa digitou. Só para quem manda [`Request::pin`].
+    Pin,
 }
 
 /// Resposta de quem aceitou.
@@ -82,6 +88,9 @@ pub struct Reply {
     pub owner: Option<PublicKey>,
     #[serde(default)]
     pub keeping: Keeping,
+    /// Com o que se confere o PIN dela, se houver um.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
     pub host: Member,
     /// Quem o convidado passa a ser na sala.
     pub you: PeerId,
@@ -220,6 +229,7 @@ mod tests {
             }),
             shy: true,
             token: Some("uma vez".into()),
+            pin: Some("4321".into()),
         };
         let mut data = Vec::new();
         request.write(&mut data).unwrap();
@@ -231,6 +241,7 @@ mod tests {
             room: "Sala".into(),
             owner: None,
             keeping: Keeping::Nobody,
+            pin: Some("sal hash".into()),
             host,
             you: PeerId(9),
             epoch: 2,
@@ -241,6 +252,7 @@ mod tests {
             Response::Wait,
             Response::Noted,
             Response::Refused(Refusal::Full),
+            Response::Refused(Refusal::Pin),
             Response::Accepted(Box::new(reply)),
         ] {
             let mut data = Vec::new();

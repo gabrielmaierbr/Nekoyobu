@@ -110,13 +110,13 @@ pub struct Lens {
 }
 
 impl Lens {
-    /// `height` e `fps`: o que se quer. Vale o formato mais próximo que a câmera tiver.
+    /// `choose` recebe as linhas e o ritmo de cada formato da câmera, e diz quais usar.
     ///
     /// # Errors
     /// Quando a pessoa não deixa, ou a câmera sumiu.
     pub fn open(
         id: &str,
-        (height, fps): (u32, u32),
+        choose: impl FnOnce(&[(u32, u32)]) -> (u32, u32),
         on_image: impl FnMut(Image<'_>) + Send + 'static,
     ) -> Result<Self, Trouble> {
         if !is_allowed() {
@@ -155,27 +155,16 @@ impl Lens {
             }
             session.addOutput(&output);
             session.commitConfiguration();
+            let (height, fps) = choose(&modes_of(&device));
             tune(&device, height, fps);
             session.startRunning();
             Ok(Self { session, device, _taker: taker })
         }
     }
 
-    /// As linhas de cada imagem que esta câmera entrega, e o ritmo mais rápido nela.
+    /// As linhas e o ritmo de cada formato desta câmera.
     pub fn modes(&self) -> Vec<(u32, u32)> {
-        // SAFETY: só leituras.
-        unsafe {
-            let formats = self.device.formats();
-            let mode = |format: Retained<objc2_av_foundation::AVCaptureDeviceFormat>| {
-                let size = CMVideoFormatDescriptionGetDimensions(&format.formatDescription());
-                let ranges = format.videoSupportedFrameRateRanges();
-                let fastest = ranges.iter().map(|range| range.maxFrameRate()).fold(0.0, f64::max);
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                let fastest = fastest.round() as u32;
-                (u32::try_from(size.height).unwrap_or(0), fastest)
-            };
-            formats.iter().map(mode).collect()
-        }
+        modes_of(&self.device)
     }
 
     pub fn is_there(&self) -> bool {
@@ -191,7 +180,27 @@ impl Drop for Lens {
     }
 }
 
-/// Escolhe o formato da câmera: o ritmo vale mais que o tamanho, até 1080p.
+/// As linhas e o ritmo mais rápido de cada formato.
+fn modes_of(device: &AVCaptureDevice) -> Vec<(u32, u32)> {
+    // SAFETY: só leituras.
+    unsafe {
+        let mode = |format: Retained<objc2_av_foundation::AVCaptureDeviceFormat>| {
+            let size = CMVideoFormatDescriptionGetDimensions(&format.formatDescription());
+            let ranges = format.videoSupportedFrameRateRanges();
+            let fastest = ranges.iter().map(|range| range.maxFrameRate()).fold(0.0, f64::max);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let fastest = fastest.round() as u32;
+            // Um formato do Mac também entrega menos quadros, se lhe pedirem.
+            [
+                (u32::try_from(size.height).unwrap_or(0), fastest),
+                (u32::try_from(size.height).unwrap_or(0), fastest.min(30)),
+            ]
+        };
+        device.formats().iter().flat_map(mode).collect()
+    }
+}
+
+/// Escolhe o formato da câmera: o ritmo vale mais que o tamanho.
 unsafe fn tune(device: &AVCaptureDevice, height: u32, fps: u32) {
     // SAFETY: a câmera fica presa enquanto muda.
     unsafe {
@@ -201,10 +210,7 @@ unsafe fn tune(device: &AVCaptureDevice, height: u32, fps: u32) {
             let fastest = ranges.iter().map(|range| range.maxFrameRate()).fold(0.0, f64::max);
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let missing = (f64::from(fps) - fastest).max(0.0).round() as u32;
-            let missing = u64::from(missing);
-            let off = i64::from(size.height).abs_diff(i64::from(height));
-            // Quem pede mais de 1080p quer o tamanho.
-            if height > 1080 { (off, missing) } else { (missing, off) }
+            (missing, i64::from(size.height).abs_diff(i64::from(height)))
         };
         let formats = device.formats();
         let Some(best) = formats.iter().min_by_key(|format| distance(format)) else { return };
@@ -212,11 +218,7 @@ unsafe fn tune(device: &AVCaptureDevice, height: u32, fps: u32) {
             return;
         }
         device.setActiveFormat(&best);
-        let keeps_pace = |format: &objc2_av_foundation::AVCaptureDeviceFormat| {
-            let ranges = format.videoSupportedFrameRateRanges();
-            ranges.iter().any(|range| range.maxFrameRate() + 0.5 >= f64::from(fps))
-        };
-        if keeps_pace(&best) {
+        if distance(&best).0 == 0 {
             let pace = CMTime::new(1, i32::try_from(fps).unwrap_or(30).max(1));
             device.setActiveVideoMinFrameDuration(pace);
         }

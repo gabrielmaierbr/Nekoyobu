@@ -416,6 +416,9 @@ pub struct SavedRoom {
     /// Só quem a criou pode abri-la. Para os outros, `key` vem sem a senha.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub only_owner: bool,
+    /// Com o que se confere o PIN dela.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
     /// Guardada só até voltar de uma atualização no meio da chamada.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub passing: bool,

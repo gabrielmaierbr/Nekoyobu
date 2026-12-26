@@ -814,13 +814,52 @@ fn owner_is_recognized_and_takes_the_room_back() {
     assert_eq!(bia.room.snapshot().room, "Toca dos gatos");
 }
 
+/// Sem o PIN, ninguém entra: nem com o convite, nem quem a reabre, nem quando o anfitrião é outro.
+#[test]
+fn a_room_with_a_pin_asks_everyone_for_it() {
+    let pin = nekoyobu_network::seal_pin("4321").unwrap();
+    let about = About { pin: Some(pin), ..About::from("Sala") };
+    let ana =
+        Friend::new(|sinks| Room::host("Ana", about, (false, false), network(), sinks).unwrap());
+    let invite = ana.invite();
+    let enter = |name: &str, pin: &str| {
+        let network = Network { pin: pin.into(), ..network() };
+        Friend::new(|sinks| Room::join(invite.clone(), name, (false, false), network, sinks))
+    };
+    for wrong in ["", "1234"] {
+        enter("Leo", wrong).event(|it| *it == Event::Over(End::Refused(Refusal::Pin)));
+    }
+    let bia = enter("Bia", "4321");
+    bia.meets(1);
+    until("Bia sabe conferir", || bia.room.snapshot().pin);
+    // Com outra pessoa no lugar de Ana, continua valendo.
+    let key = until("senha", || bia.room.snapshot().key);
+    ana.room.leave();
+    until("Bia assume", || bia.is_host().then_some(()));
+    let reopen = |pin: &str| {
+        let (about, network) = (About::from("Sala"), Network { pin: pin.into(), ..network() });
+        let key = key.clone();
+        Friend::new(|sinks| Room::reopen(key, about, "Ana", (false, false), network, sinks))
+    };
+    until("Bia no ponto de encontro", || {
+        (bia.room.snapshot().reach == nekoyobu_network::Reach::Meeting).then_some(())
+    });
+    reopen("").event(|it| *it == Event::Over(End::Refused(Refusal::Pin)));
+    let ana = reopen("4321");
+    ana.meets(1);
+    // Trocado e tirado durante a chamada.
+    bia.room.lock(None);
+    until("sem PIN", || ana.room.snapshot().pin.is_none().then_some(()));
+    enter("Leo", "").meets(2);
+}
+
 /// Quem cria decide se os outros também podem abrir a sala outro dia.
 #[test]
 fn only_the_creator_reopens_when_so_decided() {
     let seed = Identity::new_seed().unwrap();
     let mine = Identity::from_seed(&seed).map(Arc::new);
     let owner = mine.as_ref().map(|identity| identity.key());
-    let about = |name: &str| About { name: name.into(), owner, keeping: Keeping::Owner };
+    let about = |name: &str| About { name: name.into(), owner, keeping: Keeping::Owner, pin: None };
     let with_key = || Network { identity: mine.clone(), ..network() };
     let ana = Friend::new(|sinks| {
         Room::host("Ana", about("Sala"), (false, false), with_key(), sinks).unwrap()

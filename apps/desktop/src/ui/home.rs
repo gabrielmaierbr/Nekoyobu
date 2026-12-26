@@ -391,6 +391,8 @@ impl<'a> Home<'a> {
     fn room(self, index: usize, room: &'a SavedRoom) -> Element<'a, Message> {
         let (icon, color): (_, theme::Pick) =
             if room.favorite { (Icon::Star, |c| c.accent) } else { (Icon::Clock, |c| c.secondary) };
+        // Com PIN, um cadeado no lugar do relógio.
+        let icon = if room.pin.is_some() { Icon::Lock } else { icon };
         let icon = container(icons::icon(icon, 15.0, color)).center(SMALL);
         let is_open = self.open.contains(&room.key);
         let detail = if is_open || room.people.is_empty() {

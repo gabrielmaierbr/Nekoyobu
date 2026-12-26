@@ -35,7 +35,7 @@ use super::stage::{self, Heard, Owner, Stage, StageMessage, Status, voice_of};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{action, avatar, caption, card, footer, scroll, small, title, with_icon};
 use super::{fonts, widgets};
-use crate::app::{CallPlace, Leaving, Message, Question, passing};
+use crate::app::{CallPlace, Leaving, LockMessage, Message, Question, passing};
 use crate::camera::MyCamera;
 use crate::chat::Chat;
 use crate::film::Showing;
@@ -166,6 +166,8 @@ pub struct CallView<'a> {
     pub is_owner: bool,
     /// O nome que o anfitrião está escrevendo.
     pub room_name: &'a str,
+    /// O PIN novo da sala, enquanto quem a criou o digita.
+    pub new_pin: &'a str,
     pub mute: MuteState,
     pub portraits: &'a Portraits,
     pub shortcuts: &'a Shortcuts,
@@ -1121,6 +1123,7 @@ impl<'a> CallView<'a> {
             let save = action(t.save_name, Kind::Secondary, 84.0).on_press_maybe(save);
             widgets::field(t.room_name, row![name, save].spacing(8))
         });
+        let pin = (self.is_owner && self.snapshot.is_host).then(|| self.pin());
         let claim = (self.is_owner && !self.snapshot.is_host).then(|| {
             let claim = small(t.claim, Kind::Secondary, theme::LARGE);
             let claim = claim.width(Fill).on_press(Message::ClaimRoom);
@@ -1140,11 +1143,28 @@ impl<'a> CallView<'a> {
             .push(column(people).spacing(8))
             .push((self.absent > 0).then(|| below(self.call_all())))
             .push(name.map(|field| below(field.into())))
+            .push(pin.map(below))
             .push(claim.map(|claim| below(claim.into())))
             .push(approval.map(below))
             .push(renew.map(|button| below(button.into())))
             .push(code.map(|code| below(code.into())));
         scroll(container(content).padding(16))
+    }
+
+    /// Pôr, trocar ou tirar o PIN da sala.
+    fn pin(self) -> Element<'a, Message> {
+        let p = &self.t.profiles;
+        let send = |message| Message::Lock(message);
+        let ready = nekoyobu_hub::is_pin(self.new_pin).then(|| send(LockMessage::Save));
+        let field = widgets::input(p.pin_new, self.new_pin, move |pin| send(LockMessage::New(pin)));
+        let field = field.secure(true).on_submit_maybe(ready.clone());
+        let save = action(self.t.room.save_name, Kind::Secondary, 84.0).on_press_maybe(ready);
+        let drop = self.snapshot.pin.is_some().then(|| {
+            let drop = small(p.pin_drop, Kind::Secondary, theme::LARGE).width(Fill);
+            drop.on_press(send(LockMessage::Remove))
+        });
+        let field = widgets::field(self.t.lobby.pin, row![field, save].spacing(8));
+        column![field].push(drop).spacing(8).into()
     }
 
     fn entry(self, index: usize, person: &'a Person) -> Element<'a, Message> {

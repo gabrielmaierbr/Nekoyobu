@@ -402,6 +402,11 @@ impl Room {
         self.command(Command::Keep(keeping));
     }
 
+    /// Troca o PIN da sala, já por [`crate::seal_pin`], ou o tira. Quem está nela fica. Só o anfitrião.
+    pub fn lock(&self, pin: Option<String>) {
+        self.command(Command::Lock(pin));
+    }
+
     /// O dono da sala pede para ser o anfitrião.
     pub fn claim(&self) {
         self.command(Command::Claim);
@@ -624,6 +629,7 @@ impl Visitor {
             approach: None,
             shy,
             token,
+            pin: Some(self.network.pin.clone()),
         };
         let waiting = || self.board.update(|snapshot| snapshot.phase = Phase::Waiting);
         // Sempre os nossos servidores: um convite não escolhe com quem este programa fala.
@@ -682,7 +688,12 @@ impl Visitor {
             epoch: reply.epoch,
             members: vec![reply.host, me.clone()],
             me,
-            about: About { name: reply.room, owner: reply.owner, keeping: reply.keeping },
+            about: About {
+                name: reply.room,
+                owner: reply.owner,
+                keeping: reply.keeping,
+                pin: reply.pin,
+            },
             pass: reply.pass,
             secret: invite.secret.clone(),
             sockets,
@@ -799,6 +810,7 @@ mod shy {
             room: "Sala".into(),
             owner: None,
             keeping: Keeping::default(),
+            pin: None,
             host: member.clone(),
             you: PeerId(2),
             epoch: 1,

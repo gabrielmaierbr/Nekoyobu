@@ -13,6 +13,7 @@ use super::{Command, Node};
 use crate::Network;
 use crate::entrance::{DECISION, Knock};
 use crate::identity::is_knock_of;
+use crate::lock::Guesses;
 use crate::meeting::{Meeting, Status};
 use crate::peer::Peer;
 use crate::snapshot::{About, Event, Reach};
@@ -40,6 +41,7 @@ pub struct Hosting {
     waiting: Vec<(PeerId, Knock, Instant)>,
     /// Aceitos, que ainda vão dizer onde estão: o lugar, a senha de uma vez só, e quem são.
     called: Vec<(PeerId, String, Option<PublicKey>, Instant)>,
+    guesses: Guesses,
 }
 
 /// A chave de quem bate, se a prova confere.
@@ -67,6 +69,7 @@ impl Hosting {
             approval: network.approval,
             waiting: Vec::new(),
             called: Vec::new(),
+            guesses: Guesses::default(),
         }
     }
 
@@ -136,6 +139,11 @@ impl Node {
             Command::Rename(name) => self.rename(&name),
             Command::Keep(keeping) => {
                 self.about.keeping = keeping;
+                self.share_about();
+                self.publish();
+            }
+            Command::Lock(pin) => {
+                self.about.pin = pin;
                 self.share_about();
                 self.publish();
             }
@@ -269,6 +277,13 @@ impl Node {
             let _ = knock.answer(Err(Refusal::WrongInvite));
         } else if is_blocked {
             let _ = knock.answer(Err(Refusal::Denied));
+        } else if returning.is_none()
+            && let Some(pin) = &self.about.pin
+            && !hosting.guesses.fits(pin, request.pin.as_deref().unwrap_or_default())
+        {
+            // As versões de antes do PIN não conhecem a outra resposta.
+            let refusal = if request.pin.is_some() { Refusal::Pin } else { Refusal::Denied };
+            let _ = knock.answer(Err(refusal));
         } else if returning.is_none() && self.members.len() + hosting.waiting.len() >= MAX_PEOPLE {
             let _ = knock.answer(Err(Refusal::Full));
         } else if returning.is_none() && hosting.approval && !is_open {
@@ -328,6 +343,7 @@ impl Node {
             room: self.about.name.clone(),
             owner: self.about.owner,
             keeping: self.about.keeping,
+            pin: self.about.pin.clone(),
             host: self.me.clone(),
             you: id,
             epoch: self.epoch,
@@ -358,8 +374,9 @@ impl Node {
     }
 
     fn share_about(&mut self) {
-        let About { name, owner, keeping } = self.about.clone();
-        self.broadcast(&Control::Room { name, owner, keeping });
+        let About { name, owner, keeping, pin } = self.about.clone();
+        let pin = Some(pin.unwrap_or_default());
+        self.broadcast(&Control::Room { name, owner, keeping, pin });
     }
 
     fn rename(&mut self, name: &str) {

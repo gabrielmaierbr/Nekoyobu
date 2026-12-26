@@ -325,6 +325,7 @@ impl Node {
             approach: None,
             shy: false,
             token: None,
+            pin: None,
         };
         let (commands, network) = (self.commands.clone(), self.network.clone());
         thread::spawn(move || {
@@ -363,7 +364,8 @@ impl Node {
             self.members.push(reply.host);
         }
         self.pass = reply.pass;
-        self.about = About { name: reply.room, owner: reply.owner, keeping: reply.keeping };
+        self.about =
+            About { name: reply.room, owner: reply.owner, keeping: reply.keeping, pin: reply.pin };
         self.epoch = reply.epoch;
         if self.host != host {
             self.settle(host);

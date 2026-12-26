@@ -1203,7 +1203,9 @@ impl App {
         });
         let recovery = self.recovery.as_ref();
         let recovery = recovery.map(|it| crate::ui::recovery::code(self.t(), it, frost));
-        let room = unlink.or(recovery).or_else(|| self.home().question(frost));
+        let locked = self.locked.as_ref();
+        let locked = locked.map(|it| crate::ui::doors::room_pin(self.t(), it, frost));
+        let room = locked.or(unlink).or(recovery).or_else(|| self.home().question(frost));
         let punished = self.hubs.justice.unread.first();
         let punished = punished
             .map(|(server, it)| crate::ui::justice::sentence(self.t(), (server, it), frost));

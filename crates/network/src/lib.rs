@@ -15,6 +15,7 @@ mod friends;
 mod holes;
 mod identity;
 mod letter;
+mod lock;
 mod luggage;
 mod meeting;
 mod node;
@@ -38,6 +39,7 @@ pub use feed::{Each, Feed};
 pub use friends::{Book, Contact, Door, FriendEvent, Friends, hex, read_code, unhex};
 pub use identity::{Identity, code};
 pub use letter::{Mailbox, close_letter, open_letter, sign_letter};
+pub use lock::{pin_fits, seal_pin};
 pub use luggage::{open_own, pack, seal_own, unpack};
 pub use meeting::{Online, check as check_meeting, gather_notes, is_open, leave_notes};
 pub use nekoyobu_domain::{Action, Role};
@@ -170,6 +172,8 @@ pub struct Network {
     pub hidden: bool,
     /// Com quem me ligo direto mesmo escondido, se a pessoa também quiser: amigos e quem conferi.
     pub close: Vec<PublicKey>,
+    /// O PIN que digitei para esta sala. Vazio, nenhum.
+    pub pin: String,
     /// O servidor por onde passa a sala que eu criar, e a senha dela. Vai no convite.
     pub lent: Option<Lent>,
     /// Como apareço para os amigos.

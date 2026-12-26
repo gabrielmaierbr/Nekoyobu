@@ -109,6 +109,7 @@ mod hubs;
 pub mod justice;
 mod leaving;
 mod letters;
+mod lock;
 mod looks;
 mod mood;
 mod more;
@@ -142,6 +143,7 @@ pub use hubs::Guarding;
 pub use hubs::{Editing, Going, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive, Sifting};
 pub use justice::{FRESH, JusticeMessage, TERMS as PENALTY_TERMS};
 pub use leaving::{Leaving, passing, slot};
+pub use lock::{LockMessage, Locked};
 pub use mood::{mood_name, my_menu};
 pub use more::{HOURS, MoreMessage, USES, Which, left as invite_left};
 pub use overlay::OverlayMessage;
@@ -223,6 +225,7 @@ pub enum Message {
     /// Nome da sala: antes de criar, e o que o anfitrião está escrevendo.
     RoomName(String),
     RenameRoom,
+    Lock(LockMessage),
     /// O dono quer ser o anfitrião de novo.
     ClaimRoom,
     DismissNotice,
@@ -713,6 +716,13 @@ pub struct App {
     unproven: HashSet<PeerId>,
     /// A sala salva em que entrei, para tentar de novo.
     went: Option<Goal>,
+    /// Onde tentei entrar por último, e se já com um PIN.
+    tried: Option<Goal>,
+    sent_pin: bool,
+    /// O PIN da próxima sala, já digitado, e o que se escreve para uma nova.
+    given_pin: String,
+    new_pin: String,
+    locked: Option<lock::Locked>,
     /// Quem abriu uma sala salva, e que não conheço.
     strange: Option<Strange>,
     /// Os que aceitei assim mesmo, desde que o programa abriu.
@@ -990,6 +1000,11 @@ impl App {
             newcomers: HashSet::new(),
             unproven: HashSet::new(),
             went: None,
+            tried: None,
+            sent_pin: false,
+            given_pin: String::new(),
+            new_pin: String::new(),
+            locked: None,
             strange: None,
             vouched: Vec::new(),
             invited: false,
@@ -1154,6 +1169,7 @@ impl App {
                     self.room_name = name;
                 }
             }
+            Message::Lock(message) => return self.lock(message),
             Message::ClaimRoom => self.with_room(nekoyobu_network::Room::claim),
             Message::Lead(lead) => return self.follow_lead(lead),
             Message::DismissNotice => (self.notice, self.news) = (None, None),
@@ -3161,6 +3177,7 @@ impl App {
             || self.unlinking.take().is_some()
             || self.recovery.take().is_some()
             || self.renaming.take().is_some()
+            || self.locked.take().is_some()
         {
             return Task::none();
         }
@@ -3240,6 +3257,7 @@ impl App {
         Network {
             identity: self.identity.clone(),
             gateway: None,
+            pin: String::new(),
             blocked: self.blocked.iter().map(|(key, _)| *key).collect(),
             known: self.known(),
             close: self.close_ones(),
@@ -3737,6 +3755,7 @@ impl App {
             // Quem já se sabe que é o dono não muda porque outro anfitrião disse.
             owner: old.owner.clone().or_else(|| snapshot.owner.map(|key| key.to_string())),
             only_owner,
+            pin: snapshot.pin.clone(),
             // Fixada, ela fica mesmo que desta vez fosse só de passagem.
             passing: passing && !old.favorite,
         };
@@ -3881,6 +3900,13 @@ impl App {
             return;
         }
         self.persist();
+        let is_new = matches!(&self.stage, Stage::Lobby(it) if matches!(*it.goal, Goal::Create));
+        let new_pin = Some(&self.new_pin).filter(|pin| is_new && !pin.is_empty()).cloned();
+        if new_pin.as_ref().is_some_and(|pin| !nekoyobu_hub::is_pin(pin)) || self.wants_pin() {
+            return;
+        }
+        let pin = std::mem::take(&mut self.given_pin);
+        self.sent_pin = !pin.is_empty();
         let Stage::Lobby(waiting) = std::mem::replace(&mut self.stage, Stage::Home) else {
             return;
         };
@@ -3896,9 +3922,14 @@ impl App {
         }
         self.strange = None;
         self.went = Some(Goal::clone(&goal)).filter(|goal| matches!(goal, Goal::Reopen(..)));
+        self.tried = Some(Goal::clone(&goal));
+        self.new_pin.clear();
         let room_name = clean_name(&std::mem::take(&mut self.room_name));
         let call = match Arc::unwrap_or_clone(goal) {
-            Goal::Join(invite) => Ok(Call::join(engine, invite, &name, muted, self.network())),
+            Goal::Join(invite) => {
+                let network = Network { pin, ..self.network() };
+                Ok(Call::join(engine, invite, &name, muted, network))
+            }
             Goal::Reopen(key, about) => {
                 let mut about = about;
                 if let Some(lent) = &key.invite.lent {
@@ -3908,7 +3939,7 @@ impl App {
                 if self.is_mine(about.owner) && about.keeping != Keeping::Nobody {
                     about.keeping = self.keeping();
                 }
-                let mut network = self.call_network();
+                let mut network = Network { pin, ..self.call_network() };
                 // Em um canal, quem confere é o servidor.
                 network.wary = self.voice.is_none();
                 network.known.extend(about.owner);
@@ -3921,11 +3952,21 @@ impl App {
                 self.created = keep;
                 self.rings.is_between_two = self.settings.interface.keep_rooms && !keep;
                 let keeping = if keep { self.keeping() } else { Keeping::Nobody };
-                let about = About { keeping, ..room.as_str().into() };
+                // Sem como fechar a sala, ela não abre: a pessoa quis um PIN.
+                let sealed = new_pin.as_deref().map(nekoyobu_network::seal_pin).transpose();
+                let sealed = match sealed {
+                    Ok(sealed) => sealed,
+                    Err(error) => {
+                        self.notice = Some((self.t().end.failed)(&error.to_string()));
+                        return;
+                    }
+                };
+                let about = About { keeping, pin: sealed, ..room.as_str().into() };
                 // Com um servidor meu que sirva, ninguém da sala vê o IP de ninguém. Entre dois
                 // amigos não muda nada: os computadores deles já estão ligados direto.
                 let lent = if self.rings.is_private { None } else { self.new_lent() };
-                Call::host(engine, &name, about, muted, Network { lent, ..self.network() })
+                let network = Network { lent, pin: new_pin.unwrap_or_default(), ..self.network() };
+                Call::host(engine, &name, about, muted, network)
             }
         };
         match call {
@@ -4014,6 +4055,7 @@ impl App {
             self.follow_elsewhere(),
             self.follow_lender(),
             self.follow_watching(),
+            self.follow_lock(),
         ]);
         self.follow_list();
         self.follow_voice();
@@ -4214,6 +4256,11 @@ impl App {
                     self.strange = goal.map(|goal| Strange { goal, name, key });
                     return;
                 }
+                Event::Over(End::Refused(Refusal::Pin)) => {
+                    self.close_call(false);
+                    self.refused_pin();
+                    return;
+                }
                 Event::Over(end) => {
                     if end == End::Removed {
                         // O que está guardado não abre mais nada.
@@ -4344,6 +4391,7 @@ impl App {
             End::Refused(Refusal::WrongInvite) => t.wrong_invite.to_owned(),
             End::Refused(Refusal::Full) => t.full.to_owned(),
             End::Refused(Refusal::Denied) => t.denied.to_owned(),
+            End::Refused(Refusal::Pin) => self.t().profiles.pin_wrong.to_owned(),
             End::Removed => t.removed.to_owned(),
             End::Refused(Refusal::Version) => t.version.to_owned(),
             End::Unreachable => t.unreachable.to_owned(),
@@ -4524,6 +4572,7 @@ impl App {
             keep: self.settings.interface.keep_rooms,
             guests: self.guests_open,
             room_name: &self.room_name,
+            pin: &self.new_pin,
             inputs: &self.inputs,
             outputs: &self.outputs,
             input: self.settings.audio.input.as_deref(),
@@ -4775,6 +4824,7 @@ impl App {
             doubted: &self.doubted,
             pings: &self.pings,
             code: self.code.as_deref(),
+            new_pin: &self.new_pin,
             is_owner: call.snapshot.owner.is_some()
                 && call.snapshot.owner == self.identity.as_ref().map(|it| it.key()),
             room_name: &self.room_name,
@@ -4898,7 +4948,10 @@ fn reopening(room: &SavedRoom) -> Option<Goal> {
     } else {
         Keeping::Everyone
     };
-    Some(Goal::Reopen(key, About { name: room.name.clone(), owner, keeping }))
+    Some(Goal::Reopen(
+        key,
+        About { name: room.name.clone(), owner, keeping, pin: room.pin.clone() },
+    ))
 }
 
 /// Faz algo demorado sem travar a tela.

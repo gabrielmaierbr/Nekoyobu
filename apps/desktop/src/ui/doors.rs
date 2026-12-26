@@ -1,18 +1,20 @@
 //! A porta de um canal: o PIN, e os que só algumas pessoas veem.
 
+use iced::widget::image::Handle;
 use iced::widget::{Id, column, container, row, text};
 use iced::{Center, Element, Fill};
 use nekoyobu_hub::{Named, Phase, Role, Sign, is_pin};
+use nekoyobu_i18n::Texts;
 use nekoyobu_network::PublicKey;
 
 use super::call::hinted;
 use super::extra::{check, up_to};
-use super::fonts;
 use super::hubs::{HubView, send, tool};
 use super::icons::{self, Icon};
 use super::theme::{self, Kind};
 use super::widgets::{action, caption, card, footer, input, shorten, small, title};
-use crate::app::{DoorMessage, HubLive, HubMessage, Message};
+use super::{dialog, fonts};
+use crate::app::{DoorMessage, HubLive, HubMessage, LockMessage, Locked, Message};
 
 pub const PIN: &str = "pin-do-canal";
 
@@ -25,6 +27,34 @@ fn names(all: &[Named]) -> String {
     let more = all.len().saturating_sub(some.len());
     let more = (more > 0).then(|| format!(" +{more}"));
     some.join(", ") + more.as_deref().unwrap_or_default()
+}
+
+/// O PIN de uma sala, para entrar.
+pub fn room_pin<'a>(
+    t: &'a Texts,
+    locked: &'a Locked,
+    frost: Option<&Handle>,
+) -> Element<'a, Message> {
+    let send = |message| Message::Lock(message);
+    let ready = is_pin(&locked.typed).then(|| send(LockMessage::Enter));
+    let field = input(t.profiles.pin, &locked.typed, move |pin| send(LockMessage::Typed(pin)))
+        .id(Id::new(PIN))
+        .secure(true)
+        .on_submit_maybe(ready.clone());
+    let wrong =
+        locked.is_wrong.then(|| caption(t.profiles.pin_wrong).style(theme::tinted(|c| c.danger)));
+    let ask = if locked.name.is_empty() {
+        t.lobby.pin_ask.to_owned()
+    } else {
+        (t.hub.pin_ask)(&locked.name)
+    };
+    let cancel = action(t.actions.cancel, Kind::Secondary, theme::MEDIUM);
+    let enter = action(t.lobby.enter, Kind::Primary, theme::MEDIUM).on_press_maybe(ready);
+    let buttons = footer(cancel.on_press(send(LockMessage::Cancel)), enter);
+    let content =
+        column![text(ask).size(18).font(fonts::BOLD), column![field].push(wrong).spacing(6)];
+    let form = card(content.push(buttons).spacing(18)).width(Fill);
+    dialog::over(frost, container(form).width(400), Some(send(LockMessage::Cancel)))
 }
 
 impl<'a> HubView<'a> {

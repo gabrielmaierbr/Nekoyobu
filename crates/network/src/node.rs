@@ -127,6 +127,8 @@ pub enum Command {
     Rename(String),
     /// Quem pode salvar a sala passa a ser outro. Só quem a criou pede.
     Keep(Keeping),
+    /// O PIN da sala mudou, ou deixou de haver. Só quem a criou pede.
+    Lock(Option<String>),
     /// Sou o dono e quero ser o anfitrião.
     Claim,
     /// O ponto de encontro deste lugar da lista atendeu ou caiu.
@@ -725,8 +727,10 @@ impl Node {
         match message {
             Control::Members(members) => self.update_members(members),
             Control::Pass(pass) => self.pass = pass,
-            Control::Room { name, owner, keeping } => {
-                self.about = About { owner, keeping, ..name.as_str().into() };
+            Control::Room { name, owner, keeping, pin } => {
+                // Um anfitrião que não sabe de PIN não o tira.
+                let pin = pin.or_else(|| self.about.pin.take()).filter(|pin| !pin.is_empty());
+                self.about = About { owner, keeping, pin, ..name.as_str().into() };
             }
             Control::Invite(invite) => {
                 if let Ok(invite) = invite.parse::<Invite>() {
@@ -1073,6 +1077,7 @@ impl Node {
             snapshot.room.clone_from(&self.about.name);
             snapshot.owner = self.about.owner;
             snapshot.keeping = self.about.keeping;
+            snapshot.pin.clone_from(&self.about.pin);
             snapshot.is_host = self.is_host();
             snapshot.people = people;
             snapshot.video_limit = video_limit;

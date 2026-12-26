@@ -727,6 +727,7 @@ fn circle() -> Circle {
 
 fn saved_rooms() -> Vec<SavedRoom> {
     let room = |name: &str, people: &[&str], hours: u64| SavedRoom {
+        pin: (hours == 5).then(String::new),
         keys: Vec::new(),
         name: name.to_owned(),
         people: people.iter().map(|name| (*name).to_owned()).collect(),
@@ -762,6 +763,7 @@ fn lobby<'a>(t: &'static Texts, devices: &'a [DeviceChoice]) -> Lobby<'a> {
         keep: true,
         guests: false,
         room_name: "",
+        pin: "",
         inputs: devices,
         outputs: devices,
         input: None,
@@ -937,6 +939,7 @@ fn room(people: usize) -> Snapshot {
         ..person(PeerId(u32::try_from(index).unwrap()), name)
     };
     Snapshot {
+        pin: Some(String::new()),
         phase: Phase::InRoom,
         room: "Sala de Gabriel".to_owned(),
         owner: Some(PublicKey([0; 32])),
@@ -995,6 +998,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         code: Some("K7QW-MRT4-XH2P"),
         is_owner: true,
         room_name: "Toca dos gatos",
+        new_pin: "",
         heard: Heard { speaking, silenced: &[] },
         am_speaking: true,
         has_microphone: true,
@@ -3324,6 +3328,12 @@ fn a_camera_offers_only_what_it_can_do() {
     assert_eq!(press(2160, &good, "60 FPS"), (true, 0), "em 4K ela só vai a 30");
     assert_eq!(press(1080, &good, "60 FPS"), (true, 1));
     assert_eq!(press(720, &[(1080, 30), (720, 60)], "4K"), (false, 0), "ela não tem 4K");
+    // Só 1440p: nem 1080p aparece.
+    assert_eq!(press(1080, &[(1440, 30)], "1080p"), (false, 0));
+    assert_eq!(press(1080, &[(1440, 30)], "1440p"), (true, 1));
+    // Só até 1080p30, e uma de 25.
+    assert_eq!(press(1080, &[(1080, 30)], "60 FPS"), (true, 0));
+    assert!(press(1080, &[(1080, 25)], "25 FPS").0 && !press(1080, &[(1080, 25)], "30 FPS").0);
 }
 
 #[test]
@@ -5450,6 +5460,8 @@ fn photos() {
     photo("tela-uma-regiao", true, USUAL, Share { frost: Some(frost), ..share(pt, &alone) }.view());
     let none = share_page(Kinds::Windows, None);
     photo("tela-nada", true, WIDE, Share { frost: Some(frost), ..share(pt, &none) }.view());
+    let asking = crate::app::Locked::shown("Toca dos gatos".into(), true);
+    photo("sala-pin", true, USUAL, super::doors::room_pin(pt, &asking, Some(frost)));
     // Uma câmera que em 4K só vai a 30.
     let video = nekoyobu_storage::Video { camera_height: 2160, ..video().clone() };
     let choosing = |t| CameraView {

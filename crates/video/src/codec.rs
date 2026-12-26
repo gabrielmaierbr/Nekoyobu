@@ -132,16 +132,37 @@ const MAX_WIDTH: u32 = 4096;
 /// Abaixo disto alguns codificadores recusam.
 const MIN_SIZE: (u32, u32) = (256, 144);
 
+/// Os tamanhos que se oferecem para uma câmera.
+const CAMERA_HEIGHTS: [u32; 5] = [2160, 1440, 1080, 720, 480];
+
+/// Os que esta tem. Só com tamanhos fora do comum, os que cabem no maior dela. Vazio se nada se sabe.
+pub fn heights(modes: &[(u32, u32)]) -> Vec<u32> {
+    let has = |height: &u32| modes.iter().any(|(it, _)| it == height);
+    let exact: Vec<_> = CAMERA_HEIGHTS.into_iter().filter(has).collect();
+    let Some(most) = modes.iter().map(|(height, _)| *height).max().filter(|_| exact.is_empty())
+    else {
+        return exact;
+    };
+    let smaller: Vec<_> = CAMERA_HEIGHTS.into_iter().filter(|height| *height <= most).collect();
+    if smaller.is_empty() { vec![most] } else { smaller }
+}
+
 impl Quality {
-    /// O ritmo que uma câmera consegue neste tamanho, se for menos que o pedido. `modes` são as linhas e
-    /// o ritmo mais rápido de cada formato dela.
+    /// O que uma câmera entrega de mais perto disto: um tamanho que ela tem, e um ritmo que ela tem nesse
+    /// tamanho. `modes` são as linhas e o ritmo de cada formato dela.
     pub fn within(self, modes: &[(u32, u32)]) -> Self {
+        let heights = heights(modes);
         let wanted = self.height.unwrap_or(u32::MAX);
-        let nearest = modes.iter().map(|(height, _)| *height).min_by_key(|it| it.abs_diff(wanted));
-        let fastest = modes.iter().filter(|(height, _)| Some(*height) == nearest);
-        // Uma câmera de 29 ou 59 quadros é de 30 ou de 60.
-        let most = fastest.map(|(_, fps)| *fps + 2).max().unwrap_or(u32::MAX);
-        if self.fps <= most { self } else { Self { fps: most - 2, ..self } }
+        // O maior até o pedido. Se todos passam dele, o menor.
+        let height = heights.iter().copied().filter(|it| *it <= wanted).max();
+        let Some(height) = height.or_else(|| heights.iter().copied().min()) else { return self };
+        // Uma câmera sem os tamanhos de sempre usa o formato mais perto, e a imagem diminui.
+        let nearest = modes.iter().map(|(it, _)| *it).min_by_key(|it| it.abs_diff(height));
+        let rates = modes.iter().filter(|(it, _)| Some(*it) == nearest).map(|(_, fps)| *fps);
+        let rate = rates.min_by_key(|fps| (fps.abs_diff(self.fps), *fps)).unwrap_or(self.fps);
+        // As de 29 ou 59 são de 30 ou de 60.
+        let fps = if rate.abs_diff(self.fps) <= 2 { self.fps } else { rate };
+        Self { height: Some(height), fps }
     }
 
     /// Tamanho do vídeo de uma fonte. Nunca aumenta a imagem, só reduz.
@@ -216,15 +237,34 @@ pub struct Stats {
 mod tests {
     use super::*;
 
-    /// Uma câmera de 1080p a 60 e 4K só a 30.
+    /// Cada câmera tem os pares dela, e só eles se oferecem.
     #[test]
-    fn a_camera_gives_only_the_pace_it_has() {
+    fn a_camera_gives_only_what_it_has() {
+        let pick = |modes: &[(u32, u32)], height, fps| {
+            let quality = Quality { height: Some(height), fps }.within(modes);
+            (quality.height.unwrap(), quality.fps)
+        };
+        // 1080p a 60, e 4K só a 30.
         let modes = [(2160, 30), (1080, 60), (1080, 30), (720, 59), (480, 15)];
-        let pace = |height, fps| Quality { height: Some(height), fps }.within(&modes).fps;
-        assert_eq!([pace(2160, 60), pace(2160, 30), pace(1080, 60)], [30, 30, 60]);
-        // O mais perto é o que ela usa. Quem anuncia 59 é de 60.
-        assert_eq!([pace(1440, 60), pace(720, 60), pace(480, 30)], [60, 60, 15]);
-        assert_eq!(Quality { height: Some(2160), fps: 60 }.within(&[]).fps, 60, "ainda não abriu");
+        assert_eq!(heights(&modes), [2160, 1080, 720, 480]);
+        assert_eq!([pick(&modes, 2160, 60), pick(&modes, 1080, 60)], [(2160, 30), (1080, 60)]);
+        assert_eq!(pick(&modes, 1440, 60), (1080, 60), "não tem 1440p");
+        assert_eq!([pick(&modes, 720, 60), pick(&modes, 480, 30)], [(720, 60), (480, 15)]);
+        // Só até 1080p30.
+        let modes = [(1080, 30), (1080, 5), (720, 30)];
+        assert_eq!([pick(&modes, 2160, 60), pick(&modes, 720, 60)], [(1080, 30), (720, 30)]);
+        // Só 1440p, sem nenhum menor, e só a 60.
+        let modes = [(1440, 60)];
+        assert_eq!(heights(&modes), [1440]);
+        assert_eq!(pick(&modes, 1080, 30), (1440, 60));
+        // Só 25, como na Europa.
+        assert_eq!(pick(&[(1080, 25)], 1080, 60), (1080, 25));
+        // Tamanhos fora do comum: usa o maior, e diminui a imagem.
+        assert_eq!(heights(&[(1944, 15), (960, 30)]), [1440, 1080, 720, 480]);
+        assert_eq!(pick(&[(1944, 15), (960, 30)], 1080, 30), (1080, 30));
+        assert_eq!((heights(&[(240, 30)]), pick(&[(240, 30)], 720, 60)), (vec![240], (240, 30)));
+        // Ainda não abriu.
+        assert_eq!((heights(&[]), pick(&[], 2160, 60)), (Vec::new(), (2160, 60)));
     }
 
     #[test]

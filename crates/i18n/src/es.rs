@@ -105,6 +105,8 @@ pub(crate) static TEXTS: Texts = Texts {
         output: "Salida de audio",
         system_default: "Predeterminado del sistema",
         join_muted: "Entrar con el micrófono silenciado",
+        pin: "PIN de la sala (opcional)",
+        pin_ask: "Escribe el PIN de la sala",
         join_camera: "Entrar con la cámara encendida",
         camera_off: "Cámara apagada",
         keep: "Guardar la sala, con el mismo código",

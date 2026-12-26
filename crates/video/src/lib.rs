@@ -66,7 +66,7 @@ pub use linux::{
 
 pub use codec::{
     Broadcast, CameraInfo, CameraTrouble, Codec, Device, Encoded, Packet, Preview, Quality, Region,
-    Source, SourceId, Stats, region_size,
+    Source, SourceId, Stats, heights, region_size,
 };
 pub use frame::{Frame, Screen, SharedTexture};
 pub use games::{Game, game, is_open};

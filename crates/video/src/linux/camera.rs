@@ -92,7 +92,7 @@ impl Camera {
     /// Tamanho do vídeo a enviar. `None` enquanto a câmera não abriu.
     pub fn output(&self) -> Option<(u32, u32)> {
         lock(&self.shared.size).map(|size| {
-            let (width, height) = self.quality.output(size);
+            let (width, height) = self.quality.within(&self.modes()).output(size);
             // Os codificadores trabalham em blocos. Fora disto, sobraria uma faixa na borda.
             (width & !7, height & !7)
         })
@@ -152,8 +152,7 @@ impl Mode {
         f64::from(self.interval.1) / f64::from(self.interval.0.max(1))
     }
 
-    /// Quanto falta para o pedido. O ritmo vale mais que o tamanho, a não ser para quem pede mais de
-    /// 1080p.
+    /// Quanto falta para o pedido. O ritmo vale mais que o tamanho.
     fn distance(&self, quality: Quality) -> (u64, u64, bool) {
         let wanted = f64::from(quality.fps);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -162,12 +161,7 @@ impl Mode {
         let height = u64::from(self.size.1);
         // Pequena demais perde nitidez. Grande demais só gasta.
         let size = if height < lines { (lines - height) * 4 } else { height - lines };
-        let (first, second) = if quality.height.is_some_and(|height| height > 1080) {
-            (size, slow)
-        } else {
-            (slow, size)
-        };
-        (first, second, self.kind == Kind::Yuyv)
+        (slow, size, self.kind == Kind::Yuyv)
     }
 }
 
@@ -212,7 +206,8 @@ fn modes(device: &Raw4) -> std::io::Result<Vec<Mode>> {
 fn choose_mode(device: &Raw4, quality: Quality) -> Result<(Mode, Vec<(u32, u32)>)> {
     let modes = modes(device)?;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let all = modes.iter().map(|mode| (mode.size.1, mode.fps().round() as u32)).collect();
+    let all: Vec<_> = modes.iter().map(|mode| (mode.size.1, mode.fps().round() as u32)).collect();
+    let quality = quality.within(&all);
     let best = modes.into_iter().min_by_key(|mode| mode.distance(quality));
     Ok((best.ok_or("a câmera não oferece nenhum formato conhecido")?, all))
 }

@@ -657,6 +657,7 @@ impl Keeper {
             room: String::new(),
             owner: None,
             keeping: Keeping::default(),
+            pin: None,
             host: member,
             you: id,
             epoch: 0,
@@ -804,6 +805,7 @@ impl Digger {
             approach: None,
             shy: false,
             token: None,
+            pin: None,
         };
         let reply = match meeting::knock(&self.network.meeting, &self.code, &request, || {}) {
             Ok(Response::Accepted(reply)) => reply,

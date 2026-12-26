@@ -57,6 +57,7 @@ impl App {
             || self.unlinking.is_some()
             || self.recovery.is_some()
             || self.renaming.is_some()
+            || self.locked.is_some()
             || !self.hubs.justice.unread.is_empty()
             || self.unagreed().is_some()
     }

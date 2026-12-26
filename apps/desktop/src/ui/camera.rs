@@ -4,16 +4,17 @@ use std::fmt;
 use std::sync::Arc;
 
 use iced::widget::image::Handle;
-use iced::widget::{column, container, row, stack, text};
+use iced::widget::{center, column, container, row, stack, text};
 use iced::{Center, Color, Element, Fill};
 use nekoyobu_i18n::Texts;
 use nekoyobu_storage::Video;
 use nekoyobu_video::{CameraInfo, CameraTrouble, Quality, Screen};
 
+use super::button::button;
 use super::icons::{self, Icon};
 use super::theme::{self, Kind};
-use super::widgets::{action, caption, field, segmented, select, small, with_icon};
-use super::{dialog, screen};
+use super::widgets::{action, caption, field, select, small, with_icon};
+use super::{dialog, fonts, screen};
 use crate::app::Message;
 
 const PREVIEW: f32 = 256.0;
@@ -123,31 +124,55 @@ pub fn device<'a>(t: &'a Texts, page: &CameraPage, video: &Video) -> Element<'a,
     field(t.camera.device, device).into()
 }
 
-/// Resolução e quadros por segundo. `modes` é o que a câmera aberta entrega: 1440p e 4K só aparecem em
-/// quem os tem, e um ritmo que ela não alcança naquele tamanho fica apagado.
+/// Resolução e quadros por segundo. `modes` é o que a câmera aberta entrega: só aparecem os tamanhos dela,
+/// e um ritmo que ela não tem naquele tamanho fica apagado.
 pub fn measures<'a>(
     t: &'a Texts,
     video: &Video,
     modes: &[(u32, u32)],
 ) -> [Element<'a, Message>; 2] {
-    let most = modes.iter().map(|(height, _)| *height).max().unwrap_or(video.camera_height);
-    let most = most.max(1080);
-    let height = video.camera_height.min(most);
-    let heights = Video::CAMERA_HEIGHTS.into_iter().filter(|(height, _)| *height <= most);
-    let heights = segmented(heights.collect::<Vec<_>>(), &height, |height| {
-        Message::Camera(CameraMessage::Height(height))
-    });
+    let now = quality(video).within(modes);
+    let has = nekoyobu_video::heights(modes);
+    let height = now.height.unwrap_or(video.camera_height);
+    let is_there = |it: u32| match has.is_empty() {
+        // Ainda abrindo: os que toda câmera costuma ter, e o que já estava escolhido.
+        true => it <= 1080 || it == height,
+        false => has.contains(&it),
+    };
+    let heights = Video::CAMERA_HEIGHTS.into_iter().filter(|(it, _)| is_there(*it));
+    let mut heights: Vec<_> = heights.map(|(it, label)| (it, label.to_owned())).collect();
+    if heights.is_empty() {
+        heights.push((height, format!("{height}p")));
+    }
+    let heights = heights
+        .into_iter()
+        .map(|(it, label)| choice(label, it == height, Some(CameraMessage::Height(it))));
     let reaches = |fps| Quality { height: Some(height), fps }.within(modes).fps == fps;
-    let slowest = Video::CAMERA_RATES.iter().map(|(fps, _)| *fps).min().unwrap_or(30);
-    let chosen = if reaches(video.camera_fps) { video.camera_fps } else { slowest };
-    let rates = Video::CAMERA_RATES.map(|(fps, label)| {
-        let kind = if fps == chosen { Kind::Selected } else { Kind::Quiet };
-        let can = fps == slowest || reaches(fps);
-        let press = Message::Camera(CameraMessage::Rate(fps));
-        small(label, kind, 0.0).width(Fill).on_press_maybe(can.then_some(press)).into()
-    });
-    let rates = container(row(rates).spacing(4)).padding(4).style(theme::inset);
-    [field(t.share.resolution, heights).into(), field(t.share.rate, rates).into()]
+    let mut rates: Vec<_> = Video::CAMERA_RATES
+        .into_iter()
+        .map(|(fps, label)| {
+            let press = reaches(fps).then_some(CameraMessage::Rate(fps));
+            choice(label.to_owned(), fps == now.fps, press)
+        })
+        .collect();
+    // Nem 60 nem 30: o que ela tem.
+    if !Video::CAMERA_RATES.iter().any(|(fps, _)| *fps == now.fps) {
+        // Escolher a única não muda nada.
+        let same = CameraMessage::Rate(video.camera_fps);
+        rates = vec![choice(format!("{} FPS", now.fps), true, Some(same))];
+    }
+    let all = |buttons| container(row(buttons).spacing(4)).padding(4).style(theme::inset);
+    let heights = all(heights.collect::<Vec<_>>());
+    [field(t.share.resolution, heights).into(), field(t.share.rate, all(rates)).into()]
+}
+
+/// Uma entre poucas. Sem `press`, a câmera não a tem.
+fn choice<'a>(label: String, is_on: bool, press: Option<CameraMessage>) -> Element<'a, Message> {
+    let kind = if is_on { Kind::Selected } else { Kind::Quiet };
+    let label = text(label).size(12).font(fonts::BOLD).wrapping(text::Wrapping::None);
+    let button = button(center(label)).kind(kind).padding(0).width(Fill);
+    let button = button.height(theme::CONTROL_SMALL);
+    button.on_press_maybe(press.map(Message::Camera)).into()
 }
 
 #[derive(Clone)]

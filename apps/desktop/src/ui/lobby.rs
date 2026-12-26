@@ -2,6 +2,7 @@
 
 use iced::widget::{column, container, progress_bar, responsive, row};
 use iced::{Center, Element, Fill, Padding, Shrink, Theme};
+use nekoyobu_hub::is_pin;
 use nekoyobu_i18n::Texts;
 use nekoyobu_storage::{Audio, Video};
 use nekoyobu_window::Firewall;
@@ -44,6 +45,8 @@ pub struct Lobby<'a> {
     pub guests: bool,
     /// Nome escolhido para a sala nova. Vazio usa o de sempre.
     pub room_name: &'a str,
+    /// O PIN da sala nova. Vazio, ela não tem.
+    pub pin: &'a str,
     pub inputs: &'a [DeviceChoice],
     pub outputs: &'a [DeviceChoice],
     pub input: Option<&'a str>,
@@ -199,11 +202,20 @@ impl<'a> Lobby<'a> {
             let name = input(&usual, self.room_name, Message::RoomName).on_submit(Message::Enter);
             field(self.t.room.room_name, name)
         });
+        let pin = self.creating.then(|| {
+            let lock = |pin| Message::Lock(crate::app::LockMessage::New(pin));
+            let pin = input("", self.pin, lock).secure(true);
+            field(t.pin, pin.on_submit(Message::Enter))
+        });
+        let is_ready = !self.creating || self.pin.is_empty() || is_pin(self.pin);
+        // Curto demais, a sala não abre: diz por quê.
+        let note = if is_ready { t.kept_note } else { self.t.profiles.pin_size };
+        let names = self.creating.then(|| row![].push(name).push(pin).spacing(12));
         let keep = self.creating.then(|| option(t.keep, "", self.keep, Message::KeepRoom));
         let guests = (self.owns && (self.keep || !self.creating))
             .then(|| option(t.guests, "", self.guests, Message::GuestsReopen));
         let again = option(t.dont_show, "", self.skips, Message::SkipLobby);
-        let about = column![].push(name).push(caption(t.kept_note)).spacing(10).width(Fill);
+        let about = column![].push(names).push(caption(note)).spacing(10).width(Fill);
         let choices = column![].push(keep).push(guests).push(again).spacing(OPTIONS).width(Fill);
         let room: Element<'a, Message> = if is_wide {
             row![about, choices].spacing(BETWEEN).align_y(Center).into()
@@ -212,7 +224,8 @@ impl<'a> Lobby<'a> {
         };
         let buttons = footer(
             action(self.t.actions.cancel, Kind::Secondary, theme::MEDIUM).on_press(Message::Back),
-            action(t.enter, Kind::Primary, theme::LARGE).on_press(Message::Enter),
+            action(t.enter, Kind::Primary, theme::LARGE)
+                .on_press_maybe(is_ready.then_some(Message::Enter)),
         );
         card(column![room, buttons].spacing(16)).width(Fill).into()
     }
