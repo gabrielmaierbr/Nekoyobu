@@ -406,6 +406,7 @@ impl Store {
                 made,
                 real,
                 color,
+                whispers: false,
             }))
         })?;
         rows.filter_map(Transposed::transpose_answer).collect()

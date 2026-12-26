@@ -171,6 +171,7 @@ mod tests {
             made: false,
             real: None,
             color: None,
+            whispers: false,
         }
     }
 

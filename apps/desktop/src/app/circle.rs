@@ -308,6 +308,8 @@ impl App {
         }
         let name = clean_name(&self.settings.interface.nickname);
         if self.circle.desk.is_none() {
+            // Outra mesa ainda não sabe de ninguém.
+            self.reach = Default::default();
             let presence = self.standing().clone();
             let network = Network { presence, ..self.network() };
             self.circle.desk = Friends::open(&name, network, Book::default());
@@ -316,12 +318,15 @@ impl App {
         } else if self.circle.name != name {
             self.circle.set_me(&name, &self.portraits);
         }
+        self.follow_reach();
         while let Some(event) = self.circle.desk.as_ref().and_then(Friends::poll) {
             match event {
                 FriendEvent::Wants(contact) => self.wanted_by(&contact),
                 FriendEvent::Accepted(contact) => self.befriended(&contact),
                 FriendEvent::Delivered(code) => _ = self.circle.delivered.insert(code),
                 FriendEvent::Elsewhere(on) => self.computers.elsewhere = on,
+                FriendEvent::Carry { to, data } => self.whisper(to, &data),
+                FriendEvent::Full(on) => self.meeting_is_full(on),
                 FriendEvent::Linked { key, link, room } => {
                     let name = self.name_of(key);
                     if let Some(live) = self.circle.lives.get_mut(&key) {

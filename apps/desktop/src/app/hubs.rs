@@ -919,6 +919,7 @@ impl App {
             Event::Carried(channel, by, keep) => self.carried(index, *channel, by, *keep),
             // Só um bot pede para ouvir isto.
             Event::Skipped(..) => {}
+            Event::Whispered(from, data) => self.heard_whisper(*from, data),
             Event::Trouble(trouble) => {
                 let most = live.state.limits.map_or(0, |limits| limits.file);
                 let is_locked = live.state.phase == Phase::Guarded;

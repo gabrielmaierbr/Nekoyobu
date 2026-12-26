@@ -190,6 +190,7 @@ pub struct RoomTexts {
     pub path_relayed: &'static str,
     pub quality: fn(&str, &str, &str) -> String,
     pub reach_meeting_down: &'static str,
+    pub reach_meeting_full: fn(&str) -> String,
     pub reach_meeting_lost: &'static str,
     pub only_you: &'static str,
     pub people: fn(&str) -> String,

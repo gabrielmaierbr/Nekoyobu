@@ -18,7 +18,7 @@ use nekoyobu_network::{
 };
 use nekoyobu_storage::{SavedRoom, Settings, Store};
 
-const SERVER: &str = "bandolargo-servidor.gmaier.com.br";
+const SERVER: &str = "nekoyobu-servidor.gmaier.com.br";
 const VOICE: Duration = Duration::from_millis(20);
 
 #[derive(Default)]

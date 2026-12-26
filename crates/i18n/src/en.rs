@@ -159,6 +159,9 @@ pub(crate) static TEXTS: Texts = Texts {
         path_relayed: "Through the server",
         quality: |a0, a1, a2| format!("{a0} · {a1} ms · {a2}% loss"),
         reach_meeting_down: "No server answered. The invite will work once one of them is back.",
+        reach_meeting_full: |a0| {
+            format!("The servers reached today's limit. Back at {a0}. Open calls keep going.")
+        },
         reach_meeting_lost: "The servers stopped answering. People already in the room stay. No one new can join until one of them is back.",
         only_you: "Only you in the room",
         people: |a0| format!("{a0} participants in the room"),

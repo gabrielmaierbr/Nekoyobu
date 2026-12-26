@@ -251,6 +251,8 @@ pub enum Event {
     Played(i64, PublicKey),
     /// A um bot: esta pessoa quer pular o que ele toca neste canal.
     Skipped(i64, PublicKey),
+    /// Um recado fechado de um amigo.
+    Whispered(PublicKey, String),
     /// Uma denúncia nova, de alguém sobre alguém.
     Reported(Box<Report>),
     /// Alguém quer separar um canal, e falta a minha resposta ou a de outro.
@@ -606,6 +608,9 @@ impl Worker {
                 (state.keeps, state.kept) = (true, kept);
             }
             Tell::Letters(all) => state.letters = all,
+            Tell::Whispered { from, data } => {
+                let _ = self.tells.send(Event::Whispered(from, data));
+            }
             Tell::MyLetters(all) => state.my_letters = Some(all),
             Tell::Waiting { server } => (state.phase, state.server) = (Phase::Waiting, server),
             Tell::Refused(why) => state.phase = Phase::Refused(why),

@@ -21,6 +21,10 @@ Um programa gratuito e de código aberto para conversar por voz, tela, câmera e
 
 Dois servidores, hospedados na Cloudflare, apresentam os computadores uns aos outros na entrada de uma sala ou entre amigos. Eles veem o IP de quem se conecta enquanto a conexão existe, e **não o salvam**. Fica salva só uma marca técnica de quem abriu a sala, sem nome nem IP, apagada cerca de dez minutos depois que ela fecha. Um pedido de amizade a quem está com o programa fechado espera ali, cifrado, por até um mês. O autor não consegue abri-lo.
 
+Os dois usam a conta gratuita da Cloudflare, com um **limite de cerca de 100 mil conexões por dia**, somadas as de todas as pessoas. Quando ele acaba, param de apresentar gente nova até as 21h de Brasília. As chamadas já abertas continuam. Um horário sem conexões, portanto, não prova que alguém não estava usando o programa.
+
+Desde a versão 0.24.0, dois amigos que estão no mesmo servidor de grupo podem se achar por ele, sem passar por estes dois.
+
 A Cloudflare pode ter registros técnicos próprios, aos quais o autor não tem acesso.
 
 O funcionamento pode ser conferido no [código dos servidores](meeting-point/src/index.js).
@@ -57,6 +61,8 @@ Qualquer participante pode gerar, pelo programa, um arquivo HTML com a conversa,
 ## Servidores de grupo
 
 Um grupo pode ter um servidor próprio, em uma máquina alugada ou no computador de um dos membros. **Quem o hospeda não é o autor do programa**, e só essa pessoa tem o que está guardado: mensagens, arquivos e a lista de membros. No computador de um membro, fica na pasta que essa pessoa escolheu. Em geral, uma com o nome do servidor, em `%APPDATA%\Nekoyobu\Data\Servers` no Windows `~/.local/share/Nekoyobu/Servers` no Linux e `~/Library/Application Support/Nekoyobu/Servers` no Mac, com os arquivos `servidor.db` e `codigo.txt`.
+
+Desde a versão 0.24.0, uma mensagem particular a um amigo que está com o programa fechado pode esperar em um servidor em que os dois estão. Ela fica **fechada**: quem hospeda vê de quem é, para quem e quando, e não consegue abri-la. O conteúdo some quando a pessoa a recebe, ou em 180 dias. Depois, ela está nos computadores dos dois, como as outras.
 
 ## Pedidos ao autor
 

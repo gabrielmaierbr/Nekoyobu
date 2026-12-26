@@ -88,6 +88,8 @@ impl Hosting {
         let has = |wanted| self.status.contains(&wanted);
         if has(Status::Online) {
             Reach::Meeting
+        } else if has(Status::Full) {
+            Reach::MeetingFull
         } else if self.met {
             Reach::MeetingLost
         } else if has(Status::Connecting) {

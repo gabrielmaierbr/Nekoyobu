@@ -114,6 +114,7 @@ mod overlay;
 pub mod picker;
 mod places;
 mod profile;
+mod reach;
 mod recovery;
 mod rings;
 mod shelf;
@@ -142,6 +143,7 @@ pub use more::{HOURS, MoreMessage, USES, Which, left as invite_left};
 pub use overlay::OverlayMessage;
 use picker::{Making, Picker, PickerMessage};
 pub use profile::ProfileMessage;
+pub use reach::back_at;
 pub use recovery::{Asking, Out, Recovery, RecoveryMessage};
 pub use rings::Called;
 pub use shelf::HUB;
@@ -669,6 +671,8 @@ pub struct App {
     /// O vídeo que vejo com quem está na chamada.
     cinema: cinema::Cinema,
     drawing: Drawing,
+    /// Os amigos que estão em um servidor comigo, e se ainda há servidor ligando.
+    reach: (HashSet<PublicKey>, bool),
     /// Já foi oferecido desde que entrei.
     code_offered: bool,
     /// Não fui eu quem entrou no outro computador.
@@ -954,6 +958,7 @@ impl App {
             recovery: None,
             cinema: cinema::Cinema::default(),
             drawing: Drawing::default(),
+            reach: Default::default(),
             code_offered: false,
             suspects: false,
             new_links: None,

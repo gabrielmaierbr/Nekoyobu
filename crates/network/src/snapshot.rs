@@ -252,6 +252,8 @@ pub enum Reach {
     MeetingDown,
     /// Respondiam e pararam. O convite volta a valer quando um deles voltar.
     MeetingLost,
+    /// A cota do dia acabou.
+    MeetingFull,
 }
 
 /// O que a sala tem de seu, seja quem for o anfitrião.

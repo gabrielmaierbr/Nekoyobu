@@ -28,6 +28,9 @@ struct Friend {
     ends: Vec<End>,
     called: Option<(Invite, String)>,
     ringing: bool,
+    /// O que um servidor de grupo levaria.
+    mail: Vec<(PublicKey, Vec<u8>)>,
+    is_full: bool,
 }
 
 impl Friend {
@@ -55,6 +58,8 @@ impl Friend {
             ends: Vec::new(),
             called: None,
             ringing: false,
+            mail: Vec::new(),
+            is_full: false,
         };
         friend.open();
         friend
@@ -101,6 +106,8 @@ impl Friend {
                 FriendEvent::Accepted(contact) => self.befriend(&contact),
                 FriendEvent::Delivered(code) => self.delivered.push(code),
                 FriendEvent::Elsewhere(on) => self.elsewhere = on,
+                FriendEvent::Carry { to, data } => self.mail.push((to, data)),
+                FriendEvent::Full(on) => self.is_full = on,
                 FriendEvent::Linked { key, link, room } => {
                     self.links += 1;
                     self.room = Some((key, link, room));
@@ -422,4 +429,48 @@ fn strangers_and_blocked_people_get_nothing() {
         thread::sleep(Duration::from_millis(10));
     }
     assert!(ana.room.is_none() && leo.room.is_none());
+}
+
+/// Dois amigos no mesmo servidor de grupo se acham por ele, mesmo sem nenhum ponto de encontro.
+#[test]
+fn friends_on_the_same_server_meet_without_a_meeting_point() {
+    let server = Server::start();
+    let (mut ana, mut leo) = pair(&[&server]);
+    ana.quit(false);
+    leo.quit(false);
+    for friend in [&mut ana, &mut leo] {
+        friend.servers.clear();
+        friend.open();
+    }
+    let keys = [ana.identity.key(), leo.identity.key()];
+    let mut carried = 0;
+    // O servidor leva de um ao outro, e não abre nada.
+    let mut carry = |ana: &mut Friend, leo: &mut Friend| {
+        for (to, data) in std::mem::take(&mut ana.mail) {
+            assert_eq!(to, leo.identity.key());
+            carried += 1;
+            leo.desk.as_ref().unwrap().carried(ana.identity.key(), data);
+        }
+    };
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(2) {
+        ana.follow();
+        leo.follow();
+        assert!(ana.mail.is_empty() && leo.mail.is_empty(), "ninguém disse que o outro está lá");
+        thread::sleep(Duration::from_millis(20));
+    }
+    ana.desk.as_ref().unwrap().set_reach([keys[1]].into(), false);
+    leo.desk.as_ref().unwrap().set_reach([keys[0]].into(), false);
+    let limit = Instant::now() + Duration::from_secs(30);
+    while !(ana.sees(&leo) && leo.sees(&ana)) {
+        assert!(Instant::now() < limit, "não se acharam");
+        ana.follow();
+        leo.follow();
+        carry(&mut ana, &mut leo);
+        carry(&mut leo, &mut ana);
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(carried > 0);
+    ana.say("oi");
+    until(&mut [&mut ana, &mut leo], "a mensagem", |all| all[1].said == ["oi"]);
 }

@@ -8,7 +8,7 @@
 //! basta para nada: cada um assina quem é, e o que revela o endereço vai lacrado com um segredo
 //! que só os dois sabem calcular.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,9 +18,10 @@ use std::time::{Duration, Instant};
 
 use nekoyobu_protocol::{Approach, PublicKey, Refusal, Request, Response};
 
+use crate::courier::{Courier, Return};
 use crate::entrance::Knock;
 use crate::identity::{code, is_mailbox_of};
-use crate::meeting::{self, Meeting, Status};
+use crate::meeting::{self, Line, Meeting, Status};
 use crate::node::Command;
 use crate::room::newest_epoch;
 use crate::seal::Seal;
@@ -39,6 +40,8 @@ const MOST_ASKING: usize = 4;
 const LOOK_AGAIN: Duration = Duration::from_secs(2 * 60 * 60);
 /// Um pedido que ainda não chegou à pessoa.
 const ASK_AGAIN: Duration = Duration::from_secs(3 * 60);
+/// Quanto esperar por um servidor de grupo antes de gastar o ponto de encontro.
+const EXPECTS: Duration = Duration::from_secs(4);
 /// Depois de quedas seguidas.
 const AFTER_FALL: [u64; 5] = [3, 10, 60, 600, 1800];
 /// Os dois podem ter aberto o programa juntos: uma ligação mais nova que isto não é trocada por
@@ -64,6 +67,10 @@ pub enum FriendEvent {
     Delivered(String),
     /// Outro computador com a minha conta atende os amigos, ou deixou de atender.
     Elsewhere(bool),
+    /// Um recado fechado, para um servidor em que estamos os dois levar.
+    Carry { to: PublicKey, data: Vec<u8> },
+    /// A cota do dia dos pontos de encontro acabou, ou voltou.
+    Full(bool),
     /// Uma conversa com este amigo está se formando. Troca a anterior.
     Linked { key: PublicKey, link: u64, room: Room },
 }
@@ -85,6 +92,10 @@ enum Ask {
     Link(Option<Arc<Linked>>, Rosters),
     /// Passo a atender aqui, no lugar do outro computador.
     Claim,
+    /// Quem está em um servidor comigo, e se há algum em que se espera entrar.
+    Reach(HashSet<PublicKey>, bool),
+    /// O servidor trouxe um recado desta pessoa.
+    Carried(PublicKey, Vec<u8>),
     /// A conversa acabou. Verdadeiro quando chegou a existir, e quando a pessoa se despediu.
     Ended {
         key: PublicKey,
@@ -117,8 +128,10 @@ enum Outcome {
 pub struct Door {
     /// O ID dele.
     code: String,
+    key: PublicKey,
     approach: Approach,
     pair: Seal,
+    courier: Arc<Courier>,
 }
 
 impl std::fmt::Debug for Door {
@@ -128,10 +141,28 @@ impl std::fmt::Debug for Door {
 }
 
 impl Door {
-    fn to(me: &Identity, key: PublicKey, mailbox: PublicKey) -> Option<Self> {
+    fn to(
+        me: &Identity,
+        (key, mailbox): (PublicKey, PublicKey),
+        courier: &Arc<Courier>,
+    ) -> Option<Self> {
         let code = code(key);
-        let approach = me.approach(&code);
-        Some(Self { approach, code, pair: Seal::new(&me.pair(key, mailbox)?)? })
+        let (approach, courier) = (me.approach(&code), courier.clone());
+        Some(Self { approach, code, key, pair: Seal::new(&me.pair(key, mailbox)?)?, courier })
+    }
+
+    pub const fn pair(&self) -> &Seal {
+        &self.pair
+    }
+
+    /// Pelo servidor em que estamos os dois ou, sem resposta, pelos pontos de encontro.
+    fn ask(&self, servers: &[String], request: &Request) -> io::Result<Response> {
+        if self.courier.reaches(self.key)
+            && let Ok(answer) = self.courier.knock(self.key, &self.pair, request)
+        {
+            return Ok(answer);
+        }
+        meeting::knock(servers, &self.code, request, || {})
     }
 
     /// Bate com `request` lacrado: nem quem sabe o ID, nem o servidor, vê o que há nele.
@@ -140,7 +171,7 @@ impl Door {
         request.write(&mut content)?;
         let (sealed, _) = self.pair.close(&content, None).ok_or(io::ErrorKind::InvalidInput)?;
         let approach = Approach { call: hex(&sealed), ..self.approach.clone() };
-        knock(servers, &self.code, approach, "")
+        self.ask(servers, &Request { approach: Some(approach), ..empty("", "") })
     }
 }
 
@@ -239,7 +270,11 @@ impl Friends {
                 }
             }
         });
+        let courier = Arc::new(Courier::new(sender.clone()));
         let desk = Desk {
+            courier,
+            expects: false,
+            is_full: false,
             code: code(me.key()),
             me,
             name: name.to_owned(),
@@ -292,6 +327,16 @@ impl Friends {
     /// Os computadores das contas, para as próximas ligações.
     pub fn set_links(&self, linked: Option<Arc<Linked>>, rosters: Rosters) {
         let _ = self.asks.send(Ask::Link(linked, rosters));
+    }
+
+    /// Os amigos que estão em um servidor comigo agora. `expects`: ainda há servidor para ligar.
+    pub fn set_reach(&self, keys: HashSet<PublicKey>, expects: bool) {
+        let _ = self.asks.send(Ask::Reach(keys, expects));
+    }
+
+    /// O servidor trouxe um recado desta pessoa.
+    pub fn carried(&self, from: PublicKey, data: Vec<u8>) {
+        let _ = self.asks.send(Ask::Carried(from, data));
     }
 
     /// Outro computador atende pela minha conta. Passa a ser este.
@@ -347,6 +392,10 @@ struct Desk {
     /// Quem já pediu amizade desde que o programa abriu.
     wanted: Vec<PublicKey>,
     meetings: Vec<Meeting>,
+    courier: Arc<Courier>,
+    /// Algum servidor de grupo ainda está ligando: por ele, talvez nem precise do ponto de encontro.
+    expects: bool,
+    is_full: bool,
     door: Sender<Command>,
     asks: Sender<Ask>,
     events: Sender<FriendEvent>,
@@ -392,6 +441,23 @@ impl Desk {
             Ask::Link(linked, rosters) => {
                 (self.network.linked, self.network.rosters) = (linked, rosters);
             }
+            Ask::Reach(keys, expects) => {
+                self.expects = expects;
+                for key in self.courier.set_reach(keys) {
+                    // Aqui não se gasta nada: já pode procurar.
+                    if self.is_friend(key) && !self.links.contains_key(&key) {
+                        self.due.insert(Target::Friend(key), now);
+                    }
+                }
+            }
+            Ask::Carried(from, data) => {
+                let Some(door) = self.doors.get(&from).cloned() else { return };
+                if let Some((request, mark)) = self.courier.receive(&door.pair, &data) {
+                    let courier = self.courier.clone();
+                    let back = Return { courier, to: from, door, mark };
+                    self.receive(Knock::new(request, Line::by_courier(back)));
+                }
+            }
             Ask::Claim => {
                 // O relógio do outro computador pode estar adiantado.
                 self.epoch = newest_epoch().max(self.epoch + 3600);
@@ -425,14 +491,26 @@ impl Desk {
                     self.is_elsewhere = is_elsewhere;
                     let _ = self.events.send(FriendEvent::Elsewhere(is_elsewhere));
                 }
+                let is_full =
+                    self.status.contains(&Status::Full) && !self.status.contains(&Status::Online);
+                if self.is_full != is_full {
+                    self.is_full = is_full;
+                    let _ = self.events.send(FriendEvent::Full(is_full));
+                }
                 let is_fresh = self.swept.is_none_or(|at| now - at > REOPEN);
                 match status {
                     // Acabei de chegar, ou a internet voltou: os outros precisam saber.
                     Status::Online if is_fresh => {
                         self.swept = Some(now);
                         self.absent.clear();
+                        // Um servidor de grupo que está ligando pode dispensar a pergunta.
+                        let wait = if self.expects { EXPECTS } else { Duration::ZERO };
                         self.targets().into_iter().for_each(|target| {
-                            self.due.insert(target, now);
+                            let wait = match &target {
+                                Target::Friend(key) if !self.courier.reaches(*key) => wait,
+                                _ => Duration::ZERO,
+                            };
+                            self.due.insert(target, now + wait);
                         });
                     }
                     Status::Taken => _ = self.reopen.get_or_insert(now + REOPEN),
@@ -511,7 +589,7 @@ impl Desk {
         self.doors.retain(|key, _| friends.iter().any(|(friend, _)| friend == key));
         for (key, mailbox) in friends {
             if !self.doors.contains_key(key)
-                && let Some(door) = Door::to(me, *key, *mailbox)
+                && let Some(door) = Door::to(me, (*key, *mailbox), &self.courier)
             {
                 self.doors.insert(*key, Arc::new(door));
             }
@@ -533,11 +611,12 @@ impl Desk {
         let (left, since) = self.allowance;
         let earned = now.duration_since(since).as_secs_f32() * PER_SECOND;
         self.allowance = ((left + earned).min(BURST), now);
-        // Sem a minha porta aberta, ninguém conseguiria responder.
-        if !self.status.contains(&Status::Online) {
-            return;
-        }
-        let ready = self.due.iter().filter(|(_, at)| **at <= now);
+        // Sem a minha porta aberta, só responde quem está em um servidor comigo.
+        let is_open = self.status.contains(&Status::Online);
+        let answers = |target: &Target| {
+            is_open || matches!(target, Target::Friend(key) if self.courier.reaches(*key))
+        };
+        let ready = self.due.iter().filter(|(target, at)| **at <= now && answers(target));
         let ready: Vec<_> = ready.map(|(target, _)| target.clone()).collect();
         for target in ready {
             if self.asking >= MOST_ASKING || self.allowance.0 < 1.0 {
@@ -571,7 +650,8 @@ impl Desk {
                 (Target::Asked(code), _) => knock(&servers, code, me.approach(code), &name),
                 (_, Some(door)) => {
                     let ask = |servers: &[String]| door.knock(servers, &empty(&door.code, &name));
-                    match absent {
+                    // Pelo servidor de grupo, só se pergunta uma vez.
+                    match absent.filter(|_| !door.courier.reaches(door.key)) {
                         Some(turn) => look_again(&servers, turn, ask),
                         None => ask(&servers),
                     }
@@ -657,7 +737,7 @@ impl Desk {
         if !is_known && !is_expected {
             return refuse(knock);
         }
-        let Some(request) = Door::to(&self.me, key, mailbox).and_then(|door| {
+        let Some(request) = Door::to(&self.me, (key, mailbox), &self.courier).and_then(|door| {
             let (content, _) = door.pair.open(&unhex(&approach.call)?, None)?;
             Request::read(&mut content.as_slice()).ok().flatten()
         }) else {

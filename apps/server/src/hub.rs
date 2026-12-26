@@ -641,12 +641,15 @@ impl Hub {
             .filter(|seat| seat.mood.is_visible())
             .map(|seat| (seat.key, (seat.mood, seat.phrase.clone())))
             .collect();
+        let hears: Vec<_> =
+            lock(&self.seats).values().filter(|seat| seat.level > 7).map(|seat| seat.key).collect();
         // Com a conta em dois computadores, o que ficou parado não faz a pessoa parecer ausente.
         online.sort_by_key(|(_, (mood, _))| *mood == Mood::Away);
         for member in &mut members {
             let seen = online.iter().find(|(key, _)| *key == member.key).map(|(_, it)| it.clone());
             member.online = seen.is_some();
             (member.mood, member.phrase) = seen.unwrap_or_default();
+            member.whispers = member.online && hears.contains(&member.key);
         }
         // Só quem pode aceitar fica sabendo de quem espera, e de quem está bloqueado.
         let (greeters, others): (Vec<_>, Vec<_>) =
@@ -1557,6 +1560,14 @@ impl Hub {
                 }
             }
             Ask::Letter { to, mark, sealed } => self.letter(key, to, mark, sealed)?,
+            Ask::Whisper { to, data } => {
+                if data.is_empty() || data.len() > Letter::MOST {
+                    return Err(Trouble::TooBig);
+                }
+                // Quem não está mais aqui não responde, e o outro programa segue por outro caminho.
+                let tell = Tell::Whispered { from: key, data };
+                self.tell_seats(&tell, |seat| seat.key == to && seat.level > 7);
+            }
             Ask::TookLetters(marks) => self.took_letters(key, &marks)?,
             Ask::DropLetters(marks) => self.drop_letters(key, &marks)?,
             Ask::Name(name) => {

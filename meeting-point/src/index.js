@@ -1,4 +1,4 @@
-// Ponto de encontro do BandoLargo.
+// Ponto de encontro do Nekoyobu.
 //
 // Apresenta quem quer entrar a quem criou a sala, e sai do caminho: a chamada vai direto entre
 // os computadores. As mensagens chegam lacradas com a senha do convite, que nunca passa por
@@ -55,17 +55,24 @@ export default {
     const hash = STAMP.exec(pathname);
     const isCount = pathname === ONLINE && env.ONLINE !== undefined;
     if ((!path && !hash && !isCount) || request.headers.get("Upgrade") !== "websocket") {
-      return new Response("Ponto de encontro do BandoLargo\n", { status: path ? 426 : 200 });
+      return new Response("Ponto de encontro do Nekoyobu\n", { status: path ? 426 : 200 });
     }
     // A Cloudflare sempre informa o endereço. Só em testes neste computador ele é local.
     const visitor = request.headers.get("CF-Connecting-IP") ?? "127.0.0.1";
     const isTest = visitor === "127.0.0.1" || visitor === "::1";
     if (!isTest && !(await env.LIMIT.limit({ key: visitor })).success) {
-      return new Response(null, { status: 429 });
+      return new Response(null, { status: 429, headers: HERE });
     }
     if (hash) return stamp(env, hash[1]);
-    if (isCount) return env.ONLINE.get(env.ONLINE.idFromName("todos")).fetch(request);
-    return env.ROOMS.get(env.ROOMS.idFromName(path[1])).fetch(request);
+    try {
+      if (isCount) return await env.ONLINE.get(env.ONLINE.idFromName("todos")).fetch(request);
+      return await env.ROOMS.get(env.ROOMS.idFromName(path[1])).fetch(request);
+    } catch (error) {
+      // A cota grátis do dia acabou: o programa espera ela voltar, em vez de insistir.
+      const isFull = /exceeded|limit/i.test(String(error?.message));
+      const headers = isFull ? { ...HERE, "X-Bando-Full": "1", "X-Neko-Full": "1" } : HERE;
+      return new Response(null, { status: 503, headers });
+    }
   },
 };
 

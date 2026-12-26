@@ -163,6 +163,9 @@ pub struct Member {
     /// A cor que ela escolheu para o nome, na lista de cores do programa.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<u8>,
+    /// Está à vista, com um programa que recebe recados fechados. Desde a 0.24.0.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whispers: bool,
 }
 
 impl Member {
@@ -1107,6 +1110,11 @@ pub enum Ask {
         mark: String,
         sealed: String,
     },
+    /// Leva este recado fechado a um amigo que está aqui agora. Nada fica guardado.
+    Whisper {
+        to: PublicKey,
+        data: String,
+    },
     /// Já tenho estas, que eram para mim.
     TookLetters(Vec<String>),
     /// Esquece estas, que eu deixei.
@@ -1152,6 +1160,11 @@ pub enum Tell {
     /// As que esperam por mim, da mais antiga à mais nova. Pode haver outras depois destas. Só para
     /// programas de nível 8, como o de baixo.
     Letters(Vec<Letter>),
+    /// Um recado fechado desta pessoa.
+    Whispered {
+        from: PublicKey,
+        data: String,
+    },
     /// As que eu deixei aqui, e se a pessoa já a tem.
     MyLetters(Vec<(String, bool)>),
     /// Só para programas de nível 3, como os de baixo até `Members`.

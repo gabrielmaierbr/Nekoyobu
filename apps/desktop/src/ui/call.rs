@@ -741,12 +741,13 @@ impl<'a> CallView<'a> {
     }
 
     /// Só quando o convite não alcança quem está em outra rede.
-    fn unreachable(self) -> Option<&'a str> {
+    fn unreachable(self) -> Option<String> {
         let t = &self.t.room;
         match self.snapshot.reach {
             Reach::Checking | Reach::Meeting => None,
-            Reach::MeetingDown => Some(t.reach_meeting_down),
-            Reach::MeetingLost => Some(t.reach_meeting_lost),
+            Reach::MeetingDown => Some(t.reach_meeting_down.to_owned()),
+            Reach::MeetingLost => Some(t.reach_meeting_lost.to_owned()),
+            Reach::MeetingFull => Some((t.reach_meeting_full)(&crate::app::back_at())),
         }
     }
 
@@ -791,7 +792,11 @@ impl<'a> CallView<'a> {
                     .on_press_maybe(invite.is_some().then_some(Message::CopyInvite)),
                 ))
                 .push((again > 0).then(|| self.call_all()))
-                .push(warning.map(|it| caption(it).style(theme::tinted(|c| c.warning)).center()));
+                .push(
+                    warning
+                        .clone()
+                        .map(|it| caption(it).style(theme::tinted(|c| c.warning)).center()),
+                );
             card(content).padding(24).max_width(560)
         };
         // Com espaço, no meio do palco. Sem ele, rola.

@@ -42,6 +42,8 @@ No computador de cada participante ficam salvos, por **6 meses**:
 - quem entrou e saiu, com apelido, código do computador, IP e porta;
 - o nome, o tamanho e o resumo (SHA-256) dos arquivos enviados, nunca o conteúdo.
 
+O que se desenha por cima de uma tela e o vídeo de **Assistir junto** não ficam salvos. O arquivo do vídeo vai direto de quem o escolheu a quem pedir para ver.
+
 Mensagens particulares ficam só nos dois computadores da conversa. **Para quê:** para quem sofrer uma ameaça ou um crime ter como provar (LGPD, art. 7º, VI). O autor do projeto não tem acesso. O que cada pessoa faz com a cópia dela é responsabilidade dela.
 
 Cada mensagem leva uma assinatura feita com a chave do seu computador. Ela permite conferir depois que a mensagem saiu dali e não foi alterada.
@@ -57,6 +59,8 @@ Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto, 
 - O que você escreve leva a sua assinatura, e o programa de quem lê a confere: quem hospeda não consegue trocar as suas palavras.
 - Ao editar uma mensagem, as versões anteriores continuam no servidor, e quem vê o canal pode lê-las. Apagar a mensagem apaga todas.
 - A prévia de um link é feita pelo seu computador, que abre a página, e fica salva no servidor com a mensagem. Quem lê não se conecta ao site. Dá para desligar nas Preferências.
+- **Uma mensagem particular a um amigo que está com o programa fechado** espera por ele em um servidor em que os dois estão, cifrada de um jeito que só ele abre. Quem hospeda vê de quem é, para quem e quando, e não o que ela diz. O conteúdo some do servidor quando ele a recebe, ou em 180 dias.
+- Dois amigos no mesmo servidor também se acham por ele: o pedido de ligação passa cifrado, e nada disso fica salvo.
 - Ao sair, você escolhe entre deixar o que escreveu ou apagar tudo daquele servidor. Cópias de segurança de quem hospeda podem continuar existindo.
 - O servidor anota por 180 dias o que a administração faz e quem entra ou sai dele: nome, ID, ação e hora. Só a administração lê. O texto de uma mensagem apagada não fica.
 - Se você ligar a verificação em duas etapas, o servidor guarda o segredo que gera os códigos e um resumo que reconhece os seus computadores.

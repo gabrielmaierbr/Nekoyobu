@@ -159,6 +159,11 @@ pub(crate) static TEXTS: Texts = Texts {
         path_relayed: "Pelo servidor",
         quality: |a0, a1, a2| format!("{a0} · {a1} ms · {a2}% de perda"),
         reach_meeting_down: "Nenhum servidor respondeu. O convite passa a funcionar quando um deles voltar.",
+        reach_meeting_full: |a0| {
+            format!(
+                "O limite de hoje dos servidores acabou. Volta às {a0}. As chamadas abertas continuam."
+            )
+        },
         reach_meeting_lost: "Os servidores pararam de responder. Quem já está na sala continua. Ninguém novo entra até um deles voltar.",
         only_you: "Só você na sala",
         people: |a0| format!("{a0} participantes na sala"),

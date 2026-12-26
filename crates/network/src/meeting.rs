@@ -24,6 +24,7 @@ use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket, client_tls_with_config};
 
+use crate::courier::Return;
 use crate::entrance::{DECISION, Knock};
 use crate::node::Command;
 use crate::seal::{Mark, Seal, random_owner};
@@ -38,6 +39,8 @@ const PING_EVERY: Duration = Duration::from_secs(25);
 const SILENCE_LIMIT: Duration = Duration::from_secs(60);
 /// Espera entre as tentativas de religar, da primeira à última.
 const RETRY: [u64; 4] = [1, 3, 10, 30];
+/// E quando a cota do dia acabou.
+const FULL: Duration = Duration::from_secs(10 * 60);
 /// Outro anfitrião assumiu esta sala.
 const REPLACED: u16 = 4001;
 /// Não há mais anfitrião.
@@ -54,6 +57,8 @@ pub enum Status {
     Down,
     /// Outra pessoa atende por esta sala.
     Taken,
+    /// A cota do dia acabou. Volta à meia-noite de Londres.
+    Full,
 }
 
 /// Só um servidor de testes, neste mesmo computador, dispensa a conexão cifrada.
@@ -146,6 +151,9 @@ fn connect(server: &str, room: &str, who: As<'_>) -> io::Result<Socket> {
                 // Outros sites também respondem 404. O nosso se identifica.
                 404 if header(answer.headers(), "").is_some() => ErrorKind::NotFound,
                 409 => ErrorKind::AlreadyExists,
+                // Sem se identificar, quem respondeu foi a Cloudflare, e não o nosso programa nela.
+                429 if header(answer.headers(), "").is_none() => ErrorKind::QuotaExceeded,
+                503 if header(answer.headers(), "-Full").is_some() => ErrorKind::QuotaExceeded,
                 _ => ErrorKind::ConnectionRefused,
             }
             .into())
@@ -178,10 +186,18 @@ fn read(socket: &mut Socket) -> tungstenite::Result<Option<Message>> {
 
 /// Caminho de volta até quem bateu pelo ponto de encontro.
 pub struct Line {
-    guest: u32,
-    mark: Mark,
-    outgoing: Sender<Outgoing>,
+    way: Way,
     gone: Arc<AtomicBool>,
+}
+
+enum Way {
+    Meeting {
+        guest: u32,
+        mark: Mark,
+        outgoing: Sender<Outgoing>,
+    },
+    /// Por um servidor de grupo.
+    Courier(Return),
 }
 
 struct Outgoing {
@@ -191,11 +207,19 @@ struct Outgoing {
 }
 
 impl Line {
+    pub fn by_courier(back: Return) -> Self {
+        Self { way: Way::Courier(back), gone: Arc::default() }
+    }
+
     pub fn write(&self, response: &Response) -> io::Result<()> {
+        let (guest, mark, sender) = match &self.way {
+            Way::Meeting { guest, mark, outgoing } => (*guest, *mark, outgoing),
+            Way::Courier(back) => return back.write(response),
+        };
         let mut content = Vec::new();
         response.write(&mut content)?;
-        let outgoing = Outgoing { guest: self.guest, mark: self.mark, content };
-        self.outgoing.send(outgoing).map_err(|_| ErrorKind::BrokenPipe.into())
+        let outgoing = Outgoing { guest, mark, content };
+        sender.send(outgoing).map_err(|_| ErrorKind::BrokenPipe.into())
     }
 
     pub fn is_gone(&self) -> bool {
@@ -269,6 +293,7 @@ impl Attendant {
                     }
                 }
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => trouble = Status::Taken,
+                Err(error) if error.kind() == ErrorKind::QuotaExceeded => trouble = Status::Full,
                 Err(_) => {}
             }
             if closed.load(Ordering::Relaxed) {
@@ -276,6 +301,8 @@ impl Attendant {
             }
             self.report(trouble);
             let wait = Duration::from_secs(RETRY[failures.min(RETRY.len() - 1)]);
+            // Insistir só gastaria a cota de amanhã.
+            let wait = if trouble == Status::Full { FULL } else { wait };
             failures += 1;
             let until = Instant::now() + wait;
             while Instant::now() < until && !closed.load(Ordering::Relaxed) {
@@ -356,7 +383,8 @@ impl Attendant {
         // O que não foi lacrado com a senha some sem resposta.
         let Some((content, mark)) = self.seal.open(sealed, None) else { return };
         let gone = Arc::new(AtomicBool::new(false));
-        let line = Line { guest, mark, outgoing: outgoing.clone(), gone: gone.clone() };
+        let way = Way::Meeting { guest, mark, outgoing: outgoing.clone() };
+        let line = Line { way, gone: gone.clone() };
         match Request::read(&mut content.as_slice()) {
             Ok(Some(request)) => {
                 guests.insert(guest, gone);

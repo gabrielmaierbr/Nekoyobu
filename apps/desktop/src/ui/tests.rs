@@ -548,6 +548,7 @@ fn hub(role: nekoyobu_hub::Role) -> (Vec<SavedServer>, Hubs) {
         made: false,
         real: None,
         color: None,
+        whispers: false,
     };
     let said = |id, key: u8, name: &str, text: &str, files| Said {
         id,

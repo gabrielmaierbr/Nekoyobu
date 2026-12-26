@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 mod band;
+mod courier;
 mod entrance;
 mod feed;
 mod flood;
@@ -34,7 +35,7 @@ mod tunnel;
 mod wire;
 
 pub use feed::{Each, Feed};
-pub use friends::{Book, Contact, Door, FriendEvent, Friends, read_code};
+pub use friends::{Book, Contact, Door, FriendEvent, Friends, hex, read_code, unhex};
 pub use identity::{Identity, code};
 pub use letter::{Mailbox, close_letter, open_letter, sign_letter};
 pub use luggage::{open_own, pack, seal_own, unpack};
@@ -89,7 +90,7 @@ pub struct Preview {
 /// Os pontos de encontro do projeto, com o principal na frente. O código deles está em
 /// `meeting-point`.
 pub const MEETING_POINTS: [&str; 2] =
-    ["bandolargo-servidor.gmaier.com.br", "bandolargo-reserva.gmaier.com.br"];
+    ["nekoyobu-servidor.gmaier.com.br", "nekoyobu-reserva.gmaier.com.br"];
 /// Servidor público que só conta qual é o nosso endereço.
 pub const STUN: &str = "stun.cloudflare.com:3478";
 /// Responde o mesmo, de outro endereço. A diferença entre os dois diz como é a rede.
