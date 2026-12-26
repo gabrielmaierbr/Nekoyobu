@@ -11,7 +11,7 @@ use nekoyobu_session::MuteState;
 
 use super::button::{Button, button};
 use super::call::hinted;
-use super::frame::bar_from;
+use super::frame::bar;
 use super::home::Home;
 use super::hubs::{HubView, tool};
 use super::icons::{self, Icon};
@@ -33,17 +33,9 @@ const NAMED: f32 = 1000.0;
 /// A coluna da esquerda, inteira e só com os ícones.
 pub const SIDE: f32 = 272.0;
 pub const RAIL: f32 = 66.0;
-/// O máximo que tudo ocupa. A partir daí, sobra dos dois lados.
-pub const WIDEST: f32 = 1650.0;
-
 /// A largura dela, que acompanha a da janela.
 fn side(width: f32) -> f32 {
     (width * 0.21).clamp(SIDE, 310.0)
-}
-
-/// Onde começa o que não passa de `widest`, no meio de uma janela desta largura.
-pub fn edge(width: f32, widest: f32) -> f32 {
-    ((width - widest) / 2.0).max(0.0) + GAP
 }
 
 /// Para a coluna recolhida surgir com suavidade.
@@ -169,11 +161,7 @@ impl<'a> Shell<'a> {
     /// O que sobra para o conteúdo.
     pub fn center(self, size: Size) -> f32 {
         let side = if self.is_whole(size.width) { side(size.width) } else { RAIL };
-        size.width.min(self.widest()) - side - 3.0 * GAP
-    }
-
-    const fn widest(self) -> f32 {
-        if self.is_call { f32::INFINITY } else { WIDEST }
+        size.width - side - 3.0 * GAP
     }
 
     /// `head` vai na barra do topo, e `center` ocupa o resto.
@@ -204,9 +192,7 @@ impl<'a> Shell<'a> {
         let top = row![start, head.into()].spacing(14).align_y(Center);
         let center = container(center).width(Fill).height(Fill);
         let body = row![self.left(size.width), center].spacing(GAP);
-        let body = container(body).padding(GAP).height(Fill).max_width(self.widest());
-        let body = container(body).center_x(Fill);
-        column![bar_from(edge(size.width, self.widest()), top), body].into()
+        column![bar(top), container(body).padding(GAP).height(Fill)].into()
     }
 
     fn left(self, width: f32) -> Element<'a, Message> {

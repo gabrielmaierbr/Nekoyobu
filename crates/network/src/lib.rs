@@ -39,7 +39,7 @@ pub use friends::{Book, Contact, Door, FriendEvent, Friends, hex, read_code, unh
 pub use identity::{Identity, code};
 pub use letter::{Mailbox, close_letter, open_letter, sign_letter};
 pub use luggage::{open_own, pack, seal_own, unpack};
-pub use meeting::{Online, check as check_meeting, is_open};
+pub use meeting::{Online, check as check_meeting, gather_notes, is_open, leave_notes};
 pub use nekoyobu_domain::{Action, Role};
 pub use nekoyobu_protocol::{
     Codec, GAME_ICON, Invite, Keeping, Lent, Linked, MAX_PHRASE, MAX_TEXT_LETTERS, Mood, Pair,

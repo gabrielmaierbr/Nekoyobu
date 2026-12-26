@@ -336,6 +336,7 @@ impl App {
                 }
             }
         }
+        self.follow_notes();
         self.follow_letters();
         let keys: Vec<_> = self.circle.lives.keys().copied().collect();
         let mut tasks = Vec::new();

@@ -117,6 +117,7 @@ mod profile;
 mod reach;
 mod recovery;
 mod rings;
+mod same_list;
 mod shelf;
 mod tunes;
 mod voice;
@@ -3427,6 +3428,7 @@ impl App {
     }
 
     fn persist(&mut self) {
+        self.mark_friends();
         let saved = self.store.as_ref().is_some_and(|store| store.save(&self.settings).is_ok());
         self.not_saved = !saved;
     }

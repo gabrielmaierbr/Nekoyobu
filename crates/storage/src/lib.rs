@@ -524,6 +524,22 @@ pub struct Friend {
     /// Avisa quando ela ficar online.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub tells: bool,
+    /// Quando `bond` mudou, em segundos desde 1970. Zero até a 0.24.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub changed: u64,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero(it: &u64) -> bool {
+    *it == 0
+}
+
+/// Quem saiu da lista, e quando: os outros computadores da conta precisam saber.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Gone {
+    pub code: String,
+    pub at: u64,
 }
 
 /// Uma mensagem deixada em um servidor, até a pessoa a receber.
@@ -595,6 +611,8 @@ struct FriendsFile {
     friends: Vec<Friend>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     folders: Vec<Folder>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    gone: Vec<Gone>,
 }
 
 /// Servidor de um grupo, em `servers.toml`.
@@ -778,6 +796,8 @@ pub struct Settings {
     pub friends: Vec<Friend>,
     /// As pastas da lista de amigos, na ordem.
     pub folders: Vec<Folder>,
+    /// Quem saiu dela há pouco.
+    pub gone: Vec<Gone>,
     pub servers: Vec<SavedServer>,
     pub reminders: Vec<Reminder>,
 }
@@ -837,7 +857,7 @@ impl Store {
     pub fn load(&self) -> Settings {
         let AudioFile { audio, alerts } = self.read("audio");
         let PeopleFile { people, quiet } = self.read("people");
-        let (friends, folders) = self.read_friends();
+        let (friends, folders, gone) = self.read_friends();
         let mut settings = Settings {
             interface: self.read("interface"),
             audio: audio.checked(),
@@ -849,6 +869,7 @@ impl Store {
             quiet,
             friends,
             folders,
+            gone,
             servers: self.read_servers(),
             reminders: self.read_reminders(),
         };
@@ -873,7 +894,7 @@ impl Store {
             self.write("people", &PeopleFile { people, quiet })?;
         }
         if !settings.friends.is_empty() || self.path("friends", "toml").exists() {
-            self.write_friends(&settings.friends, &settings.folders)?;
+            self.write_friends(settings)?;
         }
         self.write_servers(&settings.servers)?;
         self.write_reminders(&settings.reminders)?;
@@ -1059,8 +1080,8 @@ impl Store {
         }
     }
 
-    fn read_friends(&self) -> (Vec<Friend>, Vec<Folder>) {
-        let FriendsFile { mut friends, folders } = self.read("friends");
+    fn read_friends(&self) -> (Vec<Friend>, Vec<Folder>, Vec<Gone>) {
+        let FriendsFile { mut friends, folders, gone } = self.read("friends");
         for friend in &mut friends {
             let open = friend.waiting.iter().map(|text| secret::unprotect(text));
             friend.waiting = open.filter(|text| !text.is_empty()).collect();
@@ -1069,10 +1090,10 @@ impl Store {
             }
             friend.letters.retain(|letter| letter.gone || !letter.text.is_empty());
         }
-        (friends, folders)
+        (friends, folders, gone)
     }
 
-    fn write_friends(&self, friends: &[Friend], folders: &[Folder]) -> io::Result<()> {
+    fn write_friends(&self, settings: &Settings) -> io::Result<()> {
         // A cifra só muda quando a mensagem muda.
         let saved = self.read::<FriendsFile>("friends").friends.into_iter().flat_map(|it| {
             it.waiting.into_iter().chain(it.letters.into_iter().map(|letter| letter.text))
@@ -1082,7 +1103,7 @@ impl Store {
             let known = saved.iter().find(|(open, _)| open == text);
             known.map_or_else(|| secret::protect(text), |(_, hidden)| hidden.clone())
         };
-        let hidden = friends.iter().map(|friend| {
+        let hidden = settings.friends.iter().map(|friend| {
             // Sem um cofre do sistema, ela só espera enquanto o programa estiver aberto.
             let waiting = friend.waiting.iter().map(hide).filter(|text| !text.is_empty());
             let letters = friend.letters.iter().map(|it| {
@@ -1092,7 +1113,8 @@ impl Store {
             let letters = letters.filter(|it| it.gone || !it.text.is_empty()).collect();
             Friend { waiting: waiting.collect(), letters, ..friend.clone() }
         });
-        self.write("friends", &FriendsFile { friends: hidden.collect(), folders: folders.to_vec() })
+        let (folders, gone) = (settings.folders.clone(), settings.gone.clone());
+        self.write("friends", &FriendsFile { friends: hidden.collect(), folders, gone })
     }
 
     /// Sem as que vieram de outro computador, que aqui não abrem.
@@ -1330,7 +1352,9 @@ mod tests {
                 pinned: true,
                 folder: "Time".into(),
                 tells: true,
+                changed: 1_800_000_000,
             }],
+            gone: vec![Gone { code: "DDDD-EEEE-FFFF".into(), at: 1_800_000_000 }],
             reminders: vec![Reminder {
                 at: 1_800_000_000,
                 name: "Leo".into(),

@@ -52,15 +52,10 @@ pub fn settled<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Mess
 }
 
 pub fn bar<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    bar_from(16.0, content)
-}
-
-/// O mesmo, com o conteúdo a partir daqui: onde começa a tela embaixo dele.
-pub fn bar_from<'a>(left: f32, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     let content = container(content)
         .center_y(BAR - 1.0)
         .width(Fill)
-        .padding(iced::Padding::ZERO.left(left).right(16.0 + CONTROLS))
+        .padding(iced::Padding::ZERO.left(16.0).right(16.0 + CONTROLS))
         .style(theme::plain(|c| c.background));
     let content = column![content, super::shell::line()];
     if !IS_OURS {

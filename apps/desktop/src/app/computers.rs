@@ -24,6 +24,7 @@ pub struct Computers {
     pub elsewhere: bool,
     /// Esta conta não vale mais aqui.
     is_out: bool,
+    pub list: super::same_list::SameList,
 }
 
 /// O que a tela mostra.
@@ -276,6 +277,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use nekoyobu_network::Identity;
     use nekoyobu_storage::{Bond, Friend};
 
     use super::super::carry::{Carry, CarryMessage, Luggage};
@@ -383,10 +385,19 @@ mod tests {
         let is_me = |app: &App| app.identity.as_ref().is_some_and(|it| it.key() == a);
         assert!(main.store.is_none() && !is_me(&main) && is_me(&other) && !gave_place(&other));
         until([&mut other, &mut leo], "no outro", |other, leo| online(other, l) && online(leo, a));
+        // O que muda na lista de um aparece no outro, mesmo com ele fechado.
+        let bia = Identity::from_seed(&Identity::new_seed().unwrap()).unwrap();
+        let bia = nekoyobu_network::code(bia.key());
+        let _ = other.update(Message::Friends(Said::Draft(bia.clone())));
+        let _ = other.update(Message::Friends(Said::Add));
+        until([&mut other, &mut leo], "deixar a lista", |other, _| other.computers.list.is_told());
         let mut main = again(&folders[0]);
+        let has = |app: &App| app.settings.friends.iter().any(|friend| friend.code == bia);
+        assert!(!has(&main));
         settle(&mut other);
         until([&mut main, &mut other], "de volta", |_, other| gave_place(other));
         assert!(main.gate.is_none());
+        until([&mut main, &mut leo], "a lista do outro", |main, _| has(main));
         until([&mut main, &mut leo], "com Leo", |main, leo| online(main, l) && online(leo, a));
 
         // O código de recuperação foi oferecido, e fica para depois.

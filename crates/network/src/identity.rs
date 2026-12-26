@@ -132,6 +132,12 @@ impl Identity {
         Seal::new(&format!("{}recado{to}", self.door_pass()))?.owner()
     }
 
+    /// Só quem tem a chave desta conta sabe calcular: os outros computadores dela.
+    pub(crate) fn own_secret(&self) -> Option<String> {
+        let mailbox = self.approach("").mailbox;
+        Some(format!("{}meus", self.pair(self.key(), mailbox)?))
+    }
+
     pub(crate) fn approach(&self, to: &str) -> Approach {
         let mut mailbox = [0; 32];
         if let Ok(public) = self.mailbox.compute_public_key() {

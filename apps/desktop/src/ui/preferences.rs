@@ -11,7 +11,7 @@ use nekoyobu_window::{Corner, Firewall};
 use super::button::button;
 use super::call::hinted;
 use super::fonts;
-use super::frame::bar_from;
+use super::frame::bar;
 use super::friends::FriendsMessage;
 use super::icons::Icon;
 use super::loader::loader;
@@ -24,7 +24,7 @@ use super::sheet::{
     BETWEEN, INSIDE, columns, counted, entry, find, group, head, head_with, heading, key, ruled,
     sheet,
 };
-use super::shell::{GAP, block, edge};
+use super::shell::{GAP, block};
 use super::theme::{self, Kind, Pick, Tone, Voice};
 use super::widgets::{
     action, alert, avatar, caption, field, footer, input, measured, option, scroll, segmented,
@@ -45,8 +45,8 @@ const IS_MAC: bool = cfg!(target_os = "macos");
 const TWO_COLUMNS: f32 = 1024.0;
 /// Linhas mais compridas que isto cansam a leitura.
 const ONE_COLUMN: f32 = 720.0;
-/// O menu e a tela, juntos, no meio de uma janela grande.
-const WIDEST: f32 = 1560.0;
+/// E a de duas colunas, em uma janela grande. O menu não sai da esquerda.
+const WIDEST: f32 = 1760.0;
 
 const SITE: &str = "https://nekoyobu.gmaier.com.br/";
 const SOURCE: &str = "https://github.com/gabrielmaierbr/Nekoyobu";
@@ -327,15 +327,15 @@ impl<'a> Preferences<'a> {
         let name = text(t.title).size(17).font(fonts::BOLD);
         let top = row![lobby::back(t.back).on_press(Message::CloseSettings), divider, name];
         let top = top.spacing(17).align_y(Center);
-        let whole = size.width.min(WIDEST);
+        let whole = size.width;
         let side = side_width(whole);
         let gap = (whole * 0.021).clamp(BETWEEN, 34.0);
-        let room = whole - side - gap - 2.0 * GAP;
+        let room = (whole - side - gap - 2.0 * GAP).min(WIDEST);
         let is_wide = size.width >= TWO_COLUMNS && room >= 740.0;
         let page = self.page_of(is_wide, room - 6.0);
-        let page = page.max_width(if is_wide { f32::INFINITY } else { ONE_COLUMN });
+        let page = page.max_width(if is_wide { WIDEST } else { ONE_COLUMN });
         // A barra de rolagem não encosta no conteúdo.
-        let page = container(page).padding(Padding::ZERO.bottom(GAP).right(6));
+        let page = container(page).center_x(Fill).padding(Padding::ZERO.bottom(GAP).right(6));
         let page = enter(10 + self.tab as u64, scroll(page));
         let all = row![
             container(self.side(size.height - super::frame::BAR - 2.0 * GAP)).width(side),
@@ -343,8 +343,7 @@ impl<'a> Preferences<'a> {
         ]
         .spacing(gap)
         .width(Fill);
-        let all = container(all).max_width(WIDEST).padding(GAP);
-        column![bar_from(edge(size.width, WIDEST), top), container(all).center_x(Fill)].into()
+        column![bar(top), container(all).padding(GAP)].into()
     }
 
     /// `room`: a largura dela.

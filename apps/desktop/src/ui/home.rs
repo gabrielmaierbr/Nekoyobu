@@ -30,7 +30,7 @@ use crate::portraits::Portraits;
 
 /// Abaixo desta largura, a lista da esquerda vira uma faixa só de ícones.
 const ROOMY: f32 = 1080.0;
-const CENTER: f32 = 940.0;
+const CENTER: f32 = 1400.0;
 /// Salas lado a lado, e o convite e o botão em uma linha, a partir desta largura do centro.
 const PAIR: f32 = 560.0;
 /// Entre uma parte da tela e outra.

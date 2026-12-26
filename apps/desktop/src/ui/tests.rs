@@ -4026,6 +4026,7 @@ fn photos() {
     let (servers, hubs) = hub(nekoyobu_hub::Role::Owner);
     let view = |t, page| hub_view(t, &servers, &hubs).view(page);
     photo("servidor", true, USUAL, view(pt, HubPage::Talk(0)));
+    photo("grande-servidor", true, Size::new(2048.0, 1100.0), view(pt, HubPage::Talk(0)));
     // Alguém me marcou aqui e em outro canal, e um terceiro está silenciado.
     let (mut listed, mut marked) = hub(nekoyobu_hub::Role::Member);
     {
@@ -4785,6 +4786,9 @@ fn photos() {
         Home { rooms: &only[..1], t: es, ..one }.view(),
     );
     photo("inicio-servidores", true, USUAL, with_servers.view());
+    let grand = Size::new(2048.0, 1100.0);
+    photo("grande-inicio", true, grand, with_servers.view());
+    photo("grande-pref", true, grand, preferences(pt, Tab::Profile, &sounds, &devices).view());
     photo("pref-perfil", true, USUAL, preferences(pt, Tab::Profile, &sounds, &devices).view());
     let mine = Preferences {
         in_call: true,

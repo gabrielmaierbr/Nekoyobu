@@ -24,9 +24,11 @@ use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket, client_tls_with_config};
 
+use crate::Identity;
 use crate::courier::Return;
 use crate::entrance::{DECISION, Knock};
 use crate::node::Command;
+use crate::room::newest_epoch;
 use crate::seal::{Mark, Seal, random_owner};
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
@@ -41,6 +43,8 @@ const SILENCE_LIMIT: Duration = Duration::from_secs(60);
 const RETRY: [u64; 4] = [1, 3, 10, 30];
 /// E quando a cota do dia acabou.
 const FULL: Duration = Duration::from_secs(10 * 60);
+/// Sem mais nenhum recado por este tempo, já vieram todos.
+const QUIET: Duration = Duration::from_millis(1500);
 /// Outro anfitrião assumiu esta sala.
 const REPLACED: u16 = 4001;
 /// Não há mais anfitrião.
@@ -516,28 +520,75 @@ pub fn leave(servers: &[String], secret: &str, name: &str, request: Option<&Requ
         Some((seal.room()?, sealed))
     };
     let Some((room, sealed)) = sealed() else { return false };
-    let leave_at = |server: &String| -> io::Result<bool> {
-        let mut socket = connect(server, &room, As::Writer(name))?;
-        socket.send(Message::binary(sealed.clone())).map_err(failed)?;
-        let limit = Instant::now() + 2 * TIMEOUT;
-        while Instant::now() < limit {
-            match read(&mut socket).map_err(failed)? {
-                // A pessoa acabou de abrir o programa, e respondeu ela mesma.
-                Some(Message::Binary(_)) => {
-                    let _ = socket.close(None);
-                    let _ = socket.flush();
-                    return Ok(true);
-                }
-                Some(Message::Close(frame)) => {
-                    return Ok(frame.is_some_and(|frame| u16::from(frame.code) == LEFT));
-                }
-                _ => {}
+    let left = |server: &String| leave_at(server, &room, name, &sealed).unwrap_or(false);
+    // Um que não conhece recados, ou está fora do ar, só não conta.
+    servers.iter().filter(|server| left(server)).count() > 0
+}
+
+fn leave_at(server: &str, room: &str, name: &str, sealed: &[u8]) -> io::Result<bool> {
+    let mut socket = connect(server, room, As::Writer(name))?;
+    socket.send(Message::binary(sealed.to_vec())).map_err(failed)?;
+    let limit = Instant::now() + 2 * TIMEOUT;
+    while Instant::now() < limit {
+        match read(&mut socket).map_err(failed)? {
+            // A pessoa acabou de abrir o programa, e respondeu ela mesma.
+            Some(Message::Binary(_)) => {
+                let _ = socket.close(None);
+                let _ = socket.flush();
+                return Ok(true);
+            }
+            Some(Message::Close(frame)) => {
+                return Ok(frame.is_some_and(|frame| u16::from(frame.code) == LEFT));
+            }
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
+/// Deixa estes recados para mim mesmo, em todos os servidores. Cada um troca o do mesmo lugar.
+/// Devolve se algum servidor ficou com todos.
+pub fn leave_notes(servers: &[String], me: &Identity, notes: &[Vec<u8>]) -> bool {
+    let place = || {
+        let secret = me.own_secret()?;
+        let seal = Seal::new(&secret)?;
+        let sealed = notes.iter().enumerate().map(|(at, note)| {
+            let name = Seal::new(&format!("{secret}{at}"))?.owner()?;
+            Some((name, seal.close(note, None)?.0))
+        });
+        Some((seal.room()?, sealed.collect::<Option<Vec<_>>>()?))
+    };
+    let Some((room, sealed)) = place() else { return false };
+    let left = |server: &String| {
+        let mut all = sealed.iter();
+        all.all(|(name, note)| leave_at(server, &room, name, note).unwrap_or(false))
+    };
+    servers.iter().filter(|server| left(server)).count() > 0
+}
+
+/// Lê os recados que os meus computadores deixaram, sem os tirar de lá. `None` se nenhum servidor
+/// respondeu.
+pub fn gather_notes(servers: &[String], me: &Identity) -> Option<Vec<Vec<u8>>> {
+    let secret = me.own_secret()?;
+    let seal = Seal::new(&secret)?;
+    let (room, owner) = (seal.room()?, Seal::new(&format!("{secret}dono"))?.owner()?);
+    let gather = |server: &String| -> io::Result<Vec<Vec<u8>>> {
+        let mut socket = connect(server, &room, As::Host(&owner, newest_epoch()))?;
+        let (limit, mut heard) = (Instant::now() + TIMEOUT, Instant::now());
+        let mut notes = Vec::new();
+        // Eles vêm logo depois de entrar, e nada diz qual é o último.
+        while Instant::now() < limit && heard.elapsed() < QUIET {
+            if let Some(Message::Binary(data)) = read(&mut socket).map_err(failed)? {
+                heard = Instant::now();
+                notes.extend(data.get(4..).and_then(|sealed| Some(seal.open(sealed, None)?.0)));
             }
         }
-        Ok(false)
+        let _ = socket.close(None);
+        let _ = socket.flush();
+        Ok(notes)
     };
-    // Um que não conhece recados, ou está fora do ar, só não conta.
-    servers.iter().filter(|server| leave_at(server).unwrap_or(false)).count() > 0
+    let found: Vec<_> = servers.iter().filter_map(|server| gather(server).ok()).collect();
+    (!found.is_empty()).then(|| found.concat())
 }
 
 /// Se há alguém na sala desta senha. Só olha: ninguém lá fica sabendo. `None` sem resposta.
