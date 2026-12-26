@@ -11,3 +11,9 @@ Para medir: `cargo run --release -p nekoyobu --example ritmo`.
 licença MIT, e uma mudança só: a captura guarda duas imagens em vez de uma. Com um jogo ocupando a
 placa inteira, o envio subiu de 34 para 60 quadros por segundo, e de 16 para 31 em um jogo mais
 pesado. Para medir: teste `my_preview_keeps_up_with_a_heavy_game`, em `crates/video/src/mirror.rs`.
+
+`sctp-proto` é a 0.10.9 de [algesten](https://github.com/algesten/sctp-proto), com licença MIT ou
+Apache 2.0, e uma mudança só: um pedaço perdido é repetido depois de 300 ms, e não de 1 s. No túnel
+de um servidor na casa de alguém, a voz espera atrás dele. A espera por uma confirmação é de até
+200 ms: menos que isso repetiria à toa. Para medir: teste
+`a_lost_piece_does_not_hold_the_voice_for_long`, em `crates/network/src/tunnel.rs`.

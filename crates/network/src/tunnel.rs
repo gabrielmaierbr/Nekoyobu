@@ -885,3 +885,103 @@ impl Digger {
         (Way::Connecting, is_open)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::net::SocketAddr;
+    use std::time::{Duration, Instant};
+
+    use str0m::change::{SdpAnswer, SdpOffer};
+    use str0m::net::{Protocol, Receive};
+    use str0m::{Candidate, Event, Input, Output, Rtc};
+
+    /// Um pedaço que se perde não segura a voz que vem atrás dele por muito tempo. Tudo em um relógio
+    /// de mentira: um caminho de 40 ms de ida e volta que perde um pacote em cada cem.
+    #[test]
+    fn a_lost_piece_does_not_hold_the_voice_for_long() {
+        const TIME: Duration = Duration::from_millis(1);
+        let start = Instant::now();
+        let places: [SocketAddr; 2] =
+            ["1.1.1.1:1000", "2.2.2.2:2000"].map(|place| place.parse().unwrap());
+        let mut both = places.map(|place| {
+            let mut rtc = Rtc::builder().build(start);
+            rtc.add_local_candidate(Candidate::host(place, "udp").unwrap());
+            rtc
+        });
+        let [a, b] = &mut both;
+        let mut changes = a.sdp_api();
+        let channel = changes.add_channel("tunel".into());
+        let (offer, waiting) = changes.apply().unwrap();
+        let offer = SdpOffer::from_sdp_string(&offer.to_sdp_string()).unwrap();
+        let answer = b.sdp_api().accept_offer(offer).unwrap().to_sdp_string();
+        a.sdp_api().accept_answer(waiting, SdpAnswer::from_sdp_string(&answer).unwrap()).unwrap();
+
+        let mut flying: Vec<(Instant, usize, Vec<u8>)> = Vec::new();
+        let (mut luck, mut lost) = (0x9E37_79B9_7F4A_7C15_u64, 0);
+        let (mut voices, mut waits) = (0_u32, Vec::new());
+        type Flying = Vec<(Instant, usize, Vec<u8>)>;
+        let mut drain = |who: usize, rtc: &mut Rtc, step: u32, flying: &mut Flying| {
+            loop {
+                match rtc.poll_output().unwrap() {
+                    Output::Timeout(_) => break,
+                    Output::Transmit(packet) => {
+                        luck ^= luck << 13;
+                        luck ^= luck >> 7;
+                        luck ^= luck << 17;
+                        if step > 3000 && luck.is_multiple_of(100) {
+                            lost += 1;
+                            continue;
+                        }
+                        let at = start + TIME * step + Duration::from_millis(20);
+                        flying.push((at, 1 - who, packet.contents.to_vec()));
+                    }
+                    Output::Event(Event::ChannelData(data)) => {
+                        if let Ok(sent) = <[u8; 4]>::try_from(&data.data[..]) {
+                            waits.push(step - u32::from_be_bytes(sent));
+                        }
+                    }
+                    Output::Event(_) => {}
+                }
+            }
+        };
+        for step in 0..40_000_u32 {
+            let now = start + TIME * step;
+            let mut arrived: Vec<_> = Vec::new();
+            flying.retain(|(at, to, data)| {
+                let is_here = *at <= now;
+                if is_here {
+                    arrived.push((*to, data.clone()));
+                }
+                !is_here
+            });
+            for (to, data) in arrived {
+                let (source, destination) = (places[1 - to], places[to]);
+                let contents = data.as_slice().try_into().unwrap();
+                let packet = Receive { proto: Protocol::Udp, source, destination, contents };
+                both[to].handle_input(Input::Receive(now, packet)).unwrap();
+                // O motor pede que se esvazie a saída a cada pacote.
+                drain(to, &mut both[to], step, &mut flying);
+            }
+            // A voz, e um arquivo grande que ocupa o resto do caminho.
+            if step > 3000
+                && let Some(mut line) = both[0].channel(channel)
+            {
+                if step % 20 == 0 && line.write(true, &step.to_be_bytes()).unwrap_or(false) {
+                    voices += 1;
+                }
+                if line.buffered_amount() < 64 * 1024 {
+                    let _ = line.write(true, &[7; 8 * 1024]);
+                }
+            }
+            for (who, rtc) in both.iter_mut().enumerate() {
+                rtc.handle_input(Input::Timeout(now)).unwrap();
+                drain(who, rtc, step, &mut flying);
+            }
+        }
+        waits.sort_unstable();
+        let (middle, worst) = (waits[waits.len() / 2], waits[waits.len() - 1]);
+        println!("{voices} pedaços de voz, {lost} perdidos: meio {middle} ms, pior {worst} ms");
+        assert!(lost > 50 && waits.len() > 1500, "{lost} perdidos, {} chegaram", waits.len());
+        assert!(worst < 900, "a voz esperou {worst} ms");
+    }
+}
