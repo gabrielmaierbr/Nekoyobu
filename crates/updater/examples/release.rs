@@ -86,7 +86,10 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
                 let kit: Vec<_> = kit.iter().map(|name| Path::new(from).join(name)).collect();
                 let mut others = others.clone();
                 others.extend(kit.iter().map(std::path::PathBuf::as_path));
-                pack(&system.folder(&brand::NOW), program, &others, &package)?;
+                // O que já saiu antes continua o mesmo arquivo: refeito, teria outra data dentro.
+                if !package.exists() {
+                    pack(&system.folder(&brand::NOW), program, &others, &package)?;
+                }
                 println!("{}", package.display());
                 let program = match system {
                     System::Mac => &program.join("Contents").join("MacOS").join(brand::NOW.name),
