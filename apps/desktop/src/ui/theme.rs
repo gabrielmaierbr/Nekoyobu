@@ -533,7 +533,7 @@ pub fn bare(theme: &Theme, status: text_input::Status) -> text_input::Style {
 }
 
 /// Em volta de quem está escolhido, por cima de uma imagem.
-pub fn ring(theme: &Theme) -> container::Style {
+pub fn chosen_sign(theme: &Theme) -> container::Style {
     let border = border::rounded(RADIUS).width(2).color(colors(theme).accent);
     container::Style { border, ..container::Style::default() }
 }
@@ -740,7 +740,7 @@ pub fn cover(index: usize, corners: border::Radius) -> impl Fn(&Theme) -> contai
 }
 
 /// Contorno da foto por cima da imagem larga, da cor do quadro.
-pub fn chosen_sign(theme: &Theme) -> container::Style {
+pub fn ring(theme: &Theme) -> container::Style {
     let c = colors(theme);
     container::Style { border: border::rounded(RADIUS + 4.0), ..container::background(c.surface) }
 }

@@ -4612,6 +4612,8 @@ fn photos() {
         (Sign::Voice(1), colors[1]),
         (Sign::Voice(2), ([10, 90, 60], [160, 230, 90])),
         (Sign::Text(2), ([200, 200, 220], [250, 250, 255])),
+        // O escolhido: a capa e o nome continuam à vista, com o contorno.
+        (Sign::Text(1), ([20, 10, 40], [150, 30, 120])),
     ];
     for (of, (from, to)) in places {
         faces.set_sign((key, of), wide(crate::portraits::shape_of(of), from, to));
