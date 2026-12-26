@@ -28,6 +28,7 @@ fn main() {
     let words: Vec<_> = words.iter().map(String::as_str).collect();
     let result = match words[..] {
         ["ajuda" | "-h" | "--help", ..] => return println!("{HELP}"),
+        ["versao" | "-V" | "--version", ..] => return println!("{}", env!("CARGO_PKG_VERSION")),
         ["atualizar", ..] => update(),
         ["copia", ref rest @ ..] => copy(rest.first().map(PathBuf::from)),
         ["bot", key, "--", ref command @ ..] => bot::run(key, command),

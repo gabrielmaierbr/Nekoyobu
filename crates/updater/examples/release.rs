@@ -3,7 +3,7 @@
 //! ```text
 //! release key <chave>                          cria a chave, se ainda não existir
 //! release sign <chave> <versão> <pasta> <programa do Windows> <AppImage> <servidor do Windows> \
-//!     <servidor do Linux> <pasta .app do Mac, ou -> <outros arquivos>…
+//!     <servidor do Linux> <pasta .app do Mac> <outros arquivos>…    `-` no lugar do que ainda falta
 //! release docker <pacote> <compose.yml> <outros arquivos>…
 //! ```
 
@@ -94,16 +94,19 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
                 };
                 Ok(Release::of(program, &package)?)
             };
-            let linux = build(System::Linux, linux)?;
             let (windows, server) =
                 (build(System::Windows, windows)?, build(System::Server, server)?);
-            let linux_server = build(System::LinuxServer, linux_server)?;
-            // Sem um, `-`: o lançamento sai sem a versão para Mac.
-            let mac = (mac != "-").then(|| build(System::Mac, mac)).transpose()?;
+            // Sem um, `-`: o lançamento sai sem ele, que pode vir depois, com a mesma versão.
+            let some = |system, program: &str| {
+                (program != "-").then(|| build(system, program)).transpose()
+            };
+            let linux = some(System::Linux, linux)?;
+            let linux_server = some(System::LinuxServer, linux_server)?;
+            let mac = some(System::Mac, mac)?;
             let manifest = Manifest {
                 from: Some(FROM.to_owned()),
                 mac,
-                ..Manifest::new(version, windows, Some(linux), Some(server), Some(linux_server))
+                ..Manifest::new(version, windows, linux, Some(server), linux_server)
             };
             let text = serde_json::to_vec_pretty(&manifest)?;
             let name = brand::NOW.manifest;
