@@ -1,0 +1,65 @@
+Nekoyobu no Mac (English and Español below)
+
+O Mac bloqueia a primeira abertura, porque o programa não tem a assinatura
+paga da Apple. Só é preciso liberar uma vez:
+
+1. Arraste o Nekoyobu para a pasta Aplicativos.
+2. Abra o Nekoyobu. Aparece um aviso: clique em OK. Não mova para o Lixo.
+3. Abra Ajustes do Sistema, Privacidade e Segurança, e desça até o fim.
+4. Ao lado de "Nekoyobu foi bloqueado", clique em Abrir Mesmo Assim.
+5. Confirme com a senha do Mac ou o Touch ID, e clique em Abrir.
+
+O botão do passo 4 some depois de uma hora. Se não aparecer, abra o
+programa de novo e volte lá.
+
+Se o aviso disser que o programa está danificado, abra o Terminal, cole a
+linha abaixo e aperte Enter:
+
+xattr -dr com.apple.quarantine /Applications/Nekoyobu.app
+
+Para mostrar a tela, permita Gravação da Tela no mesmo lugar do passo 3.
+
+
+ENGLISH
+
+Your Mac blocks the first launch, because the program does not have the
+paid Apple signature. You only need to allow it once:
+
+1. Drag Nekoyobu to the Applications folder.
+2. Open Nekoyobu. A warning shows up: click Done. Do not move it to the Trash.
+3. Open System Settings, Privacy & Security, and scroll to the bottom.
+4. Next to "Nekoyobu was blocked", click Open Anyway.
+5. Confirm with your Mac password or Touch ID, and click Open.
+
+The button in step 4 goes away after an hour. If it is not there, open the
+program again and go back.
+
+If the warning says the program is damaged, open Terminal, paste this line
+and press Enter:
+
+xattr -dr com.apple.quarantine /Applications/Nekoyobu.app
+
+To share your screen, allow Screen Recording in the same place as step 3.
+
+
+ESPAÑOL
+
+El Mac bloquea la primera apertura, porque el programa no tiene la firma
+de pago de Apple. Solo hay que permitirlo una vez:
+
+1. Arrastra Nekoyobu a la carpeta Aplicaciones.
+2. Abre Nekoyobu. Aparece un aviso: haz clic en OK. No lo muevas a la Papelera.
+3. Abre Ajustes del Sistema, Privacidad y seguridad, y baja hasta el final.
+4. Junto a "Nekoyobu se ha bloqueado", haz clic en Abrir igualmente.
+5. Confirma con la contraseña del Mac o Touch ID, y haz clic en Abrir.
+
+El botón del paso 4 desaparece después de una hora. Si no está, abre el
+programa otra vez y vuelve.
+
+Si el aviso dice que el programa está dañado, abre Terminal, pega esta
+línea y pulsa Intro:
+
+xattr -dr com.apple.quarantine /Applications/Nekoyobu.app
+
+Para mostrar la pantalla, permite Grabación de pantalla en el mismo lugar
+del paso 3.

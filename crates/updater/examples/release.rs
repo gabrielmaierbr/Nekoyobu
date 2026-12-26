@@ -17,7 +17,7 @@ use nekoyobu_updater::{KEY, Manifest, Release, System, hex, pack};
 /// O que vai com o servidor, além do programa.
 const KIT: &str = "apps/server/docker";
 /// E com o programa do Mac.
-const MAC_KIT: &str = "tools/mac";
+const MAC_KIT: &str = "apps/desktop/mac";
 
 /// A primeira que sabe instalar um pacote com o nome de hoje.
 const FROM: &str = "0.20.0";
