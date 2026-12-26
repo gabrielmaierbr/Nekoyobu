@@ -9,7 +9,7 @@ use nekoyobu_network::FileId;
 use nekoyobu_video::{Film, Playback, Player, Screen, Sound};
 
 /// Só tipos que nenhum sistema executa: alguns abrem em outro programa.
-const KINDS: [&str; 8] = ["mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "3gp"];
+pub const KINDS: [&str; 8] = ["mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "3gp"];
 
 pub fn is_film(name: &str) -> bool {
     let kind = name.rsplit_once('.').map(|(_, kind)| kind.to_lowercase());
@@ -132,6 +132,13 @@ impl Showing {
         match &self.media {
             Media::Film(player, _) => player.pause(!player.state().paused),
             Media::Audio(player) => player.toggle(),
+        }
+    }
+
+    /// Vai a este ponto de um vídeo.
+    pub fn seek(&self, to: Duration) {
+        if let Media::Film(player, _) = &self.media {
+            player.seek(to);
         }
     }
 

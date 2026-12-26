@@ -12,6 +12,7 @@ use nekoyobu_transfer::{
     BLOCK, Digest, FileTrouble, Progress, Reader, Writer, clean_file_name, digest,
 };
 
+use super::together::TOGETHER;
 use super::{Command, Node, PING_WHILE_SENDING};
 use crate::snapshot::{Event, FileId, Transfer, TransferState};
 use crate::{Content, Proof};
@@ -423,7 +424,10 @@ impl Node {
         });
         let id = FileId { owner: Some(from), number };
         let name = clean_file_name(name);
-        self.board.tell(Event::FileOffered { id, name, size, private, group });
+        // O de um vídeo para ver junto aparece no lugar dele, e não na conversa.
+        if group != TOGETHER {
+            self.board.tell(Event::FileOffered { id, name, size, private, group });
+        }
     }
 
     fn they_take(&mut self, from: PeerId, number: u32, start: u64) {

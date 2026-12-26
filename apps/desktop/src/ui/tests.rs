@@ -952,6 +952,7 @@ fn room(people: usize) -> Snapshot {
         key: None,
         undelivered: Vec::new(),
         transfers: Vec::new(),
+        together: None,
     }
 }
 
@@ -1017,6 +1018,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         sharing: None,
         absent: 0,
         music: None,
+        cinema: None,
         full_screen: None,
     }
 }

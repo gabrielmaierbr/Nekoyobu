@@ -76,6 +76,22 @@ pub struct Stream {
     pub has_sound: bool,
 }
 
+/// O vídeo que uma sala vê junta. Cada um toca o próprio arquivo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reel {
+    /// Quem o começou.
+    pub by: PeerId,
+    pub title: String,
+    pub size: u64,
+    /// O número do arquivo que essa pessoa ofereceu.
+    pub file: u32,
+    /// Em milésimos, quando isto foi mandado.
+    pub at: u64,
+    pub paused: bool,
+    /// Cresce a cada mudança.
+    pub turn: u32,
+}
+
 /// Assinatura de uma mensagem ou arquivo, e o que quem recebe não teria como saber.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signed {
@@ -212,6 +228,8 @@ pub enum Control {
     Typing,
     /// Quem envia salvou os últimos segundos da tela desta pessoa.
     Clipped(PeerId),
+    /// O vídeo que se vê junto começou, mudou de ponto ou acabou. Desde a 0.24.0.
+    Together(Option<Reel>),
     /// Onde ninguém vê o endereço de ninguém: por quem envia, os dois podem se ligar direto. Só com
     /// os dois dizendo isto alguém conta o endereço. Desde a 0.21.0, como a de baixo.
     Near,

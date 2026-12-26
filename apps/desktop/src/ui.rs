@@ -7,6 +7,7 @@ pub mod camera;
 pub mod carry;
 pub mod categories;
 pub mod chat;
+pub mod cinema;
 pub mod cover;
 pub mod crop;
 pub mod dialog;

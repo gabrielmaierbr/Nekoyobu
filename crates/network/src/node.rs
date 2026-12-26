@@ -6,6 +6,7 @@ mod chat;
 mod continuity;
 mod files;
 mod hosting;
+mod together;
 mod video;
 
 use std::collections::HashSet;
@@ -25,6 +26,7 @@ pub use chat::Chat;
 pub use continuity::{Continuity, Returned};
 pub use files::{Files, Outgoing};
 pub use hosting::{Hosting, proven_key};
+pub use together::{Cue, Rolling, TOGETHER};
 pub use video::MyVideo;
 
 use nekoyobu_transfer::{Digest, FileTrouble, Progress};
@@ -37,7 +39,7 @@ use crate::peer::{Notice, Peer};
 use crate::room::Visitor;
 use crate::snapshot::{
     About, Arrival, Board, End, Event, FileId, Key, Listening, Path, Person, Phase, Playing,
-    Standing,
+    Standing, Together,
 };
 use crate::sockets::Sockets;
 use crate::{Look, MOST_PHOTO, Network, Photo, Preview, Rosters, Sinks, photo};
@@ -140,6 +142,7 @@ pub enum Command {
     /// Estou escrevendo, para todos ou só para esta pessoa.
     Typing(Option<PeerId>),
     Clipped(PeerId),
+    Reel(Cue),
     /// A lista da minha conta mudou, ou a de outras.
     Link(Option<Arc<Linked>>, Rosters),
     /// Encerra para todos.
@@ -185,6 +188,8 @@ pub struct Node {
     /// Ver [`Visitor::conflicts`].
     pub conflicts: u8,
     pub born: Instant,
+    /// O vídeo que se vê junto, e quando soube dele.
+    pub reel: Option<Rolling>,
 }
 
 /// Por que esta pessoa deixou de estar na sala.
@@ -434,6 +439,7 @@ impl Node {
         self.introduce_video(id);
         self.repeat_messages(id);
         self.resume_files(id);
+        self.show_reel(id);
         if self.is_host() {
             self.welcome(id);
         } else if id == self.host {
@@ -570,6 +576,7 @@ impl Node {
                     self.board.tell(Event::Clipped { by: from, of });
                 }
             }
+            Control::Together(reel) => self.hear_reel(from, reel),
             Control::Phrase(text) => {
                 if let Some(peer) = self.peer(from) {
                     peer.phrase = clean_phrase(&text);
@@ -829,6 +836,7 @@ impl Node {
         }
         self.peers.retain(|peer| !new(&members, peer.member.id));
         self.members = members;
+        self.follow_reel();
     }
 
     fn broadcast(&mut self, message: &Control) {
@@ -943,6 +951,7 @@ impl Node {
             }
             Command::Typing(None) => self.broadcast(&Control::Typing),
             Command::Typing(Some(to)) => self.send(to, &Control::Typing),
+            Command::Reel(cue) => self.cue(cue),
             Command::Clipped(of) => self.broadcast(&Control::Clipped(of)),
             Command::Phrase(phrase) => {
                 self.broadcast(&Control::Phrase(phrase.clone()));
@@ -1052,6 +1061,11 @@ impl Node {
             snapshot.video_limit = video_limit;
             snapshot.undelivered = self.chat.undelivered();
             snapshot.transfers = self.files.shown();
+            snapshot.together = self.reel.as_ref().map(|it| Together {
+                reel: it.reel.clone(),
+                since: it.since,
+                is_mine: it.reel.by == self.me.id,
+            });
             snapshot.arrivals.clear();
             if let Some(hosting) = &self.hosting {
                 snapshot.invite = hosting.ready_invite();

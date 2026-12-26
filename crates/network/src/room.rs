@@ -18,7 +18,9 @@ use nekoyobu_transfer::clean_file_name;
 
 use crate::feed::Feed;
 use crate::meeting;
-use crate::node::{Chat, Command, Continuity, Files, Hosting, MyVideo, Node, Outgoing};
+use crate::node::{
+    Chat, Command, Continuity, Cue, Files, Hosting, MyVideo, Node, Outgoing, TOGETHER,
+};
 use crate::peer::Peer;
 use crate::snapshot::{
     self, About, Board, End, Event, FileId, Key, Phase, Snapshot, Standing, View,
@@ -316,6 +318,25 @@ impl Room {
         self.command(Command::Typing(to));
     }
 
+    /// Começa um vídeo para todos verem juntos, e oferece o arquivo a quem não o tem.
+    pub fn start_reel(&self, path: PathBuf, size: u64) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let title = clean_file_name(&name);
+        let file = self.offer_file(None, path, size, TOGETHER).number;
+        self.command(Command::Reel(Cue::Start { title, size, file }));
+    }
+
+    /// Muda de ponto, pausa ou continua, para todos.
+    pub fn cue_reel(&self, at: Duration, paused: bool) {
+        let at = u64::try_from(at.as_millis()).unwrap_or(u64::MAX);
+        self.command(Command::Reel(Cue::At { at, paused }));
+    }
+
+    /// Acaba para todos. Só vale de quem começou.
+    pub fn end_reel(&self) {
+        self.command(Command::Reel(Cue::End));
+    }
+
     /// Conta a todos que salvei os últimos segundos da tela desta pessoa.
     pub fn clipped(&self, of: PeerId) {
         self.command(Command::Clipped(of));
@@ -560,6 +581,7 @@ impl Visitor {
             files: Files::default(),
             conflicts: self.conflicts,
             born: Instant::now(),
+            reel: None,
         })
     }
 
@@ -636,6 +658,7 @@ impl Visitor {
             files: Files::default(),
             conflicts: 0,
             born: Instant::now(),
+            reel: None,
         }
     }
 }

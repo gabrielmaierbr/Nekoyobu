@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use nekoyobu_domain::Role;
 use nekoyobu_protocol::{
-    Codec, Invite, Keeping, Mood, PeerId, PublicKey, Refusal, Roster, Stream, Tune, clean_name,
-    clean_text,
+    Codec, Invite, Keeping, Mood, PeerId, PublicKey, Reel, Refusal, Roster, Stream, Tune,
+    clean_name, clean_text,
 };
 
 use crate::feed::{Each, Feed};
@@ -318,6 +318,31 @@ pub struct Snapshot {
     pub undelivered: Vec<(u32, PeerId)>,
     /// Um por arquivo e pessoa.
     pub transfers: Vec<Transfer>,
+    /// O vídeo que a sala vê junta.
+    pub together: Option<Together>,
+}
+
+/// O vídeo que todos veem ao mesmo tempo, cada um com o próprio arquivo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Together {
+    pub reel: Reel,
+    pub since: Instant,
+    /// Fui eu que comecei.
+    pub is_mine: bool,
+}
+
+impl Together {
+    /// O arquivo que essa pessoa ofereceu.
+    pub fn file(&self) -> FileId {
+        let owner = (!self.is_mine).then_some(self.reel.by);
+        FileId { owner, number: self.reel.file }
+    }
+
+    /// Em que ponto ele deveria estar agora.
+    pub fn at(&self) -> Duration {
+        let passed = if self.reel.paused { Duration::ZERO } else { self.since.elapsed() };
+        Duration::from_millis(self.reel.at) + passed
+    }
 }
 
 impl Snapshot {

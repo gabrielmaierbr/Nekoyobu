@@ -138,6 +138,10 @@ pub enum Side {
     Sounds,
 }
 
+/// Com menos que isto, o vídeo que se vê junto ocupa o lugar das pessoas.
+const BESIDE_FILM: f32 = 860.0;
+const FILM_PEOPLE: f32 = 240.0;
+
 #[derive(Clone, Copy)]
 pub struct CallView<'a> {
     pub t: &'a Texts,
@@ -205,6 +209,8 @@ pub struct CallView<'a> {
     pub absent: usize,
     /// O que um bot toca aqui: a música, em que ponto está, e se posso pará-la.
     pub music: Option<(&'a nekoyobu_hub::Music, u64, bool)>,
+    /// O vídeo que todos veem juntos.
+    pub cinema: Option<super::cinema::CinemaView<'a>>,
     /// Só a tela em destaque. Dentro, se os controles aparecem.
     pub full_screen: Option<bool>,
 }
@@ -213,6 +219,12 @@ impl<'a> CallView<'a> {
     pub fn view(self) -> Element<'a, Message> {
         if matches!(self.snapshot.phase, Phase::Entering | Phase::Waiting) {
             return self.entering();
+        }
+        let cinema = self.cinema.filter(|cinema| cinema.is_in);
+        if self.full_screen.is_some()
+            && let Some(cinema) = cinema
+        {
+            return stack![behind(self.has_menu(), cinema.film())].push(self.options()).into();
         }
         if let Some(controls) = self.full_screen
             && let Some(view) = self.stage().full_screen(controls)
@@ -248,7 +260,11 @@ impl<'a> CallView<'a> {
             (_, true) => 21,
             _ => 22,
         };
-        container(enter(mode, stage)).height(Fill).into()
+        let stage = container(enter(mode, stage)).height(Fill);
+        let Some(cinema) = self.cinema.filter(|cinema| cinema.is_in) else { return stage.into() };
+        // As pessoas continuam à vista, ao lado do vídeo.
+        let beside = (size.width > BESIDE_FILM).then(|| stage.width(FILM_PEOPLE));
+        row![enter(23_u64, cinema.film())].push(beside).spacing(SPACE).height(Fill).into()
     }
 
     /// O palco, o que está aberto ao lado e a barra de controles.
@@ -275,7 +291,9 @@ impl<'a> CallView<'a> {
         let old = || Some(container(panel(self.leaving?.side?)).align_right(Fill).into());
         let above = passing(above, || old().filter(|_| self.side.is_none()));
         let middle = row![block(middle)].push(beside).spacing(SPACE).height(Fill);
-        let page = column![stack![middle].push(above)].push(self.music()).push(self.dock(size));
+        let page = column![stack![middle].push(above)].push(self.music());
+        let page =
+            page.push(self.cinema.map(super::cinema::CinemaView::strip)).push(self.dock(size));
         let page = page.spacing(SPACE);
         stack![page]
             .push(passing(self.leave_menu.then(|| self.menu()), || {
@@ -700,10 +718,16 @@ impl<'a> CallView<'a> {
             let button = tool(Icon::Sidebar, Kind::Quiet);
             hint(button.on_press(Message::HideChannels(!is_hidden)), label, hint::Side::Below)
         });
+        let films = (nekoyobu_video::PLAYS_FILMS && self.cinema.is_none()).then(|| {
+            let films = tool(Icon::Film, Kind::Quiet);
+            let films = films.on_press(Message::Cinema(crate::app::CinemaMessage::Choose));
+            hint(films, self.t.share.together, hint::Side::Below)
+        });
         row![]
             .push(channels)
             .push(self.name())
             .push(space::horizontal())
+            .push(films)
             .push(sounds)
             .push(side(Icon::Chat, self.t.chat.button, unread, Side::Chat))
             .push(side(Icon::People, t.people_button, None, Side::People))

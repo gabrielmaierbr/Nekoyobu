@@ -92,6 +92,7 @@ pub use window_place::Seen;
 pub mod alerts;
 pub mod backup;
 mod carry;
+mod cinema;
 mod circle;
 mod clips;
 mod computers;
@@ -124,6 +125,7 @@ use voice::Seat;
 pub use alerts::Told;
 use alerts::{Lead, Topic};
 pub use carry::{Carry, CarryMessage};
+pub use cinema::CinemaMessage;
 pub use circle::{to_friend, to_other};
 pub use computers::Shown as Computers;
 pub use doors::DoorMessage;
@@ -397,6 +399,7 @@ pub enum Message {
     /// Abre ou fecha as opções de status, no meu cartão.
     ShowMoods(bool),
     Recovery(recovery::RecoveryMessage),
+    Cinema(CinemaMessage),
     /// Desfoca as conversas recentes da tela inicial.
     BlurTalks(bool),
     /// Entrar sem a tela que vem antes, daqui para a frente.
@@ -660,6 +663,8 @@ pub struct App {
     unlinking: Option<recovery::Asking>,
     /// O código de recuperação à mostra.
     recovery: Option<recovery::Recovery>,
+    /// O vídeo que vejo com quem está na chamada.
+    cinema: cinema::Cinema,
     /// Já foi oferecido desde que entrei.
     code_offered: bool,
     /// Não fui eu quem entrou no outro computador.
@@ -943,6 +948,7 @@ impl App {
             computers,
             unlinking: None,
             recovery: None,
+            cinema: cinema::Cinema::default(),
             code_offered: false,
             suspects: false,
             new_links: None,
@@ -1213,7 +1219,7 @@ impl App {
                 if let Some(cues) = &self.cues {
                     cues.choose_output(choice.id.clone());
                 }
-                if let Some(showing) = &self.talk.showing {
+                for showing in self.talk.showing.iter().chain(&self.cinema.showing) {
                     showing.choose_output(choice.id.clone());
                 }
                 self.settings.audio.output = choice.id;
@@ -1481,6 +1487,7 @@ impl App {
             }
             Message::OpenSettings => self.open_settings(Tab::ALL[0]),
             Message::OpenVoice => self.open_settings(Tab::Voice),
+            Message::Cinema(message) => return self.cinema(message),
             Message::Recovery(message) => return self.recovery(message),
             Message::OpenProfile => {
                 self.close_profile();
@@ -3925,6 +3932,7 @@ impl App {
         self.follow_looks();
         self.follow_sounds();
         self.follow_music();
+        self.follow_cinema();
         self.follow_speech();
         self.follow_reminders();
         let friends = Task::batch([
@@ -3961,7 +3969,7 @@ impl App {
             return Task::batch([files, self.open_pictures()]);
         }
         // A tela que estava cheia acabou.
-        if self.full_screen.is_some() && self.focus.is_none() {
+        if self.full_screen.is_some() && self.focus.is_none() && !self.is_at_cinema() {
             return Task::batch([files, self.set_full_screen(false)]);
         }
         files
@@ -3998,6 +4006,7 @@ impl App {
                 .showing
                 .as_ref()
                 .is_some_and(|film| film.screen().is_some() && !film.state().paused)
+                || self.cinema.showing.as_ref().is_some_and(|film| !film.state().paused)
         };
         let is_seen = call.sharing().is_some() || self.tiles.iter().any(is_video) || is_playing();
         Some(if is_seen { Awake::Screen } else { Awake::Computer })
@@ -4411,6 +4420,7 @@ impl App {
             || self.camera_page.is_some()
             || self.talk.is_playing()
             || self.circle.is_showing()
+            || self.cinema.showing.is_some()
             || self.hubs.lives.iter().any(|live| live.talk.is_playing())
             || !self.faces.is_empty()
             || self.tiles.iter().any(|tile| tile.screen.is_some())
@@ -4737,6 +4747,7 @@ impl App {
             sharing: call.sharing().map(|sharing| sharing.has_sound().then_some(sharing.muted)),
             absent: self.absent().len(),
             music: self.my_music(),
+            cinema: self.cinema_view(),
             full_screen: self.full_screen.map(|moved| moved.elapsed() < CONTROLS),
         })
     }
