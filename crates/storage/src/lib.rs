@@ -1309,6 +1309,7 @@ mod tests {
                 stop_drawing: Some("ctrl+2E".into()),
             },
             rooms: vec![SavedRoom {
+                pin: Some("sal hash".into()),
                 name: "Sala “X”".into(),
                 people: vec!["Bia".into()],
                 keys: vec!["ab".into()],
