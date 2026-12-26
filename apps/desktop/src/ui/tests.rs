@@ -100,6 +100,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         friends: friends(t, Box::leak(Box::default())),
         only_friends: false,
         blurs: false,
+        hides_channels: false,
         servers: &[],
         hubs: no_hubs(),
         mini: None,

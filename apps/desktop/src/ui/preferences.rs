@@ -347,7 +347,7 @@ impl<'a> Preferences<'a> {
         let all = Ready::ALL
             .map(|it| chip(it.name(self.t), ready == Some(it), PhotoMessage::Effect(Some(it))));
         let own = chip(t.effect_own, has_one && ready.is_none(), PhotoMessage::ChooseEffect);
-        let template = small(t.effect_template, Kind::Quiet, theme::MEDIUM);
+        let template = small(t.effect_template, Kind::Quiet, theme::LARGE);
         let template = template.on_press(send(PhotoMessage::Template)).into();
         let all = [none].into_iter().chain(all).chain([own, template]);
         let all = row(all).spacing(8).wrap();

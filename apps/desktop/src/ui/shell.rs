@@ -32,6 +32,9 @@ const START: f32 = 40.0;
 pub const SIDE: f32 = 284.0;
 pub const RAIL: f32 = 66.0;
 
+/// Para a coluna recolhida surgir com suavidade.
+const FOLDED: u64 = 900;
+
 /// Altura da linha do jogo aberto.
 const GAME: f32 = 42.0;
 
@@ -191,7 +194,8 @@ impl<'a> Shell<'a> {
             let me = me.push(self.home.gear());
             let me = me.spacing(6).align_x(Center);
             let me = container(me).padding([9, 0]).center_x(Fill).style(theme::block);
-            return column![block(self.home.rail(self.server)), me].spacing(GAP).width(RAIL).into();
+            let all = column![block(self.home.rail(self.server)), me].spacing(GAP).width(RAIL);
+            return enter(FOLDED, all);
         }
         let hub = self.home.hub();
         let live = self.server.and_then(|index| {

@@ -87,6 +87,8 @@ pub struct Home<'a> {
     pub only_friends: bool,
     /// As conversas recentes ficam desfocadas até o mouse chegar.
     pub blurs: bool,
+    /// Na chamada, só os ícones dos servidores, sem os canais.
+    pub hides_channels: bool,
     pub servers: &'a [SavedServer],
     pub hubs: &'a Hubs,
     /// A chamada em andamento.

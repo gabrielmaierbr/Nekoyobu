@@ -219,12 +219,18 @@ impl<'a> CallView<'a> {
         {
             return stack![behind(self.has_menu(), view)].push(self.options()).into();
         }
-        let shell =
-            Shell { home: self.home, server: self.server, roomy: WHOLE_SIDE, is_start: false };
+        let shell = self.shell();
         let screen = responsive(move |window| {
             shell.around(window, self.top(window), responsive(move |size| self.page(size)))
         });
         self.layered(screen)
+    }
+
+    /// Com os canais recolhidos, a coluna da esquerda fica só com os ícones, e o palco cresce.
+    fn shell(self) -> Shell<'a> {
+        let is_hidden = self.server.is_some() && self.home.hides_channels;
+        let roomy = if is_hidden { f32::INFINITY } else { WHOLE_SIDE };
+        Shell { home: self.home, server: self.server, roomy, is_start: false }
     }
 
     /// Quem está aqui: sozinho, só vozes, ou com telas e câmeras.
@@ -635,8 +641,7 @@ impl<'a> CallView<'a> {
     }
 
     fn entering(self) -> Element<'a, Message> {
-        let shell =
-            Shell { home: self.home, server: self.server, roomy: WHOLE_SIDE, is_start: false };
+        let shell = self.shell();
         let wait = move || enter(24_u64, block(container(self.waiting()).center(Fill)));
         responsive(move |size| shell.around(size, space(), wait())).into()
     }
@@ -687,7 +692,18 @@ impl<'a> CallView<'a> {
             .hub()
             .has_sounds()
             .then(|| side(Icon::Music, self.t.hub.sounds, None, Side::Sounds));
-        row![self.name(), space::horizontal()]
+        // Em uma janela estreita eles já não cabem.
+        let channels = self.server.filter(|_| size.width >= WHOLE_SIDE).map(|_| {
+            let is_hidden = self.home.hides_channels;
+            let t = &self.t.hub;
+            let label = if is_hidden { t.show_channels } else { t.hide_channels };
+            let button = tool(Icon::Sidebar, Kind::Quiet);
+            hint(button.on_press(Message::HideChannels(!is_hidden)), label, hint::Side::Below)
+        });
+        row![]
+            .push(channels)
+            .push(self.name())
+            .push(space::horizontal())
             .push(sounds)
             .push(side(Icon::Chat, self.t.chat.button, unread, Side::Chat))
             .push(side(Icon::People, t.people_button, None, Side::People))

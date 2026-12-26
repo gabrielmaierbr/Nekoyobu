@@ -389,6 +389,8 @@ pub enum Message {
     Clipped(PeerId, Option<PathBuf>),
     /// Mostra o último na pasta, ou fecha o aviso.
     ShowClip(bool),
+    /// Recolhe ou mostra os canais do servidor na tela da chamada.
+    HideChannels(bool),
     /// Desfoca as conversas recentes da tela inicial.
     BlurTalks(bool),
     /// Entrar sem a tela que vem antes, daqui para a frente.
@@ -1338,6 +1340,10 @@ impl App {
             }
             Message::OnlyFriends(on) => {
                 self.settings.interface.only_friends = on;
+                self.persist();
+            }
+            Message::HideChannels(on) => {
+                self.settings.interface.hide_channels = on;
                 self.persist();
             }
             Message::BlurTalks(on) => {
@@ -3293,6 +3299,7 @@ impl App {
             music_volume: self.settings.sounds.music,
             only_friends: self.settings.interface.only_friends,
             blurs: self.settings.interface.blur_talks,
+            hides_channels: self.settings.interface.hide_channels,
             mini: self.mini(),
             known: &self.settings.people,
             online: self.people_online(),

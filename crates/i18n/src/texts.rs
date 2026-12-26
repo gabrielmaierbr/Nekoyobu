@@ -793,6 +793,8 @@ pub struct HubTexts {
     pub quiet_channel: &'static str,
     pub quiet_server: &'static str,
     pub unquiet_server: &'static str,
+    pub hide_channels: &'static str,
+    pub show_channels: &'static str,
     pub unquiet_channel: &'static str,
     pub marked: fn(&str, &str) -> String,
     pub create: &'static str,

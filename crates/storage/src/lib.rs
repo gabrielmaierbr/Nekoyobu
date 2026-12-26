@@ -61,6 +61,8 @@ pub struct Interface {
     pub only_friends: bool,
     /// Desfoca as conversas recentes até o mouse chegar.
     pub blur_talks: bool,
+    /// Na tela da chamada, a lista de canais do servidor fica recolhida.
+    pub hide_channels: bool,
     /// Os últimos emojis usados, o mais novo primeiro.
     pub emojis: Vec<String>,
     /// Como apareço para os outros, e até quando, em segundos desde 1970.
@@ -140,6 +142,7 @@ impl Default for Interface {
             approval: true,
             only_friends: false,
             blur_talks: false,
+            hide_channels: false,
             emojis: Vec::new(),
             mood: String::new(),
             mood_until: None,
@@ -1183,6 +1186,7 @@ mod tests {
                 approval: false,
                 only_friends: true,
                 blur_talks: true,
+                hide_channels: true,
                 emojis: vec!["🔥".into()],
                 mood: "ocupado".into(),
                 mood_until: Some(1_800_000_000),
