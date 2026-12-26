@@ -3862,6 +3862,7 @@ impl App {
         let Waiting { goal, engine, camera, .. } = *waiting;
         let muted = self.settings.audio.join_muted;
         (self.saved_as, self.invited, self.created) = (None, false, false);
+        self.rings.is_between_two = false;
         self.talk.journal.begin();
         self.met.clear();
         self.pings = Pings::default();
@@ -3893,6 +3894,7 @@ impl App {
                 let room = if room_name.is_empty() { usual() } else { room_name };
                 let keep = self.settings.interface.keep_rooms && !self.rings.is_private;
                 self.created = keep;
+                self.rings.is_between_two = self.settings.interface.keep_rooms && !keep;
                 let keeping = if keep { self.keeping() } else { Keeping::Nobody };
                 let about = About { keeping, ..room.as_str().into() };
                 // Com um servidor meu que sirva, ninguém da sala vê o IP de ninguém. Entre dois
@@ -3997,6 +3999,7 @@ impl App {
         self.portraits.follow_focus(Instant::now());
         self.rest_stickers();
         self.follow_profile();
+        self.follow_company();
         self.remember_room(false);
         self.refresh_tiles();
         self.follow_awake();

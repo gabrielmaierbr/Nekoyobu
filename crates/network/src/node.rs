@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 
 use nekoyobu_domain::MAX_PEOPLE;
 use nekoyobu_protocol::{
-    Codec, Control, Invite, Linked, Member, Mood, PeerId, Pens, Presence, PublicKey, Sketch,
-    Stream, clean_name, clean_phrase, judge, number_of,
+    Codec, Control, Invite, Keeping, Linked, Member, Mood, PeerId, Pens, Presence, PublicKey,
+    Sketch, Stream, clean_name, clean_phrase, judge, number_of,
 };
 
 pub use chat::Chat;
@@ -125,6 +125,8 @@ pub enum Command {
     Remove(PeerId),
     MakeHost(PeerId),
     Rename(String),
+    /// Quem pode salvar a sala passa a ser outro. Só quem a criou pede.
+    Keep(Keeping),
     /// Sou o dono e quero ser o anfitrião.
     Claim,
     /// O ponto de encontro deste lugar da lista atendeu ou caiu.

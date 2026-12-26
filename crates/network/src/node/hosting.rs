@@ -134,6 +134,11 @@ impl Node {
             Command::Remove(id) => self.expel(id),
             Command::MakeHost(id) => self.hand_over(id),
             Command::Rename(name) => self.rename(&name),
+            Command::Keep(keeping) => {
+                self.about.keeping = keeping;
+                self.share_about();
+                self.publish();
+            }
             Command::Meeting(place, status) => self.met(place, status),
             _ => {}
         }

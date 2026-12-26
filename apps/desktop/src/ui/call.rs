@@ -1051,8 +1051,9 @@ impl<'a> CallView<'a> {
         });
         let pens = (!self.snapshot.people.is_empty()).then(|| {
             let head = container(caption(t.draw_who)).padding(Padding::from([4, 12]).top(8));
-            let people = widgets::scroll(column(people).spacing(2));
-            let people = container(people).max_height(180);
+            // Só do tamanho dos nomes. Com muita gente, rola.
+            let is_long = self.snapshot.people.len() > 5;
+            let people = super::extra::up_to(166.0, column(people).spacing(2), is_long);
             column![head, everyone, people].spacing(2)
         });
         let list = column![

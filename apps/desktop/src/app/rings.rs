@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use iced::{Task, window};
-use nekoyobu_network::{Invite, Mood, PublicKey};
+use nekoyobu_network::{Invite, Keeping, Mood, PublicKey};
 use nekoyobu_storage::{Bond, Friend, SavedServer};
 
 use super::alerts::{Lead, Topic};
@@ -41,6 +41,8 @@ pub struct Rings {
     next: Vec<PublicKey>,
     /// A próxima sala é só para esta conversa, e não fica salva.
     pub is_private: bool,
+    /// A de agora é uma dessas, e foi este programa que a abriu.
+    pub is_between_two: bool,
     /// O aviso por cima de outro programa.
     pub window: Option<window::Id>,
 }
@@ -254,6 +256,18 @@ impl App {
         self.rings.is_private = false;
     }
 
+    /// Uma chamada entre dois amigos não fica salva. Com a terceira pessoa ela virou uma sala, e passa a
+    /// aparecer nas recentes de todos.
+    pub(super) fn follow_company(&mut self) {
+        let Stage::Call(call) = &self.stage else { return };
+        let snapshot = &call.snapshot;
+        let is_group = snapshot.people.iter().filter(|person| person.connected).count() > 1;
+        if self.rings.is_between_two && snapshot.is_host && is_group {
+            call.room().keep(Keeping::Owner);
+            self.rings.is_between_two = false;
+        }
+    }
+
     /// Amigos online que já estiveram nesta sala salva e não estão nela agora.
     pub(super) fn absent(&self) -> Vec<PublicKey> {
         let Stage::Call(call) = &self.stage else { return Vec::new() };
@@ -351,6 +365,47 @@ mod tests {
         app.rings.calling = late.map(|at| (key, at)).into_iter().collect();
         let _ = app.follow_calls();
         assert!(app.rings.calling.is_empty() && app.news.is_some());
+    }
+
+    /// Só os dois, ela não fica salva. Quando chega a terceira pessoa, fica para todos, e só quem a abriu
+    /// a reabre.
+    #[test]
+    fn a_call_that_becomes_a_group_is_remembered() {
+        use super::super::tests::{call, until};
+        let (mut ana, mut leo, mut bia) = (app("Ana"), app("Leo"), app("Bia"));
+        ana.room_name = "Ana e Leo".into();
+        ana.prepare(Goal::Create);
+        ana.rings.is_private = true;
+        ana.enter();
+        ana.rings.is_private = false;
+        until([&mut ana, &mut leo], "convite", |ana, _| call(ana).snapshot.invite.is_some());
+        let invite = call(&ana).snapshot.invite.clone().unwrap();
+        let enter = |app: &mut App| {
+            app.prepare(Goal::Join(invite.clone()));
+            app.enter();
+        };
+        let present =
+            |app: &App| call(app).snapshot.people.iter().filter(|person| person.connected).count();
+        enter(&mut leo);
+        until([&mut ana, &mut leo], "os dois", |ana, leo| present(ana) == 1 && present(leo) == 1);
+        let start = Instant::now();
+        until([&mut ana, &mut leo], "um tempo", |_, _| start.elapsed().as_millis() > 400);
+        assert!(ana.settings.rooms.is_empty() && leo.settings.rooms.is_empty());
+        enter(&mut bia);
+        until([&mut ana, &mut bia], "a terceira", |_, bia| {
+            let _ = leo.update(Message::Tick);
+            bia.settings.rooms.len() == 1
+        });
+        until([&mut ana, &mut leo], "salva para todos", |ana, leo| {
+            [ana, leo].iter().all(|it| it.settings.rooms.len() == 1)
+        });
+        assert_eq!(leo.settings.rooms[0].name, "Ana e Leo");
+        assert!(leo.settings.rooms[0].is_locked() && !ana.settings.rooms[0].is_locked());
+        // Continua lá depois que todos saem.
+        for app in [&mut bia, &mut leo, &mut ana] {
+            app.close_call(false);
+            assert!(app.settings.rooms.len() == 1 && !app.settings.rooms[0].passing);
+        }
     }
 
     #[test]

@@ -397,6 +397,11 @@ impl Room {
         self.command(Command::Rename(name.to_owned()));
     }
 
+    /// Muda quem pode salvar a sala. Só o anfitrião.
+    pub fn keep(&self, keeping: Keeping) {
+        self.command(Command::Keep(keeping));
+    }
+
     /// O dono da sala pede para ser o anfitrião.
     pub fn claim(&self) {
         self.command(Command::Claim);
