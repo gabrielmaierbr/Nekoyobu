@@ -38,8 +38,8 @@ sleep 5; photo inicio
 kill -0 $pid || { cat "$photos/saida.txt"; fail "fechou sozinho"; }
 id=$(window); xdotool windowfocus --sync "$id" || true
 calm
-# Nove controles até “Criar sala”. Prova também o teclado.
-for _ in 1 2 3 4 5 6 7 8 9; do xdotool key Tab; sleep 0.15; done; xdotool key Return; sleep 3; photo antes
+# Oito controles até “Criar sala”. Prova também o teclado.
+for _ in 1 2 3 4 5 6 7 8; do xdotool key Tab; sleep 0.15; done; xdotool key Return; sleep 3; photo antes
 join; sleep 8; photo sala
 own="$home/.local/share/Nekoyobu"; ls -la "$own/Settings"
 [ -s "$own/Settings/identity.toml" ] || fail "não guardou a identidade"

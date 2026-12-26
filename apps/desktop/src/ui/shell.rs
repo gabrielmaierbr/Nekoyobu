@@ -221,9 +221,7 @@ impl<'a> Shell<'a> {
             let me = me.push(self.home.gear());
             let me = me.spacing(6).align_x(Center);
             let me = container(me).padding([9, 0]).center_x(Fill).style(theme::block);
-            let all = column![block(self.home.rail(self.server, self.is_start)), me]
-                .spacing(GAP)
-                .width(RAIL);
+            let all = column![block(self.home.rail(self.server)), me].spacing(GAP).width(RAIL);
             return enter(FOLDED, all);
         }
         let hub = self.home.hub();
@@ -234,10 +232,10 @@ impl<'a> Shell<'a> {
         let shown = live.as_ref().map_or(1, |(index, ..)| 2 + *index as u64);
         let list = match live {
             Some((index, saved, live)) => {
-                let rail = container(self.home.rail(self.server, self.is_start)).width(RAIL - 2.0);
+                let rail = container(self.home.rail(self.server)).width(RAIL - 2.0);
                 row![rail, upright(), HubView::channels(hub, index, saved, live)].into()
             }
-            None => self.home.list(self.is_start),
+            None => self.home.list(),
         };
         let mini = self.mini().map(|mini| self.call(mini));
         column![block(enter(shown, list))]

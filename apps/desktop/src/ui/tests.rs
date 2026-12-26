@@ -517,7 +517,7 @@ fn a_voice_channel_hides_who_is_in_it() {
             let (_, items) = view.sign_options(0, Sign::Voice(voice)).unwrap();
             assert!(items.iter().any(|it| matches!(it, Item::Action(name, _) if *name == label)));
             // Na tela inicial, o canal continua ali, com a seta que o abre de novo.
-            let side = || Home { servers: &servers, hubs: &hubs, ..home(t) }.list(true);
+            let side = || Home { servers: &servers, hubs: &hubs, ..home(t) }.list();
             assert!(simulate(side(), USUAL).find("voz").is_ok());
             assert_eq!(simulate(side(), USUAL).find("Leo").is_err(), is_shut);
             assert!(keyboard::sent_by(side(), USUAL).iter().any(is_arrow));
@@ -1622,7 +1622,7 @@ fn a_voice_channel_folds_little_by_little() {
         is_shut.set(false);
         let view = iced::widget::responsive(|_| {
             let home = Home { servers: servers(is_shut.get()), hubs: &hubs, ..home(t) };
-            if name == "inicio" { home.list(true) } else { home.hub().view(HubPage::Talk(0)) }
+            if name == "inicio" { home.list() } else { home.hub().view(HubPage::Talk(0)) }
         });
         let mut screen = simulate(Element::new(Nudge(view.into(), &changed)), USUAL);
         let draw = |screen: &mut Simulator<'_, Message>| {
@@ -2229,7 +2229,7 @@ fn voices_show_only_who_the_person_wants() {
     let t = Language::PortugueseBrazil.texts();
     let (servers, mut hubs) = hub(nekoyobu_hub::Role::Owner);
     let has = |hubs: &Hubs, only_friends, me, name: &str| {
-        let view = Home { servers: &servers, hubs, only_friends, me, ..home(t) }.list(true);
+        let view = Home { servers: &servers, hubs, only_friends, me, ..home(t) }.list();
         simulate(view, USUAL).find(name).is_ok()
     };
     let (ana, me) = (Some(PublicKey([9; 32])), Some(PublicKey([1; 32])));

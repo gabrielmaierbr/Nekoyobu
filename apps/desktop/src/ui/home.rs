@@ -242,19 +242,11 @@ impl<'a> Home<'a> {
     }
 
     /// Os servidores, e quem está conversando em cada um.
-    pub fn list(self, is_start: bool) -> Element<'a, Message> {
-        let start = text(self.t.home.start).size(14).font(fonts::BOLD);
-        let start = row![mark(Icon::Home, 17.0), widgets::level(start)].spacing(11);
-        let start = button(container(start.align_y(Center)).center_y(Fill))
-            .kind(if is_start { Kind::Selected } else { Kind::Quiet })
-            .padding([0, 13])
-            .width(Fill)
-            .height(theme::CONTROL_LARGE - 2.0)
-            .on_press(go(None));
+    pub fn list(self) -> Element<'a, Message> {
         let label = super::sheet::group(self.t.hub.title);
         let head = row![label, space::horizontal(), self.add(theme::CONTROL_SMALL)];
-        let head = container(head.align_y(Center)).padding(Padding::from([0, 8]).top(8));
-        let mut rows = vec![start.into(), head.into()];
+        let head = container(head.align_y(Center)).padding([0, 8]);
+        let mut rows = vec![head.into()];
         if self.servers.is_empty() {
             let choices =
                 [(self.t.hub.join, HubDialog::Enter), (self.t.hub.create, HubDialog::Create)];
@@ -417,7 +409,7 @@ impl<'a> Home<'a> {
     }
 
     /// Só os ícones: na janela estreita, e ao lado dos canais.
-    pub fn rail(self, shown: Option<usize>, is_start: bool) -> Element<'a, Message> {
+    pub fn rail(self, shown: Option<usize>) -> Element<'a, Message> {
         let center = |content: Element<'a, Message>| container(content).center_x(Fill).into();
         let tile = |face: Element<'a, Message>, is_shown, name: String, press: Option<Message>| {
             let tile = button(iced::widget::center(face))
@@ -428,10 +420,7 @@ impl<'a> Home<'a> {
                 .on_press_maybe(press);
             hint::hint(tile, name, hint::Side::Below)
         };
-        let start =
-            icons::icon(Icon::Home, 19.0, if is_start { |c| c.accent } else { |c| c.secondary });
-        let start = tile(start.into(), is_start, self.t.home.start.to_owned(), Some(go(None)));
-        let mut rows: Vec<Element<'a, Message>> = vec![center(start)];
+        let mut rows: Vec<Element<'a, Message>> = Vec::new();
         for (index, saved) in self.servers.iter().enumerate() {
             let face = self.server_face(index, saved, LARGE);
             let press = Some(go(Some(Self::page_of(index, saved))));

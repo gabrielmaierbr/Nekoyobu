@@ -267,8 +267,6 @@ fn a_click_hides_the_ring_and_holding_does_not_repeat() {
         [Message::Friends(crate::ui::friends::FriendsMessage::CopyId)]
     ));
     keyboard.tab();
-    assert!(matches!(keyboard.press(Named::Enter)[..], [Message::Hub(_)]));
-    keyboard.tab();
     assert!(matches!(
         keyboard.press(Named::Enter)[..],
         [Message::Menu(Some(Menu { target: Target::Servers, at: None }))]
