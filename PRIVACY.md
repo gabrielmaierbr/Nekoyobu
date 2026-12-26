@@ -18,7 +18,7 @@ Dois servidores, um principal e um de reserva, apresentam quem tem o convite a q
 | **O que não veem** | A senha do convite, apelidos, IDs, quem é amigo de quem e o conteúdo dos pedidos, que chegam cifrados |
 | **Para quê** | Ligar as pessoas que pediram para entrar na mesma sala, ou que são amigas, e barrar excesso de conexões |
 | **Base legal** | Execução do serviço pedido por você (LGPD, art. 7º, V) e segurança (art. 7º, IX) |
-| **O que fica salvo neles** | Só uma marca de quem abriu a sala ou atende pelo ID, sem nome nem IP, apagada cerca de dez minutos depois. **Um pedido de amizade** para quem está com o programa fechado espera ali, cifrado, até a pessoa abrir o programa, até quem pediu desistir ou por um mês. Não há registro de visitas |
+| **O que fica salvo neles** | Só uma marca de quem abriu a sala ou atende pelo ID, sem nome nem IP, apagada cerca de dez minutos depois. **Um pedido de amizade** para quem está com o programa fechado espera ali, cifrado, até a pessoa abrir o programa, até quem pediu desistir ou por um mês. Não há registro de visitas **Se você vinculou mais de um computador**, a sua lista de amigos também espera ali por até 30 dias, cifrada com a chave da sua conta: só os seus computadores a abrem. |
 
 Os servidores também **carimbam a hora** do registro das conversas. O seu computador manda só um resumo (SHA-256), que não revela o conteúdo, e recebe a hora assinada. Nada disso fica salvo neles.
 
@@ -54,6 +54,8 @@ Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto, 
 
 - Quem hospeda pode ler os canais e os arquivos, e vê o seu IP, o seu ID, o seu nome e quando você está com o programa aberto.
 - Nos canais de voz, quem hospeda e os membros veem quem está em cada um. Em um servidor na internet, como uma VPS, voz, tela e câmera passam por ele, já cifradas, para um membro não ver o IP do outro, e nada disso fica salvo nele. **Duas pessoas que são amigas, ou que se conferiram uma à outra,** se ligam direto, e uma pode ver o IP da outra, como na lista de amigos. Os dois lados precisam ter escolhido.
+- **Ao transmitir a tela em um canal de voz**, uma imagem parada e pequena dela vai ao servidor de tempos em tempos, para quem pode entrar no canal a ver antes. Ela não fica salva e some quando a transmissão acaba, mas quem hospeda poderia vê-la. Dá para desligar em **Prévia no servidor**, na tela de compartilhar.
+- **Punições:** o servidor guarda o tipo, o prazo e o motivo que a administração escreveu, e quem as deu. A pessoa punida lê tudo isso. Guarda também quem aceitou as regras.
 - **Em um servidor na casa de alguém**, voz, tela e câmera vão direto entre os computadores de quem está no canal, e **os membros podem ver o IP uns dos outros**. O mesmo vale se quem hospeda desligar o repasse. Um programa anterior à versão 0.21.0 continua passando pelo servidor.
 - A conversa escrita de cada canal de voz fica salva no servidor, como a dos outros canais. A administração pode silenciar alguém, e o servidor lembra disso até ser desfeito.
 - O que você escreve leva a sua assinatura, e o programa de quem lê a confere: quem hospeda não consegue trocar as suas palavras.
