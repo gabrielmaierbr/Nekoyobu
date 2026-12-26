@@ -8,21 +8,18 @@
   // O endereço padrão da Cloudflare mostra o nome da conta.
   "workers_dev": false,
   "preview_urls": false,
-  // O endereço antigo leva ao mesmo lugar, para quem ainda não atualizou da 0.23.0. Quando todos tiverem
-  // atualizado, tirar a segunda linha e apagar o servidor `bandolargo-servidor`.
-  "routes": [
-    { "pattern": "nekoyobu-servidor.gmaier.com.br", "custom_domain": true },
-    { "pattern": "bandolargo-servidor.gmaier.com.br", "custom_domain": true }
-  ],
+  "routes": [{ "pattern": "nekoyobu-servidor.gmaier.com.br", "custom_domain": true }],
   "durable_objects": {
     "bindings": [
-      { "name": "ROOMS", "class_name": "Room" },
-      { "name": "ONLINE", "class_name": "Online" }
+      { "name": "ROOMS", "class_name": "Meeting" },
+      { "name": "ONLINE", "class_name": "Presence" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Room"] },
-    { "tag": "v2", "new_sqlite_classes": ["Online"] }
+    { "tag": "v2", "new_sqlite_classes": ["Online"] },
+    // A Cloudflare dá o nome do Worker ao que ele guarda, e não o troca depois. Outras classes, outro nome.
+    { "tag": "v3", "new_sqlite_classes": ["Meeting", "Presence"] }
   ],
   "ratelimits": [
     { "name": "LIMIT", "namespace_id": "4780", "simple": { "limit": 60, "period": 60 } }

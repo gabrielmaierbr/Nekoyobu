@@ -110,7 +110,7 @@ async function stamp(env, hash) {
  * Conta as ligações abertas. O total de agora é a resposta de cada sinal de vida: quem está ligado
  * fica sabendo em até 25 segundos, sem ninguém precisar acordar. Não guarda de quem são as ligações.
  */
-export class Online extends DurableObject {
+export class Presence extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     if (ctx.getWebSocketAutoResponse() === null) this.answer(0);
@@ -169,7 +169,7 @@ export class Online extends DurableObject {
   }
 }
 
-export class Room extends DurableObject {
+export class Meeting extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     // Respondido sem acordar a sala.
@@ -363,6 +363,11 @@ export class Room extends DurableObject {
     else if (!this.host()) await this.ctx.storage.deleteAll();
   }
 }
+
+// As duas de antes, com o nome antigo do servidor na Cloudflare. Ninguém mais as procura: só terminam o
+// que tinham a esquecer.
+export class Room extends Meeting {}
+export class Online extends Presence {}
 
 /** O número de um pedido à espera sai do começo do nome dele, para a resposta achar o caminho. */
 function numberOf(name) {
