@@ -17,3 +17,8 @@ Apache 2.0, e uma mudança só: um pedaço perdido é repetido depois de 300 ms,
 de um servidor na casa de alguém, a voz espera atrás dele. A espera por uma confirmação é de até
 200 ms: menos que isso repetiria à toa. Para medir: teste
 `a_lost_piece_does_not_hold_the_voice_for_long`, em `crates/network/src/tunnel.rs`.
+
+`cryoglyph` é a 0.1.0 de [hecrj](https://github.com/iced-rs/cryoglyph), com licença MIT, Apache 2.0 ou
+Zlib, e uma mudança só, em `src/shader.wgsl`: quanto mais clara a letra, mais a beira dela conta. Sem
+isto, texto claro em fundo escuro sai fino e parece serrilhado. Para ver: teste
+`photo_of_the_letters`, em `apps/desktop/src/ui/tests.rs`, que amplia as letras.

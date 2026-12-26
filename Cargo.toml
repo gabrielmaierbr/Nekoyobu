@@ -5,6 +5,7 @@ exclude = ["vendor"]
 
 # Nenhuma janela é desenhada mais de 90 vezes por segundo. Ver vendor/README.md.
 [patch.crates-io]
+cryoglyph = { path = "vendor/cryoglyph" }
 iced_winit = { path = "vendor/iced_winit" }
 sctp-proto = { path = "vendor/sctp-proto" }
 windows-capture = { path = "vendor/windows-capture" }

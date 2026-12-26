@@ -5843,3 +5843,26 @@ fn what_closes_leaves_softly_and_out_of_the_way() {
     }
     enable(false);
 }
+
+/// Amplia as letras como elas ficam em uma tela a 125%. O teste desenha a 200%.
+#[test]
+#[ignore = "tira uma foto das letras"]
+fn photo_of_the_letters() {
+    let line = |size: f32, font| {
+        iced::widget::text("Preferências · Conversas recentes · gab 0123")
+            .size(size * 0.625)
+            .font(font)
+    };
+    let lines = [12.0, 13.0, 14.0, 16.0]
+        .into_iter()
+        .flat_map(|size| [line(size, fonts::REGULAR).into(), line(size, fonts::BOLD).into()]);
+    let view = iced::widget::container(iced::widget::column(lines).spacing(3)).padding(6);
+    let mut screen = simulate(view.into(), Size::new(190.0, 130.0));
+    let small = shot(&mut screen);
+    let (width, height) = small.dimensions();
+    let kind = image::imageops::FilterType::Nearest;
+    let large = image::imageops::resize(&small, width * 5, height * 5, kind);
+    let name = std::env::var("LETRAS").unwrap_or_else(|_| "letras".into());
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+    large.save(folder.join(format!("{name}.png"))).unwrap();
+}
