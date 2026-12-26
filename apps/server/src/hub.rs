@@ -156,6 +156,17 @@ pub fn now() -> u64 {
     u64::try_from(now.as_millis()).unwrap_or_default()
 }
 
+/// O nome de uma música, em uma linha.
+fn clean_song(title: &str) -> String {
+    let title = clean_text(title).split_whitespace().collect::<Vec<_>>().join(" ");
+    title.chars().take(Music::LONGEST_TITLE).collect()
+}
+
+fn clean_queue(next: &[String]) -> Vec<String> {
+    let all = next.iter().map(|title| clean_song(title)).filter(|title| !title.is_empty());
+    all.take(Music::MOST_NEXT).collect()
+}
+
 /// A resposta a um pedido: o motivo da recusa, ou nada.
 type Answer = std::result::Result<(), Trouble>;
 
@@ -1654,6 +1665,8 @@ impl Hub {
                 self.quiet_down(|music| music.voice == voice);
                 self.show_musics(|_| true);
             }
+            Ask::Queue { voice, next, skips } => self.queue(key, voice, &next, skips)?,
+            Ask::Skip { voice } => self.skip((seat, key), voice)?,
             Ask::Phrase(phrase) => {
                 if let Some(seat) = lock(&self.seats).get_mut(&seat) {
                     seat.phrase = clean_phrase(&phrase);
@@ -2202,12 +2215,35 @@ impl Hub {
             return Err(Trouble::TooBig);
         }
         drop(store);
-        let title = clean_text(&music.title).split_whitespace().collect::<Vec<_>>().join(" ");
-        let title = title.chars().take(Music::LONGEST_TITLE).collect();
+        let (title, next) = (clean_song(&music.title), clean_queue(&music.next));
         let (voice, at) = (music.voice, music.at.min(music.lasts));
-        let music = Music { by: key, title, at, ..music };
+        let music = Music { by: key, title, next, at, ..music };
         lock(&self.musics).insert(voice, (music, Instant::now()));
         self.show_musics(|_| true);
+        Ok(())
+    }
+
+    /// A fila do que este bot toca. Sem nada tocando, não há o que mostrar.
+    fn queue(&self, key: PublicKey, voice: i64, next: &[String], skips: bool) -> Answer {
+        {
+            let mut all = lock(&self.musics);
+            let music = all.get_mut(&voice).filter(|(it, _)| it.by == key);
+            let (music, _) = music.ok_or(Trouble::Gone)?;
+            (music.next, music.skips) = (clean_queue(next), skips);
+        }
+        self.show_musics(|_| true);
+        Ok(())
+    }
+
+    /// Pede ao bot a próxima. Só quem está ouvindo.
+    fn skip(&self, (id, key): (u64, PublicKey), voice: i64) -> Answer {
+        let music = lock(&self.musics).get(&voice).map(|(it, _)| (it.by, it.skips));
+        let (by, skips) = music.ok_or(Trouble::Gone)?;
+        let is_here = lock(&self.seats).get(&id).is_some_and(|seat| seat.voice == Some(voice));
+        if !skips || !is_here {
+            return Err(Trouble::NotAllowed);
+        }
+        self.tell_seats(&Tell::Skipped { voice, by: key }, |seat| seat.key == by && seat.level > 7);
         Ok(())
     }
 

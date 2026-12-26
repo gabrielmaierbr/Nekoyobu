@@ -275,6 +275,8 @@ pub enum HubDialog {
     Edits(i64),
     /// As mensagens fixadas no canal à vista.
     Pins,
+    /// O que vem depois do que toca no canal de voz em que estou.
+    Queue,
     /// Uma enquete nova.
     Poll,
     /// Denunciar esta mensagem.
@@ -915,6 +917,8 @@ impl App {
                 self.play(Cue::JoinRequest);
             }
             Event::Carried(channel, by, keep) => self.carried(index, *channel, by, *keep),
+            // Só um bot pede para ouvir isto.
+            Event::Skipped(..) => {}
             Event::Trouble(trouble) => {
                 let most = live.state.limits.map_or(0, |limits| limits.file);
                 let is_locked = live.state.phase == Phase::Guarded;
@@ -3376,6 +3380,8 @@ mod tests {
             lasts: 4_000,
             at: 0,
             live: false,
+            next: Vec::new(),
+            skips: false,
         }));
         until([&mut ana, &mut leo], "tocar", |_, leo| leo.is_music_playing());
         let (title, can_stop) = leo.my_music().map(|(it, _, can)| (it.title.clone(), can)).unwrap();
@@ -3383,8 +3389,18 @@ mod tests {
         // Ao vivo, sem arquivo: o som chega aos pedaços e o programa o vai gastando.
         let (title, sha256) = ("Rádio".into(), String::new());
         let by = key.server;
-        let radio =
-            nekoyobu_hub::Music { voice, by, title, sha256, size: 0, lasts: 0, at: 0, live: true };
+        let radio = nekoyobu_hub::Music {
+            voice,
+            by,
+            title,
+            sha256,
+            size: 0,
+            lasts: 0,
+            at: 0,
+            live: true,
+            next: Vec::new(),
+            skips: false,
+        };
         bot.ask(Ask::Play(radio));
         until([&mut ana, &mut leo], "trocar", |_, leo| {
             leo.my_music().is_some_and(|(it, ..)| it.live) && leo.is_music_playing()

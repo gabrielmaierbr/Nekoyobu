@@ -30,6 +30,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// Quanto o servidor leva para aceitar um som ao vivo.
 const ACCEPTS: Duration = Duration::from_secs(5);
 const LIVE_SINCE: [u32; 3] = [0, 22, 0];
+const QUEUE_SINCE: [u32; 3] = [0, 24, 0];
 
 /// Se o servidor é de antes desta versão.
 fn older(running: &str, than: [u32; 3]) -> bool {
@@ -113,6 +114,14 @@ enum Order {
         #[serde(default)]
         title: Option<String>,
     },
+    /// Os nomes do que vem depois, para quem ouve ver, e se dá para pular.
+    Queue {
+        voice: Place,
+        #[serde(default)]
+        next: Vec<String>,
+        #[serde(default = "yes")]
+        skip: bool,
+    },
     Stop {
         voice: Place,
     },
@@ -144,6 +153,8 @@ struct Bridge<'a> {
     playing: HashMap<i64, Instant>,
     /// O que toca ao vivo em cada canal.
     lives: HashMap<i64, Live>,
+    /// A fila de cada canal, e se dá para pular.
+    queues: HashMap<i64, (Vec<String>, bool)>,
 }
 
 fn now() -> u64 {
@@ -279,6 +290,19 @@ impl Bridge<'_> {
         (self.out)(words)
     }
 
+    /// Alguém que ouve quer a próxima. Quem decide é o bot.
+    fn skipped(&mut self, voice: i64, by: PublicKey) -> Result<()> {
+        let words = self.client.with(|state| {
+            let member = state.members.iter().find(|it| it.key == by);
+            json!({
+                "event": "skip",
+                "voice": voice,
+                "member": member.map(|it| person(state, it)),
+            })
+        });
+        (self.out)(words)
+    }
+
     /// Quem entrou, saiu ou mudou de canal desde a última vez.
     fn follow_people(&mut self) -> Result<()> {
         let mut news = Vec::new();
@@ -362,8 +386,19 @@ impl Bridge<'_> {
                 }
                 let title = title.unwrap_or_else(|| source.title());
                 let (by, sha256) = (self.me.public(), String::new());
-                let music =
-                    Music { voice, by, title, sha256, size: 0, lasts: 0, at: 0, live: true };
+                let (next, skips) = self.queues.get(&voice).cloned().unwrap_or_default();
+                let music = Music {
+                    voice,
+                    by,
+                    title,
+                    sha256,
+                    size: 0,
+                    lasts: 0,
+                    at: 0,
+                    live: true,
+                    next,
+                    skips,
+                };
                 let live = Live::start(&source, music)?;
                 self.playing.remove(&voice);
                 self.lives.insert(voice, live);
@@ -396,14 +431,31 @@ impl Bridge<'_> {
                             lasts,
                             at: 0,
                             live: false,
+                            next: Vec::new(),
+                            skips: false,
                         })
                     })();
                     let _ = done.send(made.map_or_else(Done::Failed, Done::Play));
                 });
                 return Ok(());
             }
+            Order::Queue { voice, next, skip } => {
+                let voice = self.voice(&voice).ok_or_else(no_channel)?;
+                if self.client.with(|it| older(&it.running, QUEUE_SINCE)) {
+                    return Err("a fila precisa de um servidor na 0.24.0 ou mais novo".into());
+                }
+                self.queues.insert(voice, (next.clone(), skip));
+                if let Some(live) = self.lives.get_mut(&voice) {
+                    (live.music.next, live.music.skips) = (next.clone(), skip);
+                } else if !self.playing.contains_key(&voice) {
+                    // Vai junto com a próxima que tocar.
+                    return Ok(());
+                }
+                Ask::Queue { voice, next, skips: skip }
+            }
             Order::Stop { voice } => {
                 let voice = self.voice(&voice).ok_or_else(no_channel)?;
+                self.queues.remove(&voice);
                 self.playing.remove(&voice);
                 self.lives.remove(&voice);
                 Ask::Stop { voice }
@@ -446,7 +498,8 @@ impl Bridge<'_> {
                     let end = Instant::now() + Duration::from_millis(music.lasts);
                     self.playing.insert(music.voice, end);
                     self.lives.remove(&music.voice);
-                    self.client.ask(Ask::Play(music));
+                    let (next, skips) = self.queues.get(&music.voice).cloned().unwrap_or_default();
+                    self.client.ask(Ask::Play(Music { next, skips, ..music }));
                 }
                 Done::Failed(why) => self.error(&why)?,
             }
@@ -549,6 +602,7 @@ pub fn serve(
         waiting: HashSet::new(),
         playing: HashMap::new(),
         lives: HashMap::new(),
+        queues: HashMap::new(),
     };
     let (start, mut is_ready, mut warned) = (Instant::now(), false, false);
     loop {
@@ -580,6 +634,7 @@ pub fn serve(
         while let Some(event) = bridge.client.poll() {
             match event {
                 Event::Said(said) => bridge.hear(&said)?,
+                Event::Skipped(voice, by) => bridge.skipped(voice, by)?,
                 Event::Trouble(why) => bridge.error(&format!("{why:?}"))?,
                 _ => {}
             }

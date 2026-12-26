@@ -2,7 +2,7 @@
 
 use iced::widget::{column, container, row, space, text};
 use iced::{Center, Element, Fill};
-use nekoyobu_hub::{Grade, Invitation, Member, Phase, Power, Rest, Role, VoiceChannel};
+use nekoyobu_hub::{Grade, Invitation, Member, Music, Phase, Power, Rest, Role, VoiceChannel};
 use nekoyobu_network::PublicKey;
 
 use super::button::button;
@@ -256,15 +256,34 @@ impl<'a> HubView<'a> {
         (Some(hinted(tool(Icon::Moon, kind).on_press(edit), t.rest)), choices)
     }
 
+    /// O que vem depois do que toca agora.
+    pub fn queue(self) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let next = self.home.music.map_or(&[][..], |music| &music.next);
+        let rows = next.iter().enumerate().map(|(at, name)| {
+            let number = caption((at + 1).to_string()).width(22);
+            let name = text(shorten(name, 60)).size(13).wrapping(text::Wrapping::None);
+            row![number, name].spacing(6).align_y(Center).height(28).into()
+        });
+        let list: Element<'a, Message> = if next.is_empty() {
+            container(quiet(t.music_no_next)).center_x(Fill).padding([28, 0]).into()
+        } else {
+            super::extra::up_to(360.0, column(rows), next.len() > 10)
+        };
+        let close = action(self.t.actions.dismiss, Kind::Secondary, theme::MEDIUM);
+        let close = container(close.on_press(send(HubMessage::Open(None)))).align_right(Fill);
+        column![title(t.music_next), list, close].spacing(16).into()
+    }
+
     /// O que um bot toca no canal de voz, em cima dos controles.
     pub fn music(
         self,
-        (name, title, times): (&'a str, &'a str, Option<(u64, u64)>),
+        (name, music, times): (&'a str, &'a Music, Option<(u64, u64)>),
         can_stop: bool,
         volume: u8,
     ) -> Element<'a, Message> {
         let t = &self.t.hub;
-        let title = text(shorten(title, 60)).size(13).font(fonts::SEMIBOLD);
+        let title = text(shorten(&music.title, 60)).size(13).font(fonts::SEMIBOLD);
         let title = title.wrapping(text::Wrapping::None);
         let time = |millis| clock(std::time::Duration::from_millis(millis));
         let by = (t.music_by)(&shorten(name, 20));
@@ -286,8 +305,19 @@ impl<'a> HubView<'a> {
             let stop = tool(Icon::Close, Kind::Quiet).on_press(more(MoreMessage::StopMusic));
             hinted(stop, t.music_stop)
         });
+        let next = (!music.next.is_empty()).then(|| {
+            let label = format!("{} · {}", t.music_next, music.next.len());
+            let open = send(HubMessage::Open(Some(HubDialog::Queue)));
+            super::button::button(caption(label)).kind(Kind::Quiet).padding([6, 10]).on_press(open)
+        });
+        let skip = music.skips.then(|| {
+            let skip = tool(Icon::Next, Kind::Quiet).on_press(more(MoreMessage::SkipMusic));
+            hinted(skip, t.music_skip)
+        });
         let line = row![icons::icon(Icon::Music, 16.0, |c| c.info)]
             .push(container(words).width(Fill).clip(true))
+            .push(next)
+            .push(skip)
             .push(slider)
             .push(stop);
         let line = container(line.spacing(12).align_y(Center)).padding([8, 14]);

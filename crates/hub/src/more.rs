@@ -74,6 +74,12 @@ pub struct Music {
     /// acabou, porque `lasts` vem zerado.
     #[serde(default)]
     pub live: bool,
+    /// Os nomes das que vêm depois, na ordem. Desde a 0.24.0, como o de baixo.
+    #[serde(default)]
+    pub next: Vec<String>,
+    /// O bot atende a quem pede para pular esta.
+    #[serde(default)]
+    pub skips: bool,
 }
 
 /// Os pacotes de som que chegaram e ainda não tocaram.
@@ -120,6 +126,8 @@ impl Piece {
 impl Music {
     pub const BIGGEST: u64 = 64 << 20;
     pub const LONGEST_TITLE: usize = 100;
+    /// Nomes na fila.
+    pub const MOST_NEXT: usize = 50;
 }
 
 /// O que liga um bot: onde fica o servidor, a chave dele e o segredo do bot. O segredo é sorteado no

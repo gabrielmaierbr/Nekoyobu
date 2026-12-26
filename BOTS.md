@@ -42,6 +42,7 @@ Cada linha é um objeto JSON. O programa **lê** o que acontece na entrada padr�
 | `online`, `offline` | Alguém se ligou, ou saiu do ar | `member` |
 | `voice` | Alguém entrou, saiu ou mudou de canal de voz | `member`, com o canal de agora em `voice` |
 | `music_end` | A música que o bot pôs acabou, ou alguém parou o som ao vivo | `voice` |
+| `skip` | Alguém no canal clicou em pular. O bot decide o que fazer. Desde a 0.24.0 | `voice`, `member` |
 | `error` | Um pedido não deu certo | `why` |
 
 Uma pessoa tem `key`, `name`, `role` (`member`, `admin` ou `owner`), `grades`, `bot`, `online` e `voice`.
@@ -56,6 +57,7 @@ Uma pessoa tem `key`, `name`, `role` (`member`, `admin` ou `owner`), `grades`, `
 | `pin` | `message` e, para soltar, `on: false` |
 | `delete` | `message` |
 | `play` | `voice`, `file` ou `live` e, se quiser, `title` |
+| `queue` | `voice`, `next` com os nomes do que vem depois e, se quiser, `skip` como `false` para tirar o botão de pular. Vale para o que toca agora e para o que tocar depois, até outro `queue` ou `stop`. Desde a 0.24.0 |
 | `stop` | `voice` |
 | `move` | `member`, `voice` |
 | `expel` | `member`: tira do canal de voz |
@@ -85,6 +87,7 @@ Para o que não é um arquivo pronto, use `live` no lugar de `file`. Precisa do 
 
 ```
 {"do":"play","voice":"voz","live":"https://radio.exemplo/ao-vivo","title":"Rádio"}
+{"do":"queue","voice":"voz","next":["Segunda música","Terceira música"]}
 {"do":"play","voice":"voz","live":["-f","pulse","-i","saida.monitor"],"title":"Som deste computador"}
 {"do":"play","voice":"voz","live":["-f","s16le","-ar","48000","-ac","2","-i","tcp://127.0.0.1:9000?listen"]}
 ```

@@ -97,6 +97,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         mute: MuteState::default(),
         group_volume: 60,
         music_volume: 50,
+        music: None,
         friends: friends(t, Box::leak(Box::default())),
         only_friends: false,
         blurs: false,
@@ -4209,6 +4210,8 @@ fn photos() {
         lasts,
         at: 0,
         live,
+        next: vec!["Garota de Ipanema".into(), "Aquarela".into()],
+        skips: true,
     };
     let (radio, samba) = (song(true, 0), song(false, 214_000));
     for (name, t, size, music) in [

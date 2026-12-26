@@ -3326,6 +3326,7 @@ impl App {
             mute: self.my_mute(),
             group_volume: self.settings.sounds.group,
             music_volume: self.settings.sounds.music,
+            music: self.my_music().map(|(music, ..)| music),
             only_friends: self.settings.interface.only_friends,
             blurs: self.settings.interface.blur_talks,
             hides_channels: self.settings.interface.hide_channels,

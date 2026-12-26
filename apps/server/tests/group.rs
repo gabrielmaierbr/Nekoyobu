@@ -2301,6 +2301,8 @@ fn a_bot_plays_for_everyone_in_a_voice_channel() {
         lasts: 60_000,
         at: 5_000,
         live: false,
+        next: Vec::new(),
+        skips: false,
     };
     ana.ask(Ask::Play(music.clone()));
     assert_eq!(trouble(&ana), Trouble::NotAllowed);
@@ -2356,7 +2358,18 @@ fn live_sound_reaches_only_who_is_in_the_channel() {
     let by = key(3).public();
     // Nada do que se diga sobre arquivo ou duração vale.
     let (title, sha256) = ("Rádio".into(), "../x".into());
-    radio.ask(Ask::Play(Music { voice, by, title, sha256, size: 7, lasts: 9, at: 5, live: true }));
+    radio.ask(Ask::Play(Music {
+        voice,
+        by,
+        title,
+        sha256,
+        size: 7,
+        lasts: 9,
+        at: 5,
+        live: true,
+        next: Vec::new(),
+        skips: false,
+    }));
     for it in [&ana, &leo] {
         until(it, "anunciar", |it| it.music(voice).is_some());
     }

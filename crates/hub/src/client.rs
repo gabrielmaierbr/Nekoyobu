@@ -249,6 +249,8 @@ pub enum Event {
     Expelled(String),
     /// Alguém tocou este som do grupo, no canal de voz em que estou.
     Played(i64, PublicKey),
+    /// A um bot: esta pessoa quer pular o que ele toca neste canal.
+    Skipped(i64, PublicKey),
     /// Uma denúncia nova, de alguém sobre alguém.
     Reported(Box<Report>),
     /// Alguém quer separar um canal, e falta a minha resposta ou a de outro.
@@ -644,6 +646,9 @@ impl Worker {
             }
             Tell::Carried { channel, by, keep } => {
                 let _ = self.tells.send(Event::Carried(channel, by, keep));
+            }
+            Tell::Skipped { voice, by } => {
+                let _ = self.tells.send(Event::Skipped(voice, by));
             }
             Tell::Expelled { by } => {
                 let _ = self.tells.send(Event::Expelled(by));

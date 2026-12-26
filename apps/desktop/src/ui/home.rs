@@ -81,6 +81,8 @@ pub struct Home<'a> {
     pub group_volume: u8,
     /// E da música dos bots.
     pub music_volume: u8,
+    /// O que toca no canal de voz em que estou.
+    pub music: Option<&'a nekoyobu_hub::Music>,
     /// O jogo aberto agora.
     pub game: Option<&'a nekoyobu_video::Game>,
     /// Nos canais de voz, só quem é amigo aparece.

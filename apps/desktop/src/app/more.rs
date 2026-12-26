@@ -50,6 +50,7 @@ pub enum MoreMessage {
     /// Para onde vai quem fica parado, no servidor à vista.
     Rest(Option<Rest>),
     StopMusic,
+    SkipMusic,
     MusicVolume(u8),
     /// Lembra de uma mensagem daqui a tantos segundos.
     Remind(Which, u64),
@@ -179,6 +180,11 @@ impl App {
             }
             MoreMessage::DropBot(key) => ask(self, Ask::DropBot { key }),
             MoreMessage::Rest(rest) => ask(self, Ask::Rest(rest)),
+            MoreMessage::SkipMusic => {
+                if let Some((index, voice)) = self.voice_place() {
+                    self.hubs.lives[index].ask(Ask::Skip { voice });
+                }
+            }
             MoreMessage::StopMusic => {
                 if let Some((index, voice)) = self.voice_place() {
                     self.hubs.lives[index].ask(Ask::Stop { voice });

@@ -437,6 +437,7 @@ impl<'a> HubView<'a> {
             HubDialog::Guard => self.guard_dialog(),
             HubDialog::Log => self.log(),
             HubDialog::Pins => self.pins(),
+            HubDialog::Queue => self.queue(),
             HubDialog::Poll => self.new_poll(),
             HubDialog::Backup => self.backup(),
             HubDialog::Restore => self.restore(),
@@ -451,7 +452,11 @@ impl<'a> HubView<'a> {
         };
         let is_wide = matches!(
             dialog,
-            HubDialog::Log | HubDialog::Pins | HubDialog::Report(_) | HubDialog::Backup
+            HubDialog::Log
+                | HubDialog::Pins
+                | HubDialog::Queue
+                | HubDialog::Report(_)
+                | HubDialog::Backup
         );
         let width = if is_wide { 620 } else { 480 };
         dialog::over(frost, card(content).max_width(width), Some(send(HubMessage::Open(None))))

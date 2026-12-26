@@ -298,7 +298,7 @@ impl<'a> CallView<'a> {
         let by = live.state.members.iter().find(|it| it.key == music.by);
         let by = by.map_or("", |it| it.name.as_str());
         let times = (!music.live).then_some((at, music.lasts));
-        let shown = (by, music.title.as_str(), times);
+        let shown = (by, music, times);
         Some(self.home.hub().music(shown, can_stop, self.home.music_volume))
     }
 

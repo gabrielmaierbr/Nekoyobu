@@ -1081,6 +1081,17 @@ pub enum Ask {
     },
     /// Só um bot toca. O arquivo já foi mandado. `at` começa a partir de um ponto.
     Play(Music),
+    /// O que vem depois do que este bot toca no canal, e se dá para pular. Só para servidores de
+    /// nível 8, como o de baixo.
+    Queue {
+        voice: i64,
+        next: Vec<String>,
+        skips: bool,
+    },
+    /// Quem está no canal pede ao bot que passe para a próxima.
+    Skip {
+        voice: i64,
+    },
     /// Para a música deste canal: o bot que a pôs, ou quem cuida das pessoas.
     Stop {
         voice: i64,
@@ -1182,6 +1193,11 @@ pub enum Tell {
     Rest(Option<Rest>),
     /// O que toca em cada canal de voz que a pessoa vê.
     Musics(Vec<Music>),
+    /// Ao bot: esta pessoa quer a próxima. Só para programas de nível 8.
+    Skipped {
+        voice: i64,
+        by: PublicKey,
+    },
     /// O próximo pedaço do que toca ao vivo no canal de voz em que estou. Só para programas de nível 7.
     Heard {
         voice: i64,
