@@ -91,9 +91,6 @@ pub struct Preview {
 /// `meeting-point`.
 pub const MEETING_POINTS: [&str; 2] =
     ["nekoyobu-servidor.gmaier.com.br", "nekoyobu-reserva.gmaier.com.br"];
-/// Os nomes que eles tinham antes, na mesma ordem. Valem enquanto o novo não existir. Só na 0.24.0:
-/// a partir da 0.25.0, valem só os novos.
-const BEFORE: [&str; 2] = ["bandolargo-servidor.gmaier.com.br", "bandolargo-reserva.gmaier.com.br"];
 /// Servidor público que só conta qual é o nosso endereço.
 pub const STUN: &str = "stun.cloudflare.com:3478";
 /// Responde o mesmo, de outro endereço. A diferença entre os dois diz como é a rede.
