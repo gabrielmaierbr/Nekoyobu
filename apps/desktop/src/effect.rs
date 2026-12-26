@@ -3,6 +3,8 @@
 //! Um pronto viaja só pelo nome, e cada programa o desenha. Um criado viaja com os quadros: para cada
 //! um, as cores e a transparência, em dois JPEG.
 
+mod fire;
+
 use std::f32::consts::{PI, TAU};
 use std::io::Cursor;
 use std::path::Path;
@@ -96,7 +98,7 @@ impl Ready {
         let now = f32::from(index) / f32::from(FRAMES);
         let mut air = Air::new();
         match self {
-            Self::Fire => fire(&mut air, now),
+            Self::Fire => return fire::frame(now, SIDE),
             Self::Snow => snow(&mut air, now),
             Self::Petals => petals(&mut air, now),
             Self::Stars => stars(&mut air, now),
@@ -333,41 +335,6 @@ impl Air {
 
 fn mix(from: [f32; 3], to: [f32; 3], amount: f32) -> [f32; 3] {
     [0, 1, 2].map(|at| (to[at] - from[at]).mul_add(amount.clamp(0.0, 1.0), from[at]))
-}
-
-/// Línguas que sobem de toda a beira e afinam, do amarelo ao vermelho.
-#[allow(clippy::cast_precision_loss)]
-fn fire(air: &mut Air, now: f32) {
-    const YELLOW: [f32; 3] = [1.0, 0.88, 0.42];
-    const ORANGE: [f32; 3] = [1.0, 0.5, 0.1];
-    const RED: [f32; 3] = [0.82, 0.12, 0.05];
-    for index in 0..300 {
-        let life = (now + chance(index, 1)).fract();
-        // A maior parte nasce embaixo, e o resto pelos lados e em cima.
-        let along = chance(index, 2);
-        let (x, y) = match index % 5 {
-            0 | 1 => ((along - 0.5) * 2.1 * HALF, HALF),
-            2 => (-HALF, (along - 0.35) * 1.7 * HALF),
-            3 => (HALF, (along - 0.35) * 1.7 * HALF),
-            _ => ((along - 0.5) * 2.0 * HALF, -HALF),
-        };
-        // As de cima são as mais altas.
-        let height = chance(index, 3).mul_add(34.0, if y < 0.0 { 34.0 } else { 24.0 });
-        let sway = (life.mul_add(1.5, chance(index, 4)) * TAU).sin() * 6.0 * life;
-        let size = chance(index, 5).mul_add(7.0, 8.0) * (1.0 - life).powf(0.6);
-        let place = (MIDDLE + x + sway, height.mul_add(-life, MIDDLE + y + 2.0));
-        let color = if life < 0.35 {
-            mix(YELLOW, ORANGE, life / 0.35)
-        } else {
-            mix(ORANGE, RED, (life - 0.35) / 0.65)
-        };
-        let strength = (life * 6.0).min(1.0) * (1.0 - life).powf(0.8) * 0.75;
-        air.paint(place, size * 2.2, color, |x, y| {
-            // Mais alta que larga.
-            let away = x.hypot(y * 0.55) / size;
-            strength * (1.0 - away).max(0.0).powf(0.8)
-        });
-    }
 }
 
 /// Flocos que caem devagar, os de trás menores e mais apagados.
