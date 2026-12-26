@@ -602,11 +602,8 @@ impl<'a> Home<'a> {
         let mini = self.mini?;
         let place = mini.place.and_then(|(index, _)| Some((index, self.servers.get(index)?)));
         let room = if mini.room.is_empty() { self.t.room.entering } else { mini.room };
-        let mine = if self.mute.is_deafened() || self.mute.is_mic_muted() || !mini.am_speaking {
-            Voice::Quiet
-        } else {
-            Voice::Speaking
-        };
+        // O mesmo contorno dos outros: mudo, sem ouvir ou falando.
+        let mine = super::stage::Status::mine(self.mute).voice(mini.am_speaking);
         let others = mini.others.iter().enumerate().map(|(index, person)| {
             let voice = super::stage::voice_of(person, mini.heard);
             (person.name.as_str(), index + 1, self.portraits.of(Some(person.id)), voice)
