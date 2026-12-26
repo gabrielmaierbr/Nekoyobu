@@ -445,14 +445,20 @@ impl<T: Send + 'static> Operation<T> for Go {
 
 #[derive(Default)]
 struct ShowFocused {
-    /// O que cada área mostra, e quanto já rolou.
-    areas: Vec<(Rectangle, Vector)>,
+    /// O que cada área mostra, quanto já rolou e quanto ainda dá para rolar.
+    areas: Vec<(Rectangle, Vector, Vector)>,
     /// A área em que a busca está.
     inside: Option<usize>,
     /// A área que acabou de ser vista. O que vem a seguir está dentro dela.
     entering: Option<usize>,
     /// A área a rolar, e quanto.
     wanted: Option<(usize, Vector)>,
+    /// Quanto faltava antes de rolar, na segunda olhada.
+    before: Option<Vector>,
+}
+
+fn length(it: Vector) -> f32 {
+    it.x.abs() + it.y.abs()
 }
 
 /// Quanto rolar para um intervalo caber em outro.
@@ -473,21 +479,26 @@ impl<T: Send + 'static> Operation<T> for ShowFocused {
         &mut self,
         _: Option<&Id>,
         bounds: Rectangle,
-        _: Rectangle,
+        content: Rectangle,
         moved: Vector,
         _: &mut dyn Scrollable,
     ) {
         self.entering = Some(self.areas.len());
-        self.areas.push((bounds, moved));
+        let rest = |all: f32, shown: f32, moved: f32| (all - shown - moved).max(0.0);
+        let left = Vector::new(
+            rest(content.width, bounds.width, moved.x),
+            rest(content.height, bounds.height, moved.y),
+        );
+        self.areas.push((bounds, moved, left));
     }
 
     fn focusable(&mut self, _: Option<&Id>, bounds: Rectangle, state: &mut dyn Focusable) {
         if let Some(index) = self.inside.filter(|_| state.is_focused()) {
-            let (area, moved) = self.areas[index];
+            let (area, moved, left) = self.areas[index];
             let place = bounds - moved;
             let by = Vector::new(
-                missing(place.x, place.width, area.x, area.width),
-                missing(place.y, place.height, area.y, area.height),
+                missing(place.x, place.width, area.x, area.width).clamp(-moved.x, left.x),
+                missing(place.y, place.height, area.y, area.height).clamp(-moved.y, left.y),
             );
             self.wanted = Some((index, by));
         }
@@ -495,9 +506,14 @@ impl<T: Send + 'static> Operation<T> for ShowFocused {
 
     fn finish(&self) -> Outcome<T> {
         match self.wanted {
-            Some((index, by)) if by != Vector::ZERO => {
-                Outcome::Chain(Box::new(Roll { index, by, seen: 0 }))
-            }
+            Some((index, by)) if by != Vector::ZERO => match self.before {
+                None => Outcome::Chain(Box::new(Roll { index, by, seen: 0, looks: true })),
+                // Uma conversa conta de baixo para cima: rolar para um lado a levou ao outro.
+                Some(before) if length(by) >= length(before) => {
+                    Outcome::Chain(Box::new(Roll { index, by: by * -1.0, seen: 0, looks: false }))
+                }
+                Some(_) => Outcome::None,
+            },
             _ => Outcome::None,
         }
     }
@@ -507,9 +523,11 @@ struct Roll {
     index: usize,
     by: Vector,
     seen: usize,
+    /// Depois, confere se apareceu.
+    looks: bool,
 }
 
-impl<T> Operation<T> for Roll {
+impl<T: Send + 'static> Operation<T> for Roll {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
         operate(self);
     }
@@ -527,6 +545,14 @@ impl<T> Operation<T> for Roll {
             state.scroll_by(by, bounds, content);
         }
         self.seen += 1;
+    }
+
+    fn finish(&self) -> Outcome<T> {
+        if !self.looks {
+            return Outcome::None;
+        }
+        let before = Some(self.by);
+        Outcome::Chain(Box::new(ShowFocused { before, ..ShowFocused::default() }))
     }
 }
 

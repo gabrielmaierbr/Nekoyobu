@@ -390,7 +390,6 @@ impl<'a> CallView<'a> {
     fn stage(self) -> Stage<'a> {
         Stage {
             t: self.t,
-            nickname: self.nickname,
             snapshot: self.snapshot,
             heard: self.heard,
             mine_voice: self.my_voice(),

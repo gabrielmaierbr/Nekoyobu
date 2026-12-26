@@ -39,7 +39,7 @@ const ALONE: Size = Size::new(12.0, 8.0);
 pub struct Mosaic<'a> {
     /// De quem é, e o tamanho em relação às outras.
     items: Vec<(Owner, f32)>,
-    /// As mesmas e, se houver, a faixa com as pessoas, embaixo.
+    /// As mesmas, na mesma ordem.
     elements: Vec<Element<'a, Message>>,
     /// A que está em destaque, ocupando tudo.
     focus: Option<usize>,
@@ -50,12 +50,10 @@ pub struct Mosaic<'a> {
 impl<'a> Mosaic<'a> {
     pub fn new(
         tiles: impl IntoIterator<Item = (Owner, f32, Element<'a, Message>)>,
-        strip: Option<Element<'a, Message>>,
         focus: Option<Owner>,
     ) -> Self {
-        let (items, mut elements): (Vec<_>, Vec<_>) =
+        let (items, elements): (Vec<_>, Vec<_>) =
             tiles.into_iter().map(|(owner, size, view)| ((owner, size), view)).unzip();
-        elements.extend(strip);
         let focus = items.iter().position(|(owner, _)| Some(*owner) == focus);
         Self { items, elements, focus, unseen: Vec::new() }
     }
@@ -70,7 +68,7 @@ impl<'a> Mosaic<'a> {
         self.focus.is_none_or(|focus| focus == index)
     }
 
-    /// A que está embaixo do mouse. A faixa das pessoas não conta.
+    /// A que está embaixo do mouse.
     fn under(&self, layout: Layout<'_>, at: Point) -> Option<(usize, Rectangle)> {
         let all = layout.children().map(|child| child.bounds()).enumerate().take(self.items.len());
         all.filter(|(index, _)| self.answers(*index)).find(|(_, it)| it.contains(at))
@@ -323,16 +321,7 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
         limits: &layout::Limits,
     ) -> layout::Node {
         let area = limits.max();
-        let count = self.items.len();
-        let strip = self.elements.get_mut(count).zip(tree.children.get_mut(count));
-        let strip = strip.map(|(element, tree)| {
-            let limits = layout::Limits::new(Size::ZERO, area);
-            let node = element.as_widget_mut().layout(tree, renderer, &limits);
-            let y = area.height - node.size().height;
-            node.move_to(Point::new(0.0, y))
-        });
-        let taken = strip.as_ref().map_or(0.0, |strip| strip.size().height);
-        let mut places = self.places(Size::new(area.width, (area.height - taken).max(0.0)));
+        let mut places = self.places(area);
         let state = tree.state.downcast_ref::<State>();
         let moving = self.items.iter().position(|(owner, _)| Some(*owner) == state.moving);
         if let Some(place) = moving.map(|index| &mut places[index]) {
@@ -346,7 +335,7 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
             let limits = layout::Limits::new(place.size(), place.size());
             element.as_widget_mut().layout(tree, renderer, &limits).move_to(place.position())
         });
-        layout::Node::with_children(area, children.chain(strip).collect())
+        layout::Node::with_children(area, children.collect())
     }
 
     fn operate(
@@ -496,9 +485,7 @@ impl Widget<Message, Theme, Renderer> for Mosaic<'_> {
         if let Some((_, _, edge)) = self.edge(layout, at) {
             return edge.interaction();
         }
-        let strip = || layout.children().nth(self.items.len()).map(|it| it.bounds());
-        let strip = || Some((self.items.len(), strip().filter(|it| it.contains(at))?));
-        let found = self.under(layout, at).or_else(|| strip().filter(|_| self.focus.is_none()));
+        let found = self.under(layout, at);
         let Some((index, _)) = found else { return Interaction::None };
         let Some(layout) = layout.children().nth(index) else { return Interaction::None };
         let child = self.elements[index].as_widget();

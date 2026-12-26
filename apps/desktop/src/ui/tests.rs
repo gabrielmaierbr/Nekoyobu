@@ -2141,12 +2141,12 @@ fn who_watches_leaves_room_for_the_name() {
 fn a_click_on_someone_opens_the_profile() {
     let t = Language::PortugueseBrazil.texts();
     let snapshot = room(2);
-    let tiles = &tiles()[..1];
+    let tiles = &everyone_and(&tiles()[..1]);
     let who =
         |sent: &[Message]| matches!(sent, [Message::Stage(StageMessage::Who(Some(PeerId(0))))]);
     let sent = click(call(t, &snapshot, &[]).view(), USUAL, "Leo");
     assert!(who(&sent), "{sent:?}");
-    // Na faixa embaixo de uma transmissão também.
+    // Ao lado de uma transmissão também.
     let sent = click(CallView { tiles, ..call(t, &snapshot, &[]) }.view(), USUAL, "Leo");
     assert!(who(&sent), "{sent:?}");
     let mut snapshot = room(2);
@@ -2271,6 +2271,41 @@ fn friends_open_a_talk_in_the_middle_or_beside() {
     assert!(sent.iter().any(opens) && sent.iter().any(talks), "{sent:?}");
     let sent = click(view(), USUAL, "Leo");
     assert!(matches!(&sent[..], [one] if opens(one)), "{sent:?}");
+}
+
+/// A busca ignora acentos e abre o que estava recolhido. Sem ela, tudo volta a ser como era.
+#[test]
+fn friends_channels_and_members_can_be_found() {
+    let t = Language::PortugueseBrazil.texts();
+    let mut circle = circle();
+    let has = |circle: &Circle, name: &str| {
+        let list = friends(t, circle).view();
+        simulate(list, Size::new(300.0, 1400.0)).find(name).is_ok()
+    };
+    circle.shut.insert(crate::friends::Part::Offline);
+    assert!(has(&circle, "Leo") && !has(&circle, "Garçom Anônimo"));
+    circle.seek = "anoni".into();
+    assert!(has(&circle, "Garçom Anônimo") && !has(&circle, "Leo"));
+    circle.seek = "ninguém assim".into();
+    assert!(has(&circle, t.friends.nobody));
+
+    let (servers, mut hubs) = hub(nekoyobu_hub::Role::Member);
+    hubs.page = Some(HubPage::Talk(0));
+    let has = |hubs: &Hubs, name: &str| {
+        let page = hub_view(t, &servers, hubs).view(HubPage::Talk(0));
+        simulate(page, USUAL).find(name).is_ok()
+    };
+    assert!(has(&hubs, "# geral") && has(&hubs, "# memes"));
+    hubs.shut_parts.insert("textos 0".into());
+    assert!(!has(&hubs, "# memes"), "recolhido, sem nada por ler");
+    hubs.seek_room = Some("MÊM".into());
+    assert!(has(&hubs, "# memes") && !has(&hubs, "# geral"));
+    let staff = format!("{} · 2", t.hub.staff.to_uppercase());
+    assert!(has(&hubs, &staff));
+    hubs.seek_member = Some("bia".into());
+    assert!(!has(&hubs, &staff));
+    (hubs.seek_member, hubs.hides_members) = (None, true);
+    assert!(!has(&hubs, &staff));
 }
 
 /// No servidor, o nome abre o perfil: na conversa, entre os membros e no canal de voz.
@@ -2530,7 +2565,7 @@ fn friends_are_kept_in_folders_and_pinned_on_top() {
         assert!(pinned < folder && folder < inside);
         assert!(loose.is_ok_and(|loose| inside < loose));
         assert!(place("Garçom Anônimo").is_err(), "a pasta dele está fechada");
-        let sent = click(view(), size, "Trabalho");
+        let sent = click(view(), size, "TRABALHO · 0/1");
         assert!(matches!(sent[..], [Message::Friends(FriendsMessage::Fold(1))]), "{sent:?}");
     }
 }
@@ -3075,9 +3110,9 @@ fn links_answer_to_the_mouse() {
     let sent = press(Some("youtu.be"), (100.0, -60.0));
     assert!(is_link(&sent), "{sent:?}");
     // No próprio link, dentro do texto. Ao lado dele, copia a mensagem inteira.
-    let sent = press(None, (1130.0, 170.0));
+    let sent = press(Some("youtu.be"), (120.0, -181.0));
     assert!(is_link(&sent), "{sent:?}");
-    let sent = press(None, (1010.0, 170.0));
+    let sent = press(Some("youtu.be"), (20.0, -181.0));
     assert!(matches!(sent[..], [Message::Chat(ChatMessage::Copy(0))]), "{sent:?}");
 }
 

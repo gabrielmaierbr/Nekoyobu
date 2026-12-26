@@ -4,14 +4,14 @@ use std::sync::Arc;
 
 use iced::widget::image::{self, Handle};
 use iced::widget::{column, container, mouse_area, responsive, row, space, stack, text};
-use iced::{Center, ContentFit, Element, Fill, Padding};
+use iced::{Center, ContentFit, Element, Fill};
 use nekoyobu_i18n::Texts;
 use nekoyobu_network::{Feed, PeerId, Person, Snapshot, Stream};
 use nekoyobu_session::MuteState;
 use nekoyobu_video::{Screen, Stats};
 
 use super::icons::{self, Icon};
-use super::menu::{Menu, Target, spot, with_menu};
+use super::menu::{Menu, Target, spot};
 use super::mosaic::{self, Mosaic};
 use super::peek::{Whom, peek};
 use super::reach::{Press, reach};
@@ -20,11 +20,6 @@ use super::widgets::{action, avatar, caption, small};
 use super::{fonts, screen, widgets};
 use crate::app::Message;
 use crate::portraits::Portraits;
-
-/// Pessoas embaixo das telas, quando sobra altura.
-const STRIP: f32 = 52.0;
-const STRIP_GAP: f32 = 8.0;
-const ROOM_FOR_STRIP: f32 = 330.0;
 
 /// De quem é o que está no palco. Sem `PeerId`, meu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -219,7 +214,6 @@ const TIGHT: f32 = 380.0;
 #[derive(Clone, Copy)]
 pub struct Stage<'a> {
     pub t: &'a Texts,
-    pub nickname: &'a str,
     pub snapshot: &'a Snapshot,
     pub heard: Heard<'a>,
     pub mine_voice: Voice,
@@ -239,24 +233,15 @@ impl<'a> Stage<'a> {
 
     pub fn view(self) -> Element<'a, Message> {
         let focus = self.focused().map(|tile| tile.owner);
-        responsive(move |size| {
-            // No mosaico, as pessoas já têm o próprio quadro. Com uma tela ampliada, ficam embaixo.
-            let has_strip = matches!(focus, Some(Owner::Me | Owner::Peer(_)));
-            let tiles = self.tiles.iter();
-            let tiles = tiles
-                .map(|tile| (tile.owner, tile.size, self.tile(tile, focus == Some(tile.owner))));
-            let strip = (has_strip && size.height > ROOM_FOR_STRIP).then(|| {
-                let strip = self.strip(size.width - 32.0);
-                container(strip).padding(Padding::from([0, 16]).bottom(12)).into()
-            });
-            let unseen = self.tiles.iter().filter(|tile| tile.screen.is_none());
-            let unseen = unseen.filter_map(|tile| match tile.owner {
-                Owner::Peer(id) => Some(id),
-                _ => None,
-            });
-            Mosaic::new(tiles, strip, focus).unseen(unseen.collect()).into()
-        })
-        .into()
+        let tiles = self.tiles.iter();
+        let tiles =
+            tiles.map(|tile| (tile.owner, tile.size, self.tile(tile, focus == Some(tile.owner))));
+        let unseen = self.tiles.iter().filter(|tile| tile.screen.is_none());
+        let unseen = unseen.filter_map(|tile| match tile.owner {
+            Owner::Peer(id) => Some(id),
+            _ => None,
+        });
+        Mosaic::new(tiles, focus).unseen(unseen.collect()).into()
     }
 
     pub fn title(self, owner: Owner, name: &str) -> String {
@@ -549,37 +534,6 @@ impl<'a> Stage<'a> {
         });
         let first = screen::View::nothing().view();
         stack![first].push(picture).push(idle).width(Fill).height(Fill).into()
-    }
-
-    /// Quem está na sala, em uma linha.
-    fn strip(self, width: f32) -> Element<'a, Message> {
-        #[allow(clippy::cast_precision_loss)]
-        let count = (self.snapshot.people.len() + 1) as f32;
-        let each = ((width + STRIP_GAP) / count - STRIP_GAP).min(180.0);
-        let me = (None, self.nickname, self.mine_voice, Status::mine(self.mute));
-        let others = self.snapshot.people.iter().map(|person| {
-            let voice = voice_of(person, self.heard);
-            (Some(person.id), person.name.as_str(), voice, Status::of(person, self.heard))
-        });
-        let people = std::iter::once(me).chain(others).enumerate();
-        let cards = people.map(|(index, (id, name, voice, status))| {
-            let words = text(name).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
-            let picture = avatar(name, index, 32.0, Voice::Quiet, self.portraits.of(id));
-            let content = row![picture, container(words).width(Fill).clip(true)]
-                .push(status.marks())
-                .spacing(8)
-                .align_y(Center);
-            let card = container(content)
-                .padding([0, 10])
-                .center_y(STRIP)
-                .width(each)
-                .style(theme::tile(voice));
-            match id {
-                Some(id) => with_menu(known_by(card, Some(id)), Target::Person(id)),
-                None => known_by(card, None),
-            }
-        });
-        container(row(cards).spacing(STRIP_GAP)).center_x(Fill).into()
     }
 
     /// Só a imagem. Os controles aparecem quando o mouse anda.

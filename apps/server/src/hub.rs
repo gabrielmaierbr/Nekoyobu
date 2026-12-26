@@ -1252,7 +1252,9 @@ impl Hub {
                 reply(Tell::Counted { channel, after, before, count });
             }
             Ask::Search { text } => {
-                let all = lock(&self.store).search(&text, &searched()?, rights.eyes());
+                // Antes de prender os dados: saber dos canais também os prende.
+                let channels = searched()?;
+                let all = lock(&self.store).search(&text, &channels, rights.eyes());
                 let all = all.map_err(broken)?;
                 reply(Tell::Found { text, all, more: false, before: None });
             }

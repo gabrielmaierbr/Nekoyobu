@@ -35,8 +35,8 @@ timeout 30 bash -c "$(declare -f window); window" > /dev/null || fail "nenhuma j
 sleep 5; photo inicio
 kill -0 $pid || { cat "$photos/saida.txt"; fail "fechou sozinho"; }
 id=$(window); xdotool windowfocus --sync "$id" || true
-# Dez controles até “Criar nova sala”. Prova também o teclado.
-for _ in 1 2 3 4 5 6 7 8 9 10; do xdotool key Tab; sleep 0.15; done; xdotool key Return; sleep 3; photo antes
+# Nove controles até “Criar sala”. Prova também o teclado.
+for _ in 1 2 3 4 5 6 7 8 9; do xdotool key Tab; sleep 0.15; done; xdotool key Return; sleep 3; photo antes
 join; sleep 8; photo sala
 own="$home/.local/share/Nekoyobu"; ls -la "$own/Settings"
 [ -s "$own/Settings/identity.toml" ] || fail "não guardou a identidade"
@@ -53,14 +53,14 @@ mkdir "$home/copia"; cp "$real" "$home/copia/"
 timeout 15 "$home/copia/$(basename "$real")" > /dev/null 2>&1 || fail "abriu a mesma conta duas vezes"
 
 echo "== outra pessoa entra na mesma sala"
-press 1210 26; invite=$(xclip -selection clipboard -o)
+press 1210 28; invite=$(xclip -selection clipboard -o)
 [[ "$invite" == NEKO-* ]] || fail "não copiou o convite"
 other="$home/Amiga"; mkdir -p "$other/Data/Settings"; cp "$real" "$other/"; touch "$other/portatil.txt"
 printf 'version = 2\nterms = 4\nnickname = "Amiga"\nauto_update = false\nlanguage = "pt-BR"\n' \
     > "$other/Data/Settings/interface.toml"
 # É outra pessoa, que na vida real estaria em outro computador.
 NEKO_OUTRO=amiga "$other/$(basename "$real")" > "$photos/saida-amiga.txt" 2>&1 & friend=$!
-sleep 6; press 771 128; press 869 128; sleep 2; photo amiga-antes; join
+sleep 6; press 785 240; press 873 240; sleep 2; photo amiga-antes; join
 for _ in $(seq 30); do [ -s "$own/Settings/people.toml" ] && break; sleep 1; done
 sleep 8; photo amiga-na-sala
 grep -q Amiga "$own/Settings/people.toml" || fail "a primeira não viu a segunda"
@@ -102,12 +102,12 @@ printf 'version = 2\nterms = 4\nnickname = "Volta"\n' > "$call/Data/Settings/int
 # Só há o que trocar depois que a versão nova chega.
 for _ in $(seq 60); do [ -e "$call/Nekoyobu-atualizacao/update.json" ] && break; sleep 0.5; done
 [ -e "$call/Nekoyobu-atualizacao/update.json" ] || fail "não baixou"
-sleep 4; press 869 128; sleep 2; join; sleep 8; press 269 759; press 112 462; sleep 1; photo atualizar-na-chamada
-press 905 132
+sleep 4; press 398 160; sleep 2; join; sleep 8; press 263 753; press 103 632; sleep 1; photo atualizar-na-chamada
+press 665 210
 for _ in $(seq 40); do cmp -s "$call/Neko.AppImage" "$real" && break; sleep 0.5; done
 cmp "$call/Neko.AppImage" "$real" || fail "não trocou no meio da chamada"
 sleep 14; photo de-volta-na-sala
-printf nada | xclip -selection clipboard; press 1210 26
+printf nada | xclip -selection clipboard; press 1210 28
 [[ "$(xclip -selection clipboard -o)" == NEKO-* ]] || fail "não voltou à sala"
 grep -q resume "$call/Data/Settings/interface.toml" && fail "voltaria à sala para sempre"
 pkill -f "$call/Neko.AppImage" || true

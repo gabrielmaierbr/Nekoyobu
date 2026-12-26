@@ -6,9 +6,9 @@
 use std::collections::HashMap;
 use std::io::{self, ErrorKind};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -70,7 +70,29 @@ fn failed(error: impl std::fmt::Display) -> io::Error {
     io::Error::other(error.to_string())
 }
 
+/// Por quanto tempo vale o que se descobriu sobre um nome.
+const KNOWN: Duration = Duration::from_secs(300);
+
+/// O nome pelo qual este ponto de encontro atende agora. O novo, se já existir. Os dois levam ao
+/// mesmo lugar, e por isso não importa que cada pessoa use um.
+fn named(server: &str) -> &str {
+    static SEEN: Mutex<[Option<(Instant, bool)>; 2]> = Mutex::new([None; 2]);
+    let Some(at) = crate::MEETING_POINTS.iter().position(|it| *it == server) else {
+        return server;
+    };
+    let seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner)[at];
+    let exists = seen.filter(|(when, _)| when.elapsed() < KNOWN).map(|(_, exists)| exists);
+    let exists = exists.unwrap_or_else(|| {
+        let exists = (server, 443).to_socket_addrs().is_ok_and(|mut all| all.next().is_some());
+        let mut all = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+        all[at] = Some((Instant::now(), exists));
+        exists
+    });
+    if exists { server } else { crate::BEFORE[at] }
+}
+
 fn dial(server: &str) -> io::Result<TcpStream> {
+    let server = named(server);
     let target = if server.contains(':') { server.to_owned() } else { format!("{server}:443") };
     let mut failure = ErrorKind::AddrNotAvailable.into();
     for address in target.to_socket_addrs()? {
@@ -98,7 +120,7 @@ type Client = ClientHandshake<MaybeTlsStream<TcpStream>>;
 
 fn address(server: &str, path: &str) -> String {
     let scheme = if is_here(server) { "ws" } else { "wss" };
-    format!("{scheme}://{server}/v1/{path}")
+    format!("{scheme}://{}/v1/{path}", named(server))
 }
 
 fn call(server: &str, request: HttpRequest) -> io::Result<Handshake> {
