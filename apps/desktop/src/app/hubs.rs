@@ -10,7 +10,8 @@ use iced::Task;
 use nekoyobu_audio::Cue;
 use nekoyobu_hub::{
     Access, Ask, Attached, Channel, Client, Edit, Event, Face, Grade, Guard, Invitation, Key,
-    Likeness, Mood, Pages, Phase, Poll, Post, Role, Said, Setup, Sign, State, Trouble, upload,
+    Likeness, Mood, Pages, Phase, Poll, Post, Role, Said, Setup, Sieve, Sign, Sort, State, Trouble,
+    upload,
 };
 use nekoyobu_network::{
     FileId, PublicKey, Room, Snapshot, Tunnel, Way, clean_file_name, clean_name, clean_phrase,
@@ -116,6 +117,12 @@ pub enum HubMessage {
     /// Mostra os textos que ela já teve.
     ShowEdits(i64),
     Search(String),
+    /// O que mais a busca precisa ter. Vale na hora.
+    Sift(Sifting),
+    /// Só as imagens do canal à vista.
+    Gallery,
+    OlderFound,
+    StopSearch,
     Find,
     NewChannel(String),
     AddChannel,
@@ -369,6 +376,27 @@ pub struct Live {
     spoke: HashMap<i64, Instant>,
 }
 
+/// O que a busca à vista precisa ter.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Sifting {
+    pub author: Option<PublicKey>,
+    /// Dos últimos tantos dias.
+    pub days: Option<u32>,
+    pub sort: Option<Sort>,
+    /// As imagens deste canal, lado a lado.
+    pub gallery: Option<i64>,
+}
+
+impl Sifting {
+    fn sieve(self, before: Option<i64>) -> Sieve {
+        let day = 24 * 3600 * 1000;
+        let since =
+            self.days.map(|days| crate::journal::now().saturating_sub(u64::from(days) * day));
+        let Self { author, sort, gallery, .. } = self;
+        Sieve { author, since, sort, channel: gallery, before }
+    }
+}
+
 /// A segunda verificação sendo ligada.
 pub struct Guarding {
     pub guard: Guard,
@@ -390,6 +418,7 @@ pub struct Hubs {
     /// O campo dele está à vista.
     pub asks_code: bool,
     pub search: String,
+    pub sifting: Sifting,
     pub new_channel: String,
     /// Canal que a pessoa talvez queira apagar.
     pub dropping: Option<i64>,
@@ -457,6 +486,11 @@ impl Live {
         if let Some(client) = &self.client {
             client.set_mood(mood);
         }
+    }
+
+    /// O servidor entende os filtros da busca.
+    pub const fn sifts(&self) -> bool {
+        self.state.my_letters.is_some()
     }
 
     /// Volta da busca para a conversa.
@@ -1025,6 +1059,7 @@ impl App {
                     self.hubs.name.clone_from(&saved.name);
                     self.hubs.lives[index].stop_search();
                 }
+                self.hubs.sifting = Sifting::default();
             }
             HubMessage::Name(name) => self.hubs.name = name,
             HubMessage::Create => {
@@ -1197,6 +1232,7 @@ impl App {
                     live.channel = Some(id);
                     live.stop_search();
                 }
+                self.hubs.sifting = Sifting::default();
                 self.hubs.pin.clear();
                 self.follow_hubs();
             }
@@ -1295,6 +1331,10 @@ impl App {
             }
             HubMessage::Search(text) => {
                 self.hubs.search = text;
+                // Com um filtro escolhido, a busca continua sem as palavras.
+                if self.hubs.search.trim().is_empty() && self.hubs.sifting != Sifting::default() {
+                    return self.hub(HubMessage::Find);
+                }
                 if self.hubs.search.trim().is_empty()
                     && let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index))
                 {
@@ -1303,8 +1343,38 @@ impl App {
             }
             HubMessage::Find => {
                 let text = self.hubs.search.trim().to_owned();
-                if !text.is_empty() {
+                let sifts = shown.is_some_and(|index| self.hubs.lives[index].sifts());
+                if sifts {
+                    ask(self, Ask::Sift { text, sieve: self.hubs.sifting.sieve(None) });
+                } else if !text.is_empty() {
                     ask(self, Ask::Search { text });
+                }
+            }
+            HubMessage::Sift(sifting) => {
+                self.hubs.sifting = sifting;
+                return self.hub(HubMessage::Find);
+            }
+            HubMessage::Gallery => {
+                self.hubs.search.clear();
+                let gallery = shown.and_then(|index| self.hubs.lives[index].channel);
+                let sort = Some(Sort::Picture);
+                self.hubs.sifting = Sifting { gallery, sort, ..Sifting::default() };
+                return self.hub(HubMessage::Find);
+            }
+            HubMessage::OlderFound => {
+                let found = shown.and_then(|index| self.hubs.lives[index].state.found.as_ref());
+                if let Some((text, last)) = found.and_then(|(text, all)| Some((text, all.last()?)))
+                {
+                    let sieve = self.hubs.sifting.sieve(Some(last.id));
+                    let text = text.clone();
+                    ask(self, Ask::Sift { text, sieve });
+                }
+            }
+            HubMessage::StopSearch => {
+                self.hubs.search.clear();
+                self.hubs.sifting = Sifting::default();
+                if let Some(index) = shown {
+                    self.hubs.lives[index].stop_search();
                 }
             }
             HubMessage::NewChannel(name) => self.hubs.new_channel = name,

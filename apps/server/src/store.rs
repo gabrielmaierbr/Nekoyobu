@@ -6,7 +6,7 @@ use std::path::Path;
 use nekoyobu_hub::{
     Access, Attached, Category, Channel, Deed, Edit, Face, Grade, Invitation, Letter, Likeness,
     LinkPreview, Member, Mode, Named, Poll, Post, Reaction, Record, Reply, Report, Rest, Result,
-    Role, Said, Sign, Sound, Tally, VoiceChannel,
+    Role, Said, Sieve, Sign, Sort, Sound, Tally, VoiceChannel,
 };
 use nekoyobu_protocol::{PublicKey, Roster};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -1562,6 +1562,63 @@ impl Store {
         let values = params![words.join(" "), channels, PAGE, eyes.all, eyes.key.to_string()];
         let rows = query.query_map(values, |row| self.read(row))?;
         rows.filter_map(Transposed::transpose_answer).collect()
+    }
+
+    /// Como [`Self::search`], com mais o que escolher. Sem palavras, todas servem.
+    pub fn sift(
+        &self,
+        text: &str,
+        sieve: &Sieve,
+        channels: &[i64],
+        eyes: Eyes,
+    ) -> Answer<(Vec<Said>, bool)> {
+        const PICTURE: &str = "(lower(name) LIKE '%.png' OR lower(name) LIKE '%.jpg' \
+            OR lower(name) LIKE '%.jpeg' OR lower(name) LIKE '%.webp' OR lower(name) LIKE '%.gif')";
+        let words = text.split(|letter: char| !letter.is_alphanumeric());
+        let words = words.filter(|word| !word.is_empty()).take(8);
+        let words: Vec<_> = words.map(|word| format!("\"{word}\"*")).collect();
+        let mut query =
+            "SELECT id, channel, author, name, at, text, signature, whose FROM messages \
+            WHERE channel IN (SELECT value FROM json_each(?2)) \
+            AND (?1 = '' OR id IN (SELECT rowid FROM words WHERE words MATCH ?1)) \
+            AND (whose IS NULL OR ?4 OR whose = ?5) AND (?6 IS NULL OR author = ?6) \
+            AND arrived >= ?7 AND id < ?8"
+                .to_owned();
+        query += &match sieve.sort {
+            None => String::new(),
+            Some(Sort::Link) => {
+                " AND coalesce((SELECT text FROM edits WHERE message = messages.id \
+                ORDER BY id DESC LIMIT 1), text) LIKE '%http%://%'"
+                    .to_owned()
+            }
+            Some(sort) => {
+                let not = if sort == Sort::Picture { "" } else { "NOT " };
+                format!(
+                    " AND EXISTS (SELECT 1 FROM attached \
+                    WHERE message = messages.id AND {not}{PICTURE})"
+                )
+            }
+        };
+        query += " ORDER BY id DESC LIMIT ?3";
+        let mut query = self.0.prepare_cached(&query)?;
+        let channels = serde_json::to_string(channels).unwrap_or_default();
+        let values = params![
+            // Uma busca vazia é um erro para o índice, mesmo sem ser usada.
+            if words.is_empty() { String::new() } else { words.join(" ") },
+            channels,
+            PAGE + 1,
+            eyes.all,
+            eyes.key.to_string(),
+            sieve.author.map(|author| author.to_string()),
+            signed(sieve.since.unwrap_or(0)),
+            sieve.before.unwrap_or(i64::MAX),
+        ];
+        let rows = query.query_map(values, |row| self.read(row))?;
+        let mut all: Vec<Said> =
+            rows.filter_map(Transposed::transpose_answer).collect::<Answer<_>>()?;
+        let more = all.len() > PAGE;
+        all.truncate(PAGE);
+        Ok((all, more))
     }
 
     /// A mensagem com esta assinatura, o canal dela e o texto de agora.

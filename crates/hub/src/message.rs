@@ -7,7 +7,7 @@ use crate::more::{Invitation, Music, Rest};
 
 use crate::doors::Circles;
 use crate::extra::Category;
-use crate::{Key, Poll, Reaction, Reply, Report, Sound, Tally};
+use crate::{Key, Poll, Reaction, Reply, Report, Sieve, Sound, Tally};
 
 /// Muda só quando os dois lados deixam de se entender.
 pub const VERSION: u32 = 1;
@@ -806,6 +806,11 @@ pub enum Ask {
     Search {
         text: String,
     },
+    /// O mesmo, com mais o que escolher. Sem palavras, todas servem. Só para servidores de nível 8.
+    Sift {
+        text: String,
+        sieve: Sieve,
+    },
     Delete {
         id: i64,
     },
@@ -1250,6 +1255,12 @@ pub enum Tell {
     Found {
         text: String,
         all: Vec<Said>,
+        /// Há outras mais antigas que estas.
+        #[serde(default)]
+        more: bool,
+        /// Continua a lista que terminava nesta.
+        #[serde(default)]
+        before: Option<i64>,
     },
     Deleted {
         id: i64,

@@ -126,6 +126,8 @@ pub struct State {
     /// De cada canal, quantas mensagens de outras pessoas há entre estas duas, sem contá-las.
     pub counted: HashMap<i64, (i64, i64, u32)>,
     pub found: Option<(String, Vec<Said>)>,
+    /// Há outras mais antigas.
+    pub found_more: bool,
     /// Os textos que esta mensagem já teve, da última que se quis ver.
     pub edits: Option<(i64, Vec<Edit>)>,
     /// As fixadas de cada canal que se quis ver.
@@ -747,9 +749,19 @@ impl Worker {
             Tell::Counted { channel, after, before, count } => {
                 state.counted.insert(channel, (after, before, count));
             }
-            Tell::Found { text, all } => {
+            Tell::Found { text, all, more, before } => {
                 let all = all.into_iter().filter_map(|said| said.proven(line.other));
-                state.found = Some((text, all.collect()));
+                state.found_more = more;
+                match &mut state.found {
+                    Some((_, found)) if before.is_some() => {
+                        // Só continua a lista que ainda está aqui.
+                        if found.last().map(|said| said.id) == before {
+                            found.extend(all);
+                        }
+                    }
+                    _ if before.is_some() => {}
+                    found => *found = Some((text, all.collect())),
+                }
             }
             Tell::Previewed { id, channel, preview } => {
                 let pages = state.pages.get_mut(&channel);

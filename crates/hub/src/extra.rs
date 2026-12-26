@@ -9,6 +9,28 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Key, Named, Sign};
 
+/// O que uma mensagem procurada tem junto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Sort {
+    Picture,
+    Link,
+    /// Um arquivo que não é imagem.
+    File,
+}
+
+/// O que se procura, além das palavras.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sieve {
+    pub author: Option<PublicKey>,
+    /// Chegada depois disto, em milésimos desde 1970.
+    pub since: Option<u64>,
+    pub sort: Option<Sort>,
+    pub channel: Option<i64>,
+    /// Só as mais antigas que esta.
+    pub before: Option<i64>,
+}
+
 /// A mensagem que esta responde.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reply {

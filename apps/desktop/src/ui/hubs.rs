@@ -272,7 +272,7 @@ fn lock<'a>(
 }
 
 /// Avisa quando as imagens desta mensagem estão chegando à vista.
-fn seen<'a>(
+pub fn seen<'a>(
     content: Element<'a, Message>,
     key: PublicKey,
     ids: Vec<FileId>,
@@ -747,7 +747,12 @@ impl<'a> HubView<'a> {
             let mode = mode_mark(channel.mode, 14.0);
             let name =
                 row![].push(sound).push(name).push(mode).push(slow).push(space::horizontal());
-            let name = name.push(pins).spacing(8).align_y(Center).height(42);
+            let name = name
+                .push(self.gallery_button(live))
+                .push(pins)
+                .spacing(8)
+                .align_y(Center)
+                .height(42);
             let name = container(name).padding(Padding::from([0, 10]).left(16));
             column![name, line()]
         });
@@ -1279,12 +1284,15 @@ impl<'a> HubView<'a> {
     fn messages(self, saved: &'a SavedServer, live: &'a HubLive) -> Element<'a, Message> {
         let t = &self.t.hub;
         if let Some((_, found)) = &live.state.found {
-            let count = (t.found)(&found.len().to_string());
+            if self.hubs.sifting.gallery.is_some() {
+                return self.gallery(live);
+            }
             let rows = found.iter().enumerate().map(|(at, said)| {
                 let channel = live.state.channel(said.post.channel);
                 self.said(live, (at, said), channel.map(|it| it.name.as_str()), false)
             });
-            let list = column![caption(count)].extend(rows).spacing(8);
+            let list = column![self.found_head(live, found.len())].extend(rows);
+            let list = list.push(self.older_found(live)).spacing(8);
             return scroll(container(list).padding(16));
         }
         let pages = live.channel.and_then(|id| live.state.pages.get(&id));

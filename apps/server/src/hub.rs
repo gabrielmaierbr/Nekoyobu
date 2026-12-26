@@ -1211,6 +1211,14 @@ impl Hub {
             sees(Kind::Text, found.1)?;
             if rights.eyes().see(found.2) { Ok(found) } else { Err(Trouble::Gone) }
         };
+        // Os canais em que esta pessoa pode procurar.
+        let searched = || -> std::result::Result<Vec<i64>, Trouble> {
+            let voices = lock(&self.store).voices().map_err(broken)?;
+            let talks = voices.into_iter().filter(|voice| sees(Kind::Voice, voice.id).is_ok());
+            let talks = talks.filter_map(|voice| Some(voice.talk?.id));
+            let channels = self.channels_of(&rights, false)?.into_iter().map(|it| it.id);
+            Ok(channels.chain(talks).collect())
+        };
         match ask {
             Ask::Say { ticket, post } => {
                 sees(Kind::Text, post.channel)?;
@@ -1230,14 +1238,16 @@ impl Hub {
                 reply(Tell::Counted { channel, after, before, count });
             }
             Ask::Search { text } => {
-                let voices = lock(&self.store).voices().map_err(broken)?;
-                let talks = voices.into_iter().filter(|voice| sees(Kind::Voice, voice.id).is_ok());
-                let talks = talks.filter_map(|voice| Some(voice.talk?.id));
-                let channels = self.channels_of(&rights, false)?.into_iter().map(|it| it.id);
-                let channels: Vec<_> = channels.chain(talks).collect();
-                let all = lock(&self.store).search(&text, &channels, rights.eyes());
+                let all = lock(&self.store).search(&text, &searched()?, rights.eyes());
                 let all = all.map_err(broken)?;
-                reply(Tell::Found { text, all });
+                reply(Tell::Found { text, all, more: false, before: None });
+            }
+            Ask::Sift { text, sieve } => {
+                let mut channels = searched()?;
+                channels.retain(|id| sieve.channel.is_none_or(|only| only == *id));
+                let all = lock(&self.store).sift(&text, &sieve, &channels, rights.eyes());
+                let (all, more) = all.map_err(broken)?;
+                reply(Tell::Found { text, all, more, before: sieve.before });
             }
             Ask::Delete { id } => {
                 let (author, channel, whose) = known(id)?;

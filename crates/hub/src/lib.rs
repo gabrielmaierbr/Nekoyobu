@@ -20,7 +20,7 @@ pub use client::{
     Client, Event, Pages, Phase, State, TYPING, download, fetch, upload, upload_bytes,
 };
 pub use doors::{Apart, Circles, Proposal, is_pin};
-pub use extra::{Category, Poll, Reaction, Reply, Report, Sound, Tally};
+pub use extra::{Category, Poll, Reaction, Reply, Report, Sieve, Sort, Sound, Tally};
 pub use guard::Guard;
 pub use key::{Key, sha256};
 pub use line::{Bell, Line, Packet, accept, connect};
