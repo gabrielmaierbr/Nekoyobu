@@ -675,7 +675,7 @@ impl<'a> HubView<'a> {
         let head = row![icon, name.width(Fill)].push(self.pins_button(live)).push(close);
         let head = head.spacing(10).align_y(Center);
         let head = container(head).padding(Padding::from([8, 8]).left(16));
-        column![head, line(), self.messages(saved, live), line(), self.compose(live)].into()
+        column![head, line(), self.messages(saved, live), self.compose(live)].into()
     }
 
     fn talk_head(
@@ -1559,7 +1559,9 @@ impl<'a> HubView<'a> {
         let first = offered.first().zip(live.state.key);
         let first = first.map(|(member, key)| Message::Hub(HubMessage::Mark(key, member.key)));
         let ready = is_ready.then(|| send(ChatMessage::Send));
-        let channel = live.channel.and_then(|id| live.state.channel(id));
+        // A de um canal de voz não tem o #.
+        let channel = live.channel.filter(|id| live.state.voice_of(*id).is_none());
+        let channel = channel.and_then(|id| live.state.channel(id));
         let hint = channel.map_or_else(
             || self.t.chat.hint.to_owned(),
             |channel| (self.t.chat.hint_in)(&shorten(&channel.name, 24)),

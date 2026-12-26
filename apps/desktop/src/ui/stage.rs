@@ -210,6 +210,7 @@ const MOST_WATCHERS: usize = 5;
 const FULL_MENU: f32 = 248.0;
 /// Largura em que não cabe tudo embaixo da imagem.
 const TIGHT: f32 = 380.0;
+const NARROW: f32 = 165.0;
 
 #[derive(Clone, Copy)]
 pub struct Stage<'a> {
@@ -298,14 +299,9 @@ impl<'a> Stage<'a> {
             .height(Fill)
             .clip(true)
             .style(theme::plain(back));
-        let words: Element<'a, Message> = if tile.watchers.is_empty() {
-            self.words(tile, is_focused, f32::INFINITY)
-        } else {
-            responsive(move |size| {
-                container(self.words(tile, is_focused, size.width)).center_y(Fill).into()
-            })
-            .into()
-        };
+        let words = responsive(move |size| {
+            container(self.words(tile, is_focused, size.width)).center_y(Fill).into()
+        });
         let words = container(words).padding([0, 10]).center_y(mosaic::FOOTER - 5.0);
         let card = container(column![picture, words])
             .padding(5)
@@ -359,7 +355,8 @@ impl<'a> Stage<'a> {
             row![icon, percent].spacing(4).align_y(Center)
         });
         // Em pouco espaço, quem assiste vale mais que a qualidade e o volume, que estão no menu.
-        let is_tight = width < TIGHT && !tile.watchers.is_empty();
+        // E o nome vale mais que tudo isso.
+        let is_tight = width < NARROW || (width < TIGHT && !tile.watchers.is_empty());
         let detail = self.detail(tile, is_focused).filter(|_| !is_tight);
         let sound = sound.filter(|_| !is_tight);
         let most = if is_tight { 3 } else { MOST_WATCHERS };
