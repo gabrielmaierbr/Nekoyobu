@@ -26,6 +26,7 @@ nekoyobu-storage = { path = "../../crates/storage" }
 nekoyobu-updater = { path = "../../crates/updater" }
 nekoyobu-video = { path = "../../crates/video" }
 nekoyobu-window = { path = "../../crates/window" }
+iced_winit = { version = "0.14", default-features = false }
 iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs", "qr_code", "svg", "tokio", "wgpu"] }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 png = "0.18"

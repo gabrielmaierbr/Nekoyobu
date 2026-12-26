@@ -44,6 +44,16 @@ pub use linux::{
 #[cfg(target_os = "linux")]
 pub use linux::{wants_animations, wants_contrast};
 mod crash;
+#[cfg(windows)]
+mod memory;
+#[cfg(windows)]
+pub use memory::memory;
+
+/// Só no Windows.
+#[cfg(not(windows))]
+pub const fn memory() -> Option<String> {
+    None
+}
 
 /// O endereço que abre uma mensagem pronta no programa de e-mail da pessoa.
 fn mail(subject: &str, body: &str) -> String {

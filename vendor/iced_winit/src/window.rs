@@ -79,7 +79,7 @@ where
                 raw: window,
                 state,
                 exit_on_close_request,
-                surface,
+                surface: Some(surface),
                 surface_version,
                 renderer,
                 mouse_interaction: mouse::Interaction::None,
@@ -93,6 +93,47 @@ where
         self.entries
             .get_mut(&id)
             .expect("Get window that was just inserted")
+    }
+
+    /// Nekoyobu: solta tudo o que as janelas têm na placa, e marca quando tentar de novo.
+    pub fn fall(&mut self) {
+        let again = Instant::now() + crate::rescue::PAUSE;
+        for window in self.entries.values_mut() {
+            window.surface = None;
+            window.preedit = None;
+            // Só ocupa o lugar do que havia: mede textos e não usa a placa.
+            use crate::core::text::Renderer as _;
+            let spare = <P::Renderer as renderer::Headless>::new(
+                window.renderer.default_font(),
+                window.renderer.default_size(),
+                Some("tiny-skia"),
+            );
+            // Este nunca espera por nada.
+            if let Some(spare) =
+                crate::futures::futures::executor::block_on(spare)
+            {
+                window.renderer = spare;
+            }
+            window.redraw_at = Some(again);
+        }
+    }
+
+    /// Nekoyobu: o lugar de desenhar das que o perderam.
+    pub fn revive(&mut self, compositor: &mut C) {
+        for window in self.entries.values_mut() {
+            if window.surface.is_some() {
+                continue;
+            }
+            let size = window.state.physical_size();
+            window.surface = Some(compositor.create_surface(
+                window.raw.clone(),
+                size.width,
+                size.height,
+            ));
+            window.surface_version = window.state.surface_version();
+            window.renderer = compositor.create_renderer();
+            window.raw.request_redraw();
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -172,7 +213,8 @@ where
     pub state: State<P>,
     pub exit_on_close_request: bool,
     pub mouse_interaction: mouse::Interaction,
-    pub surface: C::Surface,
+    /// Nekoyobu: `None` depois que a placa falhou, até haver outro lugar para desenhar.
+    pub surface: Option<C::Surface>,
     pub surface_version: u64,
     pub renderer: P::Renderer,
     pub redraw_at: Option<Instant>,

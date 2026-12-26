@@ -2973,6 +2973,7 @@ dependencies = [
  "brand",
  "iced",
  "iced_test",
+ "iced_winit",
  "image",
  "moment",
  "nekoyobu-audio",

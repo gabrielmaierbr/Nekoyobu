@@ -145,7 +145,11 @@ fn describe(what: &str, thread: &str) -> String {
             at.day, at.month, at.year, at.hour, at.minute
         );
     }
-    let _ = writeln!(all, " · aberto por {}\n", clock(SINCE.elapsed()));
+    let _ = writeln!(all, " · aberto por {}", clock(SINCE.elapsed()));
+    if let Some(memory) = nekoyobu_window::memory() {
+        let _ = writeln!(all, "{memory}");
+    }
+    all.push('\n');
     let _ = writeln!(all, "{what}\nParte: {thread}\n\nCaminho:\n{}", nekoyobu_window::frames());
     if let Ok(steps) = STEPS.try_lock() {
         let _ = writeln!(all, "Antes:");
@@ -207,7 +211,9 @@ pub fn arm() {
         let what = format!("{words}\nLugar: {place}");
         let thread = current.name().unwrap_or("outra");
         // Quando não dá para desfazer o caminho, o programa inteiro fecha em seguida.
-        if current.id() == main || words.contains("cannot unwind") {
+        // Sem memória para desenhar, a janela recomeça sozinha e a chamada segue.
+        let is_contained = words.starts_with("wgpu error") && iced_winit::rescue::is_contained();
+        if (current.id() == main && !is_contained) || words.contains("cannot unwind") {
             fell(&what, thread);
             // A janela já perdeu quem a desenha. Sair é melhor que ficar parada.
             std::process::exit(101);
@@ -227,7 +233,17 @@ pub fn arm() {
         if kind == "principal" {
             fail(&kind);
         }
-        std::thread::spawn(move || fail(&kind));
+        std::thread::spawn(move || {
+            if kind == "placa" {
+                // Duas seguidas: a segunda, ao criar tudo de novo.
+                for pause in [5, 1] {
+                    std::thread::sleep(Duration::from_secs(pause));
+                    iced_winit::rescue::pretend();
+                }
+                return;
+            }
+            fail(&kind);
+        });
     }
 }
 

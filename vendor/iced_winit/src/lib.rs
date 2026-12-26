@@ -33,6 +33,7 @@ pub mod conversion;
 
 mod error;
 mod proxy;
+pub mod rescue;
 mod window;
 
 pub use clipboard::Clipboard;
@@ -559,6 +560,32 @@ async fn run_instance<P>(
 
     log::info!("System theme: {system_theme:?}");
 
+    // Nekoyobu: com o que a janela é desenhada de novo, depois de a placa ou a memória falharem.
+    let mut usual_backend = None;
+    let raise = {
+        let display_handle = display_handle.clone();
+        let default_fonts = default_fonts.clone();
+        let proxy = proxy.clone();
+        move |runtime: &mut Runtime<_, _, _>, window: Arc<winit::window::Window>| {
+            rescue::contain(|| {
+                let shell = Shell::new(proxy.clone());
+                let mut compositor = runtime
+                    .block_on(<P::Renderer as compositor::Default>::Compositor::new(
+                        graphics_settings,
+                        display_handle.clone(),
+                        window,
+                        shell,
+                    ))
+                    .ok()?;
+                for font in &default_fonts {
+                    compositor.load_font(font.clone());
+                }
+                Some(compositor)
+            })
+            .flatten()
+        }
+    };
+
     'next_event: loop {
         // Empty the queue if possible
         let event = if let Ok(event) = event_receiver.try_next() {
@@ -634,7 +661,9 @@ async fn run_instance<P>(
                         .await
                         .expect("Wait for compositor")
                     {
-                        Ok(new_compositor) => {
+                        Ok(mut new_compositor) => {
+                            // Nekoyobu: as que perderam o lugar delas quando a placa falhou.
+                            window_manager.revive(&mut new_compositor);
                             compositor = Some(new_compositor);
                         }
                         Err(error) => {
@@ -770,6 +799,43 @@ async fn run_instance<P>(
                         event: event::WindowEvent::RedrawRequested,
                         ..
                     } => {
+                        // Nekoyobu: a placa falhou há pouco. Tenta de novo, e enquanto isso o resto do
+                        // programa continua.
+                        if compositor.is_none()
+                            && let Some((_, window)) =
+                                window_manager.get_mut_alias(id)
+                        {
+                            if window
+                                .redraw_at
+                                .is_some_and(|at| at > Instant::now())
+                            {
+                                continue;
+                            }
+                            let window = window.raw.clone();
+                            compositor = raise(&mut runtime, window).filter(
+                                |compositor| {
+                                    // Sem a placa, os vídeos não apareceriam.
+                                    let backend =
+                                        compositor.information().backend;
+                                    usual_backend
+                                        .as_ref()
+                                        .is_none_or(|usual| *usual == backend)
+                                },
+                            );
+                            let is_back =
+                                compositor.as_mut().is_some_and(|compositor| {
+                                    rescue::contain(|| {
+                                        window_manager.revive(compositor);
+                                    })
+                                    .is_some()
+                                });
+                            if !is_back {
+                                window_manager.fall();
+                                compositor = None;
+                                continue;
+                            }
+                        }
+
                         let Some(mut current_compositor) = compositor.as_mut()
                         else {
                             continue;
@@ -807,11 +873,13 @@ async fn run_instance<P>(
                             );
                             layout_span.finish();
 
-                            current_compositor.configure_surface(
-                                &mut window.surface,
-                                physical_size.width,
-                                physical_size.height,
-                            );
+                            if let Some(surface) = &mut window.surface {
+                                current_compositor.configure_surface(
+                                    surface,
+                                    physical_size.width,
+                                    physical_size.height,
+                                );
+                            }
 
                             window.surface_version =
                                 window.state.surface_version();
@@ -984,13 +1052,35 @@ async fn run_instance<P>(
                         window.draw_preedit();
 
                         let present_span = debug::present(id);
-                        match current_compositor.present(
-                            &mut window.renderer,
-                            &mut window.surface,
-                            window.state.viewport(),
-                            window.state.background_color(),
-                            || window.raw.pre_present_notify(),
-                        ) {
+                        // Nekoyobu: uma janela sem onde desenhar é tratada como as outras.
+                        let presented = rescue::contain(|| {
+                            let surface = window
+                                .surface
+                                .as_mut()
+                                .expect("A window has a surface");
+                            current_compositor.present(
+                                &mut window.renderer,
+                                surface,
+                                window.state.viewport(),
+                                window.state.background_color(),
+                                || window.raw.pre_present_notify(),
+                            )
+                        });
+                        let presented = match presented {
+                            Some(Err(compositor::SurfaceError::OutOfMemory))
+                            | None => {
+                                present_span.finish();
+                                let _ = usual_backend.get_or_insert_with(|| {
+                                    current_compositor.information().backend
+                                });
+                                // Solta tudo o que há na placa antes de pedir de novo.
+                                window_manager.fall();
+                                compositor = None;
+                                continue;
+                            }
+                            Some(presented) => presented,
+                        };
+                        match presented {
                             Ok(()) => {
                                 present_span.finish();
                             }
@@ -1008,15 +1098,19 @@ async fn run_instance<P>(
                                         window.state.physical_size();
 
                                     if error == compositor::SurfaceError::Lost {
-                                        window.surface = current_compositor
+                                        window.surface = None;
+                                        window.surface =
+                                            Some(current_compositor
                                             .create_surface(
                                                 window.raw.clone(),
                                                 physical_size.width,
                                                 physical_size.height,
-                                            );
-                                    } else {
+                                            ));
+                                    } else if let Some(surface) =
+                                        &mut window.surface
+                                    {
                                         current_compositor.configure_surface(
-                                            &mut window.surface,
+                                            surface,
                                             physical_size.width,
                                             physical_size.height,
                                         );
