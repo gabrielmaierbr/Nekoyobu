@@ -122,6 +122,8 @@ enum Outcome {
     /// Não está, e o pedido espera por ela.
     Left,
     Absent,
+    /// A pergunta se perdeu: não se sabe se ela está. Vale tentar logo.
+    Lost,
 }
 
 /// O que leva à porta de um amigo.
@@ -526,6 +528,7 @@ impl Desk {
                 if let Target::Friend(key) = target {
                     match outcome {
                         Outcome::Absent => *self.absent.entry(key).or_default() += 1,
+                        Outcome::Lost => {}
                         _ => _ = self.absent.remove(&key),
                     }
                 }
@@ -540,8 +543,9 @@ impl Desk {
                         let _ = self.events.send(FriendEvent::Delivered(code.clone()));
                         LOOK_AGAIN
                     }
+                    (Target::Friend(key), Outcome::Lost) => self.fall(*key),
                     (Target::Friend(_), Outcome::Absent | Outcome::Left) => LOOK_AGAIN,
-                    (Target::Asked(_), Outcome::Absent) => ASK_AGAIN,
+                    (Target::Asked(_), Outcome::Absent | Outcome::Lost) => ASK_AGAIN,
                 };
                 // Pode ter saído da lista, ou já ser hora de procurar de novo.
                 if let Some(at) = self.due.get_mut(&target).filter(|at| **at > now) {
@@ -662,6 +666,9 @@ impl Desk {
             };
             let outcome = match (answer, &target) {
                 (Ok(Response::Noted), _) => Outcome::Noted,
+                (Err(error), Target::Friend(_)) if error.kind() == io::ErrorKind::TimedOut => {
+                    Outcome::Lost
+                }
                 (_, Target::Asked(code)) => {
                     let request = Request { approach: Some(me.approach(code)), ..empty("", &name) };
                     let is_left = me.letter(code).is_some_and(|letter| {
