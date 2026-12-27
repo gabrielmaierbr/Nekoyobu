@@ -20,9 +20,9 @@ objc2-foundation = "0.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 arboard = { version = "3.6", default-features = false, features = ["image-data", "wayland-data-control"] }
-ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }
+ksni = { version = "0.4", default-features = false, features = ["blocking", "zruntime"] }
 png = "0.18"
-zbus = "6"
+zbus = "6.9"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = [

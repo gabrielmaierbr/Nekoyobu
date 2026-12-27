@@ -35,14 +35,14 @@ impl ksni::Tray for Item {
         ToolTip { title: "Nekoyobu".to_owned(), ..ToolTip::default() }
     }
 
-    fn activate(&mut self, _: i32, _: i32) {
+    fn activate(&mut self, _: i32, _: i32, _: Option<String>) {
         (self.send)(TrayEvent::Open);
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let item = |(label, event): &(String, TrayEvent)| {
             let event = *event;
-            let activate = Box::new(move |item: &mut Self| (item.send)(event));
+            let activate = Box::new(move |item: &mut Self, _: Option<String>| (item.send)(event));
             StandardItem { label: label.clone(), activate, ..StandardItem::default() }.into()
         };
         self.menu.iter().map(item).collect()

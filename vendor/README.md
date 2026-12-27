@@ -58,3 +58,8 @@ exemplos e testes dela, e quatro mudanças em `src`:
 Para medir: teste `a_friend_far_away_still_sees_the_screen_move` e
 `the_delay_does_not_grow_with_the_distance`, em `band.rs`. Ao atualizar, refazer as
 quatro; procurar por “Nekoyobu” no código.
+
+`mundy` é a 0.2.3 de [tautropfli](https://github.com/tautropfli/mundy), com licença Apache 2.0, e uma
+mudança só: usa o `zbus` 6.9, sem a falha RUSTSEC-2026-0724. Só existe no Linux, para seguir o tema
+claro ou escuro do sistema. Quando sair uma versão com o `zbus` 6, apagar a pasta e o trecho dela em
+`[patch.crates-io]`.

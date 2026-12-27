@@ -28,7 +28,7 @@ openh264-sys2 = "0.9"
 pipewire = { version = "0.10", features = ["v0_3_34"] }
 v4l = "0.14"
 yuv = "0.8"
-zbus = "6"
+zbus = "6.9"
 zune-jpeg = "0.5"
 
 [target.'cfg(windows)'.dependencies]
