@@ -146,6 +146,7 @@ fn sharing_survives_a_card_that_fails() {
 }
 
 /// Um vídeo faz o papel da webcam. Ver `tools/camera-test.ps1`.
+/// Com `CARGO_PROFILE_DEV_OPT_LEVEL=3`: sem isso, o processador não dá conta de 720 linhas.
 #[test]
 #[ignore = "precisa de placa de vídeo e dos vídeos de tools/camera-test.ps1"]
 fn camera_shows_to_me_and_to_the_others() {
