@@ -36,6 +36,8 @@ use super::send_stats::StreamTxStats;
 /// requests smaller than this we use blank packets instead.
 const MIN_SPURIOUS_PADDING_SIZE: usize = 50;
 
+/// Nekoyobu: how many times a packet may go again without being asked for.
+const MAX_ECHOES: usize = 2;
 pub const DEFAULT_RTX_CACHE_DURATION: Duration = Duration::from_secs(3);
 
 pub const DEFAULT_RTX_RATIO_CAP: Option<f32> = Some(0.15f32);
@@ -136,11 +138,11 @@ pub struct StreamTx {
     /// Scheduled resends due to NACK or spurious padding.
     resends: VecDeque<Resend>,
 
-    /// Nekoyobu: every packet goes twice, the second time this long after the first.
-    echo: Option<Duration>,
+    /// Nekoyobu: every packet goes again this many times, this long after the one before.
+    echo: Option<(Duration, usize)>,
 
-    /// When the second copy of each packet is due.
-    echoes: VecDeque<(Instant, SeqNo)>,
+    /// When the next copy of each packet is due: the second ones, the third ones.
+    echoes: [VecDeque<(Instant, SeqNo)>; MAX_ECHOES],
 
     /// Requested padding, that has not been turned into packets yet.
     padding: usize,
@@ -385,7 +387,7 @@ impl StreamTx {
             unpaced: None,
             resends: VecDeque::new(),
             echo: None,
-            echoes: VecDeque::new(),
+            echoes: Default::default(),
             padding: 0,
             blank_packet: RtpPacket::blank(),
             rtx_cache: RtxCache::new(2000, DEFAULT_RTX_CACHE_DURATION),
@@ -496,40 +498,46 @@ impl StreamTx {
         self.unpaced = Some(unpaced);
     }
 
-    /// Nekoyobu: send every packet twice, the second copy this long after the first.
+    /// Nekoyobu: send every packet again, up to `MAX_ECHOES` times, each copy this long after the
+    /// one before.
     ///
-    /// A receiver far away does not wait a whole round trip for what was lost. The copy is a
-    /// normal resend, so any receiver knows what to do with it. `None` turns it off.
-    pub fn set_echo(&mut self, echo: Option<Duration>) {
+    /// A receiver far away does not wait a whole round trip for what was lost. A copy is a normal
+    /// resend, so any receiver knows what to do with it. `None` turns it off.
+    pub fn set_echo(&mut self, echo: Option<(Duration, usize)>) {
         self.echo = echo;
         if echo.is_none() {
-            self.echoes.clear();
+            self.echoes.iter_mut().for_each(VecDeque::clear);
         }
     }
 
-    /// Queue the second copies whose time has come.
+    /// Queue the copies whose time has come.
     fn queue_echoes(&mut self, now: Instant) {
-        while self.echoes.front().is_some_and(|(at, _)| *at <= now) {
-            let Some((queued_at, seq_no)) = self.echoes.pop_front() else {
-                break;
-            };
-            if self.resends.iter().any(|r| r.seq_no == seq_no) {
-                continue;
+        for turn in 0..MAX_ECHOES {
+            while self.echoes[turn].front().is_some_and(|(at, _)| *at <= now) {
+                let Some((queued_at, seq_no)) = self.echoes[turn].pop_front() else {
+                    break;
+                };
+                let Some(cached) = self.rtx_cache.get_cached_packet_by_seq_no(seq_no) else {
+                    continue;
+                };
+                // Asked for meanwhile: it already goes again.
+                if cached.last_resend.is_some() {
+                    continue;
+                }
+                let payload_size = cached.packet.payload.len();
+                if let Some((after, _)) = self.echo.filter(|(_, times)| turn + 1 < *times) {
+                    self.echoes[turn + 1].push_back((now + after, seq_no));
+                }
+                if self.resends.iter().any(|r| r.seq_no == seq_no) {
+                    continue;
+                }
+                self.resends.push_back(Resend {
+                    seq_no,
+                    queued_at,
+                    payload_size,
+                    is_echo: true,
+                });
             }
-            let Some(cached) = self.rtx_cache.get_cached_packet_by_seq_no(seq_no) else {
-                continue;
-            };
-            // Asked for meanwhile: it already went twice.
-            if cached.last_resend.is_some() {
-                continue;
-            }
-            let payload_size = cached.packet.payload.len();
-            self.resends.push_back(Resend {
-                seq_no,
-                queued_at,
-                payload_size,
-                is_echo: true,
-            });
         }
     }
 
@@ -858,8 +866,8 @@ impl StreamTx {
                 .pop(now)
                 .expect("head of send_queue to be there");
             if pkt.nackable {
-                if let Some(after) = self.echo.filter(|_| self.rtx.is_some()) {
-                    self.echoes.push_back((now + after, pkt.seq_no));
+                if let Some((after, _)) = self.echo.filter(|_| self.rtx.is_some()) {
+                    self.echoes[0].push_back((now + after, pkt.seq_no));
                 }
                 self.rtx_cache.cache_sent_packet(pkt, now);
             }
@@ -1393,7 +1401,7 @@ impl StreamTx {
         self.queue_info = None;
         self.rtx_cache.clear();
         self.resends.clear();
-        self.echoes.clear();
+        self.echoes.iter_mut().for_each(VecDeque::clear);
         self.padding = 0;
     }
 

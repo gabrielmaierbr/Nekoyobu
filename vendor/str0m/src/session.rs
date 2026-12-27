@@ -201,7 +201,10 @@ impl Session {
             last_twcc: already_happened(),
             twcc: 0,
             twcc_rx_register: TwccRecvRegister::new(100),
-            twcc_tx_register: TwccSendRegister::new(1000),
+            // Nekoyobu: was 1000. With a friend far away, more than that leaves before the first answer
+            // comes back. Each report was then about packets already forgotten, and the estimate froze
+            // with the queue full.
+            twcc_tx_register: TwccSendRegister::new(16_384),
             max_rx_seq_lookup: HashMap::new(),
             bwe,
             bwe_last_event: None,

@@ -162,6 +162,8 @@ pub struct Peer {
     pub stream: Each<Option<Stream>>,
     /// Ela quer receber o que eu envio.
     pub watches_me: Each<bool>,
+    /// Assisto à tela dela. Sem isso, o som da tela não toca, mesmo que chegue.
+    pub wants_sound: bool,
     /// Quem assiste à tela dela.
     pub watchers: Vec<PeerId>,
     /// Quem pode desenhar na tela dela.
@@ -200,8 +202,8 @@ pub struct Peer {
     is_ample: bool,
     /// Quanto da minha imagem cabia, da última vez que anotei.
     noted_fit: u32,
-    /// Quanto depois cada pacote das minhas imagens vai de novo. Ver [`Band::twice`].
-    twice: Option<Duration>,
+    /// Quanto depois cada pacote das minhas imagens vai de novo, e quantas vezes.
+    again: Option<(Duration, usize)>,
     /// Desde quando se procura uma porta.
     digs_since: Instant,
     /// O caminho dos pacotes soltos, em um túnel.
@@ -282,6 +284,7 @@ impl Peer {
             address: None,
             stream: Each::default(),
             watches_me: Each::default(),
+            wants_sound: false,
             watchers: Vec::new(),
             pens: Pens::default(),
             plays: Vec::new(),
@@ -309,7 +312,7 @@ impl Peer {
             near: (false, false),
             is_ample: sockets.is_ample,
             noted_fit: 0,
-            twice: None,
+            again: None,
             digs_since: now,
             packets: None,
             offer: None,
@@ -565,7 +568,7 @@ impl Peer {
             },
             Event::MediaData(media) if Some(media.mid) == self.audio => self.hear(&media),
             Event::MediaData(media) if Some(media.mid) == self.sound => {
-                if self.is_deaf || !self.floods[1].allows(Instant::now()) {
+                if self.is_deaf || !self.wants_sound || !self.floods[1].allows(Instant::now()) {
                     self.dropped.1 += 1;
                     return;
                 }
@@ -885,16 +888,16 @@ impl Peer {
     pub fn need_video(&mut self, bitrate: u32, hope: Option<f64>, now: Instant) {
         self.band.is_relayed = self.path == Some(Path::Relayed);
         self.band.need(bitrate, hope, now, &mut self.rtc);
-        let twice = self.band.twice();
-        if self.twice != twice {
-            self.twice = twice;
+        let again = self.band.again();
+        if self.again != again {
+            self.again = again;
             for mid in Feed::ALL.into_iter().filter_map(|feed| self.video[feed]) {
                 if let Some(stream) = self.rtc.direct_api().stream_tx_by_mid(mid, None) {
-                    stream.set_echo(twice);
+                    stream.set_echo(again);
                 }
             }
-            let words = if twice.is_some() { "duas vezes" } else { "uma vez" };
-            note(format_args!("{}: a imagem vai {words}", self.tag()));
+            let times = again.map_or(1, |(_, more)| more + 1);
+            note(format_args!("{}: cada pacote da imagem vai {times}x", self.tag()));
         }
         // Para o registro da conexão: por causa de quem a imagem de todos piorou, e quando.
         let fits = if bitrate == 0 { 0 } else { self.video_limit(bitrate) };

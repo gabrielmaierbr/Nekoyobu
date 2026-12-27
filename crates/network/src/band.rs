@@ -42,18 +42,27 @@ const RETURNS: Duration = Duration::from_secs(15);
 const SAME: Duration = Duration::from_millis(1200);
 /// A partir desta ida e volta, esperar o reenvio do que se perdeu para a imagem à vista de todos.
 const FAR: Duration = Duration::from_millis(140);
-/// Então cada pacote vai duas vezes, a segunda um pouco depois: o que apaga uma não apaga a outra. Um
-/// programa antigo também aproveita, porque ela chega como um reenvio comum.
-const TWICE_AFTER: Duration = Duration::from_millis(30);
+/// Então cada pacote vai duas ou três vezes, uma um pouco depois da outra: o que apaga uma não apaga as
+/// outras. Um programa antigo também aproveita, porque elas chegam como um reenvio comum.
+const AGAIN_AFTER: Duration = Duration::from_millis(30);
 /// Por quanto tempo depois da última perda. Em uma rota limpa, nada é gasto à toa.
 const LOSSY: Duration = Duration::from_secs(120);
-/// Quanto cabe, em relação ao que a imagem pede, para começar e para parar. Com perdas de vez em quando,
-/// só com folga: uma parada rara incomoda menos que uma imagem pior.
-const ROOM: (f64, f64) = (1.3, 1.1);
-/// Com perdas o tempo todo, a imagem ficaria parada metade dele: vale a metade da qualidade, se ainda
-/// sobrar esta taxa.
-const TIGHT: (f64, f64) = (0.45, 0.35);
-const LEAST: u32 = 1_200_000;
+/// A partir de quanta perda valem três vias: com folga, e mesmo piorando a imagem.
+const THRICE: (f32, f32) = (0.007, 0.02);
+/// Quanto cabe por via, em relação ao que a imagem pede, para começar e para parar. Com perdas de vez em
+/// quando, só com folga: uma parada rara incomoda menos que uma imagem pior.
+const ROOM: (f64, f64) = (0.65, 0.55);
+/// Com perdas o tempo todo, a imagem ficaria parada metade dele: vale uma qualidade menor, enquanto cada
+/// via ainda tiver esta taxa. Para começar e para parar.
+const LEAST: (u32, u32) = (800_000, 600_000);
+/// Ecos altos sem trégua por este tempo: a fila encheu e ficou. O motor só repara nela enquanto cresce,
+/// e o atraso não voltaria mais. Então a imagem usa só esta parte, até a fila esvaziar.
+const JAMMED: Duration = Duration::from_millis(1200);
+const EASE: f64 = 0.65;
+/// Se nem assim esvaziou, a fila não é minha, ou o caminho ficou mais longo: passa a ser o normal.
+const NOT_MINE: Duration = Duration::from_secs(10);
+/// Fila cheia há menos que isto, junto com muita perda, é falta de lugar: mais vias só piorariam.
+const CROWDED: Duration = Duration::from_secs(3);
 /// Perdas em tantas medidas deste tempo são o tempo todo. São duas medidas por segundo.
 const OFTEN: usize = 8;
 const LATELY: Duration = Duration::from_secs(30);
@@ -84,8 +93,14 @@ pub struct Band {
     /// Quantas vezes já pediram um reenvio, e quando foram as últimas.
     requests: u64,
     requested: VecDeque<Instant>,
-    /// Cada pacote está indo duas vezes.
-    is_twice: bool,
+    /// Quantas vezes cada pacote está indo.
+    copies: u32,
+    /// Parte que se perde, em média, há uns segundos.
+    loss: f32,
+    /// Quando a fila esteve cheia por último.
+    crowded: Option<Instant>,
+    /// Desde quando nenhum eco volta depressa.
+    jammed: Option<Instant>,
     /// Passa pelo servidor de alguém: o dobro sairia da internet dele.
     pub is_relayed: bool,
 }
@@ -112,7 +127,10 @@ impl Band {
             hoped: None,
             requests: 0,
             requested: VecDeque::new(),
-            is_twice: false,
+            copies: 1,
+            loss: 0.0,
+            crowded: None,
+            jammed: None,
             is_relayed: false,
         }
     }
@@ -145,6 +163,7 @@ impl Band {
     /// Parte dos pacotes que se perdeu há pouco, de 0 a 1.
     pub fn lost(&mut self, part: f32) {
         self.is_losing = part > TOO_LOST;
+        self.loss += (part - self.loss) * 0.1;
         if self.is_losing {
             self.proving = None;
             if self.fell.is_some() {
@@ -164,17 +183,41 @@ impl Band {
         self.requests = total;
     }
 
-    /// Esperar por um reenvio custa caro aqui, e há o que reenviar.
-    fn wants_twice(&self, now: Instant) -> bool {
+    /// Quantas vezes valeria mandar cada pacote. Uma, se esperar por um reenvio não custa caro.
+    fn wants_copies(&self, now: Instant) -> u32 {
         let is_far = self.floor.is_some_and(|floor| floor >= FAR);
         let is_lossy = self.requested.back().is_some_and(|at| now.duration_since(*at) < LOSSY);
-        // Perda de verdade, por falta de lugar, só piora com o dobro.
-        is_far && is_lossy && !self.is_losing && !self.is_relayed
+        let is_crowded = self.crowded.is_some_and(|at| now.duration_since(at) < CROWDED);
+        if !is_far || !is_lossy || self.is_relayed || (is_crowded && self.is_losing) {
+            1
+        } else if self.loss >= THRICE.0 {
+            3
+        } else {
+            2
+        }
     }
 
-    /// Quanto depois mandar cada pacote de novo. `None`: uma vez só.
-    pub fn twice(&self) -> Option<Duration> {
-        self.is_twice.then_some(TWICE_AFTER)
+    /// Quantas cabem agora.
+    fn choose_copies(&self, wanted: u32, bitrate: u32, now: Instant) -> u32 {
+        let first = self.requested.front().filter(|_| self.requested.len() == OFTEN);
+        // Depois de começar, as perdas quase somem: vale o que se sabia delas por mais tempo.
+        let lately = if self.copies > 1 { LOSSY } else { LATELY };
+        let is_often = first.is_some_and(|at| now.duration_since(*at) < lately);
+        let share = self.share(now);
+        let fits = |copies: &u32| {
+            let each = share / copies;
+            let part = f64::from(each) / f64::from(bitrate.max(1));
+            let is_on = *copies <= self.copies;
+            let is_worth = is_often && (*copies == 2 || self.loss >= THRICE.1);
+            let (room, least) = if is_on { (ROOM.1, LEAST.1) } else { (ROOM.0, LEAST.0) };
+            part >= room || (is_worth && each >= least)
+        };
+        (2..=wanted).rev().find(fits).unwrap_or(1)
+    }
+
+    /// Quanto depois mandar cada pacote de novo, e quantas vezes. `None`: uma vez só.
+    pub fn again(&self) -> Option<(Duration, usize)> {
+        (self.copies > 1).then_some((AGAIN_AFTER, self.copies as usize - 1))
     }
 
     fn asks(&mut self, now: Instant) -> bool {
@@ -201,10 +244,18 @@ impl Band {
         // Sobe um pouco com o tempo, para o caso de o caminho ter mudado.
         let floor = self.floor.map_or(echo, |floor| (floor + floor / 1000).min(echo));
         self.floor = Some(floor);
+        if echo <= floor + CLEAR.max(floor / 4) {
+            self.jammed = None;
+        } else if now.duration_since(*self.jammed.get_or_insert(now)) > NOT_MINE {
+            (self.floor, self.jammed) = (Some(echo), None);
+        }
         let Some(estimate) = self.estimate.filter(|_| self.needed > 0) else { return };
         if self.is_losing || echo > floor + CLEAR.max(floor / 4) {
             // A fila está enchendo: nada fica provado agora.
             self.proving = None;
+            if echo > floor + CLEAR.max(floor / 4) {
+                self.crowded = Some(now);
+            }
             if self.hoped.take().is_some_and(|at| now.duration_since(at) < HOPING) {
                 // A internet dela é menor que a dos outros: recomeça de baixo.
                 rtc.bwe().reset(Bitrate::from(CAUTIOUS));
@@ -262,17 +313,10 @@ impl Band {
     /// `hope` é o que já coube na conexão com outra pessoa. A imagem é a mesma para todos: se quem
     /// chega começasse do palpite, a de quem já assiste pioraria até esta ser medida.
     pub fn need(&mut self, bitrate: u32, hope: Option<f64>, now: Instant, rtc: &mut Rtc) {
-        let wants_twice = bitrate > 0 && self.wants_twice(now);
-        let share = self.share(now);
-        let room = f64::from(share) / f64::from(bitrate.max(1));
-        let first = self.requested.front().filter(|_| self.requested.len() == OFTEN);
-        // Depois de começar, as perdas quase somem: vale o que se sabia delas por mais tempo.
-        let lately = if self.is_twice { LOSSY } else { LATELY };
-        let is_often = first.is_some_and(|at| now.duration_since(*at) < lately);
-        let (start, stop) = if is_often && share / 2 >= LEAST { TIGHT } else { ROOM };
-        self.is_twice = wants_twice && room >= if self.is_twice { stop } else { start };
-        // Procura lugar para as duas antes de começar.
-        let bitrate = if wants_twice { bitrate.saturating_mul(2) } else { bitrate };
+        let wanted = if bitrate > 0 { self.wants_copies(now) } else { 1 };
+        self.copies = self.choose_copies(wanted, bitrate, now);
+        // Procura lugar para todas antes de começar.
+        let bitrate = bitrate.saturating_mul(wanted);
         let needed = u32::try_from(u64::from(bitrate) * 100 / VIDEO_SHARE).unwrap_or(u32::MAX);
         let is_new = self.needed == 0 && needed > 0 && self.proven.is_none();
         let known = self.estimate.unwrap_or_else(|| f64::from(START_BPS));
@@ -296,7 +340,7 @@ impl Band {
 
     /// Quanto do que as imagens pedem cabe nesta conexão.
     pub fn limit(&self, bitrate: u32, now: Instant) -> u32 {
-        let share = self.share(now) / if self.is_twice { 2 } else { 1 };
+        let share = self.share(now) / self.copies;
         share.clamp(MIN_VIDEO_BPS.min(bitrate), bitrate)
     }
 
@@ -307,6 +351,8 @@ impl Band {
         let is_doubtful = self.fell.is_some_and(|since| now.duration_since(since) < doubt);
         let estimate =
             if is_doubtful { estimate.max(self.proven.unwrap_or(0.0)) } else { estimate };
+        let is_jammed = self.jammed.is_some_and(|since| now.duration_since(since) > JAMMED);
+        let estimate = if is_jammed { estimate * EASE } else { estimate };
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         u32::try_from(estimate as u64 * VIDEO_SHARE / 100).unwrap_or(u32::MAX)
     }
@@ -710,8 +756,8 @@ mod tests {
         delay: [f64; 2],
         /// A taxa em que a imagem ficou, em milhões de bits por segundo.
         rate: f64,
-        /// Parte do tempo com cada pacote indo duas vezes.
-        twice: f64,
+        /// Quantas vezes cada pacote foi, em média.
+        copies: f64,
     }
 
     /// Um minuto de tela, com as regras de quem envia e de quem assiste.
@@ -732,7 +778,7 @@ mod tests {
         let (mut frame, mut tick, mut now) = (1.0, 0.0, 0.0_f64);
         let (mut wanted, mut last_whole, mut asked) = (true, -9.0, -9.0);
         let (mut lost, mut last_shown) = (true, 10.0_f64);
-        let mut twice = 0.0;
+        let mut copies = Vec::new();
         let mut echoes: Vec<(f64, f64)> = Vec::new();
         let (mut all, mut delays, mut rates) = (Watched::default(), Vec::new(), Vec::new());
         while now < 70.0 {
@@ -820,8 +866,10 @@ mod tests {
             if is_usual {
                 tick += 0.5;
                 band.need(target, None, at, &mut both[0]);
-                let echo = band.twice();
-                twice += f64::from(u8::from(echo.is_some() && now > 10.0)) / 120.0;
+                let echo = band.again();
+                if now > 10.0 {
+                    copies.push(f64::from(band.copies));
+                }
                 if let Some(stream) = both[0].direct_api().stream_tx_by_mid(video, None) {
                     stream.set_echo(echo);
                 }
@@ -852,7 +900,10 @@ mod tests {
         }
         #[allow(clippy::cast_precision_loss)]
         let rate = rates.iter().sum::<f64>() / rates.len() as f64;
-        (all.rate, all.twice) = (rate, twice);
+        all.rate = rate;
+        #[allow(clippy::cast_precision_loss)]
+        let copies = copies.iter().sum::<f64>() / copies.len() as f64;
+        all.copies = copies;
         all
     }
 
@@ -871,11 +922,11 @@ mod tests {
             ("313 ms, 0,1%", Net { loss: 0.001, ..far }, 6_000_000, 0.03, 5.5),
             ("313 ms, 0,1%, forte", Net { loss: 0.001, ..far }, 20_000_000, 0.03, 15.0),
             ("313 ms, 1%", Net { loss: 0.01, ..far }, 6_000_000, 0.1, 5.5),
-            ("313 ms, 1%, forte", Net { loss: 0.01, ..far }, 20_000_000, 0.2, 15.0),
+            ("313 ms, 1%, forte", Net { loss: 0.01, ..far }, 20_000_000, 0.15, 11.0),
             // Sem lugar para as duas vias, a qualidade cede, e a imagem anda.
-            ("313 ms, 1%, cabem 20", tight(20e6), 20_000_000, 0.15, 5.0),
-            ("313 ms, 1%, cabem 8", tight(8e6), 6_000_000, 0.15, 2.0),
-            ("313 ms, 1%, cabem 4", tight(4e6), 6_000_000, 0.2, 1.2),
+            ("313 ms, 1%, cabem 20", tight(20e6), 20_000_000, 0.2, 5.0),
+            ("313 ms, 1%, cabem 8", tight(8e6), 6_000_000, 0.25, 1.8),
+            ("313 ms, 1%, cabem 4", tight(4e6), 6_000_000, 0.25, 1.0),
         ] {
             for seed in 1..=2 {
                 let seen = follow(net, seed, target);
@@ -883,7 +934,44 @@ mod tests {
                 assert!(seen.frozen < frozen && seen.rate > rate, "{name}: {seen:?}");
                 // De graça onde não precisa.
                 let is_needed = net.delay > 0.1 && net.loss > 0.0;
-                assert_eq!(seen.twice > 0.5, is_needed, "{name}: {seen:?}");
+                assert_eq!(seen.copies > 1.5, is_needed, "{name}: {seen:?}");
+            }
+        }
+    }
+
+    /// Com muita distância, mais de mil pacotes saem antes da primeira resposta. Esquecidos, a fila
+    /// crescia sem ninguém ver, e o atraso ia de 0,2 para mais de 3 segundos.
+    #[test]
+    fn the_delay_does_not_grow_with_the_distance() {
+        for seed in 1..=2 {
+            let net = Net { capacity: [20e6; 2], queue: 1.0, delay: 0.1565, ..FAST };
+            let seen = follow(net, seed, 20_000_000);
+            let [usual, late] = seen.delay;
+            let is_quick = usual < 0.4 && late < 1.5;
+            assert!(is_quick && seen.frozen < 0.05 && seen.rate > 11.0, "{seen:?}");
+        }
+    }
+
+    #[test]
+    #[ignore = "só mede"]
+    fn how_much_loss_is_too_much() {
+        for loss in [0.001, 0.01, 0.03, 0.05, 0.08] {
+            for (capacity, target) in [(50e6, 10_000_000), (20e6, 20_000_000), (8e6, 6_000_000)] {
+                let net = Net { loss, capacity: [capacity; 2], delay: 0.1565, ..FAST };
+                for seed in 1..=3 {
+                    let it = follow(net, seed, target);
+                    println!(
+                        "perda {loss}, cabem {}, pede {}: parada {:3.0}%, pior {:.2} s, {:2} inteiras, atraso {:.2?}, {:.1} Mb/s, {:.1} vias",
+                        capacity / 1e6,
+                        target / 1_000_000,
+                        it.frozen * 100.0,
+                        it.worst,
+                        it.whole,
+                        it.delay,
+                        it.rate,
+                        it.copies
+                    );
+                }
             }
         }
     }

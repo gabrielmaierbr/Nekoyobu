@@ -159,6 +159,32 @@ fn screen_goes_only_to_who_is_watching() {
             .then_some(())
     });
 
+    // Parar e recomeçar não traz ninguém de volta: nem a imagem, nem só o som.
+    bia.share(Feed::Screen, None, 0);
+    until("parou", || person(&host, bia_id)?.stream.screen.is_none().then_some(()));
+    bia.share(Feed::Screen, Some(STREAM), BITRATE);
+    until("recomeçou", || person(&host, bia_id)?.stream.screen);
+    let before = {
+        let ana = boxes[0].lock().unwrap();
+        (ana.sounds, ana.pictures.len(), ana.voices)
+    };
+    for _ in 0..30 {
+        media.sound(clock::now(), &[9; 80]);
+        media.picture(Feed::Screen, clock::now(), Codec::H264, picture(true, 900));
+        media.voice(clock::now(), &[7; 40]);
+        thread::sleep(Duration::from_millis(10));
+    }
+    until("a voz", || (boxes[0].lock().unwrap().voices >= before.2 + 28).then_some(()));
+    {
+        let ana = boxes[0].lock().unwrap();
+        assert_eq!((ana.sounds, ana.pictures.len()), (before.0, before.1));
+    }
+    assert!(!person(&bia, ana_id).unwrap().watches_me.screen);
+    host.watch(Feed::Screen, bia_id, true);
+    until("de novo", || person(&bia, ana_id)?.watches_me.screen.then_some(()));
+    media.sound(clock::now(), &[9; 80]);
+    until("o som", || (boxes[0].lock().unwrap().sounds > before.0).then_some(()));
+
     // Sem espectadores, nada mais é enviado. No fim, todos são avisados.
     host.watch(Feed::Screen, bia_id, false);
     until("sem espectadores", || {

@@ -49,6 +49,10 @@ const fn wish(feed: Feed, on: bool) -> Control {
 impl Node {
     /// Conta a quem acabou de se conectar o que vale agora.
     pub(super) fn introduce_video(&mut self, id: PeerId) {
+        let is_watching = self.video.watching.screen.contains(&id);
+        if let Some(peer) = self.peer(id) {
+            peer.wants_sound = is_watching;
+        }
         self.send(id, &Control::Plays(self.video.plays.clone()));
         for feed in Feed::ALL {
             let stream = self.video.mine[feed].stream;
@@ -84,6 +88,12 @@ impl Node {
         if feed == Feed::Screen && stream.is_none() {
             self.let_draw(Pens::Nobody);
         }
+        // A próxima também começa sem ninguém: quem quiser assistir pede de novo.
+        if stream.is_none() {
+            for peer in &mut self.peers {
+                peer.watches_me[feed] = false;
+            }
+        }
         self.video.mine[feed] = Mine { stream, bitrate };
         self.tune_video(Instant::now());
         self.publish();
@@ -93,6 +103,9 @@ impl Node {
         let watching = &mut self.video.watching[feed];
         let changed = if on { watching.insert(person) } else { watching.remove(&person) };
         if changed {
+            if let Some(peer) = self.peer(person).filter(|_| feed == Feed::Screen) {
+                peer.wants_sound = on;
+            }
             self.send(person, &wish(feed, on));
             self.publish();
         }
@@ -109,21 +122,35 @@ impl Node {
         let Some(peer) = self.peer(from) else { return };
         let was = std::mem::replace(&mut peer.stream[feed], stream).is_some();
         match (was, stream.is_some()) {
-            (false, true) => self.board.tell(Event::ShareStarted(feed, from)),
+            (false, true) => {
+                self.board.tell(Event::ShareStarted(feed, from));
+                // A conexão caiu e voltou no meio, e eu já tinha pedido para assistir.
+                if self.video.watching[feed].contains(&from) {
+                    self.board.tell(Event::StillWatching(feed, from));
+                }
+            }
             (true, false) => {
                 peer.watchers.clear();
-                self.video.watching[feed].remove(&from);
+                if feed == Feed::Screen {
+                    peer.wants_sound = false;
+                }
                 self.board.tell(Event::ShareEnded(feed, from));
+                // Até a 0.25.0, quem transmite não esquecia quem assistia: ao voltar, mandava tudo.
+                if self.video.watching[feed].remove(&from) {
+                    self.send(from, &wish(feed, false));
+                }
             }
             _ => {}
         }
     }
 
     pub(super) fn they_watch(&mut self, feed: Feed, from: PeerId, on: bool) {
+        // Um pedido pode cruzar com o fim da transmissão, e não vale para a próxima.
+        let on = on && self.video.mine[feed].stream.is_some();
         let Some(peer) = self.peer(from) else { return };
         peer.watches_me[feed] = on;
         self.tune_video(Instant::now());
-        if on && self.video.mine[feed].stream.is_some() {
+        if on {
             self.board.tell(Event::KeyframeWanted(feed));
         }
     }

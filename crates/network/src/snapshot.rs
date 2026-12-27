@@ -380,6 +380,8 @@ pub enum Event {
     /// Esta pessoa começou a compartilhar a tela, ou ligou a câmera.
     ShareStarted(Feed, PeerId),
     ShareEnded(Feed, PeerId),
+    /// Ela já transmitia quando a conexão caiu, e eu continuo assistindo.
+    StillWatching(Feed, PeerId),
     /// Alguém desenhou em uma tela. Sem `on`, na minha.
     Sketched {
         by: PeerId,

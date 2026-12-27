@@ -37,12 +37,15 @@ isto, texto claro em fundo escuro sai fino e parece serrilhado. Para ver: teste
 `photo_of_the_letters`, em `apps/desktop/src/ui/tests.rs`, que amplia as letras.
 
 `str0m` é a 0.26.0 de [algesten](https://github.com/algesten/str0m), com licença MIT ou Apache 2.0, sem os
-exemplos e testes dela, e duas mudanças em `src/streams`:
+exemplos e testes dela, e três mudanças em `src`:
 
-- `register_nack.rs`: um pacote reenviado é aceito entre os 2048 últimos, e não os 100. Uma tela manda
+- `streams/register_nack.rs`: um pacote reenviado é aceito entre os 2048 últimos, e não os 100. Uma tela manda
   mais de mil por segundo: o de um amigo longe chegava sempre tarde demais, e a imagem parava.
-- `send.rs`: `set_echo` manda cada pacote duas vezes, a segunda como um reenvio comum. Quem decide é
+- `streams/send.rs`: `set_echo` manda cada pacote duas ou três vezes, como reenvios comuns. Quem decide é
   `crates/network/src/band.rs`.
+- `session.rs`: guarda os últimos 16 384 envios, e não 1000. Longe, a resposta voltava depois de o envio
+  ser esquecido, a medida da rede parava e o atraso só crescia.
 
-Para medir: teste `a_friend_far_away_still_sees_the_screen_move`, em `band.rs`. Ao atualizar, refazer as
-duas; procurar por “Nekoyobu” no código.
+Para medir: teste `a_friend_far_away_still_sees_the_screen_move` e
+`the_delay_does_not_grow_with_the_distance`, em `band.rs`. Ao atualizar, refazer as
+três; procurar por “Nekoyobu” no código.

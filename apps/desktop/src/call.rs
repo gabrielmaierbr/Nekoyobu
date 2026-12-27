@@ -200,6 +200,7 @@ impl Call {
                 Event::ShareStarted(Feed::Camera, id) if !self.hidden.contains(id) => {
                     self.watch(Feed::Camera, *id, true);
                 }
+                Event::StillWatching(feed, id) => self.screens.set_active(*feed, *id, true),
                 Event::ShareEnded(feed, id) => self.screens.set_active(*feed, *id, false),
                 Event::Left(id) => {
                     for feed in Feed::ALL {
