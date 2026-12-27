@@ -2587,6 +2587,51 @@ fn my_status_opens_over_the_card() {
     }
 }
 
+/// Na coluna, larga ou só de ícones, um clique abre o servidor, e segurar e arrastar muda o lugar dele.
+#[test]
+fn servers_are_moved_with_the_mouse() {
+    use iced::mouse::{Button, Event::*};
+    let t = Language::PortugueseBrazil.texts();
+    let (mut servers, mut hubs) = hub(nekoyobu_hub::Role::Owner);
+    servers.push(SavedServer { name: "Zona Leste".into(), ..servers[1].clone() });
+    hubs.lives.push(HubLive::default());
+    let event = |event| [iced::Event::Mouse(event)];
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+    for (size, first, last) in [(USUAL, "Toca dos gatos", "Zona Leste"), (SMALLEST, "TG", "ZL")] {
+        // Solto aqui, contado a partir do último servidor.
+        let drag = |to: Option<f32>| {
+            let home = Home { servers: &servers, hubs: &hubs, ..home(t) };
+            let mut screen = simulate(home.view(), size);
+            let from = screen.find(first).unwrap().visible_bounds().unwrap().center();
+            let end = screen.find(last).unwrap().visible_bounds().unwrap().center();
+            screen.point_at(from);
+            let _ = screen.simulate(event(ButtonPressed(Button::Left)));
+            if let Some(to) = to {
+                for at in [(from.y + end.y) / 2.0, end.y + to] {
+                    let position = iced::Point::new(from.x + 3.0, at);
+                    screen.point_at(position);
+                    let _ = screen.simulate(event(CursorMoved { position }));
+                }
+                if std::env::var_os("FOTOS").is_some() {
+                    let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
+                    let name = format!("mover-{}-{to}", size.width);
+                    assert!(shot.matches_image(folder.join(name)).unwrap());
+                }
+            }
+            let _ = screen.simulate(event(ButtonReleased(Button::Left)));
+            screen.into_messages().collect::<Vec<_>>()
+        };
+        let sent = drag(None);
+        assert!(matches!(sent[..], [Message::Hub(HubMessage::Go(Some(_)))]), "{sent:?}");
+        let sent = drag(Some(20.0));
+        assert!(matches!(sent[..], [Message::Hub(HubMessage::Shuffle(0, None))]), "{sent:?}");
+        let sent = drag(Some(-20.0));
+        assert!(matches!(sent[..], [Message::Hub(HubMessage::Shuffle(0, Some(2)))]), "{sent:?}");
+        // Devolvido ao lugar de onde saiu, nada muda, e também não abre.
+        assert!(drag(Some(-400.0)).is_empty());
+    }
+}
+
 /// Em Meu perfil, cada insígnia minha se esconde ou volta com um clique. Sem nenhuma, a parte não existe.
 #[test]
 fn my_medals_are_chosen_in_my_profile() {

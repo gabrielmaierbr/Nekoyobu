@@ -1103,7 +1103,7 @@ impl App {
         let before = screen(self);
         crash::step(&message);
         // Voltar e avançar cuidam do próprio caminho.
-        let is_step = !matches!(message, Message::Go(_));
+        let is_step = !matches!(message, Message::Go(_) | Message::Hub(HubMessage::Shuffle(..)));
         let (place, was_in_call) = (self.place(), matches!(self.stage, Stage::Call(_)));
         let had = self.has_dialog();
         // Os quadros de um vídeo chegam a toda hora, e não abrem nem fecham nada.

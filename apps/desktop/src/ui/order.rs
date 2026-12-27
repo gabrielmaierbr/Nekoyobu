@@ -1,4 +1,5 @@
-//! Uma lista destravada: segurar um item e arrastar muda o lugar dele.
+//! Uma lista em que segurar um item e arrastar muda o lugar dele. Destravada, o mouse só arrasta. Solta,
+//! um clique continua sendo do item.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, Widget, tree};
@@ -19,6 +20,9 @@ pub struct Order<'a> {
     elements: Vec<Element<'a, Message>>,
     /// Este item, antes deste outro, ou no fim.
     on_move: Box<dyn Fn(usize, Option<usize>) -> Message + 'a>,
+    gap: f32,
+    /// Até que altura de cada item se pega nele, e o resto é só dele. `None` se a lista está destravada.
+    grip: Option<f32>,
 }
 
 impl<'a> Order<'a> {
@@ -26,7 +30,39 @@ impl<'a> Order<'a> {
         elements: Vec<Element<'a, Message>>,
         on_move: impl Fn(usize, Option<usize>) -> Message + 'a,
     ) -> Self {
-        Self { elements, on_move: Box::new(on_move) }
+        Self { elements, on_move: Box::new(on_move), gap: GAP, grip: None }
+    }
+
+    /// Um clique é do item, e só arrastar o tira do lugar. Pega-se nele até esta altura.
+    pub const fn loose(mut self, grip: f32) -> Self {
+        self.grip = Some(grip);
+        self
+    }
+
+    pub const fn gap(mut self, gap: f32) -> Self {
+        self.gap = gap;
+        self
+    }
+
+    /// Entrega o que aconteceu a cada item.
+    #[expect(clippy::too_many_arguments, reason = "o que o Iced entrega a cada peça")]
+    fn pass(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        for ((element, tree), layout) in
+            self.elements.iter_mut().zip(&mut tree.children).zip(layout.children())
+        {
+            let child = element.as_widget_mut();
+            child.update(tree, event, layout, cursor, renderer, clipboard, shell, viewport);
+        }
     }
 }
 
@@ -36,6 +72,12 @@ struct Grab {
     held: Option<(usize, Point, bool)>,
 }
 
+impl Grab {
+    fn is_moving(&self) -> bool {
+        self.held.is_some_and(|(.., is_moving)| is_moving)
+    }
+}
+
 /// Antes de qual ele ficaria, solto nesta altura. `None` é o fim.
 fn before(layout: Layout<'_>, held: usize, at: Point) -> Option<usize> {
     let mut all = layout.children().map(|it| it.bounds()).enumerate();
@@ -43,7 +85,7 @@ fn before(layout: Layout<'_>, held: usize, at: Point) -> Option<usize> {
 }
 
 /// A altura de cada um, com este já no lugar novo.
-fn places(layout: Layout<'_>, held: usize, before: Option<usize>) -> Vec<f32> {
+fn places(layout: Layout<'_>, held: usize, before: Option<usize>, gap: f32) -> Vec<f32> {
     let all: Vec<_> = layout.children().map(|it| it.bounds()).collect();
     let mut order: Vec<_> = (0..all.len()).filter(|index| *index != held).collect();
     let at = order.iter().position(|index| Some(*index) == before).unwrap_or(order.len());
@@ -51,7 +93,7 @@ fn places(layout: Layout<'_>, held: usize, before: Option<usize>) -> Vec<f32> {
     let (mut y, mut places) = (layout.bounds().y, vec![0.0; all.len()]);
     for index in order {
         places[index] = y;
-        y += all[index].height + GAP;
+        y += all[index].height + gap;
     }
     places
 }
@@ -94,15 +136,15 @@ impl Widget<Message, Theme, Renderer> for Order<'_> {
     ) -> layout::Node {
         let width = limits.max().width;
         let limits = layout::Limits::new(Size::ZERO, Size::new(width, f32::INFINITY));
-        let mut y = 0.0;
+        let (mut y, gap) = (0.0, self.gap);
         let children = self.elements.iter_mut().zip(&mut tree.children).map(|(element, tree)| {
             let node = element.as_widget_mut().layout(tree, renderer, &limits);
             let node = node.move_to(Point::new(0.0, y));
-            y += node.size().height + GAP;
+            y += node.size().height + gap;
             node
         });
         let children = children.collect();
-        layout::Node::with_children(Size::new(width, (y - GAP).max(0.0)), children)
+        layout::Node::with_children(Size::new(width, (y - gap).max(0.0)), children)
     }
 
     fn operate(
@@ -130,35 +172,53 @@ impl Widget<Message, Theme, Renderer> for Order<'_> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        // O mouse aqui só arrasta: não abre canal nem entra na voz.
+        let (whole, is_loose) = (event, self.grip.is_some());
         let Event::Mouse(event) = event else {
-            for ((element, tree), layout) in
-                self.elements.iter_mut().zip(&mut tree.children).zip(layout.children())
-            {
-                let (child, away) = (element.as_widget_mut(), Cursor::Unavailable);
-                child.update(tree, event, layout, away, renderer, clipboard, shell, viewport);
-            }
+            let is_free = is_loose && !tree.state.downcast_ref::<Grab>().is_moving();
+            let cursor = if is_free { cursor } else { Cursor::Unavailable };
+            self.pass(tree, event, layout, cursor, renderer, clipboard, shell, viewport);
             return;
         };
+        // Destravada, o mouse só arrasta: não abre canal nem entra na voz.
+        if is_loose {
+            let moved = matches!(event, mouse::Event::CursorMoved { .. });
+            let state = tree.state.downcast_mut::<Grab>();
+            if let (Some((_, from, is_moving)), Some(at), true) =
+                (&mut state.held, cursor.land().position(), moved)
+            {
+                *is_moving |= from.distance(at) > DRAG;
+            }
+            // Na mão, ele não ouve mais o mouse, e soltar não é um clique.
+            let away = if state.is_moving() { Cursor::Unavailable } else { cursor };
+            self.pass(tree, whole, layout, away, renderer, clipboard, shell, viewport);
+        }
         let state = tree.state.downcast_mut::<Grab>();
         match event {
             mouse::Event::ButtonPressed(Button::Left) => {
                 let Some(at) = cursor.position_over(layout.bounds()) else { return };
                 let mut all = layout.children().map(|it| it.bounds()).enumerate();
-                let under = all.find(|(_, it)| it.contains(at));
+                let grip = self.grip.unwrap_or(f32::INFINITY);
+                let under = all.find(|(_, it)| it.contains(at) && at.y <= it.y + grip);
                 state.held = under.map(|(index, _)| (index, at, false));
-                shell.capture_event();
+                if !is_loose {
+                    shell.capture_event();
+                }
             }
             mouse::Event::CursorMoved { .. } => {
                 // Na mão, segue mesmo com o mouse fora da lista.
                 let Some(at) = cursor.land().position() else { return };
                 if let Some((_, from, is_moving)) = &mut state.held {
                     *is_moving |= from.distance(at) > DRAG;
-                    shell.request_redraw();
+                    if *is_moving || !is_loose {
+                        shell.request_redraw();
+                    }
                 }
             }
             mouse::Event::ButtonReleased(Button::Left) => {
                 let Some((held, _, is_moving)) = state.held.take() else { return };
+                if is_loose && !is_moving {
+                    return;
+                }
                 if let Some(at) = cursor.land().position().filter(|_| is_moving) {
                     let before = before(layout, held, at);
                     if moves(held, before, self.elements.len()) {
@@ -177,10 +237,17 @@ impl Widget<Message, Theme, Renderer> for Order<'_> {
         tree: &Tree,
         layout: Layout<'_>,
         cursor: Cursor,
-        _: &Rectangle,
-        _: &Renderer,
+        viewport: &Rectangle,
+        renderer: &Renderer,
     ) -> Interaction {
-        if tree.state.downcast_ref::<Grab>().held.is_some() {
+        let state = tree.state.downcast_ref::<Grab>();
+        if self.grip.is_some() && !state.is_moving() {
+            let all = self.elements.iter().zip(&tree.children).zip(layout.children());
+            let each = all.map(|((element, tree), layout)| {
+                element.as_widget().mouse_interaction(tree, layout, cursor, viewport, renderer)
+            });
+            each.max().unwrap_or_default()
+        } else if state.held.is_some() {
             Interaction::Grabbing
         } else if cursor.is_over(layout.bounds()) {
             Interaction::Grab
@@ -200,12 +267,14 @@ impl Widget<Message, Theme, Renderer> for Order<'_> {
         viewport: &Rectangle,
     ) {
         let c = theme::colors(theme);
-        let away = Cursor::Unavailable;
-        let held = tree.state.downcast_ref::<Grab>().held.filter(|(.., is_moving)| *is_moving);
+        let state = tree.state.downcast_ref::<Grab>();
+        let is_free = self.grip.is_some() && !state.is_moving();
+        let away = if is_free { cursor } else { Cursor::Unavailable };
+        let held = state.held.filter(|(.., is_moving)| *is_moving);
         let held = held.zip(cursor.land().position()).map(|((index, from, _), at)| {
             (index, Vector::new(0.0, at.y - from.y), before(layout, index, at))
         });
-        let to = held.map(|(index, _, before)| places(layout, index, before));
+        let to = held.map(|(index, _, before)| places(layout, index, before, self.gap));
         let children = self.elements.iter().zip(&tree.children).zip(layout.children());
         for (index, ((element, tree), layout)) in children.enumerate() {
             if held.is_some_and(|(held, ..)| held == index) {

@@ -60,6 +60,15 @@ pub struct Trail {
     future: Vec<Place>,
 }
 
+impl Trail {
+    /// Os servidores mudaram de lugar na lista: os passos dados seguem com eles.
+    pub fn shuffle(&mut self, moved: impl Fn(HubPage) -> HubPage) {
+        for place in self.past.iter_mut().chain(&mut self.future) {
+            place.hub = place.hub.map(&moved);
+        }
+    }
+}
+
 impl App {
     pub(super) fn place(&self) -> Place {
         let lobby = match &self.stage {
