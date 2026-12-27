@@ -87,6 +87,7 @@ pub struct MedalTexts {
     pub take: &'static str,
     pub has: &'static str,
     pub others: &'static str,
+    pub mine: &'static str,
     pub auto: &'static str,
     pub won: fn(&str) -> String,
     pub none_left: &'static str,

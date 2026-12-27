@@ -56,6 +56,7 @@ pub(crate) static TEXTS: Texts = Texts {
         take: "Remove",
         has: "Who has it",
         others: "Other people",
+        mine: "Badges on your profile",
         auto: "Grant to whoever joins",
         won: |a0| format!("You got a badge: {a0}"),
         none_left: "All of them are taken",

@@ -176,8 +176,6 @@ const SMALL_WIDE: f32 = 56.0;
 const SMALL_RAISED: f32 = 32.0;
 /// A imagem larga cresce para o efeito em volta da foto caber.
 const SMALL_AROUND: f32 = 86.0;
-/// O lugar das opções de status abertas.
-const MOODS: f32 = 200.0;
 
 /// O que só aparece na minha: o status que escolhi, e onde o menu de por quanto tempo se abre.
 #[derive(Debug, Clone, Copy)]
@@ -223,7 +221,11 @@ impl<'a> Profile<'a> {
             Some(mine) => self.status(mine),
             None => mood_line(self.t, self.mood, self.t.friends.offline),
         };
-        let who = column![name.spacing(8).align_y(Center), status].spacing(1).width(Fill);
+        let who = column![name.spacing(8).align_y(Center), status].spacing(1);
+        // As opções abrem por cima de tudo, junto do nome, e o cartão continua do mesmo tamanho.
+        let moods = mine.filter(|mine| mine.is_open).map(|mine| self.moods(mine));
+        let who = super::drop::drop(who, moods, Message::ShowMoods(false));
+        let who = container(who).width(Fill);
         let close = |message| Message::Chosen(Box::new(message));
         let edit = mine.map(|_| pencil(self.t, close(Message::OpenProfile)));
         let who = row![who].push(edit).align_y(Center);
@@ -246,18 +248,6 @@ impl<'a> Profile<'a> {
         let body = body.push(game).push(glimpse).push(watch).push(tune).spacing(12);
         let body = container(body).padding(Padding::new(14.0).top(10));
         let content = rolling(column![head, super::halo::front(body)]).height(Shrink);
-        let menu = mine.filter(|mine| mine.is_open).map(|mine| self.moods(mine));
-        // As opções abrem por cima, e o cartão cresce se elas não couberem nele.
-        let from = tall + 44.0;
-        let least = if menu.is_some() { from + MOODS } else { 0.0 };
-        let content = row![space().height(least), content];
-        let away = menu.is_some().then(|| {
-            let away = iced::widget::mouse_area(space().width(Fill).height(Fill));
-            away.on_press(Message::ShowMoods(false))
-        });
-        let menu =
-            menu.map(|menu| container(menu).padding(Padding::ZERO.top(from).left(left - 8.0)));
-        let content = stack![content].push(away).push(menu);
         container(content).width(SMALL).padding(1).style(theme::panel).into()
     }
 

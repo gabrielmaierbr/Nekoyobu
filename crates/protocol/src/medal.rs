@@ -11,7 +11,7 @@
 //! Não há lista central. Os programas contam uns aos outros o que conhecem, e para cada insígnia vale o
 //! bilhete mais novo. Tirar uma é fazer um bilhete sem ninguém.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
@@ -24,6 +24,7 @@ use crate::who::PublicKey;
 const TICKET: &[u8] = b"Nekoyobu insignia 1\0";
 const HOLDER: &[u8] = b"Nekoyobu de quem e a insignia 1\0";
 
+const CHOICE: &[u8] = b"Nekoyobu insignias a mostra 1\0";
 const LICENSE: &[u8] = b"Nekoyobu licenca de insignias 1\0";
 
 /// A chave-mestra. Só vale a licença que ela assina.
@@ -66,7 +67,7 @@ impl License {
 
 impl From<License> for Tidings {
     fn from(license: License) -> Self {
-        Self { licenses: vec![license], medals: Vec::new() }
+        Self { licenses: vec![license], ..Self::default() }
     }
 }
 
@@ -76,6 +77,7 @@ impl Tidings {
         all.into_iter().fold(Self::default(), |mut one, more| {
             one.licenses.extend(more.licenses);
             one.medals.extend(more.medals);
+            one.choices.extend(more.choices);
             one
         })
     }
@@ -88,6 +90,33 @@ pub struct Tidings {
     licenses: Vec<License>,
     #[serde(default)]
     medals: Vec<Medal>,
+    /// Desde a 0.28.1.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    choices: Vec<Choice>,
+}
+
+/// O que a pessoa escolheu não mostrar das que tem. A insígnia continua sendo dela.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    holder: String,
+    hides: Vec<u8>,
+    at: u64,
+    /// Da própria pessoa. Só quem já a conhece consegue conferir, e por isso a conferência fica para a
+    /// hora de mostrar.
+    signature: String,
+}
+
+impl Choice {
+    /// Mais do que isto não é uma escolha de verdade.
+    const MOST: usize = 64;
+
+    fn statement(holder: &str, hides: &[u8], at: u64) -> Vec<u8> {
+        [CHOICE, holder.as_bytes(), &at.to_be_bytes(), hides].concat()
+    }
+
+    fn is_from(&self, key: PublicKey) -> bool {
+        is_signed(key, &Self::statement(&self.holder, &self.hides, self.at), &self.signature)
+    }
 }
 
 /// Qual é, e a de número quanto. Um programa antigo não sabe mostrar as que vierem depois dele, mas as
@@ -186,12 +215,16 @@ pub struct Medals {
     master: PublicKey,
     licenses: BTreeMap<PublicKey, License>,
     all: BTreeMap<Award, Medal>,
+    /// As que vêm com o programa. São para sempre: nem quem as deu as tira, nem passa a outra pessoa.
+    fixed: BTreeSet<Award>,
+    choices: BTreeMap<String, Choice>,
 }
 
 impl Default for Medals {
     fn default() -> Self {
         let mut medals = Self::under(MASTER.parse().unwrap_or(PublicKey([0; 32])));
         medals.learn(serde_json::from_str(BUILT_IN).unwrap_or_default());
+        medals.fixed = medals.all.keys().copied().collect();
         medals
     }
 }
@@ -202,7 +235,13 @@ impl Medals {
 
     /// As que valem com outra chave-mestra, para as provas.
     pub const fn under(master: PublicKey) -> Self {
-        Self { master, licenses: BTreeMap::new(), all: BTreeMap::new() }
+        Self {
+            master,
+            licenses: BTreeMap::new(),
+            all: BTreeMap::new(),
+            fixed: BTreeSet::new(),
+            choices: BTreeMap::new(),
+        }
     }
 
     /// As que valem para quem só confia nesta chave, que pode dar todas. Para as provas.
@@ -217,10 +256,13 @@ impl Medals {
     pub fn tidings(&self) -> Vec<Tidings> {
         let licenses: Vec<_> = self.licenses.values().cloned().collect();
         let medals: Vec<_> = self.all.values().cloned().collect();
-        let first = (!licenses.is_empty()).then(|| Tidings { licenses, medals: Vec::new() });
+        let first = (!licenses.is_empty()).then(|| Tidings { licenses, ..Tidings::default() });
         let rest = medals.chunks(Self::AT_ONCE);
-        let rest = rest.map(|some| Tidings { licenses: Vec::new(), medals: some.to_vec() });
-        first.into_iter().chain(rest).collect()
+        let rest = rest.map(|some| Tidings { medals: some.to_vec(), ..Tidings::default() });
+        let choices: Vec<_> = self.choices.values().cloned().collect();
+        let chosen = choices.chunks(Self::AT_ONCE);
+        let chosen = chosen.map(|some| Tidings { choices: some.to_vec(), ..Tidings::default() });
+        first.into_iter().chain(rest).chain(chosen).collect()
     }
 
     fn allows(&self, by: PublicKey, kind: u8) -> bool {
@@ -246,8 +288,18 @@ impl Medals {
         }
         for medal in news.medals {
             let is_new = self.all.get(&medal.award).is_none_or(|old| medal.at > old.at);
+            let is_new = is_new && !self.fixed.contains(&medal.award);
             if is_new && self.allows(medal.by, medal.award.kind) && medal.is_signed() {
                 self.all.insert(medal.award, medal);
+                has_changed = true;
+            }
+        }
+        for choice in news.choices {
+            // Só de quem tem alguma: ninguém enche a lista dos outros à toa.
+            let has_any = self.all.values().any(|medal| medal.holder == choice.holder);
+            let is_new = self.choices.get(&choice.holder).is_none_or(|old| choice.at > old.at);
+            if has_any && is_new && choice.hides.len() <= Choice::MOST {
+                self.choices.insert(choice.holder.clone(), choice);
                 has_changed = true;
             }
         }
@@ -264,6 +316,39 @@ impl Medals {
         if self.all.is_empty() { Vec::new() } else { self.of_id(&code(key)) }
     }
 
+    /// As que esta pessoa quer mostrar.
+    pub fn shown(&self, key: PublicKey) -> Vec<Award> {
+        let (mut all, hides) = (self.of(key), self.hidden(key));
+        all.retain(|award| !hides.contains(&award.kind));
+        all
+    }
+
+    /// Os tipos que ela escolheu não mostrar.
+    pub fn hidden(&self, key: PublicKey) -> &[u8] {
+        let choice = self.choices.get(&holder(&code(key))).filter(|it| it.is_from(key));
+        choice.map_or(&[], |it| &it.hides)
+    }
+
+    /// A minha escolha. `sign` assina com a minha chave. Falso se nada mudou.
+    pub fn hide(
+        &mut self,
+        key: PublicKey,
+        hides: Vec<u8>,
+        now: u64,
+        sign: impl FnOnce(&[u8]) -> Vec<u8>,
+    ) -> bool {
+        let holder = holder(&code(key));
+        let at = self.choices.get(&holder).map_or(now, |old| now.max(old.at.saturating_add(1)));
+        let signature = hex(&sign(&Choice::statement(&holder, &hides, at)));
+        let choice = Choice { holder, hides, at, signature };
+        self.learn(Tidings { choices: vec![choice], ..Tidings::default() })
+    }
+
+    /// Esta não se tira.
+    pub fn is_fixed(&self, award: Award) -> bool {
+        self.fixed.contains(&award)
+    }
+
     /// O mesmo, de quem só se tem o ID.
     pub fn of_id(&self, id: &str) -> Vec<Award> {
         let holder = holder(id);
@@ -275,7 +360,8 @@ impl Medals {
         let holder = holder(id);
         let medal = self.all.values().find(|it| it.award.kind == kind && it.holder == holder)?;
         let license = self.licenses.get(&medal.by)?;
-        Some(Tidings { licenses: vec![license.clone()], medals: vec![medal.clone()] })
+        let (licenses, medals) = (vec![license.clone()], vec![medal.clone()]);
+        Some(Tidings { licenses, medals, ..Tidings::default() })
     }
 
     /// Quantas deste tipo têm dono.
@@ -306,7 +392,7 @@ impl Medals {
         let statement = Medal::statement(award, &holder, at);
         let signature = hex(mint.key.sign(&statement).as_ref());
         let medal = Medal { award, holder, at, by: mint.public(), signature };
-        self.learn(Tidings { licenses: Vec::new(), medals: vec![medal] })
+        self.learn(Tidings { medals: vec![medal], ..Tidings::default() })
     }
 
     /// Dá a primeira livre deste tipo, de 1 até `most`. `None` se a pessoa já tem uma dele, ou se
@@ -356,7 +442,7 @@ mod tests {
         let (master, mint) = (Mint::random().unwrap(), Mint::random().unwrap());
         let mut medals = Medals::under(master.public());
         let license = License::new(&master, mint.public(), kinds, 1);
-        assert!(medals.learn(Tidings { licenses: vec![license], medals: Vec::new() }));
+        assert!(medals.learn(License::into(license)));
         (master, mint, medals)
     }
 
@@ -388,7 +474,7 @@ mod tests {
             Medal { by: thief.public(), at: 50, ..real.clone() },
             Medal { at: 50, ..real },
         ] {
-            assert!(!all.learn(Tidings { licenses: Vec::new(), medals: vec![medal] }));
+            assert!(!all.learn(Tidings { medals: vec![medal], ..Tidings::default() }));
         }
         // O bilhete não entrega o ID de ninguém.
         let told = serde_json::to_string(&all.tidings()).unwrap();
@@ -401,7 +487,7 @@ mod tests {
         let (master, creator, mut mine) = mints(None);
         let robot = Mint::random().unwrap();
         let license = License::new(&master, robot.public(), Some(vec![1, 3]), 1);
-        assert!(mine.learn(Tidings { licenses: vec![license], medals: Vec::new() }));
+        assert!(mine.learn(License::into(license)));
         assert!(mine.is_mint(&robot) && mine.give(&robot, LEO, FIRST, 5).is_some());
         assert!(!mine.assign(&robot, LEO, 0, 5) && mine.of_id(LEO) == [first(1)]);
         let mut theirs = Medals::under(master.public());
@@ -411,14 +497,14 @@ mod tests {
         // Quem criou o programa refaz as de verdade, e a mestra anula a chave.
         mine.renew(&creator, robot.public(), 6);
         let license = License::new(&master, robot.public(), Some(Vec::new()), 2);
-        assert!(mine.learn(Tidings { licenses: vec![license], medals: Vec::new() }));
+        assert!(mine.learn(License::into(license)));
         assert!(mine.of_id(LEO) == [first(1)] && !mine.is_mint(&robot));
         assert!(tell(&mut theirs, &mine));
         assert!(theirs.of_id(LEO) == [first(1)] && theirs.of_id(ANA).is_empty());
         assert!(theirs.give(&robot, ANA, FIRST, 9).is_none());
         // A licença velha não volta.
         let old = License::new(&master, robot.public(), Some(vec![1]), 1);
-        assert!(!theirs.learn(Tidings { licenses: vec![old], medals: Vec::new() }));
+        assert!(!theirs.learn(License::into(old)));
     }
 
     #[test]
@@ -467,5 +553,44 @@ mod tests {
         let built: Tidings = serde_json::from_str(BUILT_IN).unwrap();
         assert!(!built.licenses.is_empty() && medals.licenses.len() == built.licenses.len());
         assert!(!built.medals.is_empty() && medals.all.len() == built.medals.len());
+    }
+
+    /// Esconder não é perder: só some da vista, e só a própria pessoa escolhe.
+    #[test]
+    fn whoever_has_a_medal_chooses_if_it_shows() {
+        let pair = || {
+            let keys = Ed25519KeyPair::generate().unwrap();
+            let mut key = [0; 32];
+            key.copy_from_slice(keys.public_key().as_ref());
+            (PublicKey(key), move |words: &[u8]| keys.sign(words).as_ref().to_vec())
+        };
+        let ((ana, sign), (_, forge)) = (pair(), pair());
+        let (master, mint, mut mine) = mints(None);
+        let id = code(ana);
+        assert!(!mine.hide(ana, vec![1], 5, &sign), "sem nenhuma, não há o que esconder");
+        assert!(mine.assign(&mint, &id, 0, 5) && mine.give(&mint, &id, FIRST, 5).is_some());
+        assert!(mine.hide(ana, vec![1], 5, &sign));
+        assert_eq!((mine.shown(ana), mine.of(ana).len()), (vec![Award::only(0)], 2));
+        let mut theirs = Medals::under(master.public());
+        assert!(tell(&mut theirs, &mine) && theirs.shown(ana) == [Award::only(0)]);
+        // Outra pessoa não esconde as dela: a escolha falsa não vale para quem a conhece.
+        assert!(theirs.hide(ana, vec![0, 1], 9, &forge));
+        assert_eq!(theirs.shown(ana).len(), 2);
+        // De volta à vista.
+        assert!(mine.hide(ana, Vec::new(), 1, &sign) && mine.shown(ana).len() == 2);
+    }
+
+    /// As que vêm com o programa são para sempre.
+    #[test]
+    fn the_built_in_ones_never_change_hands() {
+        let mut medals = Medals::default();
+        assert!(!medals.fixed.is_empty());
+        let before = medals.clone();
+        for (award, old) in &before.all {
+            let newer = Medal { holder: String::new(), at: u64::MAX, ..old.clone() };
+            assert!(medals.is_fixed(*award));
+            assert!(!medals.learn(Tidings { medals: vec![newer], ..Tidings::default() }));
+        }
+        assert_eq!(medals, before);
     }
 }

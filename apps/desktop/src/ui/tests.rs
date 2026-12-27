@@ -2467,7 +2467,51 @@ fn my_status_opens_over_the_card() {
         assert!(matches!(sent[..], [Message::Mood(Mood::Away)]), "{sent:?}");
         let sent = click(card(true), USUAL, t.moods.how_long);
         assert!(matches!(sent[..], [Message::Menu(Some(_))]), "{sent:?}");
+        // Aberto ou não, o cartão é do mesmo tamanho: a linha de baixo dele não sai do lugar.
+        let lower = |is_open| {
+            let foot = iced::widget::column![card(is_open), iced::widget::text("pé")];
+            let mut screen = simulate(foot.into(), USUAL);
+            screen.find("pé").unwrap().visible_bounds().unwrap().y
+        };
+        assert!((lower(true) - lower(false)).abs() < 0.1);
+        // Um clique fora só fecha as opções.
+        let mut screen = simulate(card(true), USUAL);
+        screen.point_at(iced::Point::new(900.0, 600.0));
+        let _ = screen.simulate(iced_test::simulator::click());
+        let sent: Vec<_> = screen.into_messages().collect();
+        assert!(matches!(sent[..], [Message::ShowMoods(false)]), "{sent:?}");
     }
+}
+
+/// Em Meu perfil, cada insígnia minha se esconde ou volta com um clique. Sem nenhuma, a parte não existe.
+#[test]
+fn my_medals_are_chosen_in_my_profile() {
+    use crate::app::MedalMessage;
+    let sounds = Sounds::default();
+    let mint = nekoyobu_network::Mint::random().unwrap();
+    let me = nekoyobu_network::Identity::from_seed(&[7; 32]).unwrap();
+    let mut mine = crate::portraits::Portraits::default();
+    mine.medals = nekoyobu_network::Medals::trusting(&mint);
+    let t = Language::PortugueseBrazil.texts();
+    let page = |portraits: &'static crate::portraits::Portraits| Preferences {
+        home: Home { me: Some(me.key()), ..home(t) },
+        portraits,
+        ..preferences(t, Tab::Profile, &sounds, &[])
+    };
+    let none = Box::leak(Box::new(crate::portraits::Portraits::default()));
+    assert!(simulate(page(none).view(), USUAL).find(t.medals.mine).is_err());
+    let id = code(me.key());
+    assert!(mine.medals.give(&mint, &id, (1, 50), 1).is_some());
+    let first = (t.medals.numbered)(t.medals.first, "1");
+    let click_first = |portraits| {
+        let sent = click(page(portraits).view(), WIDE, first.as_str());
+        let [Message::Medal(MedalMessage::Show(1, on))] = sent[..] else { panic!("{sent:?}") };
+        on
+    };
+    let mut hidden = crate::portraits::Portraits::default();
+    hidden.medals = mine.medals.clone();
+    assert!(me.hide_medals(&mut hidden.medals, vec![1], 2));
+    assert!(!click_first(Box::leak(Box::new(mine))) && click_first(Box::leak(Box::new(hidden))));
 }
 
 /// O que toca aparece com o artista na coluna, e some com a música.

@@ -343,7 +343,7 @@ impl App {
                 all.find(|phrase| !phrase.is_empty()).filter(|_| !is_blocked)
             },
             places: places.collect(),
-            medals: self.portraits.medals.of(key),
+            medals: self.portraits.medals.shown(key),
             bond: friend.map(|friend| friend.bond),
             has_friends: self.settings.interface.friends,
             is_blocked,

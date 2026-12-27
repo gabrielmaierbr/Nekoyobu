@@ -481,10 +481,18 @@ impl<'a> Preferences<'a> {
         let music = option(self.t.moods.show_music, p.music_hint, self.show_music, |on| {
             Message::ShowMusic(on)
         });
-        let left = vec![who, self.pictures(), sheet(music).into()];
+        let left = [Some(who), Some(self.pictures()), self.my_medals(), Some(sheet(music).into())];
+        let left = left.into_iter().flatten().collect();
         let wide = if is_wide { (room - BETWEEN) * 5.0 / 11.0 } else { room.min(ONE_COLUMN) };
         let right = vec![self.card(wide), self.carry()];
         columns(is_wide, (6, 5), [left, right])
+    }
+
+    /// As minhas insígnias, e quais aparecem no meu perfil. Sem nenhuma, não há o que escolher.
+    fn my_medals(self) -> Option<Element<'a, Message>> {
+        let (me, medals) = (self.home.me?, &self.portraits.medals);
+        let all = super::medal::mine(self.t, &medals.of(me), medals.hidden(me))?;
+        Some(sheet(column![head(Icon::Star, self.t.medals.mine), all].spacing(14)).into())
     }
 
     /// A foto, a imagem larga e o efeito: um botão para trocar, e outro para tirar o que houver.
@@ -1099,6 +1107,8 @@ impl<'a> Preferences<'a> {
             let words = column![text(shorten(&it.name, 28)).size(14).font(fonts::SEMIBOLD)];
             let words = words.push(detail.map(caption));
             let (label, message) = match award {
+                // As que vêm com o programa são para sempre.
+                Some(award) if medals.is_fixed(award) => (t.take, None),
                 Some(award) => (t.take, Some(MedalMessage::Take(it.id, award))),
                 None => (t.give, (!is_full).then_some(MedalMessage::Give(it.id, badge.kind))),
             };

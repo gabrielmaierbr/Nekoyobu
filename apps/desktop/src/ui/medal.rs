@@ -13,6 +13,7 @@ use nekoyobu_i18n::Texts;
 use nekoyobu_network::{Award, Medals};
 
 use super::button::button;
+use super::icons::Icon;
 use super::theme::{self, Kind, Pick};
 use super::{fonts, hint};
 use crate::app::{MedalMessage, Message};
@@ -98,6 +99,24 @@ pub fn chips<'a>(t: &Texts, all: &[Award]) -> Option<Element<'a, Message>> {
     });
     let chips: Vec<_> = chips.collect();
     (!chips.is_empty()).then(|| row(chips).spacing(5).wrap().vertical_spacing(5).into())
+}
+
+/// As minhas, cada uma acesa se aparece no meu perfil. Um clique muda.
+pub fn mine<'a>(t: &Texts, all: &[Award], hidden: &[u8]) -> Option<Element<'a, Message>> {
+    let known = all.iter().filter_map(|award| Some((badge(award.kind)?, award.number)));
+    let choices = known.map(|(badge, number)| {
+        let is_shown = !hidden.contains(&badge.kind);
+        let (kind, eye) =
+            if is_shown { (Kind::Selected, Icon::Eye) } else { (Kind::Secondary, Icon::EyeOff) };
+        let name = text(badge.words(t, number)).size(13).font(fonts::SEMIBOLD);
+        let eye = super::icons::icon(eye, 14.0, |c| c.secondary);
+        let choice = row![badge.icon(), name.wrapping(text::Wrapping::None), eye].spacing(8);
+        let choice = button(container(choice.align_y(Center)).center_y(theme::CONTROL)).kind(kind);
+        let show = Message::Medal(MedalMessage::Show(badge.kind, !is_shown));
+        choice.padding([0, 12]).on_press(show).into()
+    });
+    let choices: Vec<_> = choices.collect();
+    (!choices.is_empty()).then(|| row(choices).spacing(8).wrap().vertical_spacing(8).into())
 }
 
 /// As que se dão a outras pessoas, para escolher uma. Com quantas já foram dadas.

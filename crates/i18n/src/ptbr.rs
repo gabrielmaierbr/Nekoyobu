@@ -56,6 +56,7 @@ pub(crate) static TEXTS: Texts = Texts {
         take: "Remover",
         has: "Quem tem",
         others: "Outras pessoas",
+        mine: "Insígnias no perfil",
         auto: "Conceder a quem entrar",
         won: |a0| format!("Você recebeu uma insígnia: {a0}"),
         none_left: "Todas já foram dadas",

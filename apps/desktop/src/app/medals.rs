@@ -24,6 +24,8 @@ pub enum MedalMessage {
     /// A próxima deste tipo vai para quem tem este ID.
     Give(String, u8),
     Take(String, Award),
+    /// Mostrar, ou não, a deste tipo no meu perfil.
+    Show(u8, bool),
     /// Dar as dos primeiros a quem pedir, ou só uma por uma.
     Auto(bool),
     /// Quem pediu a dele, pelos pontos de encontro.
@@ -205,16 +207,31 @@ impl App {
                 self.medal_claims.next = Instant::now();
                 self.persist();
             }
+            MedalMessage::Show(kind, on) => self.show_medal(kind, on),
             other => self.change_medal(other),
         }
         Task::none()
+    }
+
+    /// A insígnia continua minha: só deixa de aparecer.
+    fn show_medal(&mut self, kind: u8, on: bool) {
+        let Some(me) = self.identity.clone() else { return };
+        let medals = &mut self.portraits.medals;
+        let mut hides = medals.hidden(me.key()).to_vec();
+        hides.retain(|it| *it != kind);
+        if !on {
+            hides.push(kind);
+        }
+        if me.hide_medals(medals, hides, now()) {
+            self.spread_medals();
+        }
     }
 
     fn change_medal(&mut self, message: MedalMessage) {
         let (id, kind) = match message {
             MedalMessage::Choose(kind) => return self.seeking.badge = kind,
             MedalMessage::Seek(text) => return self.seeking.holder = text,
-            MedalMessage::Auto(_) | MedalMessage::Asked(_) => return,
+            MedalMessage::Auto(_) | MedalMessage::Asked(_) | MedalMessage::Show(..) => return,
             MedalMessage::Give(id, kind) => (id, kind),
             MedalMessage::Take(id, award) => {
                 let Some(mint) = &self.mint else { return };
@@ -284,6 +301,14 @@ mod tests {
         // Só quem as dá se lembra de para quem foram.
         assert!(ana.settings.decorated == ids && leo.settings.decorated.is_empty());
         assert_eq!(leo.profile_of(keys[1]).medals, [first]);
+        // Leo a esconde: some do perfil dele para todos, e continua dele.
+        let _ = leo.update(Message::Medal(MedalMessage::Show(1, false)));
+        assert!(leo.profile_of(keys[1]).medals.is_empty() && of(&leo, keys[1]) == [first]);
+        until([&mut ana, &mut leo], "escondida", |ana, _| {
+            ana.profile_of(keys[1]).medals.is_empty() && of(ana, keys[1]) == [first]
+        });
+        let _ = leo.update(Message::Medal(MedalMessage::Show(1, true)));
+        until([&mut ana, &mut leo], "de volta", |ana, _| ana.profile_of(keys[1]).medals == [first]);
         let _ = ana.update(Message::Medal(MedalMessage::Take(ids[1].clone(), first)));
         until([&mut ana, &mut leo], "tirada", |_, leo| of(leo, keys[1]).is_empty());
         // De outra chave, as guardadas não valem ao abrir: ficam só as que vêm com o programa.

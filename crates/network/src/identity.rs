@@ -114,6 +114,11 @@ impl Identity {
         self.signer.sign(message).as_ref().to_vec()
     }
 
+    /// Escolhe quais das minhas insígnias não aparecem.
+    pub fn hide_medals(&self, medals: &mut crate::Medals, hides: Vec<u8>, now: u64) -> bool {
+        medals.hide(self.key(), hides, now, |words| self.sign(words))
+    }
+
     pub(crate) fn prove(&self, prints: &Prints) -> Option<Vec<u8>> {
         let statement = statement(prints.mine.as_ref()?, prints.theirs.as_ref()?);
         Some(self.sign(&statement))
