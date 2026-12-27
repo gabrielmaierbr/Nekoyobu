@@ -67,6 +67,23 @@ fn open() -> SourceId {
     SourceId::Window(window.recv().unwrap())
 }
 
+/// Um jogo que toma o monitor só para si se minimiza quando a pessoa vai a outra janela.
+#[test]
+#[ignore = "abre uma janela pequena, que vem para a frente"]
+fn a_minimized_game_comes_back_to_be_shared() {
+    let id = open();
+    let SourceId::Window(raw) = id else { return };
+    assert!(!nekoyobu_video::bring_back(id), "não estava minimizada");
+    // SAFETY: a janela deste teste vive até o fim dele.
+    let _ = unsafe { ShowWindowAsync(HWND(raw as *mut _), SW_MINIMIZE) };
+    let limit = Instant::now() + Duration::from_secs(3);
+    while nekoyobu_video::measure(id).is_some() {
+        assert!(Instant::now() < limit, "não minimizou");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(nekoyobu_video::bring_back(id) && nekoyobu_video::measure(id).is_some());
+}
+
 thread_local! {
     /// Um só para todas as leituras.
     static DEVICE: (ID3D11Device, ID3D11DeviceContext) = {

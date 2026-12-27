@@ -85,10 +85,12 @@ impl App {
                 let Some(id) = self.games.open.as_ref().map(|game| game.source.id) else {
                     return Task::none();
                 };
-                // As miniaturas demoram um pouco: roda fora da tela.
-                return in_background(share::find).and_then(move |found| {
-                    Task::done(Message::Share(ShareMessage::Quick(found, id)))
-                });
+                // As miniaturas demoram um pouco: roda fora da tela. Minimizado, ele volta antes.
+                return in_background(move || {
+                    nekoyobu_video::bring_back(id);
+                    share::find()
+                })
+                .and_then(move |found| Task::done(Message::Share(ShareMessage::Quick(found, id))));
             }
             GameMessage::Dismiss => {
                 self.games.dismissed = self.games.open.as_ref().and_then(|it| it.source.process);
@@ -194,6 +196,16 @@ mod tests {
         assert!(!offered(&ana) && ana.settings.video.not_games == ["cs2"]);
         say(&mut ana, GameMessage::Allow("cs2".into()));
         assert!(ana.settings.video.not_games.is_empty());
+        // A janela dele sumiu entre uma olhada e o clique: a pessoa escolhe outra, e não fica sem resposta.
+        let nothing = share::Found {
+            sources: Vec::new(),
+            sound: false,
+            programs: Vec::new(),
+            system_picks: false,
+        };
+        let _ = ana.update(Message::Share(ShareMessage::Quick(nothing, SourceId::Window(7))));
+        assert!(ana.page.is_some());
+        let _ = ana.update(Message::Share(ShareMessage::Close));
         // Com a janela escondida e fora de uma chamada, nem se procura.
         let _ = ana.update(Message::Leave);
         ana.away = true;

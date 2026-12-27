@@ -3,7 +3,7 @@
 //! antitrapaça estranhar.
 
 #[cfg(windows)]
-pub use system::{game, is_open};
+pub use system::{bring_back, game, is_open};
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,6 +12,8 @@ use std::time::Duration;
 use nekoyobu_protocol::GAME_ICON;
 
 use crate::Source;
+#[cfg(not(windows))]
+use crate::SourceId;
 
 /// Um jogo aberto.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,7 +27,13 @@ pub struct Game {
     pub icon: Option<Arc<[u8]>>,
 }
 
-/// Se o programa deste jogo continua aberto, mesmo com a janela minimizada.
+/// Traz de volta a janela minimizada.
+#[cfg(not(windows))]
+pub fn bring_back(_: SourceId) -> bool {
+    false
+}
+
+/// Se este jogo continua aberto, mesmo com a janela minimizada.
 #[cfg(not(windows))]
 pub fn is_open(_: &Game) -> bool {
     false
@@ -66,7 +74,7 @@ const NOT_GAMES: &[&str] = &[
     "powerpnt", "winword", "excel", "outlook", "onenote", "acrobat", "acrord32", "foxitpdfreader",
     "sumatrapdf", "photoshop", "illustrator", "adobe premiere pro", "afterfx", "resolve", "capcut",
     "blender", "unity", "unity hub", "unrealeditor", "ue4editor", "godot", "devenv", "code", "cursor",
-    "rider64", "idea64", "pycharm64", "webstorm64", "clion64", "sublime_text", "notepad", "notepad++",
+    "claude", "chatgpt", "rider64", "idea64", "pycharm64", "webstorm64", "clion64", "sublime_text", "notepad", "notepad++",
     "windowsterminal", "cmd", "powershell", "pwsh", "obsidian", "notion", "figma", "krita", "gimp",
     "aseprite", "soundpad", "voicemeeter", "voicemeeterpro", "voicemeeter8x64", "vmware",
     "virtualboxvm", "vmconnect",
@@ -167,8 +175,9 @@ mod system {
         PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        DestroyIcon, GWL_STYLE, GetForegroundWindow, GetIconInfo, GetWindowLongW, HICON, ICONINFO,
-        PrivateExtractIconsW, WS_CAPTION,
+        DestroyIcon, GWL_EXSTYLE, GWL_STYLE, GetForegroundWindow, GetIconInfo, GetWindowLongW,
+        HICON, ICONINFO, IsIconic, IsWindowVisible, PrivateExtractIconsW, SW_RESTORE,
+        ShowWindowAsync, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
     };
     use windows::core::{PCWSTR, PWSTR, w};
 
@@ -206,10 +215,43 @@ mod system {
         Some((path, Duration::from_micros(now.saturating_sub(started) / 10)))
     }
 
-    /// Se o programa deste jogo continua aberto, mesmo com a janela minimizada.
+    /// Traz de volta a janela minimizada, e espera ela aparecer. Um jogo que toma o monitor só para si
+    /// se minimiza quando a pessoa vem até aqui. Falso se ela não estava minimizada, ou não voltou.
+    pub fn bring_back(id: SourceId) -> bool {
+        const LIMIT: Duration = Duration::from_secs(4);
+        const SETTLE: Duration = Duration::from_millis(400);
+        let SourceId::Window(window) = id else { return false };
+        let window = HWND(window as *mut c_void);
+        // SAFETY: consulta e pedido sobre uma janela que pode até já ter fechado. Não espera por ela.
+        unsafe {
+            if !IsIconic(window).as_bool() {
+                return false;
+            }
+            let _ = ShowWindowAsync(window, SW_RESTORE);
+        }
+        let limit = Instant::now() + LIMIT;
+        while crate::sources::measure(id).is_none() {
+            if Instant::now() > limit {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(SETTLE);
+        true
+    }
+
+    /// Se este jogo continua aberto, mesmo com a janela minimizada. Só o programa aberto não basta: a
+    /// janela que cobria a tela pode ter sido um aviso dele, que já sumiu.
     pub fn is_open(game: &Game) -> bool {
         const RUNNING: u32 = 259;
-        let Some(process) = game.source.process else { return false };
+        let (Some(process), SourceId::Window(window)) = (game.source.process, game.source.id)
+        else {
+            return false;
+        };
+        // SAFETY: consulta sobre uma janela que pode até já ter fechado. A minimizada continua visível.
+        if !unsafe { IsWindowVisible(HWND(window as *mut c_void)) }.as_bool() {
+            return false;
+        }
         let mut code = 0;
         // SAFETY: o identificador é fechado aqui.
         unsafe {
@@ -272,13 +314,17 @@ mod system {
         known.as_ref().is_some_and(|(_, all)| all.contains(path))
     }
 
-    /// Cobre o monitor em que está, e não tem barra de título.
+    /// Cobre o monitor em que está, e não tem barra de título. O que o mouse atravessa, ou não recebe o
+    /// teclado, é um aviso por cima de tudo, e não um jogo.
     fn covers(source: &Source, window: isize) -> bool {
         let monitors = crate::sources::monitor_sizes();
         // SAFETY: consulta sobre uma janela que pode até já ter fechado.
         let style = unsafe { GetWindowLongW(HWND(window as *mut c_void), GWL_STYLE) };
+        // SAFETY: a mesma consulta.
+        let extra = unsafe { GetWindowLongW(HWND(window as *mut c_void), GWL_EXSTYLE) } as u32;
+        let is_notice = extra & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW).0 != 0;
         let has_title = style as u32 & WS_CAPTION.0 == WS_CAPTION.0;
-        !has_title && monitors.contains(&source.size)
+        !has_title && !is_notice && monitors.contains(&source.size)
     }
 
     /// O jogo aberto agora. Com mais de um, o que está na frente ou, sem isso, o mais recente.

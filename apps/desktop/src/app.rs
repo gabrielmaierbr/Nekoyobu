@@ -2027,12 +2027,18 @@ impl App {
                 }
             }
             ShareMessage::Quick(found, id) => {
-                let has_it = found.sources.iter().any(|it| it.source.id == id);
-                if !has_it || !matches!(self.stage, Stage::Call(_)) {
+                if !matches!(self.stage, Stage::Call(_)) {
                     return Task::none();
                 }
+                let has_it = found.sources.iter().any(|it| it.source.id == id);
                 let mut page = Page::new(self.settings.video.sound, None);
                 page.update(ShareMessage::Found(found));
+                // A janela sumiu: a pessoa escolhe, em vez de o clique não fazer nada.
+                if !has_it {
+                    self.cards = nekoyobu_video::cards();
+                    self.page = Some(page);
+                    return Task::none();
+                }
                 page.update(ShareMessage::Pick(id));
                 self.page = Some(page);
                 return self.share(ShareMessage::Start);
