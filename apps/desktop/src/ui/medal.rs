@@ -10,7 +10,7 @@
 use iced::widget::{container, row, svg, text};
 use iced::{Center, Color, Element, color};
 use nekoyobu_i18n::Texts;
-use nekoyobu_network::{Award, Medals, PublicKey};
+use nekoyobu_network::{Award, Medals, PublicKey, code};
 
 use super::button::button;
 use super::theme::{self, Kind, Pick};
@@ -116,8 +116,8 @@ pub fn choices<'a>(t: &Texts, key: PublicKey, has: &[Award], is_me: bool) -> Ele
     let choices = BADGES.iter().filter(fits).map(|badge| {
         let given = has.iter().find(|award| award.kind == badge.kind);
         let (kind, message) = match given {
-            Some(award) => (Kind::Selected, MedalMessage::Take(key, *award)),
-            None => (Kind::Secondary, MedalMessage::Give(key, badge.kind)),
+            Some(award) => (Kind::Selected, MedalMessage::Take(code(key), *award)),
+            None => (Kind::Secondary, MedalMessage::Give(code(key), badge.kind)),
         };
         let name = text((badge.name)(t)).size(12).font(fonts::SEMIBOLD);
         let name = name.wrapping(text::Wrapping::None);
@@ -126,6 +126,30 @@ pub fn choices<'a>(t: &Texts, key: PublicKey, has: &[Award], is_me: bool) -> Ele
         choice.padding([0, 10]).on_press(Message::Medal(message)).into()
     });
     row(choices.collect::<Vec<_>>()).spacing(6).wrap().vertical_spacing(6).into()
+}
+
+/// As que se dão a outras pessoas, para escolher uma. Com quantas já foram dadas.
+pub fn tiles<'a>(t: &Texts, medals: &Medals, chosen: &Badge) -> Element<'a, Message> {
+    let all = BADGES.iter().filter(|badge| badge.amount != Amount::Mine).map(|badge| {
+        let count = medals.given(badge.kind);
+        let count = match badge.amount {
+            Amount::Numbered(most) => format!("{count}/{most}"),
+            _ => count.to_string(),
+        };
+        let name = text((badge.name)(t)).size(13).font(fonts::SEMIBOLD);
+        let count = text(count).size(12).style(theme::tinted(|c| c.secondary));
+        let tile = row![badge.icon(), name.wrapping(text::Wrapping::None), count].spacing(8);
+        let kind = if badge.kind == chosen.kind { Kind::Selected } else { Kind::Secondary };
+        let tile = button(container(tile.align_y(Center)).center_y(theme::CONTROL)).kind(kind);
+        let choose = Message::Medal(MedalMessage::Choose(badge.kind));
+        tile.padding([0, 14]).on_press(choose).into()
+    });
+    row(all.collect::<Vec<_>>()).spacing(8).wrap().vertical_spacing(8).into()
+}
+
+/// A escolhida na página delas. A primeira, enquanto não se escolheu.
+pub fn chosen(kind: u8) -> &'static Badge {
+    badge(kind).filter(|badge| badge.amount != Amount::Mine).unwrap_or(&BADGES[1])
 }
 
 #[cfg(test)]

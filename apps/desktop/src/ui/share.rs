@@ -307,6 +307,7 @@ impl Page {
             upload: video.upload * 1_000_000,
             bitrate: video.bitrate * 1000,
             picture: chosen.picture.clone(),
+            veil: chosen.picture.as_ref().and_then(crate::pictures::veiled),
         })
     }
 }

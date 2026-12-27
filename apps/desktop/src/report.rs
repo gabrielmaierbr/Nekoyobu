@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use nekoyobu_hub::Said;
 use nekoyobu_i18n::Texts;
-use nekoyobu_network::{Content, Proof, PublicKey, STAMP_KEY, code, hash};
+use nekoyobu_network::{Content, Proof, PublicKey, STAMP_KEY, code, hash, shown_id};
 
 use crate::journal::{CallLog, Entry, What, Who};
 
@@ -71,7 +71,7 @@ pub fn page(t: &Texts, log: &CallLog, about: &Who, now: u64) -> String {
     add(&format!("<title>{}</title><style>{STYLE}</style></head><body>", safe(s.doc_title)));
     add(&format!("<h1>{}</h1><table>", safe(s.doc_title)));
     let whose = |who: &Who| {
-        let key = who.key.map(|key| format!(" ({})", code(key))).unwrap_or_default();
+        let key = who.key.map(|key| format!(" ({})", shown_id(key))).unwrap_or_default();
         let mine = if who.mine { format!(" ({})", s.doc_you) } else { key };
         safe(&format!("{}{mine}", who.name))
     };
@@ -190,7 +190,7 @@ pub fn of_message(t: &Texts, (place, server): (&str, PublicKey), said: &Said, no
     add(&format!("<title>{}</title><style>{STYLE}</style></head><body>", safe(s.doc_title)));
     add(&format!("<h1>{}</h1><table>", safe(s.doc_title)));
     for (name, value) in [
-        (s.doc_reported, safe(&format!("{} ({})", said.name, code(said.author)))),
+        (s.doc_reported, safe(&format!("{} ({})", said.name, shown_id(said.author)))),
         (s.doc_room, safe(&format!("{place} ({})", code(server)))),
         (s.doc_when, when(said.post.at)),
         (s.doc_made, when(now)),

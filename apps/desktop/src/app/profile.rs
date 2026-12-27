@@ -114,7 +114,7 @@ impl App {
             ProfileMessage::Copy => {
                 if let Some(key) = self.profile {
                     self.circle.copied = Some(Instant::now());
-                    return clipboard::write(code(key));
+                    return clipboard::write(nekoyobu_network::shown_id(key));
                 }
             }
             ProfileMessage::Watch(key) => {

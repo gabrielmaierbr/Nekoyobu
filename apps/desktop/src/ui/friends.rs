@@ -55,7 +55,7 @@ pub fn request<'a>(
     let words = column![
         text(shorten(&friend.name, 26)).size(18).font(fonts::BOLD),
         quiet(f.wants),
-        caption(&friend.code)
+        caption(nekoyobu_network::shown_code(&friend.code))
     ]
     .spacing(3);
     let who = row![avatar(&friend.name, index + 1, 64.0, Voice::Quiet, None), words.width(Fill)];
@@ -335,7 +335,7 @@ impl<'a> FriendsView<'a> {
         let fits = |friend: &Friend| {
             !is_seeking
                 || crate::emoji::flat(&friend.name).contains(&wanted)
-                || crate::emoji::flat(&friend.code).contains(&wanted)
+                || crate::emoji::flat(nekoyobu_network::shown_code(&friend.code)).contains(&wanted)
         };
         let all = || self.friends.iter().enumerate().filter(|(_, friend)| fits(friend));
         let with = |bond| all().filter(move |(_, friend)| friend.bond == bond);
@@ -409,7 +409,11 @@ impl<'a> FriendsView<'a> {
     fn wants(self, index: usize, friend: &'a Friend) -> Element<'a, Message> {
         let t = &self.t.friends;
         let answer = |yes| send(FriendsMessage::Answer(friend.code.clone(), yes));
-        let words = column![self.name(&friend.name), caption(t.wants), caption(&friend.code)];
+        let words = column![
+            self.name(&friend.name),
+            caption(t.wants),
+            caption(nekoyobu_network::shown_code(&friend.code))
+        ];
         let who = row![
             avatar(&friend.name, index + 1, FACE, Voice::Quiet, None),
             words.spacing(2).width(Fill)
@@ -434,7 +438,11 @@ impl<'a> FriendsView<'a> {
             .height(theme::CONTROL_SMALL)
             .on_press(send(FriendsMessage::Remove(friend.code.clone())));
         // De quem só se tem o ID, não há nome nem como escrever antes de ela aceitar.
-        let name = if friend.name.is_empty() { &friend.code } else { &friend.name };
+        let name = if friend.name.is_empty() {
+            nekoyobu_network::shown_code(&friend.code)
+        } else {
+            &friend.name
+        };
         let words = column![self.name(name), caption(status)].spacing(2);
         let talk = self.live(friend).filter(|_| has_talk).map(|(key, _)| self.talk_with(key));
         row![words.width(Fill)]

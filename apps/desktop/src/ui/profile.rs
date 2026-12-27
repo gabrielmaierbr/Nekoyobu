@@ -4,7 +4,7 @@ use iced::widget::image::{Handle, Image};
 use iced::widget::{column, container, row, scrollable, space, stack, text};
 use iced::{Center, ContentFit, Element, Fill, Padding, Shrink, border};
 use nekoyobu_i18n::Texts;
-use nekoyobu_network::{Award, Listening, Mood, PeerId, Player, Playing, PublicKey, code};
+use nekoyobu_network::{Award, Listening, Mood, PeerId, Player, Playing, PublicKey, shown_id};
 use nekoyobu_storage::Bond;
 
 use super::button::button;
@@ -313,7 +313,7 @@ impl<'a> Profile<'a> {
         let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover));
         let copy = send(ProfileMessage::Copy);
         let copy = super::done::done(Icon::Copy, self.copied, f.copy, theme::CONTROL_SMALL, copy);
-        let code = text(code(self.key)).size(14).font(fonts::BOLD);
+        let code = text(shown_id(self.key)).size(14).font(fonts::BOLD);
         let id = row![caption("ID:"), code.style(theme::tinted(|c| c.accent))];
         let id = row![id.spacing(8).align_y(Center).width(Fill), copy].spacing(8).align_y(Center);
         let id = container(id).padding(12).width(Fill).style(theme::inset);

@@ -1070,10 +1070,10 @@ fn portraits() -> &'static Portraits {
             all.set(id, Some(file.into_inner().into()), None);
         }
         let mint = nekoyobu_network::Mint::random().unwrap();
-        all.medals = nekoyobu_network::Medals::under(mint.public());
-        assert!(all.medals.assign(&mint, PublicKey([0; 32]), 0, 1));
+        all.medals = nekoyobu_network::Medals::trusting(&mint);
+        assert!(all.medals.assign(&mint, &code(PublicKey([0; 32])), 0, 1));
         for key in [1, 3] {
-            assert!(all.medals.give(&mint, PublicKey([key; 32]), (1, 50), 1).is_some());
+            assert!(all.medals.give(&mint, &code(PublicKey([key; 32])), (1, 50), 1).is_some());
         }
         all
     })
@@ -2459,6 +2459,42 @@ fn medals_are_told_in_the_profile() {
     }
 }
 
+/// Na página delas, escolhe-se a insígnia e a pessoa, pelo nome ou por um ID que nunca se viu. E ela só
+/// aparece para quem tem a chave.
+#[test]
+fn medals_are_given_by_id() {
+    use super::preferences::{Holders, Seeking};
+    use crate::app::MedalMessage;
+    let sounds = Sounds::default();
+    for (language, size) in Language::ALL.into_iter().zip([USUAL, SMALLEST].into_iter().cycle()) {
+        let t = language.texts();
+        let seek =
+            |holder: &str, badge| Seeking { holder: holder.into(), badge, ..Seeking::default() };
+        let page = |seeking| Preferences {
+            holders: Some(Holders { people: &[], decorated: &[] }),
+            seeking,
+            ..preferences(t, Tab::Medals, &sounds, &[])
+        };
+        let stranger = seek(" 7k2m pq9d-w4xh", 3);
+        let sent = click(page(&stranger).view(), size, t.medals.give);
+        assert!(
+            matches!(&sent[..], [Message::Medal(MedalMessage::Give(id, 3))] if id == "7K2M-PQ9D-W4XH"),
+            "{sent:?}"
+        );
+        // Quem já a tem, a primeira das provas, só pode perdê-la.
+        let owner = seek(&code(PublicKey([1; 32])), 1);
+        let sent = click(page(&owner).view(), size, t.medals.take);
+        assert!(matches!(sent[..], [Message::Medal(MedalMessage::Take(_, it))] if it.kind == 1));
+        assert!(simulate(page(&owner).view(), size).find(t.medals.give).is_err());
+        let nobody = seek("zzz", 1);
+        assert!(simulate(page(&nobody).view(), size).find(t.prefs.find_none).is_ok());
+        let sent = click(page(&nobody).view(), size, t.medals.beta_tester);
+        assert!(matches!(sent[..], [Message::Medal(MedalMessage::Choose(2))]), "{sent:?}");
+        let common = preferences(t, Tab::About, &sounds, &[]).view();
+        assert!(simulate(common, USUAL).find(t.medals.title).is_err());
+    }
+}
+
 #[test]
 fn anyone_can_be_written_to_from_the_profile() {
     for language in Language::ALL {
@@ -2981,6 +3017,7 @@ fn preferences<'a>(
         servers_test: None,
         safety: Safety { calls: Some(&[]), blocked: &[], friends: true, approval: true },
         show_level: true,
+        holders: None,
         seeking: Box::leak(Box::default()),
     }
 }
@@ -3065,6 +3102,7 @@ fn tiles() -> Vec<Tile> {
         stream: STREAM,
         screen,
         picture: (owner == Owner::Me).then(|| picture((480, 270))),
+        veil: None,
         viewers: 0,
         watchers: Vec::new(),
         reduced: false,
@@ -3092,6 +3130,32 @@ fn everyone_and(tiles: &[Tile]) -> Vec<Tile> {
         ..tiles[0].clone()
     });
     people.chain(tiles.iter().cloned()).collect()
+}
+
+/// No mosaico, a minha tela só se mostra com o mouse em cima. Ampliada, sempre. O clique segue o mesmo.
+#[test]
+fn my_own_screen_shows_under_the_mouse() {
+    let color = |color: [u8; 4]| Some(Handle::from_rgba(8, 8, color.repeat(64)));
+    let (snapshot, mut mine) = (room(4), tiles());
+    mine.retain(|tile| tile.owner == Owner::Me);
+    (mine[0].picture, mine[0].veil) = (color([255, 0, 0, 255]), color([0, 0, 255, 255]));
+    mine[0].viewers = 1;
+    let t = Language::PortugueseBrazil.texts();
+    let view = |focus| CallView { tiles: &mine, focus, ..call(t, &snapshot, &[]) }.view();
+    // Quanto da foto é da cor da de verdade, e quanto da desfocada.
+    let seen = |focus, at: iced::Point| {
+        let mut screen = simulate(view(focus), USUAL);
+        screen.point_at(at);
+        let shot = shot(&mut screen);
+        let count =
+            |on: usize, off: usize| shot.pixels().filter(|it| it[on] > 120 && it[off] < 60).count();
+        (count(0, 2) > 20_000, count(2, 0) > 20_000)
+    };
+    let (over, away) = (iced::Point::new(780.0, 300.0), iced::Point::new(5.0, 300.0));
+    assert_eq!((seen(None, away), seen(None, over)), ((false, true), (true, false)));
+    assert_eq!(seen(Some(Owner::Me), away), (true, false));
+    let sent = click(view(None), USUAL, t.share.my_screen);
+    assert!(matches!(sent[..], [Message::Stage(StageMessage::Focus(Some(Owner::Me)))]), "{sent:?}");
 }
 
 /// Com uma tela na chamada, o ping de cada um continua à vista.
@@ -3863,6 +3927,22 @@ fn photos() {
     for tab in Tab::ALL {
         let page = preferences(pt, tab, &sounds, &devices);
         photo(&format!("larga-{tab:?}").to_lowercase(), true, WIDE, page.view());
+    }
+    let decorated = [code(PublicKey([9; 32]))];
+    for (name, t, size, holder) in [
+        ("insignias", pt, USUAL, ""),
+        ("insignias-larga", pt, WIDE, ""),
+        ("insignias-min-es", es, SMALLEST, ""),
+        ("insignias-id", pt, USUAL, "7k2m pq9d w4xh"),
+    ] {
+        let seeking =
+            super::preferences::Seeking { holder: holder.into(), badge: 1, ..Default::default() };
+        let page = Preferences {
+            holders: Some(super::preferences::Holders { people: &[], decorated: &decorated }),
+            seeking: &seeking,
+            ..preferences(t, Tab::Medals, &sounds, &devices)
+        };
+        photo(name, true, size, page.view());
     }
     let returning = Home { invite: "", rooms: &saved, ..home(pt) };
     photo("larga-inicio", true, WIDE, returning.view());
@@ -5803,6 +5883,15 @@ fn photos() {
     let alone_on_air = everyone_and(&watched[2..]);
     let mine = CallView { dark: false, sharing: Some(Some(true)), ..staged(None, &alone_on_air) };
     photo("palco-minha", false, USUAL, mine.view());
+    let mut veiled = everyone_and(&watched);
+    let hide =
+        |tile: &mut Tile| tile.veil = tile.picture.as_ref().and_then(crate::pictures::veiled);
+    veiled.iter_mut().filter(|tile| tile.owner == Owner::Me).for_each(hide);
+    photo("palco-desfocada", true, USUAL, staged(None, &veiled).view());
+    photo("palco-desfocada-min", true, SMALLEST, staged(None, &veiled).view());
+    let alone: Vec<_> = veiled.iter().filter(|it| it.owner == Owner::Me).cloned().collect();
+    let alone = everyone_and(&alone);
+    photo("palco-desfocada-so", true, USUAL, staged(None, &alone).view());
     let full = CallView { full_screen: Some(true), ..staged(leo, &shown) };
     photo("palco-cheia", true, USUAL, full.view());
     photo("palco-cheia-min", true, SMALLEST, CallView { t: es, ..full }.view());

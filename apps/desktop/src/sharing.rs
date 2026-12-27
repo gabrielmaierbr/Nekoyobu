@@ -49,6 +49,8 @@ pub struct Choice {
     pub bitrate: u32,
     /// Imagem parada, para a própria pessoa reconhecer.
     pub picture: Option<Handle>,
+    /// A mesma, desfocada.
+    pub veil: Option<Handle>,
 }
 
 impl Choice {

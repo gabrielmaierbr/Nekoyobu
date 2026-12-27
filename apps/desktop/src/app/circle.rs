@@ -393,7 +393,7 @@ impl App {
                     continue;
                 }
                 Event::Medals(medals) => {
-                    self.hear_medals(medals.clone());
+                    self.hear_medals(medals);
                     continue;
                 }
                 Event::Ringing => {
@@ -541,7 +541,7 @@ impl App {
             self.know_friend(key);
         }
         if !self.circle.lives.contains_key(&key) {
-            let name = self.known_name(key).unwrap_or(id);
+            let name = self.known_name(key).unwrap_or_else(|| nekoyobu_network::shown_id(key));
             self.circle.stranger = Some((key, name));
             self.sync_friends();
         }
@@ -727,7 +727,7 @@ impl App {
             FriendsMessage::CopyId => {
                 if let Some(code) = &self.code {
                     self.circle.copied = Some(Instant::now());
-                    return clipboard::write(code.clone());
+                    return clipboard::write(nekoyobu_network::shown_code(code).to_owned());
                 }
             }
             FriendsMessage::Answer(code, yes) => {
@@ -899,7 +899,7 @@ impl App {
         FriendsView {
             t: self.t(),
             is_on: self.settings.interface.friends,
-            code: self.code.as_deref(),
+            code: self.code.as_deref().map(nekoyobu_network::shown_code),
             portraits: &self.portraits,
             friends: &self.settings.friends,
             folders: &self.settings.folders,
@@ -1030,7 +1030,7 @@ impl App {
                 let items = crate::ui::ring::times(t).map(|(label, time)| {
                     Item::Action(label, Message::Friends(FriendsMessage::Quiet(key, Some(time))))
                 });
-                let name = self.known_name(key).unwrap_or_else(|| code(key));
+                let name = self.known_name(key).unwrap_or_else(|| nekoyobu_network::shown_id(key));
                 Some(((t.friends.quiet_who)(&shorten(&name, 14)), items.into()))
             }
             Target::QuietChannel(index, id) => {

@@ -82,6 +82,11 @@ pub struct MedalTexts {
     pub ideator: &'static str,
     pub shinobi: &'static str,
     pub numbered: fn(&str, &str) -> String,
+    pub seek: &'static str,
+    pub give: &'static str,
+    pub take: &'static str,
+    pub has: &'static str,
+    pub others: &'static str,
     pub none_left: &'static str,
 }
 
@@ -1469,6 +1474,7 @@ pub struct PrefsTexts {
     pub calls: &'static str,
     pub app: &'static str,
     pub system: &'static str,
+    pub creator: &'static str,
     pub cache: &'static str,
     pub cache_clear: &'static str,
     pub cache_ask: &'static str,

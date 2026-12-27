@@ -240,6 +240,9 @@ pub fn read_code(text: &str) -> Option<String> {
         .filter(|letter| !letter.is_whitespace() && *letter != '-')
         .collect::<String>()
         .to_ascii_uppercase();
+    if let Some(code) = crate::identity::is_creator(&letters) {
+        return Some(code.to_owned());
+    }
     let is_ours = |letter: char| {
         (letter.is_ascii_uppercase() || ('2'..='9').contains(&letter)) && !"IO".contains(letter)
     };
@@ -801,6 +804,19 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// O de quem criou o programa se escreve de um jeito e vale pelo outro.
+    #[test]
+    fn the_creators_id_is_read_and_shown() {
+        for written in ["NEKO-YOBU-0001", " nekoyobu 0001 ", "CMZG-RG4D-7SJG"] {
+            let code = read_code(written).unwrap();
+            assert_eq!((&*code, crate::shown_code(&code)), ("CMZG-RG4D-7SJG", "NEKO-YOBU-0001"));
+        }
+        assert!(read_code("NEKO-YOBU-0002").is_none());
+        let other = code(PublicKey([7; 32]));
+        assert_eq!(crate::shown_code(&other), other);
+        assert_eq!(read_code(&other), Some(other));
+    }
 
     #[test]
     fn whoever_was_away_is_looked_for_in_one_place_at_a_time() {

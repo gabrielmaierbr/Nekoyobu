@@ -381,7 +381,7 @@ pub enum Event {
     ShareStarted(Feed, PeerId),
     ShareEnded(Feed, PeerId),
     /// Alguém conhecia insígnias que eu não conhecia: estas são todas agora.
-    Medals(Vec<nekoyobu_protocol::Medal>),
+    Medals(Box<nekoyobu_protocol::Medals>),
     /// Ela já transmitia quando a conexão caiu, e eu continuo assistindo.
     StillWatching(Feed, PeerId),
     /// Alguém desenhou em uma tela. Sem `on`, na minha.

@@ -74,7 +74,7 @@ impl std::fmt::Display for Choice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0.name)?;
         match self.0.key {
-            Some(key) => write!(f, " ({})", nekoyobu_network::code(key)),
+            Some(key) => write!(f, " ({})", nekoyobu_network::shown_id(key)),
             None => Ok(()),
         }
     }
@@ -161,7 +161,7 @@ impl<'a> Safety<'a> {
             let rows = self.blocked.iter().map(|(key, name)| {
                 let who = column![
                     text(shorten(name, 32)).size(14).font(fonts::SEMIBOLD),
-                    caption((t.room.their_code)(&nekoyobu_network::code(*key)))
+                    caption((t.room.their_code)(&nekoyobu_network::shown_id(*key)))
                 ];
                 let unblock = small(s.unblock, Kind::Secondary, theme::MEDIUM)
                     .on_press(send(SafetyMessage::Unblock(*key)));

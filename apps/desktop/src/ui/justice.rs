@@ -5,7 +5,7 @@ use iced::widget::{column, container, row, text, text_editor};
 use iced::{Element, Fill};
 use nekoyobu_hub::{Order, Penalty, Phase, Role, Sentence};
 use nekoyobu_i18n::Texts;
-use nekoyobu_network::{PublicKey, code};
+use nekoyobu_network::{PublicKey, shown_id};
 
 use super::extra::up_to;
 use super::fonts;
@@ -119,7 +119,7 @@ impl<'a> HubView<'a> {
         let it = &self.hubs.justice;
         let members = self.hubs.lives.get(index).map(|live| &live.state.members);
         let member = members.and_then(|all| all.iter().find(|member| member.key == key));
-        let who = member.map_or_else(|| code(key), |member| shorten(&member.name, 24));
+        let who = member.map_or_else(|| shown_id(key), |member| shorten(&member.name, 24));
         let kinds = Penalty::ALL.map(|penalty| {
             let message = HubMessage::Justice(JusticeMessage::Penalty(penalty));
             (name(self.t, penalty).to_owned(), it.penalty == penalty, message)

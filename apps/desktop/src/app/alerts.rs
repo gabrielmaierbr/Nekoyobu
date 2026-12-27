@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use iced::Task;
-use nekoyobu_network::{Phase, PublicKey, code};
+use nekoyobu_network::{Phase, PublicKey, shown_id};
 use nekoyobu_storage::Settings;
 use nekoyobu_window::Firewall;
 
@@ -149,7 +149,7 @@ impl App {
             let answer = |yes| Message::Decide(arrival.id, yes);
             let Settings { people, friends, .. } = &self.settings;
             let is_doubtful = is_namesake(people, friends, &arrival.name, arrival.key);
-            let code = arrival.key.map(|key| (t.room.their_code)(&code(key)) + ".");
+            let code = arrival.key.map(|key| (t.room.their_code)(&shown_id(key)) + ".");
             let words = [Some((t.room.wants_in)(&arrival.name)), code]
                 .into_iter()
                 .chain([is_doubtful.then(|| t.room.namesake.to_owned())])
@@ -166,7 +166,7 @@ impl App {
             );
         }
         if let Some(Strange { name, key, .. }) = &self.strange {
-            let words = (t.room.strange_host)(name, &code(*key));
+            let words = (t.room.strange_host)(name, &shown_id(*key));
             all.push(
                 Topic::Trouble
                     .toast(words)

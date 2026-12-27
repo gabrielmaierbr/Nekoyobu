@@ -1,12 +1,16 @@
 //! Preferências. Tudo vale na hora, sem botão de salvar.
 
+use std::collections::HashSet;
+
 use iced::widget::image::Handle;
 use iced::widget::{Column, column, container, progress_bar, responsive, row, space, text};
 use iced::{Center, Element, Fill, Padding};
 use nekoyobu_audio::Cue;
 use nekoyobu_i18n::{Language, Texts};
-use nekoyobu_network::{Nat, PublicKey};
-use nekoyobu_storage::{Audio, Computer, SavedServer, Shortcuts, Sounds, ThemeChoice, Video};
+use nekoyobu_network::{Nat, PublicKey, code, read_code, shown_code};
+use nekoyobu_storage::{
+    Audio, Bond, Computer, KnownPerson, SavedServer, Shortcuts, Sounds, ThemeChoice, Video,
+};
 use nekoyobu_window::{Corner, Firewall};
 
 use super::button::button;
@@ -18,6 +22,7 @@ use super::home::{Home, ROOMY};
 use super::icons::Icon;
 use super::loader::loader;
 use super::lobby::{self, Lobby};
+use super::medal::Amount;
 use super::motion::enter;
 use super::profile;
 use super::safety::{POLICY, Safety};
@@ -33,8 +38,8 @@ use super::widgets::{
     select, shorten, slide, slide_between, small, volume, with_icon,
 };
 use crate::app::{
-    Carry, CarryMessage, Computers, DeviceChoice, GameMessage, HubMessage, Hubs, Message, Out,
-    OverlayMessage, OwnSound, PhotoMessage, PinForm, PinMessage, RecoveryMessage,
+    Carry, CarryMessage, Computers, DeviceChoice, GameMessage, HubMessage, Hubs, MedalMessage,
+    Message, Out, OverlayMessage, OwnSound, PhotoMessage, PinForm, PinMessage, RecoveryMessage,
 };
 use crate::effect::Ready;
 use crate::portraits::{Portraits, Shape};
@@ -87,16 +92,18 @@ pub enum Tab {
     Privacy,
     Updates,
     About,
+    /// Dar insígnias. Só no computador que tem a chave que as assina.
+    Medals,
 }
 
 /// Os grupos do menu, na ordem em que aparecem.
-const GROUPS: [fn(&nekoyobu_i18n::PrefsTexts) -> &'static str; 4] =
-    [|t| t.account, |t| t.calls, |t| t.app, |t| t.system];
+const GROUPS: [fn(&nekoyobu_i18n::PrefsTexts) -> &'static str; 5] =
+    [|t| t.account, |t| t.calls, |t| t.app, |t| t.system, |t| t.creator];
 
 impl Tab {
     /// Quem eu sou, o que se muda por causa de uma chamada, o programa e, por fim, o que quase nunca
     /// se abre.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Profile,
         Self::Privacy,
         Self::Security,
@@ -109,12 +116,18 @@ impl Tab {
         Self::Connection,
         Self::Updates,
         Self::About,
+        Self::Medals,
     ];
 
-    /// Sem saber que jogo está aberto, não há o que mostrar por cima dele.
-    pub fn shown() -> impl Iterator<Item = Self> {
+    /// Sem saber que jogo está aberto, não há o que mostrar por cima dele. E `gives` é de quem pode dar
+    /// insígnias.
+    pub fn shown(gives: bool) -> impl Iterator<Item = Self> {
         let has_games = nekoyobu_video::KNOWS_GAMES;
-        Self::ALL.into_iter().filter(move |tab| has_games || *tab != Self::Games)
+        Self::ALL.into_iter().filter(move |tab| match tab {
+            Self::Games => has_games,
+            Self::Medals => gives,
+            _ => true,
+        })
     }
 
     const fn group(self) -> usize {
@@ -123,6 +136,7 @@ impl Tab {
             Self::Voice | Self::Keys | Self::Stream | Self::Sounds => 1,
             Self::Look | Self::Games | Self::Connection => 2,
             Self::Updates | Self::About => 3,
+            Self::Medals => 4,
         }
     }
 
@@ -141,6 +155,7 @@ impl Tab {
             Self::Privacy => (Icon::Shield, t.safety.tab),
             Self::Updates => (Icon::Refresh, t.update.tab),
             Self::About => (Icon::Info, t.about.tab),
+            Self::Medals => (Icon::Star, t.medals.title),
         }
     }
 }
@@ -212,6 +227,9 @@ fn cues(t: &Texts) -> [(CueGroup, Cue, &'static str); 25] {
 pub struct Seeking {
     /// No menu.
     pub tab: String,
+    /// A quem dar uma insígnia, e qual.
+    pub holder: String,
+    pub badge: u8,
     pub cue: String,
     pub cues: CueGroup,
     /// O que fica registrado está recolhido.
@@ -303,6 +321,24 @@ pub struct Preferences<'a> {
     pub seeking: &'a Seeking,
     /// O medidor só existe com o microfone aberto.
     pub show_level: bool,
+    /// Só para quem pode dar insígnias.
+    pub holders: Option<Holders<'a>>,
+}
+
+/// De quem o programa se lembra, na hora de dar uma insígnia.
+#[derive(Clone, Copy)]
+pub struct Holders<'a> {
+    /// Quem já esteve em uma chamada comigo.
+    pub people: &'a [KnownPerson],
+    /// Os IDs de quem já recebeu uma.
+    pub decorated: &'a [String],
+}
+
+/// Alguém que pode receber uma.
+struct Holder {
+    id: String,
+    key: Option<PublicKey>,
+    name: String,
 }
 
 /// Um efeito para escolher em uma lista.
@@ -386,6 +422,7 @@ impl<'a> Preferences<'a> {
             Tab::Privacy => self.safety.view(self.t, is_wide, self.seeking.hides_kept),
             Tab::Updates => self.updates(is_wide),
             Tab::About => self.about(is_wide),
+            Tab::Medals => self.medals(),
         };
         let name = container(heading(name)).padding(Padding::from([4, 0]).bottom(18));
         column![name, page]
@@ -397,28 +434,33 @@ impl<'a> Preferences<'a> {
         // Em uma janela baixa, o perfil sai primeiro, e o que não couber rola.
         let is_low = height < 620.0;
         let each = if is_low { 31.0 } else { (height * 0.047).clamp(33.0, 40.0) };
-        let shown = Tab::shown().filter(|tab| fits(tab.face(self.t).1, &self.seeking.tab));
+        let shown = Tab::shown(self.holders.is_some())
+            .filter(|tab| fits(tab.face(self.t).1, &self.seeking.tab));
         let shown: Vec<_> = shown.collect();
-        let mut list = column![].spacing(2);
-        for (at, name) in GROUPS.iter().enumerate() {
+        let part = |at: usize| {
             let tabs: Vec<_> = shown.iter().filter(|tab| tab.group() == at).collect();
-            if tabs.is_empty() {
-                continue;
-            }
             let above = if is_low { 8 } else { 14 };
-            let name = container(group(name(p)));
-            list = list.push(name.padding(Padding::from([4, 11]).top(above)));
-            for tab in tabs {
+            let name = container(group(GROUPS[at](p)));
+            let name = name.padding(Padding::from([4, 11]).top(above));
+            let is_empty = tabs.is_empty();
+            let tabs = tabs.into_iter().map(|tab| {
                 let (icon, label) = tab.face(self.t);
                 let entry = super::widgets::tab(icon, label, *tab == self.tab, each);
-                list = list.push(entry.width(Fill).on_press(Message::Tab(*tab)));
-            }
-        }
+                entry.width(Fill).on_press(Message::Tab(*tab)).into()
+            });
+            (!is_empty).then(|| column![name].extend(tabs).spacing(2))
+        };
+        let last = GROUPS.len() - 1;
+        let list = (0..last).fold(column![].spacing(2), |list, at| list.push(part(at)));
+        // O de quem criou o programa fica à parte, sempre à vista. Em uma janela baixa, rola também.
+        let (inside, apart) = if is_low { (part(last), None) } else { (None, part(last)) };
+        let apart = apart.map(|apart| column![super::shell::line(), apart]);
+        let list = list.push(inside);
         let none = shown.is_empty().then(|| container(caption(p.find_none)).padding([16, 11]));
         let me = (!is_low).then(|| self.home.me_in_settings(is_whole));
         let find = find(p.find, &self.seeking.tab, Message::FindTab);
         let list = container(scroll(list.push(none))).height(Fill);
-        let list = block(container(column![find, list].spacing(4)).padding(12));
+        let list = block(container(column![find, list].push(apart).spacing(4)).padding(12));
         column![list].push(me).spacing(GAP).into()
     }
 
@@ -1015,6 +1057,96 @@ impl<'a> Preferences<'a> {
         let guard = column![head_with(Icon::Shield, t.guard, t.guard_hint), group(p.servers)];
         let guard = sheet(guard.push(none).push(ruled(rows, 12.0)).spacing(14));
         columns(is_wide, (1, 1), [vec![self.pin()], vec![guard.into()]])
+    }
+
+    /// Escolhe-se a insígnia e, pelo nome ou pelo ID, a pessoa.
+    fn medals(self) -> Element<'a, Message> {
+        let (t, medals) = (&self.t.medals, &self.portraits.medals);
+        let badge = super::medal::chosen(self.seeking.badge);
+        let wanted = self.seeking.holder.as_str();
+        // Um ID inteiro serve, mesmo de quem nunca vi.
+        let typed = read_code(wanted);
+        let me = self.home.me.map(code);
+        let is_full = matches!(badge.amount, Amount::Numbered(most) if medals.given(badge.kind) >= most.into());
+        let [mut has, mut others] = [const { Vec::new() }; 2];
+        for (index, it) in self.candidates(typed.as_deref()).into_iter().enumerate() {
+            let is_wanted = typed.as_ref() == Some(&it.id)
+                || fits(&it.name, wanted)
+                || fits(shown_code(&it.id), wanted);
+            if !is_wanted {
+                continue;
+            }
+            let all = medals.of_id(&it.id);
+            let award = all.into_iter().find(|award| award.kind == badge.kind);
+            let photo = if me.as_ref() == Some(&it.id) {
+                self.portraits.of(None)
+            } else {
+                it.key.and_then(|key| self.portraits.of_member(key))
+            };
+            let id = shown_code(&it.id);
+            // De quem não se sabe o nome, o ID já está no lugar dele.
+            let is_bare = it.name == id;
+            let detail = match award {
+                Some(award) if matches!(badge.amount, Amount::Numbered(_)) => {
+                    Some((t.numbered)(id, &award.number.to_string()))
+                }
+                _ => (!is_bare).then(|| id.to_owned()),
+            };
+            let words = column![text(shorten(&it.name, 28)).size(14).font(fonts::SEMIBOLD)];
+            let words = words.push(detail.map(caption));
+            let (label, message) = match award {
+                Some(award) => (t.take, Some(MedalMessage::Take(it.id, award))),
+                None => (t.give, (!is_full).then_some(MedalMessage::Give(it.id, badge.kind))),
+            };
+            let switch = small(label, Kind::Secondary, theme::SMALL);
+            let line = row![
+                avatar(&it.name, index, 36.0, Voice::Quiet, photo),
+                words.spacing(1).width(Fill),
+                switch.on_press_maybe(message.map(Message::Medal))
+            ];
+            let line = line.spacing(11).align_y(Center).into();
+            if award.is_some() { has.push(line) } else { others.push(line) }
+        }
+        let none = has.is_empty() && others.is_empty();
+        let none = none.then(|| super::widgets::quiet(self.t.prefs.find_none));
+        let part = |label, rows: Vec<_>| {
+            let count = rows.len();
+            (count > 0).then(|| column![counted(label, count), ruled(rows, 12.0)].spacing(12))
+        };
+        let seek = |text| Message::Medal(MedalMessage::Seek(text));
+        let content =
+            column![super::medal::tiles(self.t, medals, badge), find(t.seek, wanted, seek)];
+        let content = content.push(none).push(part(t.has, has)).push(part(t.others, others));
+        sheet(content.spacing(18)).into()
+    }
+
+    /// A quem dá para dar uma: eu, quem conheço, quem já recebeu e o ID escrito.
+    fn candidates(self, typed: Option<&str>) -> Vec<Holder> {
+        let Some(known) = self.holders else { return Vec::new() };
+        let friends = self.home.friends.friends.iter();
+        let friends = friends.filter(|friend| friend.bond == Bond::Friends);
+        let friends = friends.map(|friend| (friend.key.as_str(), friend.name.as_str()));
+        let people = known.people.iter().filter(|person| !person.blocked);
+        let people = people.map(|person| (person.key.as_str(), person.name.as_str()));
+        let people =
+            friends.chain(people).filter_map(|(key, name)| Some((key.parse().ok()?, name)));
+        let members = self.hubs.lives.iter().flat_map(|live| &live.state.members);
+        let members = members.filter(|member| !member.bot);
+        let members = members.map(|member| (member.key, member.name.as_str()));
+        let hold = |(key, name): (PublicKey, &str)| Holder {
+            id: code(key),
+            key: Some(key),
+            name: name.to_owned(),
+        };
+        let mut others: Vec<_> = people.chain(members).map(hold).collect();
+        others.sort_by_cached_key(|it| crate::emoji::flat(&it.name));
+        let bare = known.decorated.iter().map(String::as_str).chain(typed);
+        let bare =
+            bare.map(|id| Holder { id: id.to_owned(), key: None, name: shown_code(id).to_owned() });
+        let me = self.home.me.map(|key| hold((key, self.nickname)));
+        let mut seen = HashSet::new();
+        let all = me.into_iter().chain(others).chain(bare);
+        all.filter(|it| seen.insert(it.id.clone())).collect()
     }
 
     /// Pôr, trocar ou tirar o PIN deste perfil.

@@ -815,6 +815,8 @@ pub struct Settings {
     pub reminders: Vec<Reminder>,
     /// As insígnias conhecidas, cada uma como veio. Quem as lê confere a assinatura.
     pub medals: Vec<String>,
+    /// Os IDs de quem recebeu uma daqui. Só no computador de quem as dá.
+    pub decorated: Vec<String>,
 }
 
 impl Settings {
@@ -840,6 +842,8 @@ struct AudioFile {
 #[serde(default)]
 struct MedalsFile {
     all: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    to: Vec<String>,
 }
 
 /// Onde os avisos sonoros ficavam antes de irem para `audio.toml`.
@@ -880,6 +884,7 @@ impl Store {
         let AudioFile { audio, alerts } = self.read("audio");
         let PeopleFile { people, quiet } = self.read("people");
         let (friends, folders, gone) = self.read_friends();
+        let MedalsFile { all: medals, to: decorated } = self.read("medals");
         let mut settings = Settings {
             interface: self.read("interface"),
             audio: audio.checked(),
@@ -894,7 +899,8 @@ impl Store {
             gone,
             servers: self.read_servers(),
             reminders: self.read_reminders(),
-            medals: self.read::<MedalsFile>("medals").all,
+            medals,
+            decorated,
         };
         settings.sounds.volume = settings.sounds.volume.min(100);
         settings
@@ -922,7 +928,8 @@ impl Store {
         self.write_servers(&settings.servers)?;
         self.write_reminders(&settings.reminders)?;
         if !settings.medals.is_empty() {
-            self.write("medals", &MedalsFile { all: settings.medals.clone() })?;
+            let (all, to) = (settings.medals.clone(), settings.decorated.clone());
+            self.write("medals", &MedalsFile { all, to })?;
         }
         self.write_rooms(&settings.rooms)
     }
@@ -1408,6 +1415,7 @@ mod tests {
             }],
             folders: vec![Folder { name: "Time".into(), folded: true }],
             medals: vec!["{\"number\":7}".into()],
+            decorated: vec!["AAAA-BBBB-CCCC".into()],
         };
         fs::create_dir_all(&store.0).unwrap();
         fs::write(store.path(OLD_NETWORK, "toml"), "turn_password = \"x\"").unwrap();

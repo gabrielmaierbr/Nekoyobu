@@ -4,7 +4,7 @@ use iced::widget::{column, container, row, space, text};
 use iced::{Center, Element, Fill, Length, Padding};
 use nekoyobu_hub::{Access, Channel, Member, Mode, Mood, Phase, Power, Rest, Role, Sign};
 use nekoyobu_i18n::Texts;
-use nekoyobu_network::{PublicKey, code};
+use nekoyobu_network::{PublicKey, shown_id};
 use nekoyobu_storage::SavedServer;
 
 use super::button::{Button, button, mark};
@@ -785,7 +785,7 @@ impl<'a> HubView<'a> {
         let all = live.state.waiting.iter().map(|member| {
             let answer = |yes| send(HubMessage::Admit(member.key, yes));
             let name = text(shorten(&member.name, 24)).size(13).font(fonts::BOLD);
-            let words = column![name, caption(code(member.key))].spacing(1).width(Fill);
+            let words = column![name, caption(shown_id(member.key))].spacing(1).width(Fill);
             let button = |label, kind, yes| small(label, kind, theme::SMALL).on_press(answer(yes));
             row![
                 words,
@@ -827,7 +827,7 @@ impl<'a> HubView<'a> {
     fn banned(self, live: &'a HubLive) -> Element<'a, Message> {
         let all = live.state.banned.iter().map(|member| {
             let name = text(shorten(&member.name, 24)).size(14).font(fonts::SEMIBOLD);
-            let words = column![name, caption(code(member.key))].spacing(1).width(Fill);
+            let words = column![name, caption(shown_id(member.key))].spacing(1).width(Fill);
             let free = small(self.t.hub.unban, Kind::Secondary, theme::MEDIUM);
             let free = free.on_press(send(HubMessage::Unban(member.key)));
             let line = row![words, free].spacing(8).align_y(Center);
@@ -1371,7 +1371,7 @@ impl<'a> HubView<'a> {
     fn name_of(self, key: PublicKey) -> String {
         let members = self.shown().map(|live| &live.state.members);
         let member = members.and_then(|all| all.iter().find(|member| member.key == key));
-        member.map_or_else(|| code(key), |member| shorten(&member.name, 24))
+        member.map_or_else(|| shown_id(key), |member| shorten(&member.name, 24))
     }
 
     pub fn give_dialog(self, key: PublicKey) -> Element<'a, Message> {

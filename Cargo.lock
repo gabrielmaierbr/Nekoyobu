@@ -2966,7 +2966,7 @@ dependencies = [
 
 [[package]]
 name = "nekoyobu"
-version = "0.26.4"
+version = "0.27.0"
 dependencies = [
  "base64 0.22.1",
  "brand",
@@ -3144,7 +3144,7 @@ dependencies = [
 
 [[package]]
 name = "nekoyobu-server"
-version = "0.26.4"
+version = "0.27.0"
 dependencies = [
  "aws-lc-rs",
  "brand",

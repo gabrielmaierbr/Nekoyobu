@@ -1,0 +1,28 @@
+{
+  "licenses": [
+    {
+      "key": "1e7eecf4359e1f5167ed5f0341d5c8becbd45638e677e23ded9d5917e18a7069",
+      "kinds": null,
+      "at": 1798380657,
+      "signature": "f2c1f4bf234d289b4952c2bc0fc4527f764276791880d4ef94fc0743d1a3e494c38831f1c1d15ccb55ec58b287f6f8ca424294c16c5f697d4e1af98f1d37540f"
+    }
+  ],
+  "medals": [
+    {
+      "kind": 0,
+      "number": 0,
+      "holder": "f369a54b404b2f59b99ca7d39ab4f5a6615af859b6db1d203c169566675d87f4",
+      "at": 1798381083,
+      "by": "1e7eecf4359e1f5167ed5f0341d5c8becbd45638e677e23ded9d5917e18a7069",
+      "signature": "09840b71b215d31502ebeaafcecef4a5d6e205f30a75c9c447be6e0fea5003c90b137c9d47a1edabe3383c08323d2192fef99c8c46a8cacdf2ecf0107cbe4f00"
+    },
+    {
+      "kind": 5,
+      "number": 1,
+      "holder": "f369a54b404b2f59b99ca7d39ab4f5a6615af859b6db1d203c169566675d87f4",
+      "at": 1798381084,
+      "by": "1e7eecf4359e1f5167ed5f0341d5c8becbd45638e677e23ded9d5917e18a7069",
+      "signature": "07662247bb1a227eb198ba7b2b1cd49600be434e0c46da14f9451d6329b846cf0ebc35e08ffd74a418b02a722c0636730467c67f48316bcd5bca96ab9368d300"
+    }
+  ]
+}

@@ -8,7 +8,7 @@ use iced::widget::{column, container, mouse_area, opaque, responsive, row, space
 use iced::{Bottom, Center, Element, Fill, Padding, Shrink, Size};
 use nekoyobu_i18n::Texts;
 use nekoyobu_network::{
-    Action, Feed, Path, PeerId, Person, Phase, Reach, Role, Snapshot, clean_name, code,
+    Action, Feed, Path, PeerId, Person, Phase, Reach, Role, Snapshot, clean_name, shown_id,
 };
 use nekoyobu_session::{CUTS, MuteState};
 use nekoyobu_storage::{Audio, KnownPerson, Shortcuts, Video};
@@ -1203,7 +1203,7 @@ impl<'a> CallView<'a> {
             .then(|| caption(t.doubt_short).style(theme::tinted(|c| c.warning)));
         let blocked = is_blocked(self.known, person)
             .then(|| caption(self.t.safety.is_blocked).style(theme::tinted(|c| c.danger)));
-        let code = person.identity.map(|key| caption((t.their_code)(&code(key))));
+        let code = person.identity.map(|key| caption((t.their_code)(&shown_id(key))));
         let checked = person.identity.filter(|key| is_checked(self.known, *key));
         let checked = checked.map(|_| caption(t.checked).style(theme::tinted(|c| c.success)));
         let unproven =

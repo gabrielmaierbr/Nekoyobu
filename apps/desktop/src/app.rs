@@ -67,7 +67,7 @@ use crate::ui::lobby::Lobby;
 use crate::ui::menu::{Menu, Target};
 use crate::ui::mosaic::SIZES;
 use crate::ui::pip::Spot;
-use crate::ui::preferences::{CueGroup, NatTest, Preferences, Seeking, ServersTest, Tab};
+use crate::ui::preferences::{CueGroup, Holders, NatTest, Preferences, Seeking, ServersTest, Tab};
 use crate::ui::reach::{behind, walk};
 use crate::ui::ring::Ring;
 use crate::ui::safety::{self, Draft as ReportDraft, Safety, SafetyMessage};
@@ -3126,6 +3126,7 @@ impl App {
             stream,
             screen: None,
             picture: None,
+            veil: None,
             viewers: 0,
             watchers: Vec::new(),
             reduced: false,
@@ -3158,6 +3159,7 @@ impl App {
                 screen: Some(sharing.mirror.clone())
                     .filter(|mirror| viewers > 0 && mirror.latest().is_some()),
                 picture: sharing.choice.picture.clone(),
+                veil: sharing.choice.veil.clone(),
                 viewers,
                 watchers,
                 reduced,
@@ -3397,6 +3399,10 @@ impl App {
 
     /// Amplia ou minimiza a chamada.
     fn place_call(&mut self, place: CallPlace) {
+        // Com as Preferências abertas, ela se abriria escondida atrás delas.
+        if place == CallPlace::Large && self.tab.is_some() {
+            self.close_settings();
+        }
         self.call_place = place;
         (self.leave_menu, self.audio_menu, self.share_menu) = (false, false, false);
         self.side = None;
@@ -4304,7 +4310,7 @@ impl App {
         for event in events {
             match event {
                 Event::ShareStarted(Feed::Screen, _) => self.play(Cue::ScreenStartPeer),
-                Event::Medals(medals) => self.hear_medals(medals),
+                Event::Medals(medals) => self.hear_medals(&medals),
                 Event::ShareEnded(Feed::Screen, _) => self.play(Cue::ScreenStopPeer),
                 Event::ShareStarted(Feed::Camera, _) => self.play(Cue::CameraOnPeer),
                 Event::ShareEnded(Feed::Camera, _) => self.play(Cue::CameraOffPeer),
@@ -4856,7 +4862,7 @@ impl App {
                 previews: self.settings.interface.link_previews,
                 only_friends: self.settings.interface.only_friends,
                 starts: self.starts,
-                code: self.code.as_deref(),
+                code: self.code.as_deref().map(nekoyobu_network::shown_code),
                 code_copied: self.circle.copied,
                 to_tray: self.tray.as_ref().map(|_| self.settings.interface.close_to_tray),
                 servers_test: self.servers_test.as_ref(),
@@ -4871,6 +4877,10 @@ impl App {
                     approval: self.settings.interface.approval,
                 },
                 show_level: self.engine().is_some(),
+                holders: self.mint.as_ref().map(|_| Holders {
+                    people: &self.settings.people,
+                    decorated: &self.settings.decorated,
+                }),
                 seeking: &self.seeking,
             }
             .view();
@@ -4903,7 +4913,7 @@ impl App {
             known: &self.settings.people,
             doubted: &self.doubted,
             pings: &self.pings,
-            code: self.code.as_deref(),
+            code: self.code.as_deref().map(nekoyobu_network::shown_code),
             new_pin: &self.new_pin,
             is_owner: call.snapshot.owner.is_some()
                 && call.snapshot.owner == self.identity.as_ref().map(|it| it.key()),

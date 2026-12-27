@@ -174,6 +174,8 @@ pub struct Tile {
     pub screen: Option<Arc<Screen>>,
     /// Imagem parada da minha tela, enquanto ninguém assiste.
     pub picture: Option<Handle>,
+    /// A mesma, desfocada: a minha só se mostra com o mouse em cima, ou ampliada.
+    pub veil: Option<Handle>,
     /// Quantas pessoas assistem à minha.
     pub viewers: usize,
     /// Quem assiste. `None` sou eu.
@@ -478,6 +480,25 @@ impl<'a> Stage<'a> {
     }
 
     fn picture(self, tile: &'a Tile, is_focused: bool) -> Element<'a, Message> {
+        let shown = self.plain(tile, is_focused);
+        if tile.owner != Owner::Me || is_focused {
+            return shown;
+        }
+        let black = || theme::plain(|_| iced::Color::BLACK);
+        let picture = tile.veil.clone().map(|handle| {
+            let picture = image::Image::new(handle).width(Fill).height(Fill);
+            picture.content_fit(ContentFit::Cover).opacity(0.7_f32)
+        });
+        let eye = icons::icon(Icon::Eye, 22.0, |_| iced::Color::WHITE);
+        // A janela só sabe em que placa está depois de preparar uma tela, e a prévia precisa disso.
+        let veil = stack![screen::View::nothing().view()].push(picture);
+        let veil = container(veil.push(container(eye).center(Fill))).style(black());
+        // A de verdade cobre a desfocada, também nas bordas.
+        let shown = container(shown).width(Fill).height(Fill).style(black());
+        iced::widget::hover(veil, shown)
+    }
+
+    fn plain(self, tile: &'a Tile, is_focused: bool) -> Element<'a, Message> {
         let t = &self.t.share;
         match (tile.owner, &tile.screen) {
             (Owner::Person(id), _) => {

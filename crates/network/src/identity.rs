@@ -7,7 +7,8 @@
 use aws_lc_rs::agreement::{self, X25519};
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
-use nekoyobu_protocol::{Approach, PublicKey, group_letters};
+pub use nekoyobu_protocol::code;
+use nekoyobu_protocol::{Approach, PublicKey};
 
 use crate::friends::{hex, unhex};
 use crate::seal::Seal;
@@ -176,9 +177,23 @@ pub fn is_mailbox_of(approach: &Approach, to: &str) -> bool {
     signer.verify(&friendship(approach.mailbox, to), &signature).is_ok()
 }
 
-/// Código curto para duas pessoas compararem em voz alta: 60 bits do resumo da chave.
-pub fn code(key: PublicKey) -> String {
-    group_letters(digest(&SHA256, &key.0).as_ref(), 3)
+/// O ID de quem criou o programa: o que sai da chave, e o que se mostra. Os outros nunca têm O, I, 0 ou
+/// 1, e por isso ninguém consegue um igual a este.
+const CREATOR: (&str, &str) = ("CMZG-RG4D-7SJG", "NEKO-YOBU-0001");
+
+/// Um ID como as telas o mostram. Por dentro, e entre os programas, vale sempre o que sai da chave.
+pub fn shown_code(code: &str) -> &str {
+    if code == CREATOR.0 { CREATOR.1 } else { code }
+}
+
+/// O ID desta pessoa como as telas o mostram.
+pub fn shown_id(key: PublicKey) -> String {
+    shown_code(&code(key)).to_owned()
+}
+
+/// O contrário de [`shown_code`], já sem espaços nem traços.
+pub(crate) fn is_creator(letters: &str) -> Option<&'static str> {
+    (letters == CREATOR.1.replace('-', "")).then_some(CREATOR.0)
 }
 
 #[cfg(test)]

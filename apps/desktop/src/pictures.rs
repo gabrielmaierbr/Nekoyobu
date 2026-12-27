@@ -419,6 +419,21 @@ pub fn frosted(rgba: &[u8], (width, height): (u32, u32)) -> Option<Handle> {
     Some(Handle::from_rgba(soft.width(), soft.height(), soft.into_raw()))
 }
 
+/// A minha tela, tão desfocada que não se lê nem se reconhece nada.
+pub fn veiled(picture: &Handle) -> Option<Handle> {
+    const WIDTH: u32 = 160;
+    const SPREAD: f32 = 4.0;
+    let Handle::Rgba { width, height, pixels, .. } = picture else { return None };
+    let whole = ImageBuffer::<Rgba<u8>, _>::from_raw(*width, *height, pixels.as_ref())?;
+    if *width == 0 || *height == 0 {
+        return None;
+    }
+    let high = u32::try_from(u64::from(*height) * u64::from(WIDTH) / u64::from(*width)).ok()?;
+    let small = imageops::thumbnail(&whole, WIDTH, high.max(1));
+    let soft = imageops::fast_blur(&small, SPREAD);
+    Some(Handle::from_rgba(soft.width(), soft.height(), soft.into_raw()))
+}
+
 /// Um JPEG pequeno, recebido de outra pessoa. Pode ser qualquer coisa.
 pub fn open_small(data: &[u8], largest: u32) -> Option<(Handle, (u32, u32))> {
     let mut reader = ImageReader::with_format(Cursor::new(data), ImageFormat::Jpeg);
@@ -451,6 +466,21 @@ mod tests {
     use nekoyobu_network::PeerId;
 
     use super::*;
+
+    /// Texto fino some: do preto no branco sobra uma mancha quase de uma cor só.
+    #[test]
+    fn my_own_screen_cannot_be_read_when_veiled() {
+        let lines = RgbaImage::from_fn(1280, 720, |x, y| {
+            let is_ink = (y / 8) % 2 == 0 && (x / 5) % 3 != 0;
+            Rgba(if is_ink { [255, 255, 255, 255] } else { [0, 0, 0, 255] })
+        });
+        let whole = Handle::from_rgba(1280, 720, lines.into_raw());
+        let Some(Handle::Rgba { width, height, pixels, .. }) = veiled(&whole) else { panic!() };
+        assert_eq!((width, height), (160, 90));
+        let light = pixels.iter().step_by(4).copied();
+        let (least, most) = (light.clone().min().unwrap(), light.max().unwrap());
+        assert!(most - least < 80, "{least} a {most}");
+    }
 
     #[test]
     fn animated_pictures_move_at_their_pace() {

@@ -8,7 +8,7 @@ use nekoyobu_hub::{
     Said, Sign, VoiceChannel,
 };
 use nekoyobu_i18n::Texts;
-use nekoyobu_network::{FileId, PublicKey, Way, code};
+use nekoyobu_network::{FileId, PublicKey, Way, shown_id};
 use nekoyobu_storage::SavedServer;
 
 use super::button::{Button, button, mark};
@@ -568,7 +568,7 @@ impl<'a> HubView<'a> {
         let t = &self.t.hub;
         let members = self.hubs.lives.get(index).map(|live| &live.state.members);
         let member = members.and_then(|all| all.iter().find(|member| member.key == key));
-        let name = member.map_or_else(|| code(key), |member| shorten(&member.name, 24));
+        let name = member.map_or_else(|| shown_id(key), |member| shorten(&member.name, 24));
         let ban = action(t.ban_here, Kind::Danger, theme::LARGE);
         let ban = ban.on_press(send(HubMessage::BanFrom(index, key)));
         let words = quiet(t.ban_text);
@@ -581,7 +581,7 @@ impl<'a> HubView<'a> {
         let t = &self.t.hub;
         let live = self.hubs.lives.get(index);
         let member = live.and_then(|it| it.state.members.iter().find(|member| member.key == key));
-        let name = member.map_or_else(|| code(key), |member| shorten(&member.name, 20));
+        let name = member.map_or_else(|| shown_id(key), |member| shorten(&member.name, 20));
         let voice = live.and_then(|it| it.state.voices.iter().find(|voice| voice.id == channel));
         let place = voice.map(|voice| shorten(&voice.name, 20)).unwrap_or_default();
         let ask = text((t.carry_ask)(&name, &place)).size(18).font(fonts::BOLD);
@@ -1498,7 +1498,7 @@ impl<'a> HubView<'a> {
         let rows = offered.iter().enumerate().map(|(at, member)| {
             let index = members.iter().position(|it| it.key == member.key).unwrap_or(0);
             let name = text(shorten(&member.name, 28)).size(13).font(fonts::SEMIBOLD);
-            let twin = mention::is_shared(member, members).then(|| caption(code(member.key)));
+            let twin = mention::is_shared(member, members).then(|| caption(shown_id(member.key)));
             let mood = member.online.then_some(member.mood);
             let dot = container(space()).width(10).height(10).style(theme::dot(mood));
             let line = row![self.face(index, member.key, &member.name, 24.0), name]
@@ -1709,7 +1709,7 @@ impl<'a> HubView<'a> {
         let rows = live.state.waiting.iter().map(|member| {
             let answer = |yes| send(HubMessage::Admit(member.key, yes));
             let name = text(shorten(&member.name, 24)).size(13).font(fonts::BOLD);
-            let words = column![name, caption(code(member.key))].spacing(2);
+            let words = column![name, caption(shown_id(member.key))].spacing(2);
             let buttons = row![
                 small(f.refuse, Kind::Secondary, 0.0).width(Fill).on_press(answer(false)),
                 small(f.accept, Kind::Primary, 0.0).width(Fill).on_press(answer(true)),

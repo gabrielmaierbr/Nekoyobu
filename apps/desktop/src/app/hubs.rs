@@ -2972,6 +2972,7 @@ mod tests {
             upload: 20_000_000,
             bitrate: 5_000_000,
             picture: None,
+            veil: None,
         }
     }
 
@@ -3978,6 +3979,11 @@ mod tests {
         assert!(leo.hubs.page.is_none() && !leo.is_call_large() && leo.mini().is_some());
         place(&mut leo, CallPlace::Large);
         assert!(leo.is_call_large() && leo.is_call_seen());
+        // Das Preferências, a miniatura também leva a ela.
+        let _ = leo.update(Message::OpenSettings);
+        assert!(!leo.is_call_seen() && leo.mini().is_some());
+        place(&mut leo, CallPlace::Large);
+        assert!(leo.tab.is_none() && leo.is_call_seen());
         hub(&mut leo, HubMessage::Go(None));
         assert!(!leo.is_call_large() && matches!(leo.stage, Stage::Call(_)));
         place(&mut leo, CallPlace::Small);

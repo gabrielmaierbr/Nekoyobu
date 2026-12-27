@@ -299,9 +299,9 @@ impl Node {
         self.hosting.is_some()
     }
 
-    fn tell_medals(&mut self, all: &[nekoyobu_protocol::Medal]) {
-        for some in all.chunks(Medals::AT_ONCE) {
-            self.broadcast(&Control::Medals(some.to_vec()));
+    fn tell_medals(&mut self) {
+        for news in self.network.medals.tidings() {
+            self.broadcast(&Control::Medals(news));
         }
     }
 
@@ -439,9 +439,8 @@ impl Node {
         if !self.network.phrase.is_empty() {
             self.send(id, &Control::Phrase(self.network.phrase.clone()));
         }
-        let medals = self.network.medals.list();
-        for some in medals.chunks(Medals::AT_ONCE) {
-            self.send(id, &Control::Medals(some.to_vec()));
+        for news in self.network.medals.tidings() {
+            self.send(id, &Control::Medals(news));
         }
         if self.network.photo.is_some() {
             self.send(id, &photo::message(&self.network.photo));
@@ -613,12 +612,11 @@ impl Node {
                     peer.phrase = clean_phrase(&text);
                 }
             }
-            Control::Medals(medals) => {
-                if self.network.medals.learn(medals) {
+            Control::Medals(news) => {
+                if self.network.medals.learn(news) {
                     // Segue daqui para quem ainda não as conhece. Sem novidade, para.
-                    let all = self.network.medals.list();
-                    self.tell_medals(&all);
-                    self.board.tell(Event::Medals(all));
+                    self.tell_medals();
+                    self.board.tell(Event::Medals(Box::new(self.network.medals.clone())));
                 }
             }
             Control::Photo(text) => {
@@ -1001,8 +999,8 @@ impl Node {
                 self.network.phrase = phrase;
             }
             Command::Medals(medals) => {
-                if self.network.medals.learn(medals.list()) {
-                    self.tell_medals(&self.network.medals.list());
+                if self.network.medals.join(&medals) {
+                    self.tell_medals();
                 }
             }
             Command::Link(linked, rosters) => {
