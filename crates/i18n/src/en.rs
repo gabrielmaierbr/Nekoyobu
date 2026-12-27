@@ -1404,6 +1404,8 @@ pub(crate) static TEXTS: Texts = Texts {
         unwritable: |a0| format!("Could not save it: {a0}"),
     },
     prefs: PrefsTexts {
+        board_volume: "Server sounds volume",
+        board_hint: "The ones your group plays in the call. Only changes for you.",
         find: "Search preferences",
         find_none: "Nothing found.",
         account: "Account",

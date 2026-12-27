@@ -836,7 +836,15 @@ impl<'a> Preferences<'a> {
         let volume = volume(t.volume, self.sounds.volume.into(), 100, |now| {
             Message::SoundsVolume(u8::try_from(now).unwrap_or(100))
         });
-        let alerts = column![head(Icon::Sound, p.alerts), switch, volume].spacing(16);
+        // O que o grupo toca tem o volume dele, separado dos avisos e das vozes.
+        let board =
+            super::widgets::volume(p.board_volume, self.home.group_volume.into(), 100, |now| {
+                let now = u8::try_from(now).unwrap_or(100);
+                Message::Hub(HubMessage::Extra(crate::app::extra::ExtraMessage::SoundsVolume(now)))
+            });
+        let board = column![board, caption(p.board_hint)].spacing(8);
+        let alerts = column![head(Icon::Sound, p.alerts), switch, volume];
+        let alerts = alerts.push(super::shell::line()).push(board).spacing(16);
         let all = cues(self.t);
         let is_seeking = !self.seeking.cue.trim().is_empty();
         let groups = CueGroup::ALL.map(|group| {

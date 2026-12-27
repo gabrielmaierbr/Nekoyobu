@@ -1410,6 +1410,8 @@ pub(crate) static TEXTS: Texts = Texts {
         unwritable: |a0| format!("No se pudo guardar: {a0}"),
     },
     prefs: PrefsTexts {
+        board_volume: "Volumen de los sonidos del servidor",
+        board_hint: "Los que el grupo reproduce en la llamada. Solo cambia para ti.",
         find: "Buscar preferencias",
         find_none: "Nada encontrado.",
         account: "Cuenta",

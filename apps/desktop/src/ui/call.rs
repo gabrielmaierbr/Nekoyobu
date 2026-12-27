@@ -80,6 +80,8 @@ pub const FLOAT_NARROW: f32 = 142.0;
 const EDGE: f32 = 9.0;
 /// Entre eles, e antes de Sair.
 const APART: f32 = 6.0;
+/// O botão que abre os sons do servidor.
+pub const BOARD: &str = "sons-do-servidor";
 
 /// Os tamanhos da barra de controles. O nome de um botão some antes de algum sair da tela.
 #[derive(Clone, Copy)]
@@ -114,8 +116,10 @@ impl Dock {
     };
 
     /// O maior que cabe com tudo à vista. Assim, transmitir ou alguém chegar não muda os botões.
-    fn of(size: Size) -> Self {
-        let fits = |it: &Self| it.width(true, true) + 18.0 <= size.width;
+    /// `has_board`: há lugar para o botão dos sons, que só existe em um servidor.
+    fn of(size: Size, has_board: bool) -> Self {
+        let board = if has_board { Self::ICON + APART } else { 0.0 };
+        let fits = |it: &Self| it.width(true, true) + board + 18.0 <= size.width;
         Self::ALL.into_iter().find(fits).unwrap_or(Self::ALL[3])
     }
 
@@ -701,7 +705,7 @@ impl<'a> CallView<'a> {
         let side = |icon, label: &'a str, count, side| {
             let kind = if self.side == Some(side) { Kind::Selected } else { Kind::Secondary };
             let width = if side == Side::People { PEOPLE } else { theme::SMALL };
-            if matches!(side, Side::People | Side::Sounds) && !is_roomy {
+            if side == Side::People && !is_roomy {
                 let small = tool(icon, kind).on_press(Message::ToggleSide(side));
                 return hint(small, label, hint::Side::Below);
             }
@@ -713,11 +717,6 @@ impl<'a> CallView<'a> {
         let unread = talk.or_else(|| widgets::count(self.chat.unread));
         let (is_friends, open) =
             (self.side == Some(Side::Friends), Message::ToggleSide(Side::Friends));
-        let sounds = self
-            .home
-            .hub()
-            .has_sounds()
-            .then(|| side(Icon::Music, self.t.hub.sounds, None, Side::Sounds));
         // Em uma janela estreita eles já não cabem.
         let channels = self.server.filter(|_| size.width >= WHOLE_SIDE).map(|_| {
             let is_hidden = self.home.hides_channels;
@@ -736,7 +735,6 @@ impl<'a> CallView<'a> {
             .push(self.name())
             .push(space::horizontal())
             .push(films)
-            .push(sounds)
             .push(side(Icon::Chat, self.t.chat.button, unread, Side::Chat))
             .push(side(Icon::People, t.people_button, None, Side::People))
             .push(friends::toggle(self.t, self.friends.waiting(), is_friends, is_roomy, open))
@@ -890,7 +888,7 @@ impl<'a> CallView<'a> {
 
     fn dock(self, size: Size) -> Element<'a, Message> {
         let t = &self.t.room;
-        let dock = Dock::of(size);
+        let dock = Dock::of(size, self.has_board());
         let width = dock.media;
         let media = |icon, label, kind| {
             with_icon(icon, label, (13.0, 8.0), kind, (width, theme::CONTROL_LARGE))
@@ -948,6 +946,15 @@ impl<'a> CallView<'a> {
         let float = named(Icon::Float, t.float, kind, dock.float, |button| {
             button.on_press(Message::Float(FloatMessage::Toggle))
         });
+        // Só o ícone, em qualquer largura: a nota diz o que é.
+        let sounds = self.home.hub().has_sounds().then(|| {
+            let is_open = self.side == Some(Side::Sounds);
+            let kind = if is_open { Kind::Selected } else { Kind::Media };
+            let sounds = named(Icon::Music, self.t.hub.sounds, kind, Dock::ICON, |button| {
+                button.on_press(Message::ToggleSide(Side::Sounds))
+            });
+            container(sounds).id(BOARD)
+        });
         let size = (dock.leave, theme::CONTROL_LARGE);
         let leave = with_icon(Icon::HangUp, t.leave, (13.0, 8.0), Kind::Danger, size);
         let more = self.can_end().then(|| {
@@ -959,17 +966,17 @@ impl<'a> CallView<'a> {
                 .on_press(Message::LeaveMenu)
         });
         // Sair fica longe do que se usa toda hora.
-        let controls = row![
-            mic,
-            all,
-            camera,
-            self.share(dock.share),
-            float,
-            space::horizontal(),
-            leave.on_press(Message::Leave),
-        ];
-        let controls = controls.push(more).spacing(APART).align_y(Center);
+        let controls = row![mic, all, camera, self.share(dock.share), float,];
+        let controls = controls.push(sounds).push(space::horizontal());
+        let controls =
+            controls.push(leave.on_press(Message::Leave)).push(more).spacing(APART).align_y(Center);
         container(controls).padding(EDGE).width(Fill).style(theme::block).into()
+    }
+
+    /// Em um servidor, o lugar dele fica reservado mesmo sem nenhum som: ao chegar o primeiro, nada muda de
+    /// tamanho.
+    fn has_board(self) -> bool {
+        self.server.is_some() || self.home.hub().has_sounds()
     }
 
     /// Sozinho, sair já encerra.
@@ -1014,7 +1021,7 @@ impl<'a> CallView<'a> {
         });
         let usual = (cut > 0).then(|| item(t.reduce_off.to_owned(), Kind::Quiet, 0));
         let list = column(choices.into_iter().chain(usual)).spacing(2);
-        let media = Dock::of(size).media;
+        let media = Dock::of(size, self.has_board()).media;
         let width = media + Joint::GAP + CHEVRON;
         let menu = container(list).padding(6).width(width).style(theme::panel);
         let menu = opaque(unfold(1.0, menu));
@@ -1071,7 +1078,7 @@ impl<'a> CallView<'a> {
         let list = list.push(pens);
         let menu = container(list.spacing(2)).padding(6).width(SHARE_MENU).style(theme::panel);
         let menu = opaque(unfold(1.0, menu));
-        let dock = Dock::of(size);
+        let dock = Dock::of(size, self.has_board());
         let left = dock.media + APART + dock.media + Joint::GAP + CHEVRON + APART + dock.camera;
         let place = container(menu).padding(Padding::ZERO.left(left + APART));
         Self::above_dock(place.into(), Message::ShareMenu)

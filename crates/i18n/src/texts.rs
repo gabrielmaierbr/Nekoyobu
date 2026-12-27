@@ -1492,6 +1492,8 @@ pub struct FileTexts {
 /// As Preferências, além do que cada parte já tem.
 #[derive(Debug)]
 pub struct PrefsTexts {
+    pub board_volume: &'static str,
+    pub board_hint: &'static str,
     pub find: &'static str,
     pub find_none: &'static str,
     pub account: &'static str,

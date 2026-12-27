@@ -214,14 +214,20 @@ fn sounds_are_played_and_added_from_the_call() {
         let sound =
             |id: usize| Sound { id: id as i64, name: format!("Som {id}"), sha256: String::new() };
         state.sounds = (1..=many).map(sound).collect();
-        let find = |label: &str| {
+        let open = || {
             let mut view = call(t, &snapshot, &[]);
             view.home = Home { hubs: &hubs, servers: &servers, ..view.home };
-            let mut screen = simulate(CallView { side, ..view }.view(), USUAL);
+            simulate(CallView { side, ..view }.view(), USUAL)
+        };
+        let find = |label: &str| {
+            let mut screen = open();
             screen.click(label).ok()?;
             screen.into_messages().next()
         };
-        (find(t.hub.sounds), find(t.hub.sound_add), find("Som 1"))
+        let mut screen = open();
+        let board = screen.click(iced_test::selector::id(super::call::BOARD)).ok();
+        let board = board.and_then(|_| screen.into_messages().next());
+        (board, find(t.hub.sound_add), find("Som 1"))
     };
     let open = Some(Side::Sounds);
     let is_button = |it: &Option<Message>| matches!(it, Some(Message::ToggleSide(Side::Sounds)));
@@ -236,6 +242,41 @@ fn sounds_are_played_and_added_from_the_call() {
     let is_played =
         matches!(played, Some(Message::Hub(HubMessage::Extra(ExtraMessage::PlaySound(1)))));
     assert!(is_played, "{played:?}");
+    // Em qualquer largura, transmitindo com som, “Sair” continua inteiro e dentro da janela.
+    let (servers, hubs) = lively_hub();
+    let mut widths = (840_u16..1500).step_by(20).map(|width| {
+        let size = Size::new(f32::from(width), 700.0);
+        let mut view = call(t, &snapshot, &[]);
+        view.home = Home { hubs: &hubs, servers: &servers, ..view.home };
+        view.server = Some(0);
+        let mut screen = simulate(view.view(), size);
+        let leave = screen.find(t.room.leave).unwrap();
+        let (whole, seen) = (leave.bounds(), leave.visible_bounds().unwrap());
+        assert!(whole.x + whole.width < size.width - 20.0, "{whole:?} em {width}");
+        assert!((whole.width - seen.width).abs() < 0.5, "{width}");
+        whole.width
+    });
+    let first = widths.next().unwrap();
+    assert!(widths.all(|width| (width - first).abs() < 0.5));
+}
+
+/// O volume dos sons do servidor é só dele, no painel da chamada e nas Preferências.
+#[test]
+fn server_sounds_have_their_own_volume() {
+    use crate::app::extra::ExtraMessage;
+    let (t, cues) = (Language::PortugueseBrazil.texts(), Sounds::default());
+    let page = preferences(t, Tab::Sounds, &cues, &[]);
+    let page = Preferences { home: Home { group_volume: 35, ..page.home }, ..page };
+    // Um clique no número volta ao volume de fábrica, e só o dele.
+    let sent = click(page.view(), WIDE, "35%");
+    let is_its_own = |it: &Message| {
+        let mut it = it;
+        while let Message::Settle(inner) = it {
+            it = inner;
+        }
+        matches!(it, Message::Hub(HubMessage::Extra(ExtraMessage::SoundsVolume(100))))
+    };
+    assert!(sent.len() == 1 && is_its_own(&sent[0]), "{sent:?}");
 }
 
 /// O tempo de jogo nunca sai da linha, por mais estreita que ela seja. Com um nome curto, fica logo depois
