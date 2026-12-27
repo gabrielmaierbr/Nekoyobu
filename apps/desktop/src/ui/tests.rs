@@ -865,6 +865,7 @@ fn blurred(screen: Element<'_, Message>) -> Handle {
 fn tune() -> nekoyobu_network::Listening {
     let length = std::time::Duration::from_secs(222);
     nekoyobu_network::Listening {
+        player: nekoyobu_network::Player::default(),
         title: "Chuva no Telhado".into(),
         artist: "Os Gatos do Beco".into(),
         album: "Sete Vidas".into(),

@@ -39,8 +39,8 @@ use crate::meeting::Status;
 use crate::peer::{Notice, Peer};
 use crate::room::Visitor;
 use crate::snapshot::{
-    About, Arrival, Board, End, Event, FileId, Key, Listening, Path, Person, Phase, Playing,
-    Standing, Together,
+    About, Arrival, Board, End, Event, FileId, Key, Listening, Path, Person, Phase, Player,
+    Playing, Standing, Together,
 };
 use crate::sockets::Sockets;
 use crate::{Look, MOST_PHOTO, Network, Photo, Preview, Rosters, Sinks, photo};
@@ -463,8 +463,10 @@ impl Node {
         let playing = playing.as_ref().map(|it| {
             (it.name.clone(), u32::try_from(it.since.elapsed().as_secs()).unwrap_or(u32::MAX))
         });
-        let listening = listening.as_ref().map(Listening::write);
-        Control::Presence(Presence { mood: *mood, playing, listening, icon })
+        let tune =
+            |player| listening.as_ref().filter(|it| it.player == player).map(Listening::write);
+        let (listening, youtube) = (tune(Player::Spotify), tune(Player::YouTube).map(Box::new));
+        Control::Presence(Presence { mood: *mood, playing, listening, youtube, icon })
     }
 
     /// A conexão caiu ou não se formou. Quem saiu de propósito se despede antes.
@@ -531,7 +533,7 @@ impl Node {
                     self.board.tell(Event::CallOff);
                     return None;
                 }
-                Control::Presence(Presence { mood, playing, listening, icon }) => {
+                Control::Presence(Presence { mood, playing, listening, youtube, icon }) => {
                     let playing = playing.and_then(|(name, seconds)| {
                         let since = Duration::from_secs(seconds.into());
                         let since = Instant::now().checked_sub(since)?;
@@ -541,7 +543,9 @@ impl Node {
                     });
                     if let Some(peer) = self.peer(from) {
                         (peer.mood, peer.playing) = (mood, playing);
-                        peer.listening = listening.and_then(Listening::read);
+                        let spotify = listening.and_then(|it| Listening::read(Player::Spotify, it));
+                        let youtube = || Listening::read(Player::YouTube, *youtube?);
+                        peer.listening = spotify.or_else(youtube);
                     }
                     return None;
                 }

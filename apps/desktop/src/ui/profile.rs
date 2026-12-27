@@ -4,7 +4,7 @@ use iced::widget::image::{Handle, Image};
 use iced::widget::{column, container, row, scrollable, space, stack, text};
 use iced::{Center, ContentFit, Element, Fill, Padding, Shrink, border};
 use nekoyobu_i18n::Texts;
-use nekoyobu_network::{Listening, Mood, PeerId, Playing, PublicKey, code};
+use nekoyobu_network::{Listening, Mood, PeerId, Player, Playing, PublicKey, code};
 use nekoyobu_storage::Bond;
 
 use super::button::button;
@@ -135,9 +135,13 @@ fn tune<'a>(t: &'a Texts, tune: &'a Listening, cover: Option<&'a Handle>) -> Ele
         let time = |time| caption(clock(time)).size(11);
         row![time(at), bar, time(tune.length)].spacing(8).align_y(Center)
     });
+    let name = match tune.player {
+        Player::Spotify => t.friends.listening,
+        Player::YouTube => t.friends.listening_youtube,
+    };
     let label = row![
         icons::icon(Icon::Music, 12.0, |c| c.success),
-        caption(t.friends.listening).style(theme::tinted(|c| c.success))
+        caption(name).style(theme::tinted(|c| c.success))
     ];
     let label = label.spacing(6).align_y(Center);
     let all = column![label, head.spacing(10).align_y(Center)].push(bar).spacing(8);

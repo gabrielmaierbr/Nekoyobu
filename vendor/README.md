@@ -11,6 +11,13 @@ passava de 140. Agora tudo passa por ele, e cada desenho tem hora marcada, para 
 Para medir: `cargo run --release -p nekoyobu --example ritmo`. Com `COM_IMAGENS=1`, imagens novas
 chegam sem parar. Com `SO_A_VISTA=1`, mede só a janela à vista.
 
+Também devolve à placa o que é das janelas que ninguém vê, quando o programa pede: `rescue::rest`.
+Voltam sozinhas ao aparecer.
+
+`iced_wgpu` é a 0.14.0 do mesmo Iced, com a mesma licença, e duas mudanças em `src/image`: as imagens
+que ninguém desenha há uns segundos saem da placa mesmo sem chegar outra, e o espaço delas encolhe
+depois. Sem isto, as fotos de uma conversa já fechada ficavam na placa até o programa fechar.
+
 `windows-capture` é a 2.0.1 de [NiiightmareXD](https://github.com/NiiightmareXD/windows-capture), com
 licença MIT, e uma mudança só: a captura guarda duas imagens em vez de uma. Com um jogo ocupando a
 placa inteira, o envio subiu de 34 para 60 quadros por segundo, e de 16 para 31 em um jogo mais

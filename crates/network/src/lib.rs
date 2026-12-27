@@ -57,8 +57,8 @@ pub use proof::{Content, Proof, Statement};
 pub use relay::{RelayPass, relay_answers};
 pub use room::{MediaSender, Room};
 pub use snapshot::{
-    About, Arrival, End, Event, FileId, Key, Listening, Path, Person, Phase, Playing, Reach,
-    Snapshot, Standing, Together, Transfer, TransferState, Why,
+    About, Arrival, End, Event, FileId, Key, Listening, Path, Person, Phase, Player, Playing,
+    Reach, Snapshot, Standing, Together, Transfer, TransferState, Why,
 };
 
 pub use trace::trace_to;

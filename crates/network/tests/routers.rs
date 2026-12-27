@@ -423,7 +423,8 @@ fn only_two_who_chose_each_other_go_direct() {
             }
             let paths = [&host, &guest]
                 .map(|it| it.snapshot().people.first().and_then(|person| person.path));
-            if paths == [Some(Path::Internet); 2] {
+            // Em um computador ocupado, o caminho direto pode ser visto antes da primeira voz.
+            if paths == [Some(Path::Internet); 2] && first.is_some() {
                 break Some(started.elapsed());
             }
             // Tempo de sobra para irem direto, se fossem.

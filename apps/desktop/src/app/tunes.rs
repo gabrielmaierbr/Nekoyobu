@@ -1,11 +1,11 @@
-//! O que toca no Spotify deste computador: aparece no meu perfil e para os amigos.
+//! O que toca no Spotify ou no YT Music deste computador: aparece no meu perfil e para os amigos.
 
 use std::io::Cursor;
 use std::time::{Duration, Instant};
 
 use iced::Task;
 use image::ImageReader;
-use nekoyobu_network::{Listening, MOST_COVER};
+use nekoyobu_network::{Listening, MOST_COVER, Player};
 use nekoyobu_window::music::{self, Track};
 
 use super::{App, Message, in_background};
@@ -74,6 +74,10 @@ impl App {
         };
         let now = Instant::now();
         let mut new = Listening {
+            player: match track.player {
+                music::Player::Spotify => Player::Spotify,
+                music::Player::YouTube => Player::YouTube,
+            },
             title: track.title.clone(),
             artist: track.artist.clone(),
             album: track.album.clone(),
@@ -121,6 +125,7 @@ mod tests {
 
     fn track(title: &str, at: u64) -> Track {
         Track {
+            player: music::Player::Spotify,
             title: title.into(),
             artist: "Ana".into(),
             album: "Disco".into(),
@@ -155,6 +160,11 @@ mod tests {
         // Outra faixa começa sem a capa da anterior.
         ana.heard_tune(Some((track("Dois", 0), None)));
         assert!(ana.my_tune().unwrap().cover.is_none() && ana.portraits.cover(None).is_none());
+
+        // A mesma, em outro programa, é outra coisa a contar.
+        let there = Track { player: music::Player::YouTube, ..track("Dois", 0) };
+        ana.heard_tune(Some((there, None)));
+        assert_eq!(ana.standing().listening.as_ref().unwrap().player, Player::YouTube);
 
         // Invisível, ninguém fica sabendo. Desligada a opção, nem eu.
         ana.set_mood(nekoyobu_network::Mood::Invisible);

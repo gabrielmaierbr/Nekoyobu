@@ -46,6 +46,10 @@ pub struct Presence {
     /// O que toca no Spotify. Desde a 0.21.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listening: Option<Tune>,
+    /// O mesmo, no YT Music. À parte: quem está em uma versão antiga diria que é o Spotify, e assim não
+    /// vê nada. Desde a 0.26.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub youtube: Option<Box<Tune>>,
     /// O ícone do jogo, em base64: [`GAME_ICON`] pontos de lado, em RGBA, sem formato de arquivo. Quem
     /// recebe não abre nada: só confere o tamanho. Desde a 0.22.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,6 +86,23 @@ impl Tune {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Quem está em uma versão antiga não diz que é o Spotify: não vê nada.
+    #[test]
+    fn an_old_version_ignores_the_new_player() {
+        #[derive(Deserialize)]
+        struct Old {
+            #[serde(default)]
+            listening: Option<Tune>,
+        }
+        let tune = Tune { title: "Uma faixa".into(), ..Tune::default() };
+        let new = Presence { youtube: Some(Box::new(tune)), ..Presence::default() };
+        let text = serde_json::to_string(&new).unwrap();
+        assert!(serde_json::from_str::<Old>(&text).unwrap().listening.is_none());
+        assert_eq!(serde_json::from_str::<Presence>(&text).unwrap(), new);
+        let quiet = serde_json::to_string(&Presence::default()).unwrap();
+        assert!(!quiet.contains("youtube"));
+    }
 
     #[test]
     fn every_mood_comes_back_from_its_name() {

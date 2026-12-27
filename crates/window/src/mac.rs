@@ -129,6 +129,7 @@ fn read(about: &NSDictionary) -> Option<Track> {
     let span = |seconds: f64| Duration::try_from_secs_f64(seconds).unwrap_or_default();
     let title = text("Name");
     (text("Player State") == "Playing" && !title.is_empty()).then(|| Track {
+        player: crate::music::Player::Spotify,
         title,
         artist: text("Artist"),
         album: text("Album"),

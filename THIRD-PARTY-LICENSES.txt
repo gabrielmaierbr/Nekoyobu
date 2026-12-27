@@ -195,7 +195,6 @@ iced_program 0.14.0, de Héctor Ramón Jiménez <hector@hecrj.dev> — MIT — t
 iced_renderer 0.14.0, de Héctor Ramón Jiménez <hector@hecrj.dev> — MIT — texto padrão desta licença
 iced_runtime 0.14.0, de Héctor Ramón Jiménez <hector@hecrj.dev> — MIT — texto padrão desta licença
 iced_tiny_skia 0.14.1, de Héctor Ramón Jiménez <hector@hecrj.dev> — MIT — texto padrão desta licença
-iced_wgpu 0.14.0, de Héctor Ramón Jiménez <hector@hecrj.dev> — MIT — texto padrão desta licença
 iced_widget 0.14.2, de Héctor Ramón Jiménez <hector@hecrj.dev> — MIT — texto padrão desta licença
 if-addrs 0.15.0 — MIT OR BSD-3-Clause — [134], [135]
 image 0.25.10 — MIT OR Apache-2.0 — [1], [100]
@@ -579,6 +578,7 @@ Fluent Emoji (Microsoft) — MIT — [287]
 Nomes dos emojis (Unicode CLDR) — Unicode-3.0 — [313]
 NVENC API (NVIDIA) e nvenc-sys — MIT — [314]
 iced_winit 0.14.1, com limite de quadros — MIT — [133]
+iced_wgpu 0.14.0, que solta as imagens fora de uso — MIT — [133]
 windows-capture 2.0.1, com duas imagens guardadas — MIT — [315]
 sctp-proto 0.10.9, que repete antes o que se perde — MIT OR Apache-2.0 — [316], [317]
 cryoglyph 0.1.0, com as beiras das letras claras mais fortes — MIT OR Apache-2.0 OR Zlib — [4], [5]

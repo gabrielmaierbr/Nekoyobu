@@ -698,6 +698,7 @@ pub struct FriendTexts {
     pub aside: &'static str,
     pub add: &'static str,
     pub listening: &'static str,
+    pub listening_youtube: &'static str,
     pub befriend: &'static str,
     pub message: &'static str,
     pub profile: &'static str,

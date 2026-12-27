@@ -100,9 +100,18 @@ pub struct Standing {
     pub listening: Option<Listening>,
 }
 
-/// O que alguém ouve no Spotify.
+/// O programa em que alguém ouve música.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Player {
+    #[default]
+    Spotify,
+    YouTube,
+}
+
+/// O que alguém ouve.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listening {
+    pub player: Player,
     pub title: String,
     pub artist: String,
     pub album: String,
@@ -122,7 +131,9 @@ impl Listening {
     }
 
     pub fn is_same(&self, other: &Self) -> bool {
-        (&self.title, &self.artist, &self.album) == (&other.title, &other.artist, &other.album)
+        self.player == other.player
+            && (&self.title, &self.artist, &self.album)
+                == (&other.title, &other.artist, &other.album)
     }
 
     pub(crate) fn write(&self) -> Tune {
@@ -139,7 +150,7 @@ impl Listening {
     }
 
     /// O que chegou de outra pessoa, com o tamanho e as letras de uma faixa de verdade.
-    pub(crate) fn read(tune: Tune) -> Option<Self> {
+    pub(crate) fn read(player: Player, tune: Tune) -> Option<Self> {
         let clean = |text: &str| {
             let words = clean_text(text).split_whitespace().collect::<Vec<_>>().join(" ");
             words.chars().take(Tune::LONGEST).collect::<String>().trim_end().to_owned()
@@ -150,6 +161,7 @@ impl Listening {
         }
         let now = Instant::now();
         Some(Self {
+            player,
             title,
             artist: clean(&tune.artist),
             album: clean(&tune.album),

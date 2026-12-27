@@ -1,14 +1,26 @@
-//! A música que toca no Spotify deste computador, pelo que o próprio sistema já mostra nos controles de
-//! mídia.
+//! A música que toca no Spotify ou no YT Music (pelo ytm-rs) deste computador, pelo que o próprio
+//! sistema já mostra nos controles de mídia.
 //!
-//! Só dele, a pedido do usuário. Outros programas também aparecem ali, como um navegador, com o nome do
+//! Só desses dois, a pedido do usuário. Outros programas também aparecem ali, como um navegador, com o nome do
 //! vídeo ou da página: nada deles é lido.
 
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
+
+/// Os programas que contam.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Player {
+    #[default]
+    Spotify,
+    /// O [ytm-rs](https://github.com/grapedjuice/ytm-rs), que não é do Google. No navegador, o YT Music
+    /// não se distingue de qualquer outra página.
+    YouTube,
+}
 
 /// Uma faixa tocando agora. Parada, não há nada a mostrar.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Track {
+    pub player: Player,
     pub title: String,
     pub artist: String,
     pub album: String,
@@ -19,7 +31,9 @@ pub struct Track {
 
 impl Track {
     pub fn is_same(&self, other: &Self) -> bool {
-        (&self.title, &self.artist, &self.album) == (&other.title, &other.artist, &other.album)
+        self.player == other.player
+            && (&self.title, &self.artist, &self.album)
+                == (&other.title, &other.artist, &other.album)
     }
 }
 
@@ -27,15 +41,34 @@ impl Track {
 #[cfg(not(target_os = "macos"))]
 const MOST_COVER: usize = 4 * 1024 * 1024;
 
-/// Se é o Spotify, pelo nome que o programa dá ao sistema. Muda conforme veio da loja ou do site.
+/// Qual deles é, pelo nome que o programa dá ao sistema. O do Spotify muda conforme veio da loja ou do
+/// site. O outro não dá nenhum, e o Windows usa o do arquivo, às vezes com a pasta.
 #[cfg(any(windows, test))]
-fn is_spotify(id: &str) -> bool {
-    id.to_lowercase().starts_with("spotify")
+fn player_of(id: &str) -> Option<Player> {
+    let id = id.to_lowercase();
+    if id.starts_with("spotify") {
+        return Some(Player::Spotify);
+    }
+    let file = id.rsplit(['\\', '/']).next()?;
+    let name = file.strip_suffix(".exe").unwrap_or(file);
+    (name == "ytm-rs").then_some(Player::YouTube)
+}
+
+/// Com os dois tocando, vale o que começou por último. `order`: do que toca há mais tempo ao último.
+fn latest(tracks: Vec<Track>, order: &mut Vec<Player>) -> Option<Track> {
+    order.retain(|player| tracks.iter().any(|it| it.player == *player));
+    for track in &tracks {
+        if !order.contains(&track.player) {
+            order.push(track.player);
+        }
+    }
+    tracks.into_iter().find(|it| Some(&it.player) == order.last())
 }
 
 /// O que toca agora. Leva alguns milésimos: rodar fora da tela.
 pub fn track() -> Option<Track> {
-    system::track()
+    static ORDER: Mutex<Vec<Player>> = Mutex::new(Vec::new());
+    latest(system::tracks(), &mut ORDER.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// A imagem da capa desta faixa, em JPEG ou PNG. `None` se ela já mudou ou não tem uma.
@@ -54,7 +87,7 @@ mod system {
     };
     use windows::Storage::Streams::{Buffer, DataReader, InputStreamOptions};
 
-    use super::{MOST_COVER, Track, is_spotify};
+    use super::{MOST_COVER, Player, Track, player_of};
 
     /// De 1601 a 1970, em passos de cem nanossegundos.
     const EPOCH: i64 = 116_444_736_000_000_000;
@@ -63,18 +96,19 @@ mod system {
         Duration::from_nanos(u64::try_from(ticks).unwrap_or(0).saturating_mul(100))
     }
 
-    /// A do Spotify, se ele toca.
-    fn session() -> Option<Session> {
-        let all = Manager::RequestAsync().ok()?.join().ok()?.GetSessions().ok()?;
-        let is_ours = |session: &Session| {
-            session.SourceAppUserModelId().is_ok_and(|id| is_spotify(&id.to_string_lossy()))
+    /// As dos programas que contam, e que tocam agora.
+    fn sessions() -> Vec<(Player, Session)> {
+        let all = || Manager::RequestAsync().ok()?.join().ok()?.GetSessions().ok();
+        let ours = |session: Session| {
+            let id = session.SourceAppUserModelId().ok()?;
+            let player = player_of(&id.to_string_lossy())?;
+            let status = session.GetPlaybackInfo().ok()?.PlaybackStatus().ok()?;
+            (status == Status::Playing).then_some((player, session))
         };
-        let session = all.into_iter().find(is_ours)?;
-        let status = session.GetPlaybackInfo().ok()?.PlaybackStatus().ok()?;
-        (status == Status::Playing).then_some(session)
+        all().into_iter().flatten().filter_map(ours).collect()
     }
 
-    fn read(session: &Session) -> Option<Track> {
+    fn read(player: Player, session: &Session) -> Option<Track> {
         let about = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
         let text = |it: windows::core::Result<windows::core::HSTRING>| {
             it.map(|it| it.to_string_lossy()).unwrap_or_default()
@@ -94,16 +128,16 @@ mod system {
         let at = said + since;
         let at = if length.is_zero() { at } else { at.min(length) };
         let (artist, album) = (text(about.Artist()), text(about.AlbumTitle()));
-        Some(Track { title, artist, album, at, length })
+        Some(Track { player, title, artist, album, at, length })
     }
 
-    pub fn track() -> Option<Track> {
-        read(&session()?)
+    pub fn tracks() -> Vec<Track> {
+        sessions().iter().filter_map(|(player, session)| read(*player, session)).collect()
     }
 
     pub fn cover(of: &Track) -> Option<Vec<u8>> {
-        let session = session()?;
-        if !read(&session)?.is_same(of) {
+        let (_, session) = sessions().into_iter().find(|(player, _)| *player == of.player)?;
+        if !read(of.player, &session)?.is_same(of) {
             return None;
         }
         let about = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
@@ -124,7 +158,10 @@ mod system {
 mod system {
     use super::Track;
 
-    pub use crate::mac::track;
+    /// O ytm-rs não tem como ser ouvido aqui: só o Spotify conta a todos o que toca.
+    pub fn tracks() -> Vec<Track> {
+        crate::mac::track().into_iter().collect()
+    }
 
     /// O Spotify só conta o endereço dela na internet, e ele não é visitado.
     pub const fn cover(_: &Track) -> Option<Vec<u8>> {
@@ -139,19 +176,22 @@ mod system {
 
     use zbus::{Connection, OwnedVariant};
 
-    use super::{MOST_COVER, Track};
+    use super::{MOST_COVER, Player, Track};
 
     type Values = HashMap<String, OwnedVariant>;
 
     /// Os outros programas têm outros nomes, e nem são perguntados.
-    const SPOTIFY: &str = "org.mpris.MediaPlayer2.spotify";
+    const PLAYERS: [(Player, &str); 2] = [
+        (Player::Spotify, "org.mpris.MediaPlayer2.spotify"),
+        (Player::YouTube, "org.mpris.MediaPlayer2.ytm_rs"),
+    ];
 
-    async fn ask() -> Option<Values> {
+    async fn ask(name: &str) -> Option<Values> {
         let bus = Connection::session().await.ok()?;
         let place = "/org/mpris/MediaPlayer2";
         let (all, get) = (Some("org.freedesktop.DBus.Properties"), "GetAll");
         let what = &("org.mpris.MediaPlayer2.Player",);
-        let answer = bus.call_method(Some(SPOTIFY), place, all, get, what).await.ok()?;
+        let answer = bus.call_method(Some(name), place, all, get, what).await.ok()?;
         answer.body().deserialize().ok()
     }
 
@@ -170,8 +210,8 @@ mod system {
     }
 
     /// A faixa, e onde está a capa.
-    fn read() -> Option<(Track, String)> {
-        let mut all = zbus::block_on(ask())?;
+    fn read((player, name): (Player, &str)) -> Option<(Track, String)> {
+        let mut all = zbus::block_on(ask(name))?;
         if take::<String>(&mut all, "PlaybackStatus")? != "Playing" {
             return None;
         }
@@ -183,16 +223,17 @@ mod system {
         let at = if length.is_zero() { at } else { at.min(length) };
         let album = take(&mut about, "xesam:album").unwrap_or_default();
         let cover = take(&mut about, "mpris:artUrl").unwrap_or_default();
-        Some((Track { title, artist: artists.join(", "), album, at, length }, cover))
+        Some((Track { player, title, artist: artists.join(", "), album, at, length }, cover))
     }
 
-    pub fn track() -> Option<Track> {
-        read().map(|(track, _)| track)
+    pub fn tracks() -> Vec<Track> {
+        PLAYERS.into_iter().filter_map(read).map(|(track, _)| track).collect()
     }
 
     /// Só a que já está neste computador. Buscar uma na internet contaria o meu IP a mais alguém.
     pub fn cover(of: &Track) -> Option<Vec<u8>> {
-        let (track, place) = read()?;
+        let player = PLAYERS.into_iter().find(|(player, _)| *player == of.player)?;
+        let (track, place) = read(player)?;
         let place = place.strip_prefix("file://").filter(|_| track.is_same(of))?;
         let size = std::fs::metadata(place).ok()?.len();
         (size <= MOST_COVER as u64).then(|| std::fs::read(place).ok()).flatten()
@@ -204,13 +245,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_spotify_counts() {
+    fn only_two_programs_count() {
         for id in ["Spotify.exe", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "spotify"] {
-            assert!(is_spotify(id), "{id}");
+            assert_eq!(player_of(id), Some(Player::Spotify), "{id}");
         }
-        for id in ["chrome.exe", "308046B0AF4A39CB", "firefox.instance_1_23", "MSEdge", "vlc", ""] {
-            assert!(!is_spotify(id), "{id}");
+        for id in ["ytm-rs.exe", "ytm-rs", r"C:\Programs\ytm-rs\YTM-RS.exe"] {
+            assert_eq!(player_of(id), Some(Player::YouTube), "{id}");
         }
+        let others =
+            ["chrome.exe", "308046B0AF4A39CB", "firefox.instance_1_23", "MSEdge", "vlc", ""];
+        for id in others.into_iter().chain([r"C:\ytm-rs\outro.exe", "ytm-rs-falso.exe"]) {
+            assert_eq!(player_of(id), None, "{id}");
+        }
+    }
+
+    #[test]
+    fn the_last_one_to_start_is_shown() {
+        let playing = |players: &[Player]| -> Vec<Track> {
+            players.iter().map(|player| Track { player: *player, ..Track::default() }).collect()
+        };
+        let mut order = Vec::new();
+        let mut shown = |players: &[Player]| Some(latest(playing(players), &mut order)?.player);
+        let (spotify, youtube) = (Player::Spotify, Player::YouTube);
+        assert_eq!(shown(&[youtube]), Some(youtube));
+        assert_eq!(shown(&[spotify, youtube]), Some(spotify));
+        assert_eq!(shown(&[youtube, spotify]), Some(spotify), "a ordem do sistema não importa");
+        assert_eq!(shown(&[youtube]), Some(youtube));
+        assert_eq!(shown(&[]), None);
     }
 
     #[cfg(target_os = "linux")]
@@ -271,13 +332,15 @@ mod tests {
         assert_eq!(track.album, "Um disco");
         assert_eq!((track.at.as_secs(), track.length.as_secs()), (61, 180));
         assert_eq!(cover(&track), None, "uma capa da internet não é buscada");
+        let _other = open("Playing", "org.mpris.MediaPlayer2.ytm_rs");
+        assert_eq!(super::track().unwrap().player, Player::YouTube, "começou depois");
     }
 
     /// Com uma música tocando. Não mostra qual é.
     #[test]
     #[ignore = "olha o que toca neste computador"]
     fn what_plays_now_is_read() {
-        let Some(track) = track() else { return println!("nada toca no Spotify") };
+        let Some(track) = track() else { return println!("nada toca") };
         let cover = cover(&track).map(|it| it.len());
         let has = |text: &str| !text.is_empty();
         println!(
