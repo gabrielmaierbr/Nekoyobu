@@ -907,6 +907,8 @@ pub(crate) static TEXTS: Texts = Texts {
         ban_text: "They leave at once and cannot return until someone unblocks them in Manage.",
         sign_choose: "Choose banner",
         sign_drop: "Remove banner",
+        sign: "Banner",
+        sign_change: "Change or remove the banner",
         carried_live: |a0, a1| format!("{a0} moved you to {a1}. Your stream is still on."),
         carry_ask: |a0, a1| format!("Move {a0} to {a1}?"),
         carry_live_text: "There is a stream on.",

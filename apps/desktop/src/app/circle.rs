@@ -920,6 +920,7 @@ impl App {
             | Target::Servers
             | Target::Channels(_)
             | Target::Channel(..)
+            | Target::Banner(..)
             | Target::Post(_)
             | Target::Line(..)
             | Target::Remind(_)
@@ -1045,6 +1046,7 @@ impl App {
             Target::Servers => Some(self.home().server_options()),
             Target::Channels(index) => self.home().hub().channel_options(index),
             Target::Channel(index, of) => self.home().hub().sign_options(index, of),
+            Target::Banner(index, of) => Some(self.home().hub().banner_options(index, of)),
             Target::Category(index, of) => self.home().hub().category_list(index, of),
             Target::Post(id) => self.home().hub().said_options(id),
             Target::Line(key, at) => {

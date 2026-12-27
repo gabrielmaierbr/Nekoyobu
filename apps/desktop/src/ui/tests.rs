@@ -4690,6 +4690,20 @@ fn photos() {
     };
     photo("servidor-banners", true, USUAL, banners.view(HubPage::Talk(0)));
     photo("servidor-banners-gerenciar", true, USUAL, banners.view(HubPage::Manage(0)));
+    let tall = Size::new(1280.0, 1700.0);
+    photo("servidor-banners-gerenciar-alta", true, tall, banners.view(HubPage::Manage(0)));
+    let tall = Size::new(SMALLEST.width, 2200.0);
+    photo("servidor-banners-gerenciar-min", false, tall, banners.view(HubPage::Manage(0)));
+    {
+        use crate::ui::menu::Item;
+        let (title, items) = banners.banner_options(0, Sign::Text(1));
+        let [Item::Action(..), Item::Danger(_, drop)] = &items[..] else { panic!() };
+        assert!(matches!(drop, Message::Hub(HubMessage::DropSign(0, Sign::Text(1)))));
+        let menu = crate::ui::menu::view(title, items, Some((900.0, 160.0).into()), USUAL);
+        let manage = banners.view(HubPage::Manage(0));
+        photo("servidor-banner-menu", true, USUAL, iced::widget::stack![manage, menu].into());
+    }
+    photo("cache-pergunta", true, USUAL, crate::ui::preferences::clearing(es, None));
     signed.1.friends = true;
     let beside = hub_view(pt, &signed.0, &signed.1);
     photo("servidor-amigos", true, USUAL, beside.view(HubPage::Talk(0)));

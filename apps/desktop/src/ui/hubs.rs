@@ -918,20 +918,32 @@ impl<'a> HubView<'a> {
         Some((shorten(&name, 24), items))
     }
 
-    /// Em Gerenciar, a imagem de um canal: escolher e, se há uma, tirar.
+    /// Em Gerenciar, a imagem de um canal: um botão só, para o nome caber. Se há uma, ele pergunta se é
+    /// para trocar ou tirar.
     fn sign_tools(self, live: &'a HubLive, of: Sign) -> Option<Element<'a, Message>> {
         let index = self.hubs.lives.iter().position(|it| std::ptr::eq(it, live))?;
         if !has_signs(&live.state.running) {
             return None;
         }
-        let has_one = live.state.sign(of).is_some();
-        let choose = tool(Icon::Picture, if has_one { Kind::Secondary } else { Kind::Quiet });
-        let choose = choose.on_press(send(HubMessage::ChooseSign(index, of)));
-        let drop = has_one.then(|| {
-            let drop = tool(Icon::PictureOff, Kind::Quiet);
-            hinted(drop.on_press(send(HubMessage::DropSign(index, of))), self.t.hub.sign_drop)
-        });
-        Some(row![hinted(choose, self.t.hub.sign_choose)].push(drop).spacing(8).into())
+        let t = &self.t.hub;
+        if live.state.sign(of).is_none() {
+            let choose = tool(Icon::Picture, Kind::Quiet);
+            let choose = choose.on_press(send(HubMessage::ChooseSign(index, of)));
+            return Some(hinted(choose, t.sign_choose));
+        }
+        let target = Target::Banner(index, of);
+        let open = Message::Menu(Some(menu::Menu { target, at: None }));
+        let change = tool(Icon::Picture, Kind::Secondary).on_press(open);
+        Some(menu::opener(hinted(change, t.sign_change), target))
+    }
+
+    pub fn banner_options(self, index: usize, of: Sign) -> (String, Vec<Item<'a>>) {
+        let t = &self.t.hub;
+        let items = vec![
+            Item::Action(t.sign_choose, send(HubMessage::ChooseSign(index, of))),
+            Item::Danger(t.sign_drop, send(HubMessage::DropSign(index, of))),
+        ];
+        (t.sign.to_owned(), items)
     }
 
     /// No botão direito sobre os canais.

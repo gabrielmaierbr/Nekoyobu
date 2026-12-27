@@ -967,6 +967,8 @@ pub struct HubTexts {
     pub ban_text: &'static str,
     pub sign_choose: &'static str,
     pub sign_drop: &'static str,
+    pub sign: &'static str,
+    pub sign_change: &'static str,
     pub carried_live: fn(&str, &str) -> String,
     pub carry_ask: fn(&str, &str) -> String,
     pub carry_live_text: &'static str,

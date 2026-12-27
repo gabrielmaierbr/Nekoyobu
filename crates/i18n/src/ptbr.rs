@@ -913,6 +913,8 @@ pub(crate) static TEXTS: Texts = Texts {
         ban_text: "A pessoa sai na hora e não volta até alguém desbloquear, em Gerenciar.",
         sign_choose: "Escolher banner",
         sign_drop: "Tirar banner",
+        sign: "Banner",
+        sign_change: "Trocar ou tirar o banner",
         carried_live: |a0, a1| {
             format!("{a0} moveu você para {a1}. A sua transmissão continua no ar.")
         },

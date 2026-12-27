@@ -1003,6 +1003,7 @@ mod tests {
 
     /// Fechando, nada do que há dentro aparece fora do pedaço que ainda se vê.
     #[test]
+    #[ignore = "liga a animação no programa inteiro: rodar sozinho"]
     fn what_closes_tells_its_content_how_much_is_seen() {
         use std::cell::Cell;
         use std::rc::Rc;
@@ -1028,6 +1029,7 @@ mod tests {
                 self.0.set(*viewport);
             }
         }
+        enable(true);
         let theme = theme::new(theme::Tone::Dark);
         for way in [Way::Fold(1.0), Way::Middle, Way::Side] {
             let seen = Rc::new(Cell::new(Rectangle::default()));
@@ -1054,6 +1056,7 @@ mod tests {
             assert!(seen.width * seen.height < 200.0 * 300.0 * 1.01, "{seen:?}");
             assert!(seen.width > 0.0 && seen.width < 800.0, "{seen:?}");
         }
+        enable(false);
     }
 
     #[test]
