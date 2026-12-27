@@ -43,6 +43,10 @@ pub use linux::{
 };
 #[cfg(target_os = "linux")]
 pub use linux::{wants_animations, wants_contrast};
+#[cfg(windows)]
+mod buttons;
+#[cfg(windows)]
+pub use buttons::{BUTTONS, ThumbButton, ThumbButtons, icon_side, is_taskbar_light};
 mod crash;
 #[cfg(windows)]
 mod memory;

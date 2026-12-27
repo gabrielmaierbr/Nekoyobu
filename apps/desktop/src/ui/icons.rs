@@ -136,6 +136,17 @@ impl Icon {
     }
 }
 
+/// O ícone em pontos RGBA desta cor, para o que o próprio sistema desenha.
+#[cfg(windows)]
+pub fn points(icon: Icon, side: u32, color: iced::Color) -> Vec<u8> {
+    let [red, green, blue, _] = color.into_rgba8();
+    let mut points = super::loader::paint(icon.source(), side).unwrap_or_default();
+    for point in points.chunks_mut(4) {
+        point[..3].copy_from_slice(&[red, green, blue]);
+    }
+    points
+}
+
 pub fn icon<'a>(icon: Icon, size: f32, color: Pick) -> Svg<'a, Theme> {
     svg(icon.handle()).width(size).height(size).style(theme::icon(color))
 }

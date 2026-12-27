@@ -58,6 +58,46 @@ pub fn menu(t: &Texts, mute: Option<MuteState>, has_profile: bool) -> TrayMenu {
     all.into_iter().map(|(label, event)| (label.to_owned(), event)).collect()
 }
 
+/// Os botões na miniatura da barra de tarefas do Windows: microfone, áudio total e sair.
+#[cfg(windows)]
+pub mod thumbs {
+    use nekoyobu_window::{BUTTONS, ThumbButton, ThumbButtons, icon_side, is_taskbar_light};
+
+    use super::{MuteState, Texts, TrayEvent, send};
+    use crate::ui::icons::{Icon, points};
+    use crate::ui::theme::{Tone, colors_of};
+
+    pub fn attach(window: isize) -> Option<ThumbButtons> {
+        const PRESSED: [TrayEvent; BUTTONS] =
+            [TrayEvent::ToggleMic, TrayEvent::ToggleAll, TrayEvent::Leave];
+        ThumbButtons::attach(window, |index| {
+            if let Some(event) = PRESSED.get(index) {
+                send(event.clone());
+            }
+        })
+    }
+
+    /// Os nomes não mudam com o estado: só o desenho e a cor.
+    pub fn buttons(t: &Texts, mute: MuteState) -> [ThumbButton; BUTTONS] {
+        let c = colors_of(if is_taskbar_light() { Tone::Light } else { Tone::Dark });
+        let (is_deaf, is_mute) = (mute.is_deafened(), mute.is_mic_muted() || mute.is_hushed());
+        let mic = match (is_deaf, is_mute) {
+            (true, _) => (Icon::MicOff, c.muted),
+            (_, true) => (Icon::MicOff, c.hushed),
+            _ => (Icon::Mic, c.text),
+        };
+        let all =
+            if is_deaf { (Icon::HeadphonesOff, c.danger) } else { (Icon::Headphones, c.text) };
+        let labels = [t.room.mic, t.room.all, t.room.leave];
+        let looks = [mic, all, (Icon::HangUp, c.danger)];
+        std::array::from_fn(|index| {
+            let (icon, color) = looks[index];
+            let label = labels[index].to_owned();
+            ThumbButton { label, icon: points(icon, icon_side(), color) }
+        })
+    }
+}
+
 /// Falso quando o programa já está aberto neste computador, venha de que pasta vier. A janela de lá
 /// aparece, e este deve fechar. `NEKO_OUTRO` separa as cópias de teste da que está em uso.
 pub fn claim() -> bool {

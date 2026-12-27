@@ -427,6 +427,9 @@ pub enum Message {
     ShowMoods(bool),
     /// O que se procura no menu das preferências, e entre os avisos sonoros.
     FindTab(String),
+    /// A janela principal, para o Windows.
+    #[cfg(windows)]
+    HasWindow(u64),
     FindCue(String),
     CueGroup(CueGroup),
     /// Mostra ou recolhe o que fica registrado.
@@ -658,6 +661,11 @@ pub struct App {
     awake: Option<(Awake, Option<Keeper>)>,
     /// Ícone ao lado do relógio. `None` onde não há esse lugar.
     tray: Option<Tray>,
+    /// Os botões na miniatura da barra de tarefas, e como estão. Só em uma chamada.
+    #[cfg(windows)]
+    thumbs: Option<nekoyobu_window::ThumbButtons>,
+    #[cfg(windows)]
+    thumbs_show: Option<MuteState>,
     /// Abre junto com o computador.
     starts: bool,
     /// O menu dele, em uma janela própria.
@@ -815,8 +823,16 @@ impl App {
             visible,
             ..window_settings(settings.interface.window)
         });
+        // Só depois de a janela existir há onde pôr os botões da barra de tarefas.
+        #[cfg(windows)]
+        let opening = opening.then(|id| {
+            let handle = window::raw_id::<Message>(id).map(Message::HasWindow);
+            Task::done(Message::Frame(FrameMessage::Resized)).chain(handle)
+        });
+        #[cfg(not(windows))]
+        let opening = opening.map(|_| Message::Frame(FrameMessage::Resized));
         let start = [
-            opening.map(|_| Message::Frame(FrameMessage::Resized)),
+            opening,
             system::theme().map(Message::SystemTheme),
             if settings.interface.auto_update {
                 Task::done(Message::FollowUpdates)
@@ -982,6 +998,10 @@ impl App {
             main: None,
             awake: None,
             tray: None,
+            #[cfg(windows)]
+            thumbs: None,
+            #[cfg(windows)]
+            thumbs_show: None,
             starts: false,
             tray_window: None,
             tray_menu: TrayMenu::new(),
@@ -1782,6 +1802,10 @@ impl App {
                 self.starts = nekoyobu_window::starts_with_system();
             }
             Message::Tray(event) => return self.choose_in_tray(event),
+            #[cfg(windows)]
+            Message::HasWindow(handle) => {
+                self.thumbs = tray::thumbs::attach(handle.cast_signed() as isize);
+            }
             Message::Picture => {}
             Message::CloseWindow(id) if self.float == Some(id) => {
                 return self.move_float(FloatMessage::Toggle);
@@ -1846,6 +1870,13 @@ impl App {
             Stage::Call(call) => Some(call.mute()),
             _ => None,
         };
+        #[cfg(windows)]
+        if mute != self.thumbs_show {
+            self.thumbs_show = mute;
+            if let Some(thumbs) = &self.thumbs {
+                thumbs.show(mute.map(|mute| tray::thumbs::buttons(self.t(), mute)));
+            }
+        }
         let menu = tray::menu(self.t(), mute, self.gate.is_none());
         if menu != self.tray_menu {
             self.tray_menu.clone_from(&menu);

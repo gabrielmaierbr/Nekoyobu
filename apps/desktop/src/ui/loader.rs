@@ -85,7 +85,7 @@ impl Piece {
 
 /// O SVG em pontos, com `side` de lado.
 #[allow(clippy::cast_precision_loss)]
-fn paint(source: &[u8], side: u32) -> Option<Vec<u8>> {
+pub(super) fn paint(source: &[u8], side: u32) -> Option<Vec<u8>> {
     use resvg::{tiny_skia, usvg};
 
     let tree = usvg::Tree::from_data(source, &usvg::Options::default()).ok()?;
