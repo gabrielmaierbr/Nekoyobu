@@ -5070,6 +5070,16 @@ pub mod tests {
     }
 
     /// Clica em cada tela que ainda não se assiste.
+    /// O quadro da tela de alguém: as pessoas também têm os delas.
+    fn tile_of(app: &App) -> Option<&Tile> {
+        app.tiles.iter().find(|tile| !matches!(tile.owner, Owner::Person(_)))
+    }
+
+    fn shared(app: &App) -> &Tile {
+        let told = || format!("nenhuma tela: {:?} {:?}", app.news, app.notice);
+        tile_of(app).unwrap_or_else(|| panic!("{}", told()))
+    }
+
     fn watch_all(app: &mut App) {
         let hidden = app.tiles.iter().filter(|tile| tile.screen.is_none());
         let hidden: Vec<_> = hidden
@@ -6309,16 +6319,18 @@ pub mod tests {
             send(&mut ana, ShareMessage::Rate(fps));
             send(&mut ana, ShareMessage::Start);
             assert!(ana.page.is_none());
-            until([&mut ana, &mut leo], "tela anunciada", |_, leo| {
-                leo.tiles.first().is_some_and(|tile| tile.stream.fps == fps)
-            });
+            // O tamanho e o ritmo só se sabem quando alguém assiste: antes, nada é captado.
+            until([&mut ana, &mut leo], "tela anunciada", |_, leo| tile_of(leo).is_some());
             watch_all(&mut leo);
-            let _ = leo.update(Message::Stage(StageMessage::Focus(Some(leo.tiles[0].owner))));
+            until([&mut ana, &mut leo], "tela no ar", |_, leo| {
+                tile_of(leo).is_some_and(|tile| tile.stream.fps == fps)
+            });
+            let _ = leo.update(Message::Stage(StageMessage::Focus(Some(shared(&leo).owner))));
             // Desenhar uma vez diz em qual placa está a janela.
             photo(&leo, "espera");
             let start = Instant::now();
             until([&mut ana, &mut leo], "imagens", |_, _| start.elapsed() > TICK * 80);
-            let tile = &leo.tiles[0];
+            let tile = &shared(&leo);
             let stats = tile.screen.as_ref().unwrap().stats();
             let sent = call(&ana).sharing().unwrap().stats().unwrap();
             println!("pedido {height}p{fps}: enviado {sent:?}, visto {stats:?}");
@@ -6328,7 +6340,7 @@ pub mod tests {
             assert!(stats.delay < Duration::from_millis(150), "{stats:?}");
             photo(&leo, &format!("visto-{height}p{fps}"));
             // Quem transmite vê o que está mandando, ao vivo.
-            let mine = ana.tiles[0].screen.as_ref().expect("sem prévia").stats();
+            let mine = shared(&ana).screen.as_ref().expect("sem prévia").stats();
             println!("  a prévia de quem envia: {mine:?}");
             assert_eq!(
                 (ana.wants_awake(), leo.wants_awake()),
@@ -6340,7 +6352,7 @@ pub mod tests {
 
         // Minimizada, quem assiste não decodifica nada. Na volta, a imagem continua dali.
         let latest = |leo: &App| {
-            leo.tiles[0].screen.as_ref().and_then(|screen| Some(screen.latest()?.captured_at))
+            shared(&leo).screen.as_ref().and_then(|screen| Some(screen.latest()?.captured_at))
         };
         let _ = leo.update(Message::Away(true));
         let since = Instant::now();
@@ -6352,30 +6364,42 @@ pub mod tests {
         let since = Instant::now();
         until([&mut ana, &mut leo], "de volta à vista", |_, leo| latest(leo) != stopped);
         println!("de volta à vista em {:?}", since.elapsed());
+        // Longe por mais tempo, a placa também é solta, e a imagem volta do mesmo jeito.
+        let _ = leo.update(Message::Away(true));
+        let since = Instant::now();
+        until([&mut ana, &mut leo], "parar de novo", |_, _| since.elapsed() > TICK * 10);
+        let _ = leo.update(Message::Rest(leo.away_turn));
+        let (stopped, since) = (latest(&leo), Instant::now());
+        until([&mut ana, &mut leo], "solta", |_, _| since.elapsed() > TICK * 20);
+        assert!(stopped.is_some() && latest(&leo) == stopped, "a última imagem continua lá");
+        let _ = leo.update(Message::Away(false));
+        let since = Instant::now();
+        until([&mut ana, &mut leo], "de volta da placa solta", |_, leo| latest(leo) != stopped);
+        println!("de volta, com a placa solta, em {:?}", since.elapsed());
 
         // Uma taxa baixa escolhida pela pessoa não reduz a resolução.
         send(&mut ana, ShareMessage::Bitrate(3000));
         let since = Instant::now();
         until([&mut ana, &mut leo], "taxa fixa", |ana, _| {
-            assert!(!ana.tiles[0].reduced, "reduziu sem precisar");
+            assert!(!shared(&ana).reduced, "reduziu sem precisar");
             since.elapsed() > Duration::from_secs(6)
         });
         send(&mut ana, ShareMessage::Bitrate(20_000));
 
         // Com pouco envio, a imagem diminui em vez de borrar. Com folga, volta.
-        let seen = |leo: &App| leo.tiles[0].screen.as_ref().unwrap().stats().size.1;
+        let seen = |leo: &App| shared(&leo).screen.as_ref().unwrap().stats().size.1;
         let full = seen(&leo);
-        let _ = ana.update(Message::Share(ShareMessage::Upload(5)));
+        let _ = ana.update(Message::Share(ShareMessage::Upload(3)));
         until([&mut ana, &mut leo], "menor", |_, leo| seen(leo) < full);
-        println!("com 5 Mbps, de {full} para {} linhas", seen(&leo));
-        assert!(ana.tiles[0].reduced && seen(&leo) >= 480);
+        println!("com 3 Mbps, de {full} para {} linhas", seen(&leo));
+        assert!(shared(&ana).reduced && seen(&leo) >= 480);
         photo(&ana, "reduzida");
         let _ = ana.update(Message::Share(ShareMessage::Upload(200)));
         while seen(&leo) < full {
             let before = seen(&leo);
             until([&mut ana, &mut leo], "maior", |_, leo| seen(leo) > before);
         }
-        assert!(!ana.tiles[0].reduced);
+        assert!(!shared(&ana).reduced);
 
         // Sem ninguém assistindo, espera um pouco quem volta logo e só então para de codificar.
         let owner = call(&leo).snapshot.people[0].id;
@@ -6389,11 +6413,13 @@ pub mod tests {
         until([&mut ana, &mut leo], "pausa", |ana, _| is_paused(ana));
         let _ = leo.update(Message::Stage(StageMessage::Watch(Feed::Screen, owner, true)));
         until([&mut ana, &mut leo], "volta", |_, leo| {
-            let screen = leo.tiles.first().and_then(|tile| tile.screen.as_ref());
+            let screen = tile_of(leo).and_then(|tile| tile.screen.as_ref());
             screen.is_some_and(|screen| screen.latest().is_some())
         });
         send(&mut ana, ShareMessage::Stop);
-        until([&mut ana, &mut leo], "fim", |ana, leo| ana.tiles.is_empty() && leo.tiles.is_empty());
+        until([&mut ana, &mut leo], "fim", |ana, leo| {
+            tile_of(ana).is_none() && tile_of(leo).is_none()
+        });
         // Só com a voz, a tela pode apagar, e o computador não dorme.
         assert_eq!(
             (ana.wants_awake(), leo.wants_awake()),
