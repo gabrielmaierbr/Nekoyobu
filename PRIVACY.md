@@ -18,7 +18,7 @@ Dois servidores, um principal e um de reserva, apresentam quem tem o convite a q
 | **O que não veem** | A senha do convite, apelidos, IDs, quem é amigo de quem e o conteúdo dos pedidos, que chegam cifrados |
 | **Para quê** | Ligar as pessoas que pediram para entrar na mesma sala, ou que são amigas, e barrar excesso de conexões |
 | **Base legal** | Execução do serviço pedido por você (LGPD, art. 7º, V) e segurança (art. 7º, IX) |
-| **O que fica salvo neles** | Só uma marca de quem abriu a sala ou atende pelo ID, sem nome nem IP, apagada cerca de dez minutos depois. **Um pedido de amizade** para quem está com o programa fechado espera ali, cifrado, até a pessoa abrir o programa, até quem pediu desistir ou por um mês. Não há registro de visitas **Se você vinculou mais de um computador**, a sua lista de amigos também espera ali por até um mês, cifrada com a chave da sua conta: só os seus computadores a abrem. |
+| **O que fica salvo neles** | Só uma marca de quem abriu a sala ou atende pelo ID, sem nome nem IP, apagada cerca de dez minutos depois. **Um pedido de amizade** para quem está com o programa fechado espera ali, cifrado, até a pessoa abrir o programa, até quem pediu desistir ou por um mês. Não há registro de visitas **Se você vinculou mais de um computador**, a sua lista de amigos também espera ali por até um mês, cifrada com a chave da sua conta: só os seus computadores a abrem. **Se você ativou a recuperação do perfil**, uma cópia dele fica ali, cifrada: o segredo da conta, o nome, a foto, os amigos, os bloqueios, as salas e os servidores, sem as conversas. Só o seu código de recuperação a encontra e a abre, e ele nunca passa por ali: nem o autor consegue ler a cópia, nem saber de quem é. Ela some quando você a desativa, ou depois de um ano sem o programa a renovar. |
 
 Os servidores também **carimbam a hora** do registro das conversas. O seu computador manda só um resumo (SHA-256), que não revela o conteúdo, e recebe a hora assinada. Nada disso fica salvo neles.
 
@@ -112,6 +112,7 @@ Voz, telas e câmeras não são gravadas. Um arquivo só é recebido se você ac
 A LGPD (art. 18) garante que você possa confirmar, ver, corrigir, levar e apagar os seus dados. Como eles ficam com você, dá para fazer isso sem pedir a ninguém:
 
 - **Ver e copiar:** Preferências, Privacidade, Abrir pasta.
+- **Recuperar depois de perder o computador:** Preferências, Meu perfil, Recuperação do perfil. O mesmo lugar a desativa, e apaga a cópia. Quem tiver o código de recuperação entra na sua conta: não o mostre a ninguém.
 - **Levar para outro computador:** Preferências, Meu perfil, Exportar perfil. O arquivo é cifrado e leva o ID, o nome, a foto, o banner, o efeito, os amigos, os bloqueios e as salas. Quem tiver o arquivo e o código pode se passar por você.
 - **Usar em mais de um computador:** Preferências, Meu perfil, Vincular computador. O arquivo é cifrado e leva o mesmo que o de exportar. O nome de cada computador fica só nos seus. Seus amigos e os servidores recebem uma chave de cada um, que não diz o nome nem o modelo, para recusar o que você desvincular. Desvincular não apaga o que já está salvo no outro computador.
 - **Corrigir:** nome, foto, banner e efeito em Preferências, Meu perfil.
