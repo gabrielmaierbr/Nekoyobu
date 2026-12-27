@@ -1188,8 +1188,17 @@ fn the_owner_chooses_the_sounds_and_everyone_plays_them() {
     leo.ask(Ask::PlaySound { id });
     leo.ask(Ask::PlaySound { id });
     assert_eq!(trouble(&leo), Trouble::TooFast);
+    // Cabem nove.
+    for number in 2..=Sound::MOST {
+        ana.ask(Ask::AddSound { name: format!("Som {number}"), sha256: horn.clone() });
+    }
+    until(&leo, "todos", |it| it.sounds.len() == 9);
+    ana.ask(Ask::AddSound { name: "Mais um".into(), sha256: horn });
+    assert_eq!(trouble(&ana), Trouble::Full);
     // O que saiu da lista some, com o arquivo.
-    ana.ask(Ask::DropSound { id });
+    for id in leo.with(|it| it.sounds.iter().map(|sound| sound.id).collect::<Vec<_>>()) {
+        ana.ask(Ask::DropSound { id });
+    }
     until(&leo, "sem som", |it| it.sounds.is_empty());
 }
 

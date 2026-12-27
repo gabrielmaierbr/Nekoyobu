@@ -701,7 +701,7 @@ impl<'a> CallView<'a> {
         let side = |icon, label: &'a str, count, side| {
             let kind = if self.side == Some(side) { Kind::Selected } else { Kind::Secondary };
             let width = if side == Side::People { PEOPLE } else { theme::SMALL };
-            if side == Side::People && !is_roomy {
+            if matches!(side, Side::People | Side::Sounds) && !is_roomy {
                 let small = tool(icon, kind).on_press(Message::ToggleSide(side));
                 return hint(small, label, hint::Side::Below);
             }

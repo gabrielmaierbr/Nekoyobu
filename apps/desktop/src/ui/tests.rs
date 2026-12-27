@@ -199,6 +199,45 @@ fn members_show_what_they_play_and_hear() {
     }
 }
 
+/// Na chamada, quem é dono vê o botão dos sons antes do primeiro, e adiciona ali mesmo, até nove. Os
+/// outros só o veem quando há o que tocar. Um clique toca.
+#[test]
+fn sounds_are_played_and_added_from_the_call() {
+    use crate::app::extra::ExtraMessage;
+    use nekoyobu_hub::{Role, Sound};
+    let t = Language::PortugueseBrazil.texts();
+    let snapshot = room(4);
+    let shown = |role, many: usize, side| {
+        let (servers, mut hubs) = lively_hub();
+        let state = &mut hubs.lives[0].state;
+        (state.role, state.running) = (role, "0.28.2".into());
+        let sound =
+            |id: usize| Sound { id: id as i64, name: format!("Som {id}"), sha256: String::new() };
+        state.sounds = (1..=many).map(sound).collect();
+        let find = |label: &str| {
+            let mut view = call(t, &snapshot, &[]);
+            view.home = Home { hubs: &hubs, servers: &servers, ..view.home };
+            let mut screen = simulate(CallView { side, ..view }.view(), USUAL);
+            screen.click(label).ok()?;
+            screen.into_messages().next()
+        };
+        (find(t.hub.sounds), find(t.hub.sound_add), find("Som 1"))
+    };
+    let open = Some(Side::Sounds);
+    let is_button = |it: &Option<Message>| matches!(it, Some(Message::ToggleSide(Side::Sounds)));
+    assert!(is_button(&shown(Role::Owner, 0, None).0) && shown(Role::Member, 0, None).0.is_none());
+    assert!(is_button(&shown(Role::Member, 1, None).0));
+    let is_add = |it: &Option<Message>| {
+        matches!(it, Some(Message::Hub(HubMessage::Extra(ExtraMessage::AddSoundHere))))
+    };
+    assert!(is_add(&shown(Role::Owner, 0, open).1) && is_add(&shown(Role::Owner, 8, open).1));
+    assert!(shown(Role::Owner, 9, open).1.is_none() && shown(Role::Member, 3, open).1.is_none());
+    let played = shown(Role::Member, 9, open).2;
+    let is_played =
+        matches!(played, Some(Message::Hub(HubMessage::Extra(ExtraMessage::PlaySound(1)))));
+    assert!(is_played, "{played:?}");
+}
+
 /// O tempo de jogo nunca sai da linha, por mais estreita que ela seja. Com um nome curto, fica logo depois
 /// dele.
 #[test]
@@ -4721,6 +4760,16 @@ fn photos() {
     let mut sounding = call(pt, &full, &speaking);
     sounding.home = Home { hubs: &lively, servers: &servers, ..sounding.home };
     photo("voz-sons", true, USUAL, CallView { side: Some(Side::Sounds), ..sounding }.view());
+    let (_, mut silent) = lively_hub();
+    silent.lives[0].state.sounds.clear();
+    let mut empty = call(es, &some, &speaking);
+    empty.home = Home { hubs: &silent, servers: &servers, ..empty.home };
+    photo(
+        "voz-sons-min-es",
+        false,
+        SMALLEST,
+        CallView { side: Some(Side::Sounds), ..empty }.view(),
+    );
     // Mensagens de voz: a de outra pessoa, a minha e uma sendo gravada.
     let (mut spoken, mut kept) = files_chat();
     spoken.lines.truncate(3);
