@@ -44,9 +44,13 @@ const RETURNS: Duration = Duration::from_secs(15);
 const SAME: Duration = Duration::from_millis(1200);
 /// A partir desta ida e volta, esperar o reenvio do que se perdeu para a imagem à vista de todos.
 const FAR: Duration = Duration::from_millis(140);
+/// A partir daqui, a espera já se nota: com perdas o tempo todo, a imagem passava de 45 para 100 ms de
+/// atraso com 60 ms de ida e volta. Mas não vale piorar a imagem por isso: só com lugar de sobra.
+const MIDDLE: Duration = Duration::from_millis(35);
 /// Então cada pacote vai duas ou três vezes, uma um pouco depois da outra: o que apaga uma não apaga as
 /// outras. Um programa antigo também aproveita, porque elas chegam como um reenvio comum.
 const AGAIN_AFTER: Duration = Duration::from_millis(30);
+const AGAIN_AFTER_NEAR: Duration = Duration::from_millis(8);
 /// Por quanto tempo depois da última perda. Em uma rota limpa, nada é gasto à toa.
 const LOSSY: Duration = Duration::from_secs(120);
 /// A partir de quanta perda valem três vias: com folga, e mesmo piorando a imagem.
@@ -54,6 +58,8 @@ const THRICE: (f32, f32) = (0.007, 0.02);
 /// Quanto cabe por via, em relação ao que a imagem pede, para começar e para parar. Com perdas de vez em
 /// quando, só com folga: uma parada rara incomoda menos que uma imagem pior.
 const ROOM: (f64, f64) = (0.65, 0.55);
+/// Em distâncias médias, só com lugar para a imagem inteira.
+const WHOLE_ROOM: (f64, f64) = (0.97, 0.9);
 /// Com perdas o tempo todo, a imagem ficaria parada metade dele: vale uma qualidade menor, enquanto cada
 /// via ainda tiver esta taxa. Para começar e para parar.
 const LEAST: (u32, u32) = (800_000, 600_000);
@@ -188,14 +194,30 @@ impl Band {
         self.requests = total;
     }
 
+    fn is_far(&self) -> bool {
+        self.floor.is_some_and(|floor| floor >= FAR)
+    }
+
+    /// Há perdas o tempo todo.
+    fn is_often(&self, now: Instant) -> bool {
+        let first = self.requested.front().filter(|_| self.requested.len() == OFTEN);
+        // Com mais de uma via, as perdas quase somem: vale o que se sabia delas por mais tempo.
+        let lately = if self.copies > 1 { LOSSY } else { LATELY };
+        first.is_some_and(|at| now.duration_since(*at) < lately)
+    }
+
     /// Quantas vezes valeria mandar cada pacote. Uma, se esperar por um reenvio não custa caro.
     fn wants_copies(&self, now: Instant) -> u32 {
-        let is_far = self.floor.is_some_and(|floor| floor >= FAR);
         let is_lossy = self.requested.back().is_some_and(|at| now.duration_since(*at) < LOSSY);
+        let is_middle = self.floor.is_some_and(|floor| floor >= MIDDLE) && self.is_often(now);
         let is_crowded = self.crowded.is_some_and(|at| now.duration_since(at) < CROWDED);
-        if !is_far || !is_lossy || self.is_relayed || (is_crowded && self.is_losing) {
+        if !(self.is_far() || is_middle)
+            || !is_lossy
+            || self.is_relayed
+            || (is_crowded && self.is_losing)
+        {
             1
-        } else if self.loss >= THRICE.0 {
+        } else if self.is_far() && self.loss >= THRICE.0 {
             3
         } else {
             2
@@ -204,17 +226,15 @@ impl Band {
 
     /// Quantas cabem agora.
     fn choose_copies(&self, wanted: u32, bitrate: u32, now: Instant) -> u32 {
-        let first = self.requested.front().filter(|_| self.requested.len() == OFTEN);
-        // Depois de começar, as perdas quase somem: vale o que se sabia delas por mais tempo.
-        let lately = if self.copies > 1 { LOSSY } else { LATELY };
-        let is_often = first.is_some_and(|at| now.duration_since(*at) < lately);
+        let (is_often, is_far) = (self.is_often(now), self.is_far());
+        let whole = if is_far { ROOM } else { WHOLE_ROOM };
         let share = self.share(now);
         let fits = |copies: &u32| {
             let each = share / copies;
             let part = f64::from(each) / f64::from(bitrate.max(1));
             let is_on = *copies <= self.copies;
-            let is_worth = is_often && (*copies == 2 || self.loss >= THRICE.1);
-            let (room, least) = if is_on { (ROOM.1, LEAST.1) } else { (ROOM.0, LEAST.0) };
+            let is_worth = is_far && is_often && (*copies == 2 || self.loss >= THRICE.1);
+            let (room, least) = if is_on { (whole.1, LEAST.1) } else { (whole.0, LEAST.0) };
             part >= room || (is_worth && each >= least)
         };
         (2..=wanted).rev().find(fits).unwrap_or(1)
@@ -222,7 +242,8 @@ impl Band {
 
     /// Quanto depois mandar cada pacote de novo, e quantas vezes. `None`: uma vez só.
     pub fn again(&self) -> Option<(Duration, usize)> {
-        (self.copies > 1).then_some((AGAIN_AFTER, self.copies as usize - 1))
+        let after = if self.is_far() { AGAIN_AFTER } else { AGAIN_AFTER_NEAR };
+        (self.copies > 1).then_some((after, self.copies as usize - 1))
     }
 
     fn asks(&mut self, now: Instant) -> bool {
@@ -927,7 +948,7 @@ mod tests {
     #[test]
     fn a_friend_far_away_still_sees_the_screen_move() {
         let far = Net { delay: 0.1565, ..FAST };
-        let near = Net { delay: 0.045, ..FAST };
+        let near = Net { delay: 0.045, capacity: [100e6; 2], ..FAST };
         let tight = |capacity| Net { loss: 0.01, capacity: [capacity; 2], ..far };
         // A rede, o que a imagem pede, quanto dela pode ficar parada e a menor taxa aceita.
         for (name, net, target, frozen, rate) in [
@@ -947,8 +968,9 @@ mod tests {
                 let seen = follow(net, seed, target);
                 println!("{name}: {seen:.3?}");
                 assert!(seen.frozen < frozen && seen.rate > rate, "{name}: {seen:?}");
-                // De graça onde não precisa.
-                let is_needed = net.delay > 0.1 && net.loss > 0.0;
+                // De graça onde não precisa. E perto, a espera do reenvio não pode aparecer.
+                let is_needed = net.loss > 0.0;
+                assert!(net.delay > 0.1 || seen.delay[0] < 0.1, "{name}: {seen:?}");
                 assert_eq!(seen.copies > 1.5, is_needed, "{name}: {seen:?}");
             }
         }
@@ -1186,6 +1208,29 @@ mod tests {
                         worst * 1e3
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "só mede"]
+    fn the_delay_of_a_usual_friend() {
+        for loss in [0.0, 0.0005, 0.002, 0.005, 0.01, 0.02] {
+            for (capacity, target) in [(100e6, 24_000_000), (50e6, 12_000_000), (20e6, 12_000_000)]
+            {
+                let net = Net { loss, capacity: [capacity; 2], delay: 0.03, ..FAST };
+                let it = follow(net, 1, target);
+                println!(
+                    "perda {:.2}%, cabem {}: parada {:2.0}%, pior {:.2} s, atraso {:.0} e {:.0} ms, {:.1} Mb/s, {:.1} vias",
+                    loss * 100.0,
+                    capacity / 1e6,
+                    it.frozen * 100.0,
+                    it.worst,
+                    it.delay[0] * 1e3,
+                    it.delay[1] * 1e3,
+                    it.rate,
+                    it.copies
+                );
             }
         }
     }

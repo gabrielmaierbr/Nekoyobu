@@ -51,7 +51,7 @@ exemplos e testes dela, e quatro mudanças em `src`:
 - `streams/send.rs`: `set_echo` manda cada pacote duas ou três vezes, como reenvios comuns. Quem decide é
   `crates/network/src/band.rs`.
 - `session.rs`: guarda os últimos 16 384 envios, e não 1000. Longe, a resposta voltava depois de o envio
-  ser esquecido, a medida da rede parava e o atraso só crescia.
+  ser esquecido, a medida da rede parava e o atraso só crescia. E quem assiste pede o que faltou a cada 8 ms, e não 33.
 - `sctp/snap.rs`, `sctp/mod.rs` e `channel.rs`: até 8 MB recebidos sem confirmar, e não 1, e o acesso a
   `set_window`.
 

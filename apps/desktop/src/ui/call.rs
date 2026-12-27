@@ -401,6 +401,7 @@ impl<'a> CallView<'a> {
             tiles: self.tiles,
             focus: self.focus,
             limit: self.audio.limit(),
+            pings: self.pings,
             drawing: self.drawing,
         }
     }
@@ -1353,6 +1354,14 @@ struct Tile<'a> {
 const GOOD_PING: u32 = 80;
 const BAD_PING: u32 = 180;
 
+pub fn ping_color(ping: u32) -> Pick {
+    match ping {
+        0..GOOD_PING => |c| c.success,
+        GOOD_PING..BAD_PING => |c| c.warning,
+        _ => |c| c.danger,
+    }
+}
+
 impl<'a> Tile<'a> {
     fn view(self) -> Element<'a, Message> {
         let small = self.size.height < 150.0;
@@ -1374,11 +1383,7 @@ impl<'a> Tile<'a> {
             hint(badge.style(theme::badge(|c| c.warning)), why, hint::Side::Above)
         });
         let ping = self.ping.filter(|_| !tiny).map(|(ping, why)| {
-            let color: Pick = match ping {
-                0..GOOD_PING => |c| c.success,
-                GOOD_PING..BAD_PING => |c| c.warning,
-                _ => |c| c.danger,
-            };
+            let color = ping_color(ping);
             let words = caption(format!("{ping} ms")).style(theme::tinted(color));
             let ping = container(words).padding([4, 7]).style(theme::badge(color));
             hint(ping, why, hint::Side::Above)

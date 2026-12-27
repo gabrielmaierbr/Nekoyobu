@@ -19,6 +19,7 @@ use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{action, avatar, caption, small};
 use super::{fonts, screen, widgets};
 use crate::app::Message;
+use crate::ping::Pings;
 use crate::portraits::Portraits;
 
 /// De quem é o que está no palco. Sem `PeerId`, meu.
@@ -220,6 +221,7 @@ pub struct Stage<'a> {
     pub mine_voice: Voice,
     pub mute: MuteState,
     pub portraits: &'a Portraits,
+    pub pings: &'a Pings,
     pub tiles: &'a [Tile],
     pub focus: Option<Owner>,
     /// Volume mais alto que se pode escolher.
@@ -354,16 +356,26 @@ impl<'a> Stage<'a> {
             };
             row![icon, percent].spacing(4).align_y(Center)
         });
+        let ping = match owner {
+            Owner::Camera(Some(id)) | Owner::Person(Some(id)) => self.pings.of(id),
+            _ => None,
+        };
+        let ping = ping.map(|ping| {
+            let words = caption(format!("{ping} ms")).wrapping(text::Wrapping::None);
+            let words = words.style(theme::tinted(super::call::ping_color(ping)));
+            super::hint::hint(words, self.t.room.ping_hint, super::hint::Side::Above)
+        });
         // Em pouco espaço, quem assiste vale mais que a qualidade e o volume, que estão no menu.
         // E o nome vale mais que tudo isso.
         let is_tight = width < NARROW || (width < TIGHT && !tile.watchers.is_empty());
         let detail = self.detail(tile, is_focused).filter(|_| !is_tight);
-        let sound = sound.filter(|_| !is_tight);
+        let (sound, ping) = (sound.filter(|_| !is_tight), ping.filter(|_| !is_tight));
         let most = if is_tight { 3 } else { MOST_WATCHERS };
         row![container(title).width(Fill).clip(true)]
             .push(self.watchers(tile, most))
             .push(detail.map(|detail| caption(detail).wrapping(text::Wrapping::None)))
             .push(mark)
+            .push(ping)
             .push(sound)
             .push(is_focused.then(|| self.pencil(tile)).flatten())
             .push(is_focused.then(|| self.keep(tile)).flatten())

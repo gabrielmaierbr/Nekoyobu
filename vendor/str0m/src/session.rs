@@ -45,7 +45,8 @@ use crate::{RtcConfig, RtcError};
 
 /// Minimum interval between NACK polls. Per-packet retries also wait for RTT.
 /// Keep this high enough to avoid additional problems in very bad network conditions.
-const NACK_MIN_INTERVAL: Duration = Duration::from_millis(33);
+// Nekoyobu: was 33 ms. The picture waits for what was lost, and this came on top of the round trip.
+const NACK_MIN_INTERVAL: Duration = Duration::from_millis(8);
 
 /// Delay between reports of TWCC. This is deliberately very low.
 const TWCC_INTERVAL: Duration = Duration::from_millis(50);

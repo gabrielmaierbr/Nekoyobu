@@ -3061,6 +3061,16 @@ fn everyone_and(tiles: &[Tile]) -> Vec<Tile> {
     people.chain(tiles.iter().cloned()).collect()
 }
 
+/// Com uma tela na chamada, o ping de cada um continua à vista.
+#[test]
+fn the_ping_stays_beside_a_shared_screen() {
+    let (snapshot, tiles) = (room(4), everyone_and(&tiles()));
+    let t = Language::PortugueseBrazil.texts();
+    let ping = pings().of(PeerId(0)).unwrap();
+    let mut screen = simulate(CallView { tiles: &tiles, ..call(t, &snapshot, &[]) }.view(), USUAL);
+    assert!(screen.find(format!("{ping} ms").as_str()).is_ok());
+}
+
 /// Eventos do mouse no palco, um depois do outro.
 fn mouse(tiles: &[Tile], steps: &[(f32, f32, Option<iced::mouse::Event>)]) -> Vec<Message> {
     let snapshot = room(4);
