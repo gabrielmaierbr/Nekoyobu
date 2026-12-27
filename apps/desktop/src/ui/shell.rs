@@ -320,7 +320,7 @@ impl<'a> Shell<'a> {
 }
 
 /// O artista e a faixa.
-fn heard(tune: &Listening) -> String {
+pub fn heard(tune: &Listening) -> String {
     if tune.artist.is_empty() {
         tune.title.clone()
     } else {

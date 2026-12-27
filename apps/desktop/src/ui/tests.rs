@@ -151,31 +151,51 @@ fn playing_circle(name: &str) -> (Circle, Portraits) {
     (circle, icons)
 }
 
-/// Nos membros, a frase não aparece mais, e quem joga tem o ícone do jogo à direita, com o nome ao parar o
-/// mouse. Só se sabe de mim e dos meus amigos.
+/// Nos membros, a frase não aparece mais. À direita fica o ícone do jogo e, ao lado, o de onde se ouve
+/// música, que toma o lugar do jogo quando não há um. Só se sabe de mim e dos meus amigos.
 #[test]
-fn members_show_their_game_and_no_phrase() {
+fn members_show_what_they_play_and_hear() {
     let t = Language::PortugueseBrazil.texts();
     let (servers, mut hubs) = hub(nekoyobu_hub::Role::Member);
     for member in &mut hubs.lives[0].state.members {
         (member.online, member.phrase) = (true, "Só mais uma partida".into());
     }
-    let (circle, icons) = playing_circle("Hades");
-    let (none, mine) = (Circle::default(), playing());
-    let page = |circle, mine| {
+    let (circle, mut icons) = playing_circle("Hades");
+    let mut hearing = playing_circle("Hades").0;
+    let leo = &mut hearing.lives.get_mut(&PublicKey([2; 32])).unwrap().snapshot.people[0];
+    let player = nekoyobu_network::Player::YouTube;
+    leo.playing = None;
+    leo.listening = Some(nekoyobu_network::Listening { player, ..tune() });
+    icons.set_icon(None, Some(game_points().into()));
+    let (none, game, mine) = (Circle::default(), playing(), tune());
+    let page = |circle, game, tune| {
         let mut view = hub_view(t, &servers, &hubs);
         view.home.friends = friends(t, circle);
-        (view.home.playing, view.portraits) = (mine, &icons);
+        (view.home.playing, view.home.tune, view.portraits) = (game, tune, &icons);
         view.view(HubPage::Talk(0))
     };
-    assert!(simulate(page(&circle, Some(mine)), USUAL).find("Só mais uma partida").is_err());
-    let shot = |circle, mine| real_shot(page(circle, mine), USUAL, Tone::Oled, 1.25);
-    let (all, only_me, nobody) =
-        (shot(&circle, Some(mine)), shot(&none, Some(mine)), shot(&none, None));
-    assert!(all != only_me && only_me != nobody);
+    let before = page(&circle, Some(game), Some(&mine));
+    assert!(simulate(before, USUAL).find("Só mais uma partida").is_err());
+    let shot = |circle, game, tune| real_shot(page(circle, game, tune), USUAL, Tone::Oled, 1.25);
+    let nobody = shot(&none, None, None);
+    // Onde algo mudou, de fora para dentro: sozinha, a música fica no lugar do jogo.
+    let end = |picture: &image::RgbaImage| {
+        let changed = picture.enumerate_pixels().zip(nobody.pixels());
+        changed.filter(|((.., now), before)| now != before).map(|((x, ..), _)| x).max().unwrap()
+    };
+    let begin = |picture: &image::RgbaImage| {
+        let changed = picture.enumerate_pixels().zip(nobody.pixels());
+        changed.filter(|((.., now), before)| now != before).map(|((x, ..), _)| x).min().unwrap()
+    };
+    let (played, heard) = (shot(&none, Some(game), None), shot(&none, None, Some(&mine)));
+    let both = shot(&none, Some(game), Some(&mine));
+    assert!(end(&played).abs_diff(end(&heard)) <= 2, "{} {}", end(&played), end(&heard));
+    assert!(end(&both) == end(&played) && begin(&both) + 20 < begin(&played));
+    assert!(shot(&circle, None, None) != nobody, "e o de um amigo");
     if std::env::var_os("FOTOS").is_some() {
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
-        all.save(folder.join("jogo-membros.png")).unwrap();
+        let picture = shot(&hearing, Some(game), Some(&mine));
+        picture.save(folder.join("jogo-membros.png")).unwrap();
     }
 }
 
@@ -1272,6 +1292,17 @@ fn portraits() -> &'static Portraits {
         }
         all
     })
+}
+
+/// A conta em um computador só, com o código já salvo.
+fn one_computer() -> crate::app::Computers {
+    let one =
+        nekoyobu_storage::Computer { name: "Computador da sala".into(), ..Default::default() };
+    crate::app::Computers {
+        all: vec![(PublicKey([1; 32]), one, true)],
+        is_main: true,
+        is_locked: true,
+    }
 }
 
 /// A minha foto é um GIF.
@@ -3348,6 +3379,7 @@ fn preferences<'a>(
         robbed: None,
         nat: None,
         carrying: &Carry::Idle,
+        vault: crate::app::VaultState::Off,
         devices: lobby(t, devices),
         video: video(),
         show_game: true,
@@ -4278,6 +4310,38 @@ fn photos() {
     for tab in Tab::ALL {
         let page = preferences(pt, tab, &sounds, &devices);
         photo(&format!("larga-{tab:?}").to_lowercase(), true, WIDE, page.view());
+    }
+    {
+        use crate::app::{VaultForm, VaultState, VaultTrouble};
+        let trouble = Some(VaultTrouble::Nothing);
+        let typed = VaultForm {
+            is_rescue: true,
+            code: "K7QW-MRT4-XH2P-ZN8C".into(),
+            trouble,
+            ..VaultForm::default()
+        };
+        let empty = VaultForm::default();
+        for (name, t, dark, size, form) in [
+            ("cofre-recuperar", pt, true, USUAL, &typed),
+            ("cofre-recuperar-min-es", es, false, SMALLEST, &typed),
+            ("cofre-ativar", pt, true, USUAL, &empty),
+        ] {
+            let below = preferences(t, Tab::Profile, &sounds, &[]).view();
+            photo(
+                name,
+                dark,
+                size,
+                iced::widget::stack![below, super::vault::form(t, form, None)].into(),
+            );
+        }
+        let computers = one_computer();
+        for (name, t, dark, size, vault) in [
+            ("cofre-ligado", pt, true, WIDE, VaultState::Kept(1_800_000_000 - 7300)),
+            ("cofre-desligado", pt, true, USUAL, VaultState::Off),
+        ] {
+            let page = preferences(t, Tab::Profile, &sounds, &[]);
+            photo(name, dark, size, Preferences { vault, computers: &computers, ..page }.view());
+        }
     }
     let moving = moving_portraits();
     for (name, t, dark, size) in

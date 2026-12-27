@@ -149,9 +149,12 @@ impl App {
                 }
                 let Some(it) = self.recovery.take() else { return Task::none() };
                 let links = self.computers.links.clone();
-                let links =
-                    links.map(|links| Links { keeper: None, locked: Some(it.locked), ..links });
+                let links = links.map(|links| {
+                    let links = Links { keeper: None, locked: Some(it.locked), ..links };
+                    Self::vault_links(links, &it.code)
+                });
                 let is_done = links.is_some() && self.set_links(links);
+                self.renew_vault();
                 let t = &self.t().settings;
                 let words = if is_done { t.code_kept } else { t.carry_failed };
                 self.news = Topic::done(is_done).tell(words);

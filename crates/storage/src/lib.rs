@@ -85,6 +85,9 @@ pub struct Interface {
     pub terms: u32,
     /// O perfil mais novo que já vi em um servidor.
     pub look_at: u64,
+    /// De quando é a cópia do perfil na internet, e o resumo do que há nela.
+    pub vault_at: u64,
+    pub vault_mark: String,
     /// Como a janela estava da última vez.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowPlace>,
@@ -155,6 +158,8 @@ impl Default for Interface {
             skip_lobby: false,
             terms: 0,
             look_at: 0,
+            vault_at: 0,
+            vault_mark: String::new(),
             window: None,
             resume: None,
             looks: BTreeMap::new(),
@@ -738,6 +743,9 @@ pub struct Links {
     pub keeper: Option<String>,
     /// O mesmo segredo, trancado pelo código de recuperação. Então ele não fica mais em `keeper`.
     pub locked: Option<String>,
+    /// O que renova a cópia do perfil na internet. Sai do código, e não volta a ele. Sem isto, não há
+    /// cópia.
+    pub vault: Option<String>,
     /// A lista assinada, em JSON.
     pub roster: String,
     pub computers: Vec<Computer>,
@@ -1318,6 +1326,8 @@ mod tests {
         let settings = Settings {
             interface: Interface {
                 look_at: 7,
+                vault_at: 1_800_000_000,
+                vault_mark: "resumo".into(),
                 looks: [("frase".to_owned(), Stamp { at: 5, is: "ab".into() })].into(),
                 nickname: "Zé “Aspas” \\ 🐱".into(),
                 language: Some("es".into()),

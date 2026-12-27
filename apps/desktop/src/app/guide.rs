@@ -10,7 +10,7 @@ use super::{App, HubDialog, HubMessage, Message};
 use crate::ui::button::{button, mark};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme::{self, Kind};
-use crate::ui::widgets::{action, caption, card, footer, input, title};
+use crate::ui::widgets::{action, caption, card, footer, input, small, title};
 use crate::ui::{dialog, fonts};
 
 const NAME: &str = "guia-nome";
@@ -150,7 +150,12 @@ impl Guide {
             action(g.next, Kind::Primary, theme::LARGE).on_press_maybe(ready),
         );
         let field = column![title(g.name_title), name].spacing(10);
-        column![].push(head).push(field).push(buttons).spacing(20).into()
+        // Quem trocou de computador, ou formatou o de antes.
+        let rescue = is_first.then(|| {
+            let rescue = small(t.vault.rescue, Kind::Quiet, 0.0).width(Fill);
+            rescue.on_press(Message::Vault(super::VaultMessage::Rescue))
+        });
+        column![].push(head).push(field).push(buttons).push(rescue).spacing(20).into()
     }
 
     fn places<'a>(t: &'a Texts) -> Element<'a, Message> {

@@ -19,7 +19,7 @@ Um programa gratuito e de código aberto para conversar por voz, tela, câmera e
 
 ## O que passa pelos servidores do projeto
 
-Dois servidores, hospedados na Cloudflare, apresentam os computadores uns aos outros na entrada de uma sala ou entre amigos. Eles veem o IP de quem se conecta enquanto a conexão existe, e **não o salvam**. Fica salva só uma marca técnica de quem abriu a sala, sem nome nem IP, apagada cerca de dez minutos depois que ela fecha. Um pedido de amizade a quem está com o programa fechado espera ali, cifrado, por até um mês. O autor não consegue abri-lo.
+Dois servidores, hospedados na Cloudflare, apresentam os computadores uns aos outros na entrada de uma sala ou entre amigos. Eles veem o IP de quem se conecta enquanto a conexão existe, e **não o salvam**. Fica salva só uma marca técnica de quem abriu a sala, sem nome nem IP, apagada cerca de dez minutos depois que ela fecha. Um pedido de amizade a quem está com o programa fechado espera ali, cifrado, por até um mês. O autor não consegue abri-lo. Quem ativa a recuperação do perfil deixa ali uma cópia cifrada dele, sem as conversas. O endereço dela sai de um código que só a pessoa tem: o autor não consegue abri-la nem saber de quem é.
 
 Os dois usam a conta gratuita da Cloudflare, com um **limite de cerca de 100 mil conexões por dia**, somadas as de todas as pessoas. Quando ele acaba, param de apresentar gente nova até as 21h de Brasília. As chamadas já abertas continuam. Um horário sem conexões, portanto, não prova que alguém não estava usando o programa.
 

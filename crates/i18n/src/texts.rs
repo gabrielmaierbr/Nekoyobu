@@ -11,6 +11,7 @@ pub struct Texts {
     pub room: RoomTexts,
     pub end: EndTexts,
     pub settings: SettingsTexts,
+    pub vault: VaultTexts,
     pub update: UpdateTexts,
     pub about: AboutTexts,
     pub tray: TrayTexts,
@@ -410,6 +411,26 @@ pub struct SettingsTexts {
     pub use_other: &'static str,
     pub keep_this: &'static str,
     pub not_saved: &'static str,
+}
+
+/// A cópia do perfil que volta com o código de recuperação.
+#[derive(Debug)]
+pub struct VaultTexts {
+    pub title: &'static str,
+    pub off: &'static str,
+    pub waiting: &'static str,
+    pub kept: fn(&str) -> String,
+    pub turn_on: &'static str,
+    pub turn_off: &'static str,
+    pub turn_text: &'static str,
+    pub rescue: &'static str,
+    pub rescue_text: &'static str,
+    pub rescue_go: &'static str,
+    pub busy: &'static str,
+    pub wrong: &'static str,
+    pub nothing: &'static str,
+    pub offline: &'static str,
+    pub gone: &'static str,
 }
 
 /// Versões novas do programa.

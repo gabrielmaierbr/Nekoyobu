@@ -127,6 +127,7 @@ mod rings;
 mod same_list;
 mod shelf;
 mod tunes;
+mod vault;
 mod voice;
 mod window_place;
 
@@ -160,6 +161,7 @@ pub use reach::back_at;
 pub use recovery::{Asking, Out, Recovery, RecoveryMessage};
 pub use rings::Called;
 pub use shelf::HUB;
+pub use vault::{VaultForm, VaultMessage, VaultState, VaultTrouble};
 
 /// Intervalo entre as consultas ao firewall, e quanto esperar a pessoa responder à pergunta.
 const FIREWALL: Duration = Duration::from_secs(2);
@@ -435,6 +437,7 @@ pub enum Message {
     /// Mostra ou recolhe o que fica registrado.
     ShowKept(bool),
     Recovery(recovery::RecoveryMessage),
+    Vault(vault::VaultMessage),
     Cinema(CinemaMessage),
     Drawing(DrawingMessage),
     /// Desfoca as conversas recentes da tela inicial.
@@ -709,6 +712,9 @@ pub struct App {
     unlinking: Option<recovery::Asking>,
     /// O código de recuperação à mostra.
     recovery: Option<recovery::Recovery>,
+    /// O código de um perfil perdido, ou o meu, para ligar a cópia.
+    vault_form: Option<vault::VaultForm>,
+    keeping: vault::Keeping,
     /// O vídeo que vejo com quem está na chamada.
     cinema: cinema::Cinema,
     drawing: Drawing,
@@ -1029,6 +1035,8 @@ impl App {
             computers,
             unlinking: None,
             recovery: None,
+            vault_form: None,
+            keeping: vault::Keeping::default(),
             cinema: cinema::Cinema::default(),
             drawing: Drawing::default(),
             reach: Default::default(),
@@ -1604,6 +1612,7 @@ impl App {
             Message::Drawing(message) => self.draw(message),
             Message::Cinema(message) => return self.cinema(message),
             Message::Recovery(message) => return self.recovery(message),
+            Message::Vault(message) => return self.vault(message),
             Message::OpenProfile => {
                 self.close_profile();
                 self.open_settings(Tab::Profile);
@@ -3296,7 +3305,8 @@ impl App {
         {
             return Task::none();
         }
-        if self.report.take().is_some()
+        if self.vault_form.take().is_some()
+            || self.report.take().is_some()
             || std::mem::take(&mut self.shows_calls)
             || self.guide.take().is_some()
             || self.circle.considering.take().is_some()
@@ -4199,6 +4209,7 @@ impl App {
             self.follow_game(),
             self.follow_tune(),
             self.follow_claims(),
+            self.follow_vault(),
             self.follow_mood(),
             self.follow_unlinked(),
             self.follow_elsewhere(),
@@ -4784,7 +4795,9 @@ impl App {
         if let Some(gate) = &self.gate {
             let screen = crate::ui::gate::view(self.t(), self.tone().is_dark(), gate);
             let toasts = toast::view(self.gate_toasts(), &[]);
-            let screen = iced::widget::stack![screen].push(toasts).into();
+            let form = self.vault_form.as_ref();
+            let form = form.map(|form| crate::ui::vault::form(self.t(), form, None));
+            let screen = iced::widget::stack![screen].push(form).push(toasts).into();
             return if frame::IS_OURS {
                 iced::widget::stack![screen, frame::around(self.maximized)].into()
             } else {
@@ -4796,6 +4809,8 @@ impl App {
         // Uma de cada vez, da mais urgente à menos.
         let above = if needs_terms {
             Some(safety::terms(self.t(), self.tone().is_dark()))
+        } else if let Some(form) = &self.vault_form {
+            Some(crate::ui::vault::form(self.t(), form, frost))
         } else if let Some(draft) = &self.report {
             Some(safety::report(self.t(), draft, frost))
         } else if let Some(calls) = self.logs.as_deref().filter(|_| self.shows_calls) {
@@ -4941,6 +4956,7 @@ impl App {
                 servers_test: self.servers_test.as_ref(),
                 nat: self.nat,
                 carrying: &self.carrying,
+                vault: self.vault_state(),
                 pin_form: self.pin_form.as_ref(),
                 has_pin: self.has_pin(),
                 safety: Safety {

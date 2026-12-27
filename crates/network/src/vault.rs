@@ -100,7 +100,7 @@ impl Vault {
         let packed = self.key()?.open_in_place(once, Aad::from(KEY), &mut sealed).ok()?;
         let (at, packed) = packed.split_first_chunk::<8>()?;
         let mut content = Vec::new();
-        DeflateDecoder::new(&*packed).take(MOST_OPEN).read_to_end(&mut content).ok()?;
+        DeflateDecoder::new(packed).take(MOST_OPEN).read_to_end(&mut content).ok()?;
         Some((u64::from_be_bytes(*at), content))
     }
 

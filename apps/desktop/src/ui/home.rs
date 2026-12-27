@@ -53,6 +53,17 @@ const LINE: f32 = 54.0;
 /// A altura da arte no alto, que acompanha a largura do centro.
 const ART: [f32; 2] = [130.0, 162.0];
 
+/// Há quanto tempo foi isto, em horas ou em dias. `now` e `at` em segundos desde 1970.
+pub fn ago(t: &Texts, now: u64, at: u64) -> String {
+    let hours = now.saturating_sub(at) / 3600;
+    match (hours, hours / 24) {
+        (0, _) => t.home.just_now.to_owned(),
+        (hours, 0) => (t.home.hours_ago)(&hours.to_string()),
+        (_, 1) => t.home.day_ago.to_owned(),
+        (_, days) => (t.home.days_ago)(&days.to_string()),
+    }
+}
+
 /// Este servidor da coluna, antes deste outro ou no fim.
 const fn shuffle(from: usize, before: Option<usize>) -> Message {
     Message::Hub(HubMessage::Shuffle(from, before))
@@ -854,14 +865,7 @@ impl<'a> Home<'a> {
     }
 
     fn ago(self, room: &SavedRoom) -> String {
-        let t = &self.t.home;
-        let hours = self.now.saturating_sub(room.last) / 3600;
-        match (hours, hours / 24) {
-            (0, _) => t.just_now.to_owned(),
-            (hours, 0) => (t.hours_ago)(&hours.to_string()),
-            (_, 1) => t.day_ago.to_owned(),
-            (_, days) => (t.days_ago)(&days.to_string()),
-        }
+        ago(self.t, self.now, room.last)
     }
 
     fn has_name(self) -> bool {

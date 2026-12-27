@@ -1684,7 +1684,7 @@ impl<'a> HubView<'a> {
         let face = container(iced::widget::stack![face, dot]).width(FACE).height(FACE);
         let is_hushed = member.hushed.contains(&Member::EVERYWHERE);
         let hushed = is_hushed.then(|| super::icons::icon(Icon::MicOff, 14.0, |c| c.hushed));
-        let line = row![face, words.width(Fill)].push(self.game_of(member)).push(hushed);
+        let line = row![face, words.width(Fill)].push(self.doing(member)).push(hushed);
         let line = line.push(bot_tag(self.t, member.bot));
         let line = button(line.spacing(10).align_y(Center))
             .kind(Kind::Quiet)
@@ -1698,15 +1698,26 @@ impl<'a> HubView<'a> {
         }
     }
 
-    /// O ícone do que esta pessoa joga. Só se sabe de mim e dos meus amigos.
-    fn game_of(self, member: &Member) -> Option<Element<'a, Message>> {
+    /// Os ícones do que esta pessoa ouve e joga, com os nomes ao parar o mouse. O jogo fica na ponta, e a
+    /// música toma o lugar dele quando não há um. Só se sabe de mim e dos meus amigos.
+    fn doing(self, member: &Member) -> Option<Element<'a, Message>> {
+        use super::friends::{game_mark, played, player_mark};
+        use super::shell::heard;
         let is_me = Some(member.key) == self.me;
-        let friend = || self.home.friends.circle.lives.get(&member.key)?.playing();
-        let playing = if is_me { self.home.playing } else { friend() }?;
-        let icon = self.portraits.icon((!is_me).then_some(member.key));
-        let mark = super::friends::game_mark(icon, 20.0, |c| c.success);
-        let words = format!("{} · {}", playing.name, super::friends::played(playing));
-        Some(super::hint::hint(mark, words, super::hint::Side::Above))
+        let live = self.home.friends.circle.lives.get(&member.key).filter(|_| !is_me);
+        let playing =
+            if is_me { self.home.playing } else { live.and_then(crate::friends::Live::playing) };
+        let tune =
+            if is_me { self.home.tune } else { live.and_then(crate::friends::Live::listening) };
+        let named = |mark, words| super::hint::hint(mark, words, super::hint::Side::Above);
+        let game = playing.map(|playing| {
+            let icon = self.portraits.icon((!is_me).then_some(member.key));
+            let mark = game_mark(icon, 20.0, |c| c.success);
+            named(mark, format!("{} · {}", playing.name, played(playing)))
+        });
+        let tune = tune.map(|tune| named(player_mark(tune.player, 18.0), heard(tune)));
+        (game.is_some() || tune.is_some())
+            .then(|| row![].push(tune).push(game).spacing(8).align_y(Center).into())
     }
 
     /// Quem espera para entrar. Só aparece para quem pode aceitar.
