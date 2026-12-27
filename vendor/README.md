@@ -26,10 +26,17 @@ placa inteira, o envio subiu de 34 para 60 quadros por segundo, e de 16 para 31 
 pesado. Para medir: teste `my_preview_keeps_up_with_a_heavy_game`, em `crates/video/src/mirror.rs`.
 
 `sctp-proto` é a 0.10.9 de [algesten](https://github.com/algesten/sctp-proto), com licença MIT ou
-Apache 2.0, e uma mudança só: um pedaço perdido é repetido depois de 300 ms, e não de 1 s. No túnel
-de um servidor na casa de alguém, a voz espera atrás dele. A espera por uma confirmação é de até
-200 ms: menos que isso repetiria à toa. Para medir: teste
-`a_lost_piece_does_not_hold_the_voice_for_long`, em `crates/network/src/tunnel.rs`.
+Apache 2.0, e duas mudanças:
+
+- Um pedaço perdido é repetido depois de 300 ms, e não de 1 s. No túnel de um servidor na casa de alguém,
+  a voz espera atrás dele. A espera por uma confirmação é de até 200 ms: menos que isso repetiria à toa.
+  Para medir: teste `a_lost_piece_does_not_hold_the_voice_for_long`, em `crates/network/src/tunnel.rs`.
+- `set_window`, para quem cuida do próprio ritmo, como `crates/network/src/pace.rs`. As regras comuns
+  cortam a velocidade pela metade a cada perda e recuperam um pacote por ida e volta. Com ela, as perdas
+  são achadas e repetidas todas juntas, e o ritmo segue o atraso. Só vale depois de um arquivo começar a
+  sair. Para medir: testes `a_file_uses_what_the_connection_has`, `how_fast_a_file_goes` e
+  `a_file_beside_a_screen`, em `crates/network/src/band.rs`. As provas da própria biblioteca rodam com
+  `cargo test --lib` dentro da pasta dela.
 
 `cryoglyph` é a 0.1.0 de [hecrj](https://github.com/iced-rs/cryoglyph), com licença MIT, Apache 2.0 ou
 Zlib, e uma mudança só, em `src/shader.wgsl`: quanto mais clara a letra, mais a beira dela conta. Sem
@@ -37,7 +44,7 @@ isto, texto claro em fundo escuro sai fino e parece serrilhado. Para ver: teste
 `photo_of_the_letters`, em `apps/desktop/src/ui/tests.rs`, que amplia as letras.
 
 `str0m` é a 0.26.0 de [algesten](https://github.com/algesten/str0m), com licença MIT ou Apache 2.0, sem os
-exemplos e testes dela, e três mudanças em `src`:
+exemplos e testes dela, e quatro mudanças em `src`:
 
 - `streams/register_nack.rs`: um pacote reenviado é aceito entre os 2048 últimos, e não os 100. Uma tela manda
   mais de mil por segundo: o de um amigo longe chegava sempre tarde demais, e a imagem parava.
@@ -45,7 +52,9 @@ exemplos e testes dela, e três mudanças em `src`:
   `crates/network/src/band.rs`.
 - `session.rs`: guarda os últimos 16 384 envios, e não 1000. Longe, a resposta voltava depois de o envio
   ser esquecido, a medida da rede parava e o atraso só crescia.
+- `sctp/snap.rs`, `sctp/mod.rs` e `channel.rs`: até 8 MB recebidos sem confirmar, e não 1, e o acesso a
+  `set_window`.
 
 Para medir: teste `a_friend_far_away_still_sees_the_screen_move` e
 `the_delay_does_not_grow_with_the_distance`, em `band.rs`. Ao atualizar, refazer as
-três; procurar por “Nekoyobu” no código.
+quatro; procurar por “Nekoyobu” no código.

@@ -18,7 +18,7 @@ use crate::snapshot::{Event, FileId, Transfer, TransferState};
 use crate::{Content, Proof};
 
 /// Quanto pode sair sem confirmação.
-const WINDOW: u64 = 4 * 1024 * 1024;
+const WINDOW: u64 = 16 * 1024 * 1024;
 /// Intervalo entre as confirmações, em bytes.
 const CONFIRM: u64 = 256 * 1024;
 /// Ofertas de uma pessoa guardadas ao mesmo tempo. Passando disto, as novas são ignoradas.

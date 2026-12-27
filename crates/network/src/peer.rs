@@ -36,7 +36,7 @@ const CONTROL: &str = "controle";
 const FILES: &str = "arquivos";
 const PACKETS: &str = "pacotes";
 /// Fila de saída dos canais. Bem maior que a dos arquivos, para os avisos sempre caberem.
-const SEND_QUEUE: usize = 2 * 1024 * 1024;
+const SEND_QUEUE: usize = 24 * 1024 * 1024;
 const VOICE_RATE: u64 = 48_000;
 /// Pacotes de som por segundo que se aceitam de cada pessoa. O normal são cem.
 const SOUND_RATE: f64 = 150.0;
@@ -804,6 +804,9 @@ impl Peer {
     pub fn has_room(&mut self, now: Instant) -> bool {
         let Some(channel) = self.files.and_then(|id| self.rtc.channel(id)) else { return false };
         let mut channel = channel;
+        self.pace.beside(self.band.image(now));
+        let flight = channel.set_window(self.pace.window());
+        self.pace.carried(flight, now);
         let queued = channel.buffered_amount();
         self.pace.allows(queued, now)
     }

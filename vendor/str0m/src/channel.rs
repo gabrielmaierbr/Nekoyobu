@@ -87,6 +87,11 @@ impl<'a> Channel<'a> {
         self.rtc.sctp.buffered_amount(self.sctp_stream_id)
     }
 
+    /// Nekoyobu: how many bytes the whole connection may have in flight, for who paces what it writes.
+    pub fn set_window(&mut self, bytes: u32) -> Flight {
+        self.rtc.sctp.set_window(bytes)
+    }
+
     /// Set the threshold to emit an
     /// [`Event::ChannelBufferedAmountLow`][crate::Event::ChannelBufferedAmountLow]
     ///
@@ -128,6 +133,17 @@ impl<'a> Channel<'a> {
     pub fn config(&self) -> Option<&ChannelConfig> {
         self.rtc.sctp.config(self.sctp_stream_id)
     }
+}
+
+/// Nekoyobu: how the data of all channels is getting there.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Flight {
+    /// Chunks sent for the first time, since the start.
+    pub sent: u64,
+    /// Chunks found lost, since the start.
+    pub lost: u64,
+    /// The quickest round trip since the last time this was asked.
+    pub quickest: Option<std::time::Duration>,
 }
 
 impl fmt::Debug for ChannelData {

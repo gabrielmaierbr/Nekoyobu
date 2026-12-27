@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 use str0m::Rtc;
 use str0m::bwe::Bitrate;
 
+use crate::pace::Image;
+
 /// Palpite inicial, até a primeira medida, em bits por segundo.
 pub const START_BPS: u32 = 8_000_000;
 /// O resto da banda fica para voz e retransmissões, em porcentagem.
@@ -71,6 +73,8 @@ const LATELY: Duration = Duration::from_secs(30);
 pub struct Band {
     /// Última estimativa do motor.
     estimate: Option<f64>,
+    /// O que as imagens pedem, sem contar as cópias.
+    wanted: u32,
     /// Banda que as minhas imagens precisam. Zero quando a pessoa não está assistindo.
     needed: u32,
     probed: Instant,
@@ -114,6 +118,7 @@ impl Band {
     pub const fn new(now: Instant) -> Self {
         Self {
             estimate: None,
+            wanted: 0,
             needed: 0,
             probed: now,
             lowered: false,
@@ -303,6 +308,14 @@ impl Band {
         self.returns.clear();
     }
 
+    /// Quanto da taxa pedida pelas minhas imagens cabe agora, e quanto a conexão leva ao todo, em
+    /// bytes por segundo. `None` sem imagem nenhuma saindo.
+    pub fn image(&self, now: Instant) -> Option<Image> {
+        let part = || f64::from(self.limit(self.wanted, now)) / f64::from(self.wanted);
+        (self.needed > 0 && self.wanted > 0)
+            .then(|| Image { part: part(), whole: f64::from(self.share(now)) / 8.0 })
+    }
+
     /// O que já coube aqui de verdade, enquanto as minhas imagens saem.
     pub fn proven(&self) -> Option<f64> {
         self.proven.filter(|_| self.needed > 0)
@@ -315,6 +328,7 @@ impl Band {
     pub fn need(&mut self, bitrate: u32, hope: Option<f64>, now: Instant, rtc: &mut Rtc) {
         let wanted = if bitrate > 0 { self.wants_copies(now) } else { 1 };
         self.copies = self.choose_copies(wanted, bitrate, now);
+        self.wanted = bitrate;
         // Procura lugar para todas antes de começar.
         let bitrate = bitrate.saturating_mul(wanted);
         let needed = u32::try_from(u64::from(bitrate) * 100 / VIDEO_SHARE).unwrap_or(u32::MAX);
@@ -520,6 +534,7 @@ mod tests {
                 .enable_bwe(Some(Bitrate::from(f64::from(START_BPS))))
                 .set_stats_interval(Some(Duration::from_millis(500)))
                 .set_send_buffer_video(4096)
+                .set_sctp_max_buffered_amount(24 * 1024 * 1024)
                 .build(start);
             rtc.add_local_candidate(Candidate::host(place, "udp").unwrap());
             rtc
@@ -952,6 +967,229 @@ mod tests {
         }
     }
 
+    /// Um arquivo sem fim, por alguns segundos, com uma imagem que pede `image` ou sem ela. Devolve MB/s, a
+    /// espera a mais dos ecos, comum e pior, e da imagem a taxa em Mb/s e o atraso, comum e pior.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        clippy::cast_sign_loss,
+        clippy::too_many_lines
+    )]
+    fn download(net: Net, seed: u64, seconds: f64, image: u32) -> (f64, f64, f64, [f64; 3]) {
+        use crate::pace::Pace;
+        let start = Instant::now();
+        let places = ["1.1.1.1:1000", "2.2.2.2:2000"].map(|place| place.parse().unwrap());
+        let (mut both, video) = connect(start, places);
+        let mut band = Band::new(start);
+        let (mut frame, mut tick, mut limits, mut ages) = (0.0, 0.0, Vec::new(), Vec::new());
+        let mut luck = Luck(0x9E37_79B9_7F4A_7C15 ^ (seed << 40) ^ seed);
+        let ways = [(); 2].map(|()| Way {
+            free: 0.0,
+            last: 0.0,
+            paused_until: 0.0,
+            next_pause: luck.around(net.pause.1),
+        });
+        let flying = BinaryHeap::new();
+        let mut lab = Lab { start, net, luck, ways, flying, count: 0, sent: 0.0, lost: 0.0 };
+        let mut pace = Pace::new(start);
+        let ids = {
+            let mut changes = both[0].sdp_api();
+            let ids =
+                [changes.add_channel("controle".into()), changes.add_channel("arquivos".into())];
+            let (offer, waiting) = changes.apply().unwrap();
+            let offer = SdpOffer::from_sdp_string(&offer.to_sdp_string()).unwrap();
+            let answer = both[1].sdp_api().accept_offer(offer).unwrap().to_sdp_string();
+            let answer = SdpAnswer::from_sdp_string(&answer).unwrap();
+            both[0].sdp_api().accept_answer(waiting, answer).unwrap();
+            ids
+        };
+        let (mut now, mut ping, mut open, mut got) = (0.0_f64, 0.0, 0.0, 0.0);
+        let mut waits = Vec::new();
+        let mut confirmed = 0_u64;
+        let mut sent = 0_u64;
+        let mut arrived = 0_u64;
+        while open == 0.0 || now < open + seconds {
+            let mut wakes = [0.0; 2];
+            let mut heard = None;
+            for who in 0..2 {
+                let mut back = Vec::new();
+                wakes[who] = loop {
+                    match both[who].poll_output().unwrap() {
+                        Output::Timeout(at) => break at.duration_since(start).as_secs_f64(),
+                        Output::Transmit(packet) => lab.send(who, now, packet.contents.to_vec()),
+                        Output::Event(Event::EgressBitrateEstimate(BweKind::Twcc {
+                            estimate,
+                            ..
+                        })) if who == 0 => {
+                            band.estimated(estimate.as_f64(), lab.at(now));
+                        }
+                        Output::Event(Event::PeerStats(stats)) if who == 0 => {
+                            band.lost(stats.egress_loss_fraction.unwrap_or(0.0));
+                        }
+                        Output::Event(Event::MediaEgressStats(stats)) if who == 0 => {
+                            band.requested(stats.nacks, lab.at(now));
+                        }
+                        Output::Event(Event::MediaData(media)) if who == 1 => {
+                            ages.push(now - media.time.as_seconds());
+                        }
+                        Output::Event(Event::ChannelOpen(id, _)) if who == 0 && id == ids[1] => {
+                            open = now
+                        }
+                        Output::Event(Event::ChannelData(data)) if who == 1 => {
+                            if data.data.len() == 8 {
+                                back.push((data.id, data.data.clone()));
+                            } else {
+                                got += data.data.len() as f64;
+                                arrived += data.data.len() as u64;
+                                if arrived / 262_144 != (arrived - data.data.len() as u64) / 262_144
+                                {
+                                    let mut told = arrived.to_be_bytes().to_vec();
+                                    told.push(0);
+                                    back.push((data.id, told));
+                                }
+                            }
+                        }
+                        Output::Event(Event::ChannelData(data)) => {
+                            let number = u64::from_be_bytes(data.data[..8].try_into().unwrap());
+                            if data.data.len() == 9 {
+                                confirmed = number;
+                            } else {
+                                let echo = now - f64::from_bits(number);
+                                waits.push(echo - net.delay * 2.0);
+                                let (echo, at) = (Duration::from_secs_f64(echo), lab.at(now));
+                                pace.heard(echo, at);
+                                heard = Some(echo);
+                            }
+                        }
+                        Output::Event(_) => {}
+                    }
+                };
+                for (id, data) in back {
+                    if let Some(mut channel) = both[1].channel(id) {
+                        let _ = channel.write(true, &data);
+                        wakes[1] = now;
+                    }
+                }
+            }
+            let arrives = lab.flying.peek().map_or(f64::MAX, |it| it.0.0 as f64 / 1e9);
+            now = wakes[0].min(wakes[1]).min(arrives).min(now + 0.002).max(now + 0.000_000_1);
+            let at = lab.at(now);
+            // Um de cada vez, e o motor responde antes do próximo, como no programa.
+            if lab.flying.peek().is_some_and(|it| it.0.0 <= (now * 1e9) as u64) {
+                let Some(Reverse((_, _, to, data))) = lab.flying.pop() else { continue };
+                let (source, destination) = (places[1 - to], places[to]);
+                let contents = data.as_slice().try_into().unwrap();
+                let packet = Receive { proto: Protocol::Udp, source, destination, contents };
+                let _ = both[to].handle_input(Input::Receive(at, packet));
+            }
+            for (rtc, wake) in both.iter_mut().zip(wakes) {
+                if wake <= now {
+                    rtc.handle_input(Input::Timeout(at)).unwrap();
+                }
+            }
+            if open == 0.0 {
+                continue;
+            }
+            if let Some(echo) = heard {
+                band.heard(echo, at, &mut both[0]);
+            }
+            if image > 0 && now >= tick {
+                tick = now + 0.5;
+                band.need(image, None, at, &mut both[0]);
+                if let Some(stream) = both[0].direct_api().stream_tx_by_mid(video, None) {
+                    stream.set_echo(band.again());
+                }
+                if now > open + 5.0 {
+                    limits.push(f64::from(band.limit(image, at)) / 1e6);
+                }
+            }
+            if image > 0 && now >= frame {
+                frame = now + 1.0 / 60.0;
+                let bytes = f64::from(band.limit(image, at)) / 480.0;
+                show(&mut both[0], video, (at, now), bytes);
+            }
+            if now >= ping {
+                ping = now + 0.1;
+                if let Some(mut channel) = both[0].channel(ids[0]) {
+                    let _ = channel.write(true, &now.to_bits().to_be_bytes());
+                }
+            }
+            if let Some(mut channel) = both[0].channel(ids[1]) {
+                pace.beside(band.image(at));
+                pace.carried(channel.set_window(pace.window()), at);
+                while sent - confirmed + 8192 <= 16 * 1024 * 1024
+                    && pace.allows(channel.buffered_amount(), at)
+                {
+                    if !channel.write(true, &[0xAB; 8192]).unwrap_or(false) {
+                        break;
+                    }
+                    pace.spend(8192);
+                    sent += 8192;
+                }
+            }
+        }
+        waits.sort_by(f64::total_cmp);
+        let part =
+            |part: f64| waits.get((waits.len() as f64 * part) as usize).copied().unwrap_or(9.9);
+        ages.sort_by(f64::total_cmp);
+        let age = |part: f64| ages.get((ages.len() as f64 * part) as usize).copied().unwrap_or(0.0);
+        let limit = limits.iter().sum::<f64>() / limits.len().max(1) as f64;
+        (got / seconds / 1e6, part(0.5), part(0.95), [limit, age(0.5), age(0.95)])
+    }
+
+    /// Longe e com perdas, um arquivo ia a 40 KB/s em qualquer internet. E a tela passa na frente dele.
+    #[test]
+    fn a_file_uses_what_the_connection_has() {
+        for (delay, loss, least) in [(0.015, 0.0, 1.7), (0.015, 0.01, 1.6), (0.1565, 0.001, 0.9)] {
+            let net = Net { capacity: [20e6; 2], delay, loss, ..FAST };
+            let (rate, usual, ..) = download(net, 1, 20.0, 0);
+            println!("{delay} s, perda {loss}: {rate:.2} MB/s, espera {usual:.3} s");
+            assert!(rate > least && usual < 0.06, "{delay} s, perda {loss}: {rate}, {usual}");
+        }
+        let net = Net { capacity: [20e6; 2], delay: 0.015, ..FAST };
+        let (rate, _, _, [screen, usual, _]) = download(net, 1, 25.0, 6_000_000);
+        println!("com a tela: {rate:.2} MB/s, tela {screen:.1} Mb/s, atraso {usual:.3} s");
+        assert!(rate > 0.3 && screen > 4.5 && usual < 0.05, "{rate}, {screen}, {usual}");
+    }
+
+    #[test]
+    #[ignore = "só mede"]
+    fn a_file_beside_a_screen() {
+        for (name, delay) in [("5 ms", 0.0025), ("30 ms", 0.015), ("313 ms", 0.1565)] {
+            for (capacity, image) in [(20e6, 6_000_000), (20e6, 20_000_000), (100e6, 20_000_000)] {
+                let net = Net { capacity: [capacity; 2], delay, ..FAST };
+                let (rate, _, _, [limit, usual, late]) = download(net, 1, 25.0, image);
+                println!(
+                    "{name}, cabem {:.1} MB/s, tela pede {}: tela {limit:.1} Mb/s, atraso {:.0} e {:.0} ms; arquivo {rate:.2} MB/s",
+                    capacity / 8e6,
+                    image / 1_000_000,
+                    usual * 1e3,
+                    late * 1e3
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "só mede"]
+    fn how_fast_a_file_goes() {
+        for (name, delay) in [("5 ms", 0.0025), ("30 ms", 0.015), ("313 ms", 0.1565)] {
+            for capacity in [20e6, 100e6, 300e6] {
+                for loss in [0.0, 0.001, 0.01] {
+                    let net = Net { loss, capacity: [capacity; 2], delay, ..FAST };
+                    let (rate, usual, worst, _) = download(net, 1, 20.0, 0);
+                    println!(
+                        "{name}, cabem {:.1} MB/s, perda {:.1}%: {rate:.2} MB/s, espera {:.0} e {:.0} ms",
+                        capacity / 8e6,
+                        loss * 100.0,
+                        usual * 1e3,
+                        worst * 1e3
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     #[ignore = "só mede"]
     fn how_much_loss_is_too_much() {
@@ -1066,7 +1304,7 @@ mod tests {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let nanos = (now * 1e9) as u64;
             while lab.flying.peek().is_some_and(|it| it.0.0 <= nanos) {
-                let Some(Reverse((_, _, to, data))) = lab.flying.pop() else { break };
+                let Some(Reverse((_, _, to, data))) = lab.flying.pop() else { continue };
                 let (source, destination) = (places[1 - to], places[to]);
                 let contents = data.as_slice().try_into().unwrap();
                 let packet = Receive { proto: Protocol::Udp, source, destination, contents };

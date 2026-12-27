@@ -651,6 +651,20 @@ impl RtcSctp {
         Ok(stream.write_with_ppi(buf, ppi)?)
     }
 
+    /// Nekoyobu: see `Association::set_window`.
+    pub fn set_window(&mut self, bytes: u32) -> crate::channel::Flight {
+        let Some(assoc) = self.assoc.as_mut() else {
+            return crate::channel::Flight::default();
+        };
+        assoc.set_window(Some(bytes));
+        let (sent, lost) = assoc.sent_and_lost();
+        crate::channel::Flight {
+            sent,
+            lost,
+            quickest: assoc.take_quickest(),
+        }
+    }
+
     pub fn buffered_amount(&mut self, id: u16) -> usize {
         let Some(assoc) = self.assoc.as_mut() else {
             return 0;

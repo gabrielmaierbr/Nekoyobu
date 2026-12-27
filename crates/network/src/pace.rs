@@ -5,24 +5,51 @@
 
 use std::time::{Duration, Instant};
 
+use str0m::channel::Flight;
+
 /// Espera que ainda não atrapalha uma conversa.
-const TARGET: f64 = 0.04;
+const TARGET: f64 = 0.03;
+/// E a que não atrapalha uma imagem, que já desconfia da rede com 25 ms.
+const TARGET_WITH_IMAGE: f64 = 0.02;
+/// A imagem passa na frente: com menos que esta parte do que ela pede, o arquivo recua. E só volta a
+/// crescer depois de ela ter tudo por este tempo.
+const ENOUGH: f64 = 0.93;
+const SETTLED: Duration = Duration::from_secs(2);
+/// O que sobra para o arquivo mesmo assim, da conexão toda. Sem isso, ele pararia.
+const LEFT: f64 = 0.1;
 /// Em bytes por segundo. Começa devagar, para não entupir uma internet lenta.
 const START: f64 = 60_000.0;
 const LEAST: f64 = 16_000.0;
 const MOST: f64 = 80_000_000.0;
-/// Quanto cresce a cada eco sem espera nenhuma: até achar o limite, e depois dele.
+/// De quanto em quanto tempo o ritmo é revisto, enquanto um arquivo sai.
+const REVIEW: Duration = Duration::from_millis(100);
+/// Quanto cresce a cada revisão sem espera nenhuma: até achar o limite, e depois dele.
 const EXPLORING: f64 = 0.2;
 const CAREFUL: f64 = 0.05;
 /// Ao achar o limite, já passou dele: esvazia a fila que criou.
 const OVERSHOT: f64 = -0.5;
 /// Maior queda de uma vez.
-const RETREAT: f64 = 0.2;
+const RETREAT: f64 = 0.3;
 /// Quanto pode sair de uma vez, em segundos de envio.
 const BURST: f64 = 0.05;
-/// Quanto pode esperar na fila daqui, em segundos de envio. Os avisos passam pela mesma fila.
-const QUEUE: f64 = 0.03;
-const QUEUE_LIMITS: (f64, f64) = (12_000.0, 512_000.0);
+/// Quanto pode estar a caminho, em segundos de envio, além de uma ida e volta. O que saiu só deixa de
+/// contar quando o outro confirma: sem a ida e volta, um amigo longe receberia 12 KB por vez.
+const QUEUE: f64 = 0.05;
+const QUEUE_LIMITS: (f64, f64) = (32_000.0, 8_000_000.0);
+/// Perdas acima desta parte são falta de lugar em um roteador sem fila. Abaixo, são do caminho, e ir mais
+/// devagar não ajudaria.
+const TOO_LOST: f64 = 0.04;
+/// Pacotes por conta: com poucos, um só já seria muito.
+const COUNTED: u64 = 100;
+
+/// Uma imagem que sai pela mesma conexão.
+#[derive(Debug, Clone, Copy)]
+pub struct Image {
+    /// Quanto do que ela pede está cabendo, de 0 a 1.
+    pub part: f64,
+    /// Quanto a conexão leva ao todo, em bytes por segundo.
+    pub whole: f64,
+}
 
 pub struct Pace {
     rate: f64,
@@ -37,6 +64,19 @@ pub struct Pace {
     /// Enviado desde o último eco.
     sent: f64,
     reviewed: Instant,
+    target: f64,
+    /// A imagem que sai junto, e desde quando ela tem tudo o que pede.
+    image: Option<Image>,
+    settled: Option<Instant>,
+    /// O caminho mais rápido de um pedaço de arquivo desde a última revisão, e quando houve um.
+    quickest: Option<Duration>,
+    measured: Option<Instant>,
+    last: Option<Duration>,
+    /// Quando desceu por último.
+    fell: Option<Instant>,
+    /// Pacotes enviados e perdidos até a última conta, e se nela foram perdas demais.
+    counted: (u64, u64),
+    is_losing: bool,
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -51,34 +91,112 @@ impl Pace {
             previous: Duration::ZERO,
             sent: 0.0,
             reviewed: now,
+            target: TARGET,
+            image: None,
+            settled: None,
+            quickest: None,
+            measured: None,
+            last: None,
+            fell: None,
+            counted: (0, 0),
+            is_losing: false,
         }
     }
 
-    /// Um eco voltou.
+    /// Diz se há uma imagem saindo junto: o arquivo cede antes dela.
+    pub const fn beside(&mut self, image: Option<Image>) {
+        self.target = if image.is_some() { TARGET_WITH_IMAGE } else { TARGET };
+        self.image = image;
+    }
+
+    /// Quanto pode estar a caminho, em bytes.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn window(&self) -> u32 {
+        let there = self.floor.unwrap_or_default().as_secs_f64();
+        let window = self.rate * there.mul_add(1.25, QUEUE);
+        window.clamp(QUEUE_LIMITS.0, QUEUE_LIMITS.1) as u32
+    }
+
+    /// Como os pedaços de arquivo estão chegando.
+    pub fn carried(&mut self, flight: Flight, now: Instant) {
+        let new = flight.sent.saturating_sub(self.counted.0);
+        if new >= COUNTED {
+            let part = flight.lost.saturating_sub(self.counted.1) as f64 / new as f64;
+            (self.counted, self.is_losing) = ((flight.sent, flight.lost), part > TOO_LOST);
+        }
+        if let Some(took) = flight.quickest {
+            self.quickest = Some(self.quickest.map_or(took, |least| least.min(took)));
+            self.measured = Some(now);
+        }
+        if now.duration_since(self.reviewed) >= REVIEW
+            && let Some(took) = self.quickest.take()
+        {
+            // Ao lado de uma imagem, os quadros dela fazem cada medida variar: valem duas seguidas.
+            let previous = self.last.replace(took).unwrap_or(took);
+            let steady =
+                if self.is_exploring && self.image.is_none() { took } else { took.min(previous) };
+            self.review(took, steady, now);
+        }
+    }
+
+    /// Um eco voltou. Só decide sem arquivo no caminho: um eco perdido segura os que vêm atrás dele, e
+    /// todos parecem demorar.
     pub fn heard(&mut self, echo: Duration, now: Instant) {
+        let previous = std::mem::replace(&mut self.previous, echo);
+        let is_recent = |at| now.duration_since(at) < Duration::from_secs(1);
+        if !self.measured.is_some_and(is_recent) {
+            // Procurando o limite, o primeiro sinal já vale.
+            self.review(echo, if self.is_exploring { echo } else { echo.min(previous) }, now);
+        }
+    }
+
+    fn review(&mut self, echo: Duration, steady: Duration, now: Instant) {
         // Sobe um pouco com o tempo, para o caso de o caminho ter mudado.
         let floor = self.floor.map_or(echo, |floor| (floor + floor / 1000).min(echo));
         self.floor = Some(floor);
-        let previous = std::mem::replace(&mut self.previous, echo);
-        // Procurando o limite, o primeiro sinal já vale.
-        let steady = if self.is_exploring { echo } else { echo.min(previous) };
         let elapsed = now.duration_since(self.reviewed).as_secs_f64().max(0.05);
         let used = self.sent / elapsed;
         (self.sent, self.reviewed) = (0.0, now);
-        let slack = (TARGET - steady.saturating_sub(floor).as_secs_f64()) / TARGET;
+        let slack = (self.target - steady.saturating_sub(floor).as_secs_f64()) / self.target;
+        // Cada conta vale uma vez.
+        let slack = if std::mem::take(&mut self.is_losing) { slack.min(-1.0) } else { slack };
+        // Longe, cada sinal conta como estava há muito tempo: sobe mais devagar, e só desce de novo
+        // depois de ver o que a última descida fez.
+        let far = floor.as_secs_f64().mul_add(3.0, 1.0);
         let found_limit = self.is_exploring && slack < 0.0;
         self.is_exploring &= !found_limit;
+        let is_waiting = self.fell.is_some_and(|at| now.duration_since(at) < steady);
         let change = if found_limit {
             OVERSHOT
         } else if slack < 0.0 {
-            (CAREFUL * slack).max(-RETREAT)
+            if is_waiting { 0.0 } else { (CAREFUL * slack * far * far).max(-RETREAT) }
         } else if used * 2.0 < self.rate {
             // Quem limita é o disco ou a outra ponta: crescer não provaria nada.
             0.0
         } else {
-            slack * if self.is_exploring { EXPLORING } else { CAREFUL }
+            slack * if self.is_exploring { EXPLORING } else { CAREFUL } / far
         };
-        self.rate = (self.rate * (1.0 + change)).clamp(LEAST, MOST);
+        let (change, least) = self.give_way(change, now);
+        if change < 0.0 {
+            self.fell = Some(now);
+        }
+        self.rate = (self.rate * (1.0 + change)).clamp(least, MOST);
+    }
+
+    /// O que muda por causa da imagem que sai junto, e o mínimo do arquivo.
+    fn give_way(&mut self, change: f64, now: Instant) -> (f64, f64) {
+        let Some(image) = self.image else {
+            self.settled = None;
+            return (change, LEAST);
+        };
+        let least = (image.whole * LEFT).max(LEAST);
+        if image.part < ENOUGH {
+            self.settled = None;
+            return (-RETREAT, least);
+        }
+        let since = *self.settled.get_or_insert(now);
+        let is_settled = now.duration_since(since) >= SETTLED;
+        (if is_settled { change } else { change.min(0.0) }, least)
     }
 
     /// Se cabe mais um bloco agora, com `queued` bytes ainda na fila.
@@ -86,8 +204,7 @@ impl Pace {
         let elapsed = now.duration_since(self.refilled).as_secs_f64();
         self.refilled = now;
         self.tokens = elapsed.mul_add(self.rate, self.tokens).min(self.rate * BURST);
-        let queue = (self.rate * QUEUE).clamp(QUEUE_LIMITS.0, QUEUE_LIMITS.1);
-        self.tokens > 0.0 && (queued as f64) < queue
+        self.tokens > 0.0 && queued < self.window() as usize
     }
 
     pub fn spend(&mut self, bytes: usize) {

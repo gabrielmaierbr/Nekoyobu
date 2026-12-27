@@ -205,6 +205,11 @@ impl OutboundQueue {
         self.inflight.mark_all_to_retransmit();
     }
 
+    /// Nekoyobu: some chunks were marked one by one.
+    pub(crate) fn some_to_retransmit(&mut self) {
+        self.retransmit_marked = true;
+    }
+
     pub(crate) fn has_marked_retransmits(&self) -> bool {
         self.retransmit_marked
     }

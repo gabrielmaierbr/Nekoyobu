@@ -307,6 +307,23 @@ pub struct Association {
     pub(crate) in_fast_recovery: bool,
     fast_recover_exit_point: u32,
 
+    /// Nekoyobu: how many bytes may be in flight, when who writes already paces itself.
+    window: Option<u32>,
+    /// Nekoyobu: when the gaps in a SACK were last read.
+    gaps_read: Option<Instant>,
+    /// Nekoyobu: when a SACK last arrived.
+    last_sack: Option<Instant>,
+    /// Nekoyobu: the quickest round trip of a DATA chunk since it was last asked.
+    quickest: Option<Duration>,
+    /// Nekoyobu: a SACK came within the last timeout.
+    is_answering: bool,
+    /// Nekoyobu: bytes that may still be resent now, and when that was last renewed. After a pause of
+    /// the network everything is lost at once, and would leave at once.
+    resending: (usize, Option<Instant>),
+    /// Nekoyobu: DATA chunks sent for the first time, and the ones found lost.
+    chunks_sent: u64,
+    chunks_lost: u64,
+
     // Chunks stored for retransmission
     stored_init: Option<ChunkInit>,
     stored_cookie_echo: Option<ChunkCookieEcho>,
@@ -407,6 +424,14 @@ impl Default for Association {
             partial_bytes_acked: 0,
             in_fast_recovery: false,
             fast_recover_exit_point: 0,
+            window: None,
+            gaps_read: None,
+            last_sack: None,
+            quickest: None,
+            is_answering: false,
+            resending: (0, None),
+            chunks_sent: 0,
+            chunks_lost: 0,
 
             // Chunks stored for retransmission
             stored_init: None,
@@ -785,6 +810,8 @@ impl Association {
             } else if failure {
                 self.on_retransmission_failure(timer);
             } else {
+                let rto = Duration::from_millis(self.rto_mgr.get_rto());
+                self.is_answering = self.last_sack.is_some_and(|at| now.duration_since(at) < rto);
                 self.on_retransmission_timeout(timer, n_rtos);
                 self.timers.start(timer, now, self.rto_mgr.get_rto());
             }
@@ -914,6 +941,69 @@ impl Association {
     /// The latest socket address for this Association's peer
     pub fn remote_addr(&self) -> SocketAddr {
         self.remote_addr
+    }
+
+    /// Nekoyobu: let `bytes` be in flight, whatever the congestion window says.
+    ///
+    /// For who already paces itself by the delay of the path. The usual rules halve the speed at each
+    /// lost packet and recover one packet per round trip: far away, a file never gets going. Losses are
+    /// then found all at once and counted, for the pace to judge. The window of the receiver still holds.
+    pub fn set_window(&mut self, bytes: Option<u32>) {
+        self.window = bytes;
+    }
+
+    /// Nekoyobu: DATA chunks sent for the first time, and the ones found lost.
+    pub fn sent_and_lost(&self) -> (u64, u64) {
+        (self.chunks_sent, self.chunks_lost)
+    }
+
+    /// Nekoyobu: the quickest round trip of a DATA chunk since the last call. Unlike a message that asks
+    /// for an answer, it never waits behind another one that was lost.
+    pub fn take_quickest(&mut self) -> Option<Duration> {
+        self.quickest.take()
+    }
+
+    /// Nekoyobu: bytes that may be in flight now.
+    fn flight_limit(&self) -> u32 {
+        self.window.map_or(self.cwnd, |window| window.max(self.cwnd))
+    }
+
+    /// Nekoyobu: some more may be resent, a few times per round trip.
+    fn renew_resending(&mut self, now: Instant) {
+        const EVERY: Duration = Duration::from_millis(4);
+        if let Some(window) = self.window {
+            if self.resending.1.is_none_or(|at| now.duration_since(at) >= EVERY) {
+                self.resending = ((window / 32).max(8 * self.mtu) as usize, Some(now));
+            }
+        }
+    }
+
+    /// Nekoyobu: with a window of its own, resends everything the SACK shows as lost, and not one packet
+    /// per round trip. A chunk is lost when three later ones arrived, and again when its resend had time
+    /// to arrive and did not.
+    fn find_losses(&mut self, highest: u32, now: Instant) {
+        let patience = Duration::from_millis(self.rto_mgr.srtt * 5 / 4 + 10);
+        let mut tsn = self.cumulative_tsn_ack_point.wrapping_add(1);
+        let mut found = false;
+        while sna32lt(tsn.wrapping_add(2), highest) {
+            if let Some(c) = self.outbound_queue.get_mut(tsn) {
+                let is_late = |since: Instant| now.duration_since(since) > patience;
+                if !c.acked
+                    && !c.abandoned
+                    && !c.retransmit
+                    && (c.nsent == 1 || c.since.is_some_and(is_late))
+                {
+                    c.retransmit = true;
+                    self.chunks_lost += 1;
+                    found = true;
+                }
+            }
+            tsn = tsn.wrapping_add(1);
+        }
+        if found {
+            self.outbound_queue.some_to_retransmit();
+            self.awake_write_loop();
+        }
     }
 
     /// Current best estimate of this Association's latency (round-trip-time)
@@ -2585,7 +2675,20 @@ impl Association {
             self.rwnd = d.advertised_receiver_window_credit - bytes_outstanding;
         }
 
-        self.process_fast_retransmission(d.cumulative_tsn_ack, htna, cum_tsn_ack_point_advanced)?;
+        self.last_sack = Some(now);
+        self.renew_resending(now);
+        if self.window.is_none() {
+            self.process_fast_retransmission(
+                d.cumulative_tsn_ack,
+                htna,
+                cum_tsn_ack_point_advanced,
+            )?;
+        } else if self.gaps_read == Some(now) {
+            let highest = d.gap_ack_blocks.iter().map(|gap| u32::from(gap.end)).max();
+            if let Some(highest) = highest {
+                self.find_losses(d.cumulative_tsn_ack.wrapping_add(highest), now);
+            }
+        }
 
         if self.use_forward_tsn {
             self.advance_peer_tsn_ack_point();
@@ -3046,6 +3149,11 @@ impl Association {
                             .or_insert(0) += n_bytes_acked;
                     }
 
+                    if let Some(since) = c.since.filter(|_| c.nsent == 1) {
+                        let took = now.duration_since(since);
+                        self.quickest = Some(self.quickest.map_or(took, |least| least.min(took)));
+                    }
+
                     // RFC 4960 sec 6.3.1.  RTO Calculation
                     //   C4)  When data is in flight and when allowed by rule C5 below, a new
                     //        RTT measurement MUST be made each round trip.  Furthermore, new
@@ -3086,8 +3194,18 @@ impl Association {
 
         let mut htna = d.cumulative_tsn_ack;
 
+        // Nekoyobu: with many bytes in flight, each SACK names thousands of chunks, and there are
+        // thousands of SACKs per second. The next one tells the same and more.
+        const READ_EVERY: Duration = Duration::from_millis(4);
+        let is_early = |at: Instant| now.duration_since(at) < READ_EVERY;
+        let skips = self.window.is_some() && self.gaps_read.is_some_and(is_early);
+        let gaps = if skips { &[] } else { d.gap_ack_blocks.as_slice() };
+        if !gaps.is_empty() {
+            self.gaps_read = Some(now);
+        }
+
         // Mark selectively acknowledged chunks as "acked"
-        for g in &d.gap_ack_blocks {
+        for g in gaps {
             for i in g.start..=g.end {
                 let tsn = d.cumulative_tsn_ack.wrapping_add(i as u32);
 
@@ -3117,6 +3235,11 @@ impl Association {
                         }
 
                         trace!("[{}] tsn={} has been sacked", self.side, c.tsn);
+
+                        if let Some(since) = c.since.filter(|_| c.nsent == 1) {
+                            let took = now.duration_since(since);
+                            self.quickest = Some(self.quickest.map_or(took, |least| least.min(took)));
+                        }
 
                         if c.nsent == 1 {
                             self.min_tsn2measure_rtt = self.my_next_tsn;
@@ -3951,7 +4074,11 @@ impl Association {
         if !self.outbound_queue.has_marked_retransmits() {
             return vec![];
         }
-        let awnd = core::cmp::min(self.cwnd, self.rwnd);
+        // Nekoyobu: what is resent already counts as being in flight, on both ends.
+        let awnd = match self.window {
+            Some(_) => self.resending.0,
+            None => core::cmp::min(self.cwnd, self.rwnd) as usize,
+        };
         let mut chunks: Vec<ChunkPayloadData> = vec![];
         let mut bytes_to_send = 0;
         let mut done = false;
@@ -3975,10 +4102,10 @@ impl Association {
                 }
 
                 let c = self.outbound_queue.get_mut(tsn).unwrap();
-                if i == 0 && self.rwnd < c.user_data.len() as u32 {
+                if i == 0 && self.window.is_none() && self.rwnd < c.user_data.len() as u32 {
                     // Send it as a zero window probe
                     done = true;
-                } else if bytes_to_send + c.user_data.len() > awnd as usize {
+                } else if bytes_to_send + c.user_data.len() > awnd {
                     break;
                 }
 
@@ -4001,12 +4128,16 @@ impl Association {
             i += 1;
         }
 
+        self.resending.0 = self.resending.0.saturating_sub(bytes_to_send);
+
         // A later fragment may exhaust the message's policy after an earlier
         // fragment was selected in this pass. Neither should be retransmitted.
         for chunk in &mut chunks {
             let c = self.outbound_queue.get_mut(chunk.tsn).unwrap();
             c.retransmit = false;
             c.nsent += 1;
+            // Nekoyobu: the round trip is only measured on chunks sent once.
+            c.since = Some(now);
             chunk.nsent = c.nsent;
         }
         self.bundle_data_chunks_into_packets(chunks)
@@ -4047,7 +4178,7 @@ impl Association {
                 };
                 let data_len = c.user_data.len();
 
-                if self.outbound_queue.inflight_bytes() + data_len > self.cwnd as usize {
+                if self.outbound_queue.inflight_bytes() + data_len > self.flight_limit() as usize {
                     break; // would exceeds cwnd
                 }
 
@@ -4056,6 +4187,7 @@ impl Association {
                 }
 
                 self.rwnd -= data_len as u32;
+                self.chunks_sent += 1;
 
                 if let Some(chunk) = self.send_next_data_chunk(now) {
                     chunks.push(chunk);
@@ -4398,7 +4530,17 @@ impl Association {
                     self.side, n_rtos, self.cwnd, self.ssthresh
                 );
 
-                self.outbound_queue.mark_all_to_retransmit();
+                // Nekoyobu: SACKs still come, so only the oldest one is late. The others are on their way.
+                let head = self.cumulative_tsn_ack_point.wrapping_add(1);
+                self.resending.0 = self.resending.0.max(8 * self.mtu as usize);
+                if self.window.is_some() && self.is_answering {
+                    if let Some(c) = self.outbound_queue.get_mut(head) {
+                        c.retransmit = !c.acked && !c.abandoned;
+                        self.outbound_queue.some_to_retransmit();
+                    }
+                } else {
+                    self.outbound_queue.mark_all_to_retransmit();
+                }
                 self.awake_write_loop();
             }
 
