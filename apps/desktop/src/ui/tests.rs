@@ -199,6 +199,43 @@ fn members_show_what_they_play_and_hear() {
     }
 }
 
+/// O tempo de jogo nunca sai da linha, por mais estreita que ela seja. Com um nome curto, fica logo depois
+/// dele.
+#[test]
+fn the_time_played_stays_inside_the_line() {
+    let hours = std::time::Duration::from_secs(47 * 3600 + 59 * 60);
+    let since = std::time::Instant::now().checked_sub(hours).unwrap_or_else(|| playing().since);
+    let bounds = |name: &str, width: f32| {
+        let game = Playing { name: name.into(), since, ..playing().clone() };
+        let line = super::friends::playing_line(&game, Some(&game_icon()), true);
+        let line = iced::widget::container(line).width(width);
+        let mut screen = simulate(line.into(), USUAL);
+        let time = super::friends::played(&game);
+        screen.find(time.as_str()).unwrap().visible_bounds().unwrap()
+    };
+    let long = "League of Legends (TM) Client";
+    for width in [110.0, 150.0, 177.0, 240.0, 400.0] {
+        let time = bounds(long, width);
+        assert!(time.x + time.width <= width + 0.5, "{time:?} em {width}");
+        // Inteiro, e não cortado para caber.
+        assert!((time.width - bounds("Hades", 400.0).width).abs() < 0.5, "{time:?}");
+    }
+    assert!(bounds("Hades", 400.0).x < 80.0);
+    if std::env::var_os("FOTOS").is_some() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+        let t = Language::PortugueseBrazil.texts();
+        let (circle, icons) = playing_circle(long);
+        let friends = FriendsView { portraits: &icons, ..friends(t, &circle) };
+        let mut screen = simulate(Home { portraits: &icons, friends, ..home(t) }.view(), USUAL);
+        let at = screen.find("Bia Fernandes").unwrap().visible_bounds().unwrap().center();
+        screen.point_at(at);
+        let moved = iced::Event::Mouse(iced::mouse::Event::CursorMoved { position: at });
+        let _ = screen.simulate([moved]);
+        let shot = screen.snapshot(&theme::new(Tone::Oled)).unwrap();
+        assert!(shot.matches_image(folder.join("jogo-dentro")).unwrap());
+    }
+}
+
 /// O nome do jogo e os da música que não cabem andam até o fim. O que cabe fica parado.
 #[test]
 #[ignore = "liga a animação no programa inteiro: rodar sozinho"]

@@ -84,7 +84,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Marquee<'_, Message> {
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(Length::Shrink, Length::Shrink)
+        // Em uma linha, quem está ao lado escolhe o lugar primeiro, e este fica com o que sobrar.
+        Size::new(Length::Fill, Length::Shrink)
     }
 
     fn layout(

@@ -474,7 +474,7 @@ impl<'a> FriendsView<'a> {
         let mood = live.and_then(|(_, live)| live.mood()).filter(|mood| mood.is_visible());
         let icon = live.and_then(|(key, _)| self.portraits.icon(Some(key)));
         let status = match live.and_then(|(_, live)| live.playing()) {
-            Some(playing) => Some(playing_line(playing, icon, 118.0, self.portraits.is_still)),
+            Some(playing) => Some(playing_line(playing, icon, self.portraits.is_still)),
             None => match live.and_then(|(_, live)| live.listening()) {
                 Some(tune) => Some(tune_line(tune, self.portraits.is_still)),
                 None => {
@@ -588,13 +588,7 @@ impl<'a> FriendsView<'a> {
         let mood = live.mood().filter(|mood| mood.is_visible());
         let status = match live.playing() {
             Some(playing) => {
-                let width = if is_large { 240.0 } else { 95.0 };
-                playing_line(
-                    playing,
-                    self.portraits.icon(Some(key)),
-                    width,
-                    self.portraits.is_still,
-                )
+                playing_line(playing, self.portraits.icon(Some(key)), self.portraits.is_still)
             }
             None => {
                 let phrase = live.phrase().map(|it| phrase_line(it, 28));
@@ -707,20 +701,17 @@ fn active<'a>(words: iced::widget::Text<'a, iced::Theme>) -> iced::widget::Text<
     words.size(12).font(fonts::MEDIUM).style(theme::tinted(|c| c.success))
 }
 
-/// O jogo aberto e o tempo. O nome cede lugar antes do tempo, a partir de `width`, e anda até o fim.
+/// O jogo aberto e o tempo, que aparece sempre inteiro. O nome fica com o resto da linha, e anda até o fim
+/// se não couber nele.
 pub fn playing_line<'a>(
     playing: &Playing,
     icon: Option<&Handle>,
-    width: f32,
     is_still: bool,
 ) -> Element<'a, Message> {
-    let name = container(marquee(playing.name.clone(), active, is_still));
+    let name = marquee(playing.name.clone(), active, is_still);
     let time = caption(played(playing)).wrapping(text::Wrapping::None);
     let size = if icon.is_some() { 16.0 } else { 13.0 };
-    row![game_mark(icon, size, |c| c.success), name.max_width(width), time]
-        .spacing(6)
-        .align_y(Center)
-        .into()
+    row![game_mark(icon, size, |c| c.success), name, time].spacing(6).align_y(Center).into()
 }
 
 /// Quantos pedidos de amizade esperam a minha resposta.
