@@ -235,6 +235,11 @@ impl Node {
     }
 
     fn greet(&mut self, knock: Knock) {
+        // De saída, ninguém entra por mim. Com a porta fechada, quem bateu vê que não há sala e a abre, ou
+        // acha quem ficou com ela.
+        if self.continuity.is_leaving() {
+            return self.stop_hosting();
+        }
         let request = &knock.request;
         // Quem caiu volta com a senha da sala, sem depender do convite nem de aprovação.
         let known = |id: PeerId| id != self.me.id && self.members.iter().any(|m| m.id == id);

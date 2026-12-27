@@ -108,6 +108,7 @@ impl Friend {
                 FriendEvent::Elsewhere(on) => self.elsewhere = on,
                 FriendEvent::Carry { to, data } => self.mail.push((to, data)),
                 FriendEvent::Full(on) => self.is_full = on,
+                FriendEvent::Medals(_) => {}
                 FriendEvent::Linked { key, link, room } => {
                     self.links += 1;
                     self.room = Some((key, link, room));

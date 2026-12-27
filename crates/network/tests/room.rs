@@ -893,6 +893,48 @@ fn only_the_creator_reopens_when_so_decided() {
     assert!(ana.is_host() && ana.key() == key);
 }
 
+/// Os dois saem quase juntos, e um deles volta em seguida. Quem recebeu a sala ainda está de saída, e não
+/// pode deixar ninguém entrar: quem volta ficaria preso a alguém que já foi embora.
+#[test]
+fn coming_back_right_after_everyone_left_is_quick() {
+    let tries = (0..24_u64).map(|index| {
+        thread::spawn(move || {
+            let (ana, bia) = {
+                let ana = Friend::host();
+                let bia = Friend::join("Bia", &ana.invite());
+                ana.meets(1);
+                bia.meets(1);
+                (ana, bia)
+            };
+            let key = ana.key();
+            let (first, second) = (ana.room, bia.room);
+            let away = [first, second].map(|room| {
+                let wait = thread::spawn(move || room.leave());
+                thread::sleep(Duration::from_millis(index % 8 * 4));
+                wait
+            });
+            thread::sleep(Duration::from_millis(30 + index / 8 * 60));
+            let start = Instant::now();
+            let ana = Friend::reopen("Ana", &key);
+            until("de volta", || {
+                let is_ready = ana.is_host() && ana.room.snapshot().reach == Reach::Meeting;
+                is_ready.then_some(())
+            });
+            let time = start.elapsed();
+            away.into_iter().for_each(|it| it.join().unwrap());
+            (index, time)
+        })
+    });
+    let tries: Vec<_> = tries.collect();
+    let times: Vec<_> = tries.into_iter().map(|it| it.join()).collect();
+    let slow = |it: &Result<(u64, Duration), _>| {
+        it.as_ref().map_or(true, |(_, time)| *time > Duration::from_secs(6))
+    };
+    let slow = times.iter().filter(|it| slow(it)).count();
+    println!("{times:?}");
+    assert_eq!(slow, 0);
+}
+
 #[test]
 fn an_open_room_is_seen_from_outside() {
     let ana =

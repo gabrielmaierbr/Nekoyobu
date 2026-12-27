@@ -57,6 +57,10 @@ impl Continuity {
         self.orphan.is_some()
     }
 
+    pub const fn is_leaving(&self) -> bool {
+        self.leaving.is_some()
+    }
+
     /// A sala está sendo passada a outra pessoa.
     pub const fn is_handing_over(&self) -> bool {
         self.successor.is_some() || self.leaving.is_some()
@@ -156,6 +160,8 @@ impl Node {
             self.lost_host();
         } else {
             self.peers.retain(|peer| peer.member.id != id);
+            // Já fechei a porta, e quem ia ficar com a sala também saiu: nada mais a esperar.
+            self.review_heir(id);
         }
     }
 
@@ -252,7 +258,12 @@ impl Node {
     /// O anfitrião escolheu quem o substitui.
     pub(super) fn handed_over(&mut self, to: PeerId) {
         if to == self.me.id {
-            self.take_over();
+            // Também estou de saída: quem voltasse ficaria preso a mim. Vou já, e os outros decidem.
+            if self.continuity.leaving.is_some() {
+                self.continuity.leaving = Some(Instant::now());
+            } else {
+                self.take_over();
+            }
             return;
         }
         self.continuity.successor = Some(to);
