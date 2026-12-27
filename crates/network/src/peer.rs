@@ -200,6 +200,8 @@ pub struct Peer {
     is_ample: bool,
     /// Quanto da minha imagem cabia, da última vez que anotei.
     noted_fit: u32,
+    /// Quanto depois cada pacote das minhas imagens vai de novo. Ver [`Band::twice`].
+    twice: Option<Duration>,
     /// Desde quando se procura uma porta.
     digs_since: Instant,
     /// O caminho dos pacotes soltos, em um túnel.
@@ -252,6 +254,8 @@ impl Peer {
             .enable_bwe(Some(Bitrate::from(f64::from(START_BPS))))
             .set_stats_interval(Some(STATS_EVERY))
             .set_reordering_timeout_audio(Some(Duration::from_millis(30)))
+            // Mais de um segundo de uma tela forte: o pedido de reenvio de quem está longe demora.
+            .set_send_buffer_video(4096)
             .build(now);
         for candidate in sockets.candidates()? {
             rtc.add_local_candidate(candidate);
@@ -305,6 +309,7 @@ impl Peer {
             near: (false, false),
             is_ample: sockets.is_ample,
             noted_fit: 0,
+            twice: None,
             digs_since: now,
             packets: None,
             offer: None,
@@ -525,6 +530,9 @@ impl Peer {
                 if let Some(part) = stats.egress_loss_fraction {
                     self.band.lost(part);
                 }
+            }
+            Event::MediaEgressStats(stats) if self.feed(stats.mid) == Some(Feed::Screen) => {
+                self.band.requested(stats.nacks, Instant::now());
             }
             Event::ChannelOpen(id, label) if label == PACKETS => self.packets = Some(id),
             Event::ChannelOpen(id, label) if self.channel.is_none() && label != FILES => {
@@ -875,7 +883,19 @@ impl Peer {
     /// Diz quanto as minhas imagens precisam, em bits por segundo. Com zero, nada é sondado.
     /// `hope`: o que já coube na conexão com outra pessoa.
     pub fn need_video(&mut self, bitrate: u32, hope: Option<f64>, now: Instant) {
+        self.band.is_relayed = self.path == Some(Path::Relayed);
         self.band.need(bitrate, hope, now, &mut self.rtc);
+        let twice = self.band.twice();
+        if self.twice != twice {
+            self.twice = twice;
+            for mid in Feed::ALL.into_iter().filter_map(|feed| self.video[feed]) {
+                if let Some(stream) = self.rtc.direct_api().stream_tx_by_mid(mid, None) {
+                    stream.set_echo(twice);
+                }
+            }
+            let words = if twice.is_some() { "duas vezes" } else { "uma vez" };
+            note(format_args!("{}: a imagem vai {words}", self.tag()));
+        }
         // Para o registro da conexão: por causa de quem a imagem de todos piorou, e quando.
         let fits = if bitrate == 0 { 0 } else { self.video_limit(bitrate) };
         if self.noted_fit.abs_diff(fits) > bitrate / 5 {

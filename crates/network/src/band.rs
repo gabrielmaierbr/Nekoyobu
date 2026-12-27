@@ -40,6 +40,23 @@ const PROVEN: Duration = Duration::from_secs(4);
 const MOST_RETURNS: usize = 6;
 const RETURNS: Duration = Duration::from_secs(15);
 const SAME: Duration = Duration::from_millis(1200);
+/// A partir desta ida e volta, esperar o reenvio do que se perdeu para a imagem à vista de todos.
+const FAR: Duration = Duration::from_millis(140);
+/// Então cada pacote vai duas vezes, a segunda um pouco depois: o que apaga uma não apaga a outra. Um
+/// programa antigo também aproveita, porque ela chega como um reenvio comum.
+const TWICE_AFTER: Duration = Duration::from_millis(30);
+/// Por quanto tempo depois da última perda. Em uma rota limpa, nada é gasto à toa.
+const LOSSY: Duration = Duration::from_secs(120);
+/// Quanto cabe, em relação ao que a imagem pede, para começar e para parar. Com perdas de vez em quando,
+/// só com folga: uma parada rara incomoda menos que uma imagem pior.
+const ROOM: (f64, f64) = (1.3, 1.1);
+/// Com perdas o tempo todo, a imagem ficaria parada metade dele: vale a metade da qualidade, se ainda
+/// sobrar esta taxa.
+const TIGHT: (f64, f64) = (0.45, 0.35);
+const LEAST: u32 = 1_200_000;
+/// Perdas em tantas medidas deste tempo são o tempo todo. São duas medidas por segundo.
+const OFTEN: usize = 8;
+const LATELY: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
 pub struct Band {
@@ -64,6 +81,13 @@ pub struct Band {
     returns: VecDeque<Instant>,
     /// Desde quando esta conexão vale pelo que coube na de outra pessoa.
     hoped: Option<Instant>,
+    /// Quantas vezes já pediram um reenvio, e quando foram as últimas.
+    requests: u64,
+    requested: VecDeque<Instant>,
+    /// Cada pacote está indo duas vezes.
+    is_twice: bool,
+    /// Passa pelo servidor de alguém: o dobro sairia da internet dele.
+    pub is_relayed: bool,
 }
 
 /// Tempo de alguns ecos, em conexões longas.
@@ -86,6 +110,10 @@ impl Band {
             is_losing: false,
             returns: VecDeque::new(),
             hoped: None,
+            requests: 0,
+            requested: VecDeque::new(),
+            is_twice: false,
+            is_relayed: false,
         }
     }
 
@@ -123,6 +151,30 @@ impl Band {
                 self.give_up();
             }
         }
+    }
+
+    /// Quantos pedidos de reenvio das minhas imagens já chegaram, desde o começo.
+    pub fn requested(&mut self, total: u64, now: Instant) {
+        if total > self.requests {
+            if self.requested.len() == OFTEN {
+                self.requested.pop_front();
+            }
+            self.requested.push_back(now);
+        }
+        self.requests = total;
+    }
+
+    /// Esperar por um reenvio custa caro aqui, e há o que reenviar.
+    fn wants_twice(&self, now: Instant) -> bool {
+        let is_far = self.floor.is_some_and(|floor| floor >= FAR);
+        let is_lossy = self.requested.back().is_some_and(|at| now.duration_since(*at) < LOSSY);
+        // Perda de verdade, por falta de lugar, só piora com o dobro.
+        is_far && is_lossy && !self.is_losing && !self.is_relayed
+    }
+
+    /// Quanto depois mandar cada pacote de novo. `None`: uma vez só.
+    pub fn twice(&self) -> Option<Duration> {
+        self.is_twice.then_some(TWICE_AFTER)
     }
 
     fn asks(&mut self, now: Instant) -> bool {
@@ -210,6 +262,17 @@ impl Band {
     /// `hope` é o que já coube na conexão com outra pessoa. A imagem é a mesma para todos: se quem
     /// chega começasse do palpite, a de quem já assiste pioraria até esta ser medida.
     pub fn need(&mut self, bitrate: u32, hope: Option<f64>, now: Instant, rtc: &mut Rtc) {
+        let wants_twice = bitrate > 0 && self.wants_twice(now);
+        let share = self.share(now);
+        let room = f64::from(share) / f64::from(bitrate.max(1));
+        let first = self.requested.front().filter(|_| self.requested.len() == OFTEN);
+        // Depois de começar, as perdas quase somem: vale o que se sabia delas por mais tempo.
+        let lately = if self.is_twice { LOSSY } else { LATELY };
+        let is_often = first.is_some_and(|at| now.duration_since(*at) < lately);
+        let (start, stop) = if is_often && share / 2 >= LEAST { TIGHT } else { ROOM };
+        self.is_twice = wants_twice && room >= if self.is_twice { stop } else { start };
+        // Procura lugar para as duas antes de começar.
+        let bitrate = if wants_twice { bitrate.saturating_mul(2) } else { bitrate };
         let needed = u32::try_from(u64::from(bitrate) * 100 / VIDEO_SHARE).unwrap_or(u32::MAX);
         let is_new = self.needed == 0 && needed > 0 && self.proven.is_none();
         let known = self.estimate.unwrap_or_else(|| f64::from(START_BPS));
@@ -233,14 +296,19 @@ impl Band {
 
     /// Quanto do que as imagens pedem cabe nesta conexão.
     pub fn limit(&self, bitrate: u32, now: Instant) -> u32 {
+        let share = self.share(now) / if self.is_twice { 2 } else { 1 };
+        share.clamp(MIN_VIDEO_BPS.min(bitrate), bitrate)
+    }
+
+    /// Quanto há para as imagens, em bits por segundo.
+    fn share(&self, now: Instant) -> u32 {
         let estimate = self.estimate.unwrap_or_else(|| f64::from(START_BPS));
         let doubt = doubt(self.floor.unwrap_or_default());
         let is_doubtful = self.fell.is_some_and(|since| now.duration_since(since) < doubt);
         let estimate =
             if is_doubtful { estimate.max(self.proven.unwrap_or(0.0)) } else { estimate };
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let share = u32::try_from(estimate as u64 * VIDEO_SHARE / 100).unwrap_or(u32::MAX);
-        share.clamp(MIN_VIDEO_BPS.min(bitrate), bitrate)
+        u32::try_from(estimate as u64 * VIDEO_SHARE / 100).unwrap_or(u32::MAX)
     }
 }
 
@@ -276,10 +344,18 @@ mod tests {
         rests: bool,
         /// Parte dos pacotes que se perde ao acaso.
         loss: f64,
+        /// Quanto demora de uma ponta à outra, em segundos.
+        delay: f64,
     }
 
-    const FAST: Net =
-        Net { capacity: [50e6; 2], queue: 0.25, pause: (0.0, 1e9), rests: false, loss: 0.0 };
+    const FAST: Net = Net {
+        capacity: [50e6; 2],
+        queue: 0.25,
+        pause: (0.0, 1e9),
+        rests: false,
+        loss: 0.0,
+        delay: 0.043,
+    };
 
     /// Sorteio que se repete igual a cada vez.
     struct Luck(u64);
@@ -308,7 +384,6 @@ mod tests {
     impl Way {
         /// Quando este pacote chega. `None` se não couber na fila.
         fn carry(&mut self, net: Net, luck: &mut Luck, now: f64, bytes: usize) -> Option<f64> {
-            const DELAY: f64 = 0.043;
             let start = self.free.max(now);
             if start - now > net.queue || (net.loss > 0.0 && luck.part() < net.loss) {
                 return None;
@@ -320,7 +395,7 @@ mod tests {
             #[allow(clippy::cast_precision_loss)]
             let bits = (bytes + 40) as f64 * 8.0;
             self.free = start + bits / net.capacity[usize::from(now > 60.0)];
-            let at = self.free.max(self.paused_until) + DELAY + luck.around(0.002);
+            let at = self.free.max(self.paused_until) + net.delay + luck.around(0.002);
             self.last = self.last.max(at);
             Some(self.last)
         }
@@ -398,6 +473,7 @@ mod tests {
                 .enable_h264(true)
                 .enable_bwe(Some(Bitrate::from(f64::from(START_BPS))))
                 .set_stats_interval(Some(Duration::from_millis(500)))
+                .set_send_buffer_video(4096)
                 .build(start);
             rtc.add_local_candidate(Candidate::host(place, "udp").unwrap());
             rtc
@@ -618,6 +694,198 @@ mod tests {
             }
         }
         None
+    }
+
+    /// O que quem assiste vê em um minuto.
+    #[derive(Debug, Default)]
+    struct Watched {
+        /// Paradas de mais de um quarto de segundo, por minuto, e a pior, em segundos.
+        stops: u32,
+        worst: f64,
+        /// Parte do tempo com a imagem parada.
+        frozen: f64,
+        /// Imagens inteiras pedidas de novo, por minuto.
+        whole: u32,
+        /// Do quadro sair até aparecer: o de sempre e o que quase nunca é passado, em segundos.
+        delay: [f64; 2],
+        /// A taxa em que a imagem ficou, em milhões de bits por segundo.
+        rate: f64,
+        /// Parte do tempo com cada pacote indo duas vezes.
+        twice: f64,
+    }
+
+    /// Um minuto de tela, com as regras de quem envia e de quem assiste.
+    fn follow(net: Net, seed: u64, target: u32) -> Watched {
+        let start = Instant::now();
+        let places = ["1.1.1.1:1000", "2.2.2.2:2000"].map(|place| place.parse().unwrap());
+        let (mut both, video) = connect(start, places);
+        let mut luck = Luck(0x9E37_79B9_7F4A_7C15 ^ (seed << 40) ^ seed);
+        let ways = [(); 2].map(|()| Way {
+            free: 0.0,
+            last: 0.0,
+            paused_until: 0.0,
+            next_pause: luck.around(net.pause.1),
+        });
+        let flying = BinaryHeap::new();
+        let mut lab = Lab { start, net, luck, ways, flying, count: 0, sent: 0.0, lost: 0.0 };
+        let mut band = Band::new(start);
+        let (mut frame, mut tick, mut now) = (1.0, 0.0, 0.0_f64);
+        let (mut wanted, mut last_whole, mut asked) = (true, -9.0, -9.0);
+        let (mut lost, mut last_shown) = (true, 10.0_f64);
+        let mut twice = 0.0;
+        let mut echoes: Vec<(f64, f64)> = Vec::new();
+        let (mut all, mut delays, mut rates) = (Watched::default(), Vec::new(), Vec::new());
+        while now < 70.0 {
+            let mut seen = Vec::new();
+            let mut wakes = [0.0; 2];
+            for who in 0..2 {
+                wakes[who] = loop {
+                    match both[who].poll_output().unwrap() {
+                        Output::Timeout(at) => break at.duration_since(start).as_secs_f64(),
+                        Output::Transmit(packet) => lab.send(who, now, packet.contents.to_vec()),
+                        Output::Event(Event::KeyframeRequest(_)) => wanted = true,
+                        Output::Event(Event::EgressBitrateEstimate(BweKind::Twcc {
+                            estimate,
+                            ..
+                        })) if who == 0 => {
+                            band.estimated(estimate.as_f64(), lab.at(now));
+                        }
+                        Output::Event(Event::PeerStats(stats)) if who == 0 => {
+                            band.lost(stats.egress_loss_fraction.unwrap_or(0.0));
+                        }
+                        Output::Event(Event::MediaEgressStats(stats)) if who == 0 => {
+                            band.requested(stats.nacks, lab.at(now));
+                        }
+                        Output::Event(Event::MediaData(media)) if who == 1 => seen.push(media),
+                        Output::Event(_) => {}
+                    }
+                };
+            }
+            for media in seen {
+                let is_whole = media.data.get(4) == Some(&0x65);
+                lost = !is_whole && (lost || !media.contiguous);
+                if lost && now - asked > 0.3 {
+                    asked = now;
+                    if let Some(mut writer) = both[1].writer(video) {
+                        use str0m::media::KeyframeRequestKind;
+                        let _ = writer.request_keyframe(None, KeyframeRequestKind::Pli);
+                    }
+                }
+                if !lost && now > 10.0 {
+                    let gap = now - last_shown;
+                    if gap > 0.25 {
+                        all.stops += 1;
+                        all.frozen += gap / 60.0;
+                    }
+                    all.worst = all.worst.max(gap);
+                    delays.push(now - media.time.as_seconds());
+                    last_shown = now;
+                }
+            }
+            #[allow(clippy::cast_precision_loss)]
+            let arrives = lab.flying.peek().map_or(f64::MAX, |it| it.0.0 as f64 / 1e9);
+            let echo = echoes.iter().map(|echo| echo.0).fold(f64::MAX, f64::min);
+            let next = [wakes[0], wakes[1], arrives, echo, frame, tick];
+            now = next.into_iter().fold(f64::MAX, f64::min).max(now + 0.000_05);
+            let at = lab.at(now);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let nanos = (now * 1e9) as u64;
+            while lab.flying.peek().is_some_and(|it| it.0.0 <= nanos) {
+                let Some(Reverse((_, _, to, data))) = lab.flying.pop() else { break };
+                let (source, destination) = (places[1 - to], places[to]);
+                let contents = data.as_slice().try_into().unwrap();
+                let packet = Receive { proto: Protocol::Udp, source, destination, contents };
+                let _ = both[to].handle_input(Input::Receive(at, packet));
+                if to == 0 {
+                    break;
+                }
+            }
+            for (rtc, wake) in both.iter_mut().zip(wakes) {
+                if wake <= now {
+                    rtc.handle_input(Input::Timeout(at)).unwrap();
+                }
+            }
+            let is_usual = now >= tick;
+            if band.wants_echo(at) || is_usual {
+                let there = lab.ways[0].carry(net, &mut lab.luck, now, 60);
+                let back = there.and_then(|at| lab.ways[1].carry(net, &mut lab.luck, at, 60));
+                echoes.extend(back.map(|back| (back, now)));
+            }
+            echoes.retain(|(back, sent)| {
+                if *back <= now {
+                    band.heard(Duration::from_secs_f64(now - sent), at, &mut both[0]);
+                }
+                *back > now
+            });
+            if is_usual {
+                tick += 0.5;
+                band.need(target, None, at, &mut both[0]);
+                let echo = band.twice();
+                twice += f64::from(u8::from(echo.is_some() && now > 10.0)) / 120.0;
+                if let Some(stream) = both[0].direct_api().stream_tx_by_mid(video, None) {
+                    stream.set_echo(echo);
+                }
+            }
+            if now >= frame {
+                frame += 1.0 / 60.0;
+                let rate = f64::from(band.limit(target, at));
+                if now > 10.0 {
+                    rates.push(rate / 1e6);
+                }
+                if wanted && now - last_whole >= 1.0 {
+                    (wanted, last_whole) = (false, now);
+                    all.whole += u32::from(now > 10.0);
+                    // Uma imagem inteira pesa como uns seis quadros.
+                    show_kind(&mut both[0], video, (at, now), rate / 80.0, 0x65);
+                } else {
+                    let bytes = rate / 480.0 * (0.7 + lab.luck.around(0.3));
+                    show(&mut both[0], video, (at, now), bytes);
+                }
+            }
+        }
+        // O que ficou parado até o fim também conta.
+        all.frozen += (now - last_shown) / 60.0;
+        all.worst = all.worst.max(now - last_shown);
+        delays.sort_by(f64::total_cmp);
+        if !delays.is_empty() {
+            all.delay = [delays[delays.len() / 2], delays[delays.len() * 95 / 100]];
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let rate = rates.iter().sum::<f64>() / rates.len() as f64;
+        (all.rate, all.twice) = (rate, twice);
+        all
+    }
+
+    /// O que se perde em uma rota de um lado ao outro do planeta não para a imagem. Antes, com uma perda
+    /// em mil, ela ficava parada a maior parte do tempo: o reenvio chegava quando ninguém o aceitava mais.
+    #[test]
+    fn a_friend_far_away_still_sees_the_screen_move() {
+        let far = Net { delay: 0.1565, ..FAST };
+        let near = Net { delay: 0.045, ..FAST };
+        let tight = |capacity| Net { loss: 0.01, capacity: [capacity; 2], ..far };
+        // A rede, o que a imagem pede, quanto dela pode ficar parada e a menor taxa aceita.
+        for (name, net, target, frozen, rate) in [
+            ("90 ms, 0,1%", Net { loss: 0.001, ..near }, 20_000_000, 0.02, 19.0),
+            ("90 ms, 1%", Net { loss: 0.01, ..near }, 20_000_000, 0.08, 19.0),
+            ("313 ms, limpa", far, 20_000_000, 0.01, 19.0),
+            ("313 ms, 0,1%", Net { loss: 0.001, ..far }, 6_000_000, 0.03, 5.5),
+            ("313 ms, 0,1%, forte", Net { loss: 0.001, ..far }, 20_000_000, 0.03, 15.0),
+            ("313 ms, 1%", Net { loss: 0.01, ..far }, 6_000_000, 0.1, 5.5),
+            ("313 ms, 1%, forte", Net { loss: 0.01, ..far }, 20_000_000, 0.2, 15.0),
+            // Sem lugar para as duas vias, a qualidade cede, e a imagem anda.
+            ("313 ms, 1%, cabem 20", tight(20e6), 20_000_000, 0.15, 5.0),
+            ("313 ms, 1%, cabem 8", tight(8e6), 6_000_000, 0.15, 2.0),
+            ("313 ms, 1%, cabem 4", tight(4e6), 6_000_000, 0.2, 1.2),
+        ] {
+            for seed in 1..=2 {
+                let seen = follow(net, seed, target);
+                println!("{name}: {seen:.3?}");
+                assert!(seen.frozen < frozen && seen.rate > rate, "{name}: {seen:?}");
+                // De graça onde não precisa.
+                let is_needed = net.delay > 0.1 && net.loss > 0.0;
+                assert_eq!(seen.twice > 0.5, is_needed, "{name}: {seen:?}");
+            }
+        }
     }
 
     /// Parada ou em movimento, a primeira imagem sempre aparece, mesmo com pacotes se perdendo.

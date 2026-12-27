@@ -9,6 +9,7 @@ cryoglyph = { path = "vendor/cryoglyph" }
 iced_wgpu = { path = "vendor/iced_wgpu" }
 iced_winit = { path = "vendor/iced_winit" }
 sctp-proto = { path = "vendor/sctp-proto" }
+str0m = { path = "vendor/str0m" }
 windows-capture = { path = "vendor/windows-capture" }
 
 [workspace.package]
