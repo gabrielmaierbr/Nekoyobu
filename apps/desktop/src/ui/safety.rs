@@ -1,7 +1,7 @@
 //! Registro das conversas, denúncia, bloqueio e termos de uso.
 
 use iced::widget::image::Handle;
-use iced::widget::{column, container, mouse_area, opaque, responsive, row, scrollable, text};
+use iced::widget::{column, container, mouse_area, opaque, responsive, row, text};
 use iced::{Center, Element, Fill, Padding};
 use nekoyobu_i18n::Texts;
 use nekoyobu_network::PublicKey;
@@ -15,7 +15,7 @@ use super::reach::toggle;
 use super::sheet::{columns, entry, group, head, head_with, ruled, sheet};
 use super::theme::{self, Kind};
 use super::widgets::{
-    action, caption, card, field, footer, option, quiet, select, shorten, small, title,
+    action, caption, card, field, footer, option, quiet, rolling, select, shorten, small, title,
 };
 use super::{fonts, preferences};
 use crate::app::Message;
@@ -225,7 +225,7 @@ fn window<'a>(
     let view = responsive(move |space| {
         // O espaço à direita é da barra de rolagem.
         let content = container(content()).padding(Padding::ZERO.right(14));
-        let body = scrollable(content).style(theme::scroll);
+        let body = rolling(content);
         let body = container(body).max_height((space.height - rest).max(80.0));
         let card = card(column![body, buttons()].spacing(16)).max_width(WIDTH);
         dialog::over(frost.as_ref(), card, None)

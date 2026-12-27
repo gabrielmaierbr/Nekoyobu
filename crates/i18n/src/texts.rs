@@ -416,7 +416,6 @@ pub struct UpdateTexts {
     pub comes_back: &'static str,
     pub version: fn(&str) -> String,
     pub auto: &'static str,
-    pub auto_hint: &'static str,
     pub check: &'static str,
     pub checking: &'static str,
     pub latest: &'static str,

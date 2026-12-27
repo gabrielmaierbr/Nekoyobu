@@ -93,6 +93,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         open: nobody(),
         here: None,
         game: None,
+        tune: None,
         mood: Mood::Online,
         phrase: "",
         mute: MuteState::default(),
@@ -2426,7 +2427,6 @@ fn stranger(t: &'static Texts, is_bot: bool) -> Profile<'static> {
         listening: None,
         places: Vec::new(),
         medals: Vec::new(),
-        gives: false,
         bond: None,
         has_friends: true,
         is_blocked: false,
@@ -2434,10 +2434,9 @@ fn stranger(t: &'static Texts, is_bot: bool) -> Profile<'static> {
     }
 }
 
-/// Quem recebeu uma insígnia a mostra, e só quem criou o programa as dá e tira, com um clique.
+/// Quem recebeu uma insígnia a mostra no perfil, e só ali.
 #[test]
 fn medals_are_told_in_the_profile() {
-    use crate::app::MedalMessage;
     let seventh = nekoyobu_network::Award { kind: 1, number: 7 };
     for language in Language::ALL {
         let t = language.texts();
@@ -2445,17 +2444,8 @@ fn medals_are_told_in_the_profile() {
         let told = (t.medals.numbered)(t.medals.first, "7");
         let mut screen = simulate(has.clone().view(), USUAL);
         assert!(screen.find(told.as_str()).is_ok() && screen.find(t.medals.title).is_err());
-        // A de quem criou o programa não se dá a outra pessoa.
-        let none = Profile { gives: true, ..stranger(t, false) };
-        let mut screen = simulate(none.clone().view(), USUAL);
-        assert!(screen.find(t.medals.creator).is_err());
-        let sent = click(none.view(), USUAL, t.medals.first);
-        assert!(matches!(sent[..], [Message::Medal(MedalMessage::Give(_, 1))]), "{sent:?}");
-        let sent = click(Profile { gives: true, ..has }.view(), USUAL, t.medals.first);
-        assert!(
-            matches!(sent[..], [Message::Medal(MedalMessage::Take(_, it))] if it == seventh),
-            "{sent:?}"
-        );
+        // Na miniatura também.
+        assert!(simulate(has.small(None), USUAL).find(told.as_str()).is_ok());
     }
 }
 
@@ -3928,6 +3918,27 @@ fn photos() {
         let page = preferences(pt, tab, &sounds, &devices);
         photo(&format!("larga-{tab:?}").to_lowercase(), true, WIDE, page.view());
     }
+    for (name, t, size, update) in [
+        ("atualizar", pt, USUAL, Status::Latest),
+        ("atualizar-larga", pt, WIDE, Status::Latest),
+        ("atualizar-procurando", pt, USUAL, Status::Checking),
+        ("atualizar-baixando", pt, USUAL, Status::Downloading("0.29.0".into(), 42)),
+        ("atualizar-pronta", pt, USUAL, Status::Ready("0.29.0".into())),
+        ("atualizar-falha", pt, USUAL, Status::Failed),
+        ("atualizar-min-es", es, SMALLEST, Status::NotInstalled),
+    ] {
+        let page = Preferences {
+            update: &update,
+            in_call: true,
+            ..preferences(t, Tab::Updates, &sounds, &devices)
+        };
+        photo(name, true, size, page.view());
+    }
+    let clear = Preferences {
+        home: Home { dark: false, ..home(pt) },
+        ..preferences(pt, Tab::Updates, &sounds, &devices)
+    };
+    photo("atualizar-clara", false, USUAL, clear.view());
     let decorated = [code(PublicKey([9; 32]))];
     for (name, t, size, holder) in [
         ("insignias", pt, USUAL, ""),
@@ -4682,6 +4693,32 @@ fn photos() {
     }));
     photo("jogo-inicio", true, USUAL, Home { game: Some(game), ..home(pt) }.view());
     let with_game = |t, mini| Home { game: Some(game), mini, ..home(t) };
+    // A música, junto do jogo ou sozinha, com um nome que cabe e um que não.
+    let long = nekoyobu_network::Listening { artist: "Within Temptation".into(), ..tune() };
+    let short = nekoyobu_network::Listening {
+        player: nekoyobu_network::Player::YouTube,
+        title: "Faster".into(),
+        artist: "Ana".into(),
+        ..tune()
+    };
+    photo(
+        "musica",
+        true,
+        USUAL,
+        Home { tune: Some(&long), ..with_game(pt, Some(mini(false))) }.view(),
+    );
+    photo(
+        "musica-clara",
+        false,
+        USUAL,
+        Home { tune: Some(&short), dark: false, ..home(pt) }.view(),
+    );
+    photo(
+        "musica-min-es",
+        true,
+        SMALLEST,
+        Home { tune: Some(&short), ..with_game(es, None) }.view(),
+    );
     photo("jogo-chamada", true, USUAL, with_game(pt, Some(mini(false))).view());
     photo("jogo-min-es", false, SMALLEST, with_game(es, None).view());
     let again =
@@ -5069,7 +5106,6 @@ fn photos() {
             grades: vec![("guarda", 2), ("mesa", 4)],
         }],
         medals: vec![nekoyobu_network::Award { kind: 1, number: 7 }],
-        gives: false,
         bond,
         has_friends: true,
         is_blocked: false,
@@ -5102,17 +5138,6 @@ fn photos() {
             true,
             USUAL,
             Profile { screen: Some((PeerId(1), false)), ..shown(pt, None, Some(Bond::Friends)) },
-        ),
-        (
-            "perfil-dar",
-            pt,
-            true,
-            USUAL,
-            Profile {
-                medals: Vec::new(),
-                gives: true,
-                ..shown(pt, Some(&wide), Some(Bond::Friends))
-            },
         ),
         (
             "perfil-criador",

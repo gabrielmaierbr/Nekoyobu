@@ -3,10 +3,10 @@
 
 use std::time::Duration;
 
-use iced::widget::{column, container, row, space, text};
-use iced::{Center, Element, Fill, Padding, Size};
+use iced::widget::{Text, column, container, row, space, text};
+use iced::{Center, Element, Fill, Padding, Size, Theme};
 use nekoyobu_i18n::Texts;
-use nekoyobu_network::Person;
+use nekoyobu_network::{Listening, Person};
 use nekoyobu_session::MuteState;
 
 use super::button::{Button, button};
@@ -15,6 +15,7 @@ use super::frame::bar;
 use super::home::Home;
 use super::hubs::{HubView, tool};
 use super::icons::{self, Icon};
+use super::marquee::marquee;
 use super::menu::{Menu, Target, opener, spot, with_menu};
 use super::motion::enter;
 use super::share::ShareMessage;
@@ -202,7 +203,8 @@ impl<'a> Shell<'a> {
             let tools = voice_tools(self.home.t, self.home.mute);
             let tools = tools.map(|(tool, label)| hinted(tool, label));
             let tools = (!has_dock).then(|| column(tools).spacing(2));
-            let me = column![].push(game).push(self.home.my_tile()).push(tools);
+            let tune = self.home.tune.map(tune_tile);
+            let me = column![].push(tune).push(game).push(self.home.my_tile()).push(tools);
             let me = me.push(self.home.gear());
             let me = me.spacing(6).align_x(Center);
             let me = container(me).padding([9, 0]).center_x(Fill).style(theme::block);
@@ -224,6 +226,7 @@ impl<'a> Shell<'a> {
         };
         let mini = self.mini().map(|mini| self.call(mini));
         column![block(enter(shown, list))]
+            .push(self.home.tune.map(|tune| self.tune(tune)))
             .push(self.home.game.map(|game| self.game(&game.source.name)))
             .push(mini)
             .push(self.home.me())
@@ -254,6 +257,18 @@ impl<'a> Shell<'a> {
         let line = line.push(share).spacing(10).align_y(Center);
         let line = container(line).padding(Padding::from([0, 9]).left(15)).center_y(GAME);
         with_menu(line.width(Fill).style(theme::block), Target::Game)
+    }
+
+    /// O que toca neste computador, como o jogo aberto. O nome que não cabe anda até o fim.
+    fn tune(self, tune: &Listening) -> Element<'a, Message> {
+        let style = |words: Text<'a, Theme>| {
+            words.size(13).font(fonts::SEMIBOLD).style(theme::tinted(|c| c.secondary))
+        };
+        let words = marquee(heard(tune), style, self.home.portraits.is_still);
+        let line = row![super::friends::player_mark(tune.player, 18.0), words];
+        let line = line.spacing(10).align_y(Center);
+        let line = container(line).padding(Padding::from([0, 15])).center_y(GAME);
+        line.width(Fill).style(theme::block).into()
     }
 
     /// O mesmo, onde só cabe o ícone.
@@ -300,6 +315,21 @@ impl<'a> Shell<'a> {
         let content = column![head, tools].spacing(8);
         container(content).padding(9).width(Fill).style(theme::block).into()
     }
+}
+
+/// O artista e a faixa.
+fn heard(tune: &Listening) -> String {
+    if tune.artist.is_empty() {
+        tune.title.clone()
+    } else {
+        format!("{} - {}", tune.artist, tune.title)
+    }
+}
+
+/// O que toca, onde só cabe o ícone.
+fn tune_tile<'a>(tune: &Listening) -> Element<'a, Message> {
+    let icon = container(super::friends::player_mark(tune.player, 18.0));
+    hint::hint(icon.center(theme::CONTROL_SMALL), heard(tune), hint::Side::Above)
 }
 
 #[cfg(test)]

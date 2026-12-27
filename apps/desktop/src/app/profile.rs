@@ -344,7 +344,6 @@ impl App {
             },
             places: places.collect(),
             medals: self.portraits.medals.of(key),
-            gives: self.mint.is_some() && !is_bot,
             bond: friend.map(|friend| friend.bond),
             has_friends: self.settings.interface.friends,
             is_blocked,

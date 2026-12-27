@@ -310,6 +310,8 @@ pub enum Kind {
     Secondary,
     /// Ação discreta, sem moldura.
     Quiet,
+    /// Só o texto, que leva a uma página.
+    Link,
     /// Encerra algo de vez.
     Danger,
     /// O microfone desligado de propósito.
@@ -383,6 +385,10 @@ pub fn look(kind: Kind, touch: Touch, c: &Colors) -> Look {
             let icon = when(hovered, c.accent, c.text);
             (when(hovered, lit, c.elevated), edge, c.text, icon)
         }
+        Kind::Link => {
+            let ink = when(hovered, c.text, c.accent);
+            (none, none, ink, ink)
+        }
         Kind::Quiet => {
             let ink = when(hovered, c.text, c.secondary);
             (when(pressed, c.pressed, when(hovered, c.hover, none)), none, ink, ink)
@@ -449,6 +455,19 @@ pub fn sheet(theme: &Theme) -> container::Style {
     let c = colors(theme);
     let border = border::rounded(SHEET).width(1).color(c.edge);
     container::Style { border, ..container::background(c.surface) }
+}
+
+/// Um cartão com a cor da marca saindo de um canto.
+pub fn branded(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    let over = |alpha| super::motion::mix(c.surface, c.accent, alpha);
+    let fall = iced::gradient::Linear::new(iced::Degrees(115.0))
+        .add_stop(0.0, over(0.17))
+        .add_stop(0.45, over(0.04))
+        .add_stop(0.75, over(0.0));
+    let border = border::rounded(SHEET).width(1).color(c.edge);
+    let fill = iced::Background::Gradient(fall.into());
+    container::Style { border, ..container::background(fill) }
 }
 
 /// O quadradinho de um ícone de destaque.
@@ -899,7 +918,7 @@ pub fn scroll(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
     for rail in [&mut style.vertical_rail, &mut style.horizontal_rail] {
         rail.background = None;
         rail.scroller.background = if active { c.muted } else { c.strong_edge }.into();
-        rail.scroller.border = border::rounded(4);
+        rail.scroller.border = border::rounded(2);
     }
     style
 }

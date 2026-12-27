@@ -142,8 +142,6 @@ pub struct Portraits {
     heard_keys: HashMap<PublicKey, Instant>,
     /// As insígnias que se veem ao lado dos nomes.
     pub medals: Medals,
-    /// Quem sou eu, para a minha também aparecer.
-    pub me: Option<PublicKey>,
 }
 
 /// Até soltar os quadros. Quem só foi ver outra janela não espera nada ao voltar.

@@ -6,7 +6,7 @@ use iced::widget::image::{Handle, Image};
 use iced::widget::{column, container, row, space, stack, text};
 use iced::{Center, Element, Fill, Padding};
 use nekoyobu_i18n::Texts;
-use nekoyobu_network::{Listening, Mood, Playing, PublicKey};
+use nekoyobu_network::{Listening, Mood, Player, Playing, PublicKey};
 use nekoyobu_storage::{Bond, Folder, Friend};
 
 use super::button::{button, mark};
@@ -285,7 +285,9 @@ impl<'a> FriendsView<'a> {
         let (t, circle) = (&self.t.friends, self.circle);
         let folder = super::hubs::tool(Icon::Folder, Kind::Quiet)
             .on_press(send(FriendsMessage::Name(Some(Naming::default()))));
-        let add = super::hubs::tool(Icon::Friend, Kind::Primary)
+        // Aceso só enquanto o campo do ID está à mostra.
+        let kind = if circle.adding { Kind::Selected } else { Kind::Secondary };
+        let add = super::hubs::tool(Icon::Friend, kind)
             .on_press(send(FriendsMessage::Adding(!circle.adding)));
         let name = text(t.title).size(17).font(fonts::BOLD).width(Fill);
         let head = row![name, hinted(folder, t.folder_new), hinted(add, t.add_title)].spacing(6);
@@ -493,8 +495,6 @@ impl<'a> FriendsView<'a> {
             _ => |c| c.secondary,
         };
         let name = name.wrapping(text::Wrapping::None).style(theme::tinted(color));
-        let medal = super::medal::mark(self.t, &self.portraits.medals, key);
-        let name = row![name].push(medal).spacing(6).align_y(Center);
         let words = column![name].push(status).spacing(1).width(Fill);
         let face = self.face(&friend.name, index + 1, key, live.map(|(_, live)| live), mood);
         let quiet = key.filter(|key| self.circle.quiet.contains(key));
@@ -667,8 +667,16 @@ pub fn phrase_line<'a>(phrase: &str, letters: usize) -> Element<'a, Message> {
 pub fn tune_line<'a>(tune: &Listening) -> Element<'a, Message> {
     let name = caption(tune.title.clone()).wrapping(text::Wrapping::None);
     let name = container(name.style(theme::tinted(|c| c.success))).clip(true).width(Fill);
-    let mark = super::icons::icon(Icon::Music, 12.0, |c| c.success);
-    row![mark, name].spacing(6).align_y(Center).into()
+    row![player_mark(tune.player, 12.0), name].spacing(6).align_y(Center).into()
+}
+
+/// O programa em que se ouve, na cor dele.
+pub fn player_mark<'a>(player: Player, size: f32) -> Element<'a, Message> {
+    let (icon, color): (_, Pick) = match player {
+        Player::Spotify => (Icon::Spotify, |c| c.success),
+        Player::YouTube => (Icon::YtMusic, |c| c.danger),
+    };
+    super::icons::icon(icon, size, color).into()
 }
 
 /// Há quanto tempo se joga, sem contar os segundos.

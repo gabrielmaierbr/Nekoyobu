@@ -49,9 +49,13 @@ icons! {
     EyeOff => r#"<path d="M9.9 4.7A10 10 0 0 1 12 4.5c6.5 0 10.5 7.5 10.5 7.5a19 19 0 0 1-2.7 3.6M6.3 6.3A18 18 0 0 0 1.5 12S5.5 19.5 12 19.5a10 10 0 0 0 5.2-1.5M9.7 9.7a3.2 3.2 0 0 0 4.6 4.6M2 2l20 20"/>"#,
     File => r#"<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>"#,
     Folder => r#"<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><path d="M12 11v6M9 14h6"/>"#,
+    Files => r#"<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><path d="M2 10h20"/>"#,
     Forward => r#"<path d="M9 5l7 7-7 7"/>"#,
     Forbidden => r#"<circle cx="12" cy="12" r="10"/><path d="M4.93 4.93l14.14 14.14"/>"#,
     Gear => r#"<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>"#,
+    // O fundo cheio, e o desenho vazado nele: a cor é uma só.
+    Spotify => r##"<mask id="m"><path stroke="none" fill="#fff" d="M0 0h24v24H0z"/><path stroke="#000" stroke-width="1.7" d="M6.7 9.3c3.7-1.1 7.7-.7 11 1.2M7.3 12.5c3-.9 6.3-.5 9.1 1.1M7.9 15.5c2.4-.6 4.9-.3 7.1.9"/></mask><circle cx="12" cy="12" r="10.5" stroke="none" fill="#fff" mask="url(#m)"/>"##,
+    YtMusic => r##"<mask id="m"><path stroke="none" fill="#fff" d="M0 0h24v24H0z"/><circle cx="12" cy="12" r="6" stroke="#000" stroke-width="1.4"/><path stroke="none" fill="#000" d="M10.2 8.9l5.2 3.1-5.2 3.1z"/></mask><circle cx="12" cy="12" r="10.5" stroke="none" fill="#fff" mask="url(#m)"/>"##,
     Clock => r#"<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>"#,
     Moment => r#"<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/>"#,
     Moon => r#"<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>"#,
@@ -147,6 +151,11 @@ pub const CAT_TO_NAME: f32 = (NAME + 5.0) * CAT / DRAWN;
 /// O nome da marca, sem o gato. É o mesmo desenho, visto a partir de onde o gato acaba: o gato fica à
 /// parte, para não sair do lugar quando o nome some.
 pub fn name<'a>(dark: bool) -> Svg<'a, Theme> {
+    named(dark, 1.0)
+}
+
+/// O mesmo, tantas vezes maior.
+pub fn named<'a>(dark: bool, times: f32) -> Svg<'a, Theme> {
     let (on_dark, on_light) = (
         include_bytes!("../../../../assets/brand/logo-fundo-escuro.svg"),
         include_bytes!("../../../../assets/brand/logo-fundo-claro.svg"),
@@ -156,7 +165,7 @@ pub fn name<'a>(dark: bool) -> Svg<'a, Theme> {
     let file = String::from_utf8_lossy(file)
         .replacen("viewBox=\"0 0 554 112\"", &format!("viewBox=\"{NAME} 0 {width} 112\""), 1)
         .replacen("width=\"554\"", &format!("width=\"{width}\""), 1);
-    let scale = CAT / DRAWN;
+    let scale = times * CAT / DRAWN;
     svg(svg::Handle::from_memory(file.into_bytes())).height(112.0 * scale).width(width * scale)
 }
 

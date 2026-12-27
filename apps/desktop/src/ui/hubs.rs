@@ -1,7 +1,7 @@
 //! Páginas dos servidores de grupo: criar, entrar, conversar e gerenciar.
 
 use iced::widget::image::Handle;
-use iced::widget::{column, container, mouse_area, row, scrollable, space, text};
+use iced::widget::{column, container, mouse_area, row, space, text};
 use iced::{Center, Element, Fill, Padding};
 use nekoyobu_hub::{
     Access, Channel, Doing, Grade, Invitation, Member, Mode, Mood, Phase, Power, Refusal, Role,
@@ -27,7 +27,8 @@ use super::shell::{GAP, Shell, block, line};
 use super::stage::{Status, voice_of};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{
-    action, avatar, caption, card, field, footer, input, quiet, scroll, shorten, small, title,
+    action, avatar, caption, card, field, footer, input, quiet, rolling, scroll, shorten, small,
+    title,
 };
 use super::{fonts, hint};
 use crate::app::{
@@ -642,9 +643,8 @@ impl<'a> HubView<'a> {
         let edits = edits.filter(|(of, _)| *of == id).map_or(&[][..], |(_, all)| all);
         let edits = edits.iter().map(|edit| version(when(edit.at), &edit.text));
         let list = column![].extend(first).extend(edits).spacing(8);
-        let list = scrollable(container(list).padding(Padding::ZERO.right(12)));
-        let list =
-            container(glide(list.anchor_bottom().style(theme::scroll).width(Fill))).max_height(360);
+        let list = rolling(container(list).padding(Padding::ZERO.right(12)));
+        let list = container(glide(list.anchor_bottom().width(Fill))).max_height(360);
         let close = action(self.t.actions.dismiss, Kind::Secondary, theme::MEDIUM);
         let close = close.on_press(send(HubMessage::Open(None)));
         let close = container(close).align_right(Fill);
@@ -1370,8 +1370,8 @@ impl<'a> HubView<'a> {
         let groups = groups.into_iter().map(|group| column(group).into());
         let list = column![].push(older).extend(groups).extend(unsent).spacing(12);
         // Presa embaixo: a mensagem nova aparece, a não ser que a pessoa esteja lendo acima.
-        let list = scrollable(container(list).padding(16));
-        glide(list.anchor_bottom().style(theme::scroll).width(Fill).height(Fill))
+        let list = rolling(container(list).padding(16));
+        glide(list.anchor_bottom().width(Fill).height(Fill))
     }
 
     fn said(
@@ -1678,8 +1678,6 @@ impl<'a> HubView<'a> {
         let dash = (role.is_some() && away.is_some()).then(|| caption("·"));
         let status = (role.is_some() || away.is_some())
             .then(|| row![].push(role.map(caption)).push(dash).push(away).spacing(4));
-        let medal = super::medal::mark(self.t, &self.portraits.medals, Some(member.key));
-        let name = row![name].push(medal).spacing(6).align_y(Center);
         let words = column![name].push(status).push(grades).push(phrase).spacing(1);
         let dot = container(space()).width(12).height(12).style(theme::dot(mood));
         let dot = container(dot).align_right(Fill).align_bottom(Fill);

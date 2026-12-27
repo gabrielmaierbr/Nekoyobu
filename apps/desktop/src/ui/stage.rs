@@ -373,15 +373,6 @@ impl<'a> Stage<'a> {
         let detail = self.detail(tile, is_focused).filter(|_| !is_tight);
         let (sound, ping) = (sound.filter(|_| !is_tight), ping.filter(|_| !is_tight));
         let most = if is_tight { 3 } else { MOST_WATCHERS };
-        let key = match owner {
-            Owner::Camera(Some(id)) | Owner::Person(Some(id)) => {
-                self.person(Some(id)).and_then(|person| person.identity)
-            }
-            Owner::Camera(None) | Owner::Person(None) => self.portraits.me,
-            _ => None,
-        };
-        let medal = super::medal::mark(self.t, &self.portraits.medals, key);
-        let title = row![title].push(medal).spacing(6).align_y(Center);
         row![container(title).width(Fill).clip(true)]
             .push(self.watchers(tile, most))
             .push(detail.map(|detail| caption(detail).wrapping(text::Wrapping::None)))

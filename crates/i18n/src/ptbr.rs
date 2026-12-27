@@ -382,7 +382,6 @@ pub(crate) static TEXTS: Texts = Texts {
         comes_back: "Você sai da sala por alguns segundos e volta sozinho.",
         version: |a0| format!("Versão {a0}"),
         auto: "Atualizar automaticamente",
-        auto_hint: "O aplicativo baixa a atualização durante o uso e instala quando você abre de novo. A chamada continua sem interrupções.",
         check: "Procurar agora",
         checking: "Procurando…",
         latest: "Você está na versão mais recente.",
@@ -396,8 +395,8 @@ pub(crate) static TEXTS: Texts = Texts {
         install: "Reiniciar",
         not_installed: "Não deu para trocar o programa. Veja se a pasta dele permite gravar.",
         news: "Novidades",
-        news_hint: "Veja o que mudou na versão mais recente do Nekoyobu.",
-        see_news: "Ver as novidades",
+        news_hint: "Veja o que mudou na versão mais recente.",
+        see_news: "Ver novidades",
     },
     about: AboutTexts {
         tab: "Sobre",

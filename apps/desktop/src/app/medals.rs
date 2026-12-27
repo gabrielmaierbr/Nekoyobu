@@ -109,10 +109,8 @@ mod tests {
         let ids = keys.map(nekoyobu_network::code);
         // Sem a chave, os botões nem aparecem, e o pedido não faz nada.
         let _ = leo.update(Message::Medal(MedalMessage::Give(ids[1].clone(), 0)));
-        assert!(!leo.profile_of(keys[0]).gives);
         assert!(leo.portraits.medals.of(keys[1]).is_empty());
         ana.mint = Some(Arc::new(mint));
-        assert!(ana.profile_of(keys[1]).gives);
         let _ = ana.update(Message::Medal(MedalMessage::Give(ids[0].clone(), 0)));
         let _ = ana.update(Message::PrepareRoom);
         let _ = ana.update(Message::Enter);

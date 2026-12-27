@@ -14,7 +14,9 @@ use super::menu::{self, Item, Target, Wish};
 use super::picker;
 use super::shell::line;
 use super::theme::{self, Kind};
-use super::widgets::{action, caption, footer, input, quiet, scroll, shorten, small, title};
+use super::widgets::{
+    action, caption, footer, input, quiet, rolling, scroll, shorten, small, title,
+};
 use super::{call::Side, fonts};
 use crate::app::extra::ExtraMessage;
 use crate::app::{HubDialog, HubLive, HubMessage, Message, Which};
@@ -62,7 +64,7 @@ pub fn up_to<'a>(
 ) -> Element<'a, Message> {
     let room = if is_long { 14.0 } else { 0.0 };
     let content = container(content).padding(Padding::ZERO.right(room));
-    let list = iced::widget::scrollable(content).style(theme::scroll).width(Fill);
+    let list = rolling(content).width(Fill);
     container(super::motion::glide(list)).max_height(most).into()
 }
 

@@ -1,6 +1,6 @@
 //! O que cuida de um servidor: a segunda verificação, o IP escondido e o registro da administração.
 
-use iced::widget::{column, container, row, scrollable, text};
+use iced::widget::{column, container, row, text};
 use iced::{Center, Element, Fill, Padding};
 use nekoyobu_hub::{Deed, Penalty, Record, Role};
 use nekoyobu_i18n::Texts;
@@ -11,7 +11,9 @@ use super::icons::Icon;
 use super::motion::glide;
 use super::sheet::{head, head_with, sheet};
 use super::theme::{self, Kind};
-use super::widgets::{action, caption, card, footer, input, option, quiet, shorten, small, title};
+use super::widgets::{
+    action, caption, card, footer, input, option, quiet, rolling, shorten, small, title,
+};
 use crate::app::{HubDialog, HubLive, HubMessage, HubPage, Message};
 
 /// O desenho que o celular lê, em pontos.
@@ -251,8 +253,8 @@ impl<'a> HubView<'a> {
         });
         let empty = (log.is_some() && all.is_empty()).then(|| quiet(t.log_empty));
         let list = column(all.iter().map(line)).push(empty).push(older).spacing(6);
-        let list = scrollable(container(list).padding(Padding::ZERO.right(12)));
-        let list = container(glide(list.style(theme::scroll).width(Fill))).max_height(420);
+        let list = rolling(container(list).padding(Padding::ZERO.right(12)));
+        let list = container(glide(list.width(Fill))).max_height(420);
         let close = action(self.t.actions.dismiss, Kind::Secondary, theme::MEDIUM)
             .on_press(send(HubMessage::Open(None)));
         column![title(t.log), list, container(close).align_right(Fill)].spacing(16).into()

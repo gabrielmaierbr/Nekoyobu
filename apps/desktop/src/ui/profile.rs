@@ -1,7 +1,7 @@
 //! A prévia do perfil de alguém: a imagem larga, a foto, quem é e o que dá para fazer.
 
 use iced::widget::image::{Handle, Image};
-use iced::widget::{column, container, row, scrollable, space, stack, text};
+use iced::widget::{column, container, row, space, stack, text};
 use iced::{Center, ContentFit, Element, Fill, Padding, Shrink, border};
 use nekoyobu_i18n::Texts;
 use nekoyobu_network::{Award, Listening, Mood, PeerId, Player, Playing, PublicKey, shown_id};
@@ -9,11 +9,11 @@ use nekoyobu_storage::Bond;
 
 use super::button::button;
 use super::fonts;
-use super::friends::{FriendsMessage, mood_line, playing_line};
+use super::friends::{FriendsMessage, game_mark, mood_line, played, player_mark};
 use super::icons::{self, Icon};
 use super::menu::{Menu, Target};
 use super::theme::{self, Kind, Voice};
-use super::widgets::{action, avatar, caption, shorten, small};
+use super::widgets::{action, avatar, caption, rolling, shorten};
 use crate::app::{Message, ProfileMessage, mood_name};
 use crate::portraits::Shape;
 
@@ -66,8 +66,6 @@ pub struct Profile<'a> {
     pub phrase: Option<&'a str>,
     pub places: Vec<Place<'a>>,
     pub medals: Vec<Award>,
-    /// Este é o computador de quem dá insígnias.
-    pub gives: bool,
     /// O que há entre nós na lista de amigos.
     pub bond: Option<Bond>,
     /// A lista de amigos está ligada.
@@ -142,13 +140,27 @@ fn tune<'a>(t: &'a Texts, tune: &'a Listening, cover: Option<&'a Handle>) -> Ele
         Player::Spotify => t.friends.listening,
         Player::YouTube => t.friends.listening_youtube,
     };
-    let label = row![
-        icons::icon(Icon::Music, 12.0, |c| c.success),
-        caption(name).style(theme::tinted(|c| c.success))
-    ];
+    let label =
+        row![player_mark(tune.player, 14.0), caption(name).style(theme::tinted(|c| c.success))];
     let label = label.spacing(6).align_y(Center);
     let all = column![label, head.spacing(10).align_y(Center)].push(bar).spacing(8);
     container(all).padding(10).width(Fill).style(theme::inset).into()
+}
+
+/// O jogo aberto, em uma linha: qual é, à esquerda, e há quanto tempo, à direita.
+fn game<'a>(playing: &Playing, icon: Option<&Handle>) -> Element<'a, Message> {
+    let name = text(playing.name.clone()).size(13).font(fonts::BOLD);
+    let name = container(name.wrapping(text::Wrapping::None)).width(Fill).clip(true);
+    let time = caption(played(playing)).wrapping(text::Wrapping::None);
+    let clock = icons::icon(Icon::Clock, 12.0, |c| c.secondary);
+    let time = row![clock, time].spacing(5).align_y(Center);
+    row![game_mark(icon, 18.0, |c| c.success), name, time].spacing(9).align_y(Center).into()
+}
+
+/// Mudar o meu perfil.
+fn pencil<'a>(t: &'a Texts, message: Message) -> Element<'a, Message> {
+    let pencil = super::hubs::tool(Icon::Pencil, Kind::Secondary).on_press(message);
+    super::call::hinted(pencil, t.settings.configure)
 }
 
 /// O que alguém transmite, em uma imagem parada desta largura.
@@ -164,8 +176,10 @@ const SMALL_WIDE: f32 = 56.0;
 const SMALL_RAISED: f32 = 32.0;
 /// A imagem larga cresce para o efeito em volta da foto caber.
 const SMALL_AROUND: f32 = 86.0;
+/// O lugar das opções de status abertas.
+const MOODS: f32 = 200.0;
 
-/// O que só aparece na minha: o status que escolhi, e onde o menu dele se abre.
+/// O que só aparece na minha: o status que escolhi, e onde o menu de por quanto tempo se abre.
 #[derive(Debug, Clone, Copy)]
 pub struct Mine {
     pub chosen: Mood,
@@ -177,7 +191,6 @@ pub struct Mine {
 impl<'a> Profile<'a> {
     /// O perfil em pouco espaço: quem é, como está, o que joga e o que ouve.
     pub fn small(self, mine: Option<Mine>) -> Element<'a, Message> {
-        let mine = mine.map(|mine| self.mine(mine));
         self.card(None, mine)
     }
 
@@ -188,11 +201,7 @@ impl<'a> Profile<'a> {
     }
 
     /// `watch` fica junto da imagem do que ela transmite.
-    fn card(
-        self,
-        watch: Option<Element<'a, Message>>,
-        last: Option<Element<'a, Message>>,
-    ) -> Element<'a, Message> {
+    fn card(self, watch: Option<Element<'a, Message>>, mine: Option<Mine>) -> Element<'a, Message> {
         let top = border::Radius::default().top(theme::RADIUS - 1.0);
         let tall = if self.effect.is_some() { SMALL_AROUND } else { SMALL_WIDE };
         let wide = container(banner(self.banner, self.index, top)).width(Fill).height(tall);
@@ -206,72 +215,92 @@ impl<'a> Profile<'a> {
         let side = if self.effect.is_some() { 32.0 } else { 14.0 };
         let above = tall - SMALL_RAISED;
         let face = container(face).padding(Padding::ZERO.top(above).left(side - RING));
-        let name = text(shorten(&self.name, 22)).size(16).font(fonts::BOLD).line_height(1.2);
+        let letters = if mine.is_some() { 16 } else { 22 };
+        let name = text(shorten(&self.name, letters)).size(16).font(fonts::BOLD).line_height(1.2);
         let name = name.wrapping(text::Wrapping::None);
         let name = row![name].push(super::hubs::bot_tag(self.t, self.is_bot));
-        let status = mood_line(self.t, self.mood, self.t.friends.offline);
-        let who = column![name.spacing(8).align_y(Center), status].spacing(1);
+        let status = match mine {
+            Some(mine) => self.status(mine),
+            None => mood_line(self.t, self.mood, self.t.friends.offline),
+        };
+        let who = column![name.spacing(8).align_y(Center), status].spacing(1).width(Fill);
+        let close = |message| Message::Chosen(Box::new(message));
+        let edit = mine.map(|_| pencil(self.t, close(Message::OpenProfile)));
+        let who = row![who].push(edit).align_y(Center);
         // Ao lado da foto, embaixo da imagem larga.
-        let beside = Padding::ZERO.top(tall + 3.0).left(side + SMALL_FACE + RING + 8.0);
+        let left = side + SMALL_FACE + RING + 8.0;
+        let beside = Padding::ZERO.top(tall + 3.0).left(left).right(14);
         let rest = SMALL_FACE + 2.0 * RING - SMALL_RAISED;
         let wide = column![wide, space().height(rest)];
         let head = stack![wide, face, container(who).padding(beside)];
 
         let phrase = self.phrase.map(|phrase| text(phrase).size(12).line_height(1.2));
-        let playing = self.playing.map(|(playing, icon)| playing_line(playing, icon, 170.0));
-        let about = (phrase.is_some() || playing.is_some())
-            .then(|| column![].push(phrase).push(playing).spacing(3));
+        let game = self.playing.map(|(playing, icon)| game(playing, icon));
         let medal = super::medal::chips(self.t, &self.medals);
         let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover));
         let glimpse = self.glimpse.map(|it| glimpse(it, SMALL - 30.0));
-        let body = column![].push(medal).push(about).push(glimpse).push(watch).push(tune);
-        let body = body.push(last).spacing(12);
+        let has_first = medal.is_some() || phrase.is_some();
+        let does = game.is_some() || tune.is_some() || glimpse.is_some() || watch.is_some();
+        let edge = (has_first && does).then(super::shell::line);
+        let body = column![].push(medal).push(phrase).push(edge);
+        let body = body.push(game).push(glimpse).push(watch).push(tune).spacing(12);
         let body = container(body).padding(Padding::new(14.0).top(10));
-        let content = scrollable(column![head, super::halo::front(body)]);
-        let content = content.style(theme::scroll).height(Shrink);
+        let content = rolling(column![head, super::halo::front(body)]).height(Shrink);
+        let menu = mine.filter(|mine| mine.is_open).map(|mine| self.moods(mine));
+        // As opções abrem por cima, e o cartão cresce se elas não couberem nele.
+        let from = tall + 44.0;
+        let least = if menu.is_some() { from + MOODS } else { 0.0 };
+        let content = row![space().height(least), content];
+        let away = menu.is_some().then(|| {
+            let away = iced::widget::mouse_area(space().width(Fill).height(Fill));
+            away.on_press(Message::ShowMoods(false))
+        });
+        let menu =
+            menu.map(|menu| container(menu).padding(Padding::ZERO.top(from).left(left - 8.0)));
+        let content = stack![content].push(away).push(menu);
         container(content).width(SMALL).padding(1).style(theme::panel).into()
     }
 
-    /// O status em uma linha, que se abre para escolher outro, e ir às preferências.
-    fn mine(&self, Mine { chosen, at, is_open }: Mine) -> Element<'a, Message> {
-        let t = &self.t.moods;
-        let shown = |mood| {
-            let dot = container(space()).width(10).height(10).style(theme::dot(Some(mood)));
-            let label = text(mood_name(self.t, mood)).size(13).font(fonts::SEMIBOLD);
-            row![dot, label.wrapping(text::Wrapping::None)].spacing(8).align_y(Center)
-        };
-        let label = text(t.status).size(13).font(fonts::BOLD);
-        let label = label.style(theme::tinted(|c| c.secondary));
-        let icon = if is_open { Icon::ChevronDown } else { Icon::Forward };
-        let icon = icons::icon(icon, 12.0, |c| c.secondary);
-        let line = row![label, space::horizontal(), shown(chosen), icon].spacing(10);
-        let line = button(container(line.align_y(Center)).center_y(Fill))
-            .kind(Kind::Secondary)
-            .padding([0, 12])
-            .width(Fill)
-            .height(theme::CONTROL)
-            .on_press(Message::ShowMoods(!is_open));
-        let moods = Mood::ALL.map(|mood| {
-            let kind = if mood == chosen { Kind::Selected } else { Kind::Quiet };
-            button(container(shown(mood)).center_y(Fill))
-                .kind(kind)
-                .padding([0, 12])
+    /// O meu status, que se abre para escolher outro.
+    fn status(&self, Mine { chosen, is_open, .. }: Mine) -> Element<'a, Message> {
+        let color = theme::mood_color(Some(chosen));
+        let icon = if is_open { Icon::ChevronUp } else { Icon::ChevronDown };
+        let name = caption(mood_name(self.t, chosen)).style(theme::tinted(color));
+        let line = row![name, icons::icon(icon, 11.0, |c| c.secondary)].spacing(6);
+        let line = button(line.align_y(Center)).kind(Kind::Quiet).padding(0);
+        let line = line.on_press(Message::ShowMoods(!is_open));
+
+        line.into()
+    }
+
+    /// Os status, e por quanto tempo ficar com um que não seja o de sempre.
+    fn moods(&self, Mine { chosen, at, .. }: Mine) -> Element<'a, Message> {
+        let item = |content: Element<'a, Message>, is_chosen| {
+            button(container(content).center_y(Fill))
+                .kind(if is_chosen { Kind::Selected } else { Kind::Quiet })
+                .padding([0, 10])
                 .width(Fill)
                 .height(theme::CONTROL_SMALL)
-                .on_press(Message::Mood(mood))
-                .into()
+        };
+        let words = |label| {
+            let label = text(label).size(13).font(fonts::SEMIBOLD);
+            label.wrapping(text::Wrapping::None).width(Fill)
+        };
+        let moods = Mood::ALL.map(|mood| {
+            let dot = container(space()).width(10).height(10).style(theme::dot(Some(mood)));
+            let tick = (mood == chosen).then(|| icons::icon(Icon::Check, 13.0, |c| c.accent));
+            let line = row![dot, words(mood_name(self.t, mood))].push(tick).spacing(9);
+            item(line.align_y(Center).into(), mood == chosen).on_press(Message::Mood(mood)).into()
         });
         let until = (chosen != Mood::Online).then(|| {
             let menu = Message::Menu(Some(Menu { target: Target::MoodTime, at }));
-            small(t.how_long, Kind::Secondary, 0.0).width(Fill).on_press(menu)
+            let icon = icons::icon(Icon::Clock, 12.0, |c| c.secondary);
+            let line = row![icon, words(self.t.moods.how_long)].spacing(8).align_y(Center);
+            item(line.into(), false).on_press(menu)
         });
-        let moods = container(column(moods).spacing(2)).padding(Padding::ZERO.top(6));
-        let moods = super::motion::fold(!is_open, moods);
-        let close = |message| Message::Chosen(Box::new(message));
-        let configure = small(self.t.settings.configure, Kind::Secondary, 0.0).width(Fill);
-        let configure = configure.on_press(close(Message::OpenProfile));
-        let ends = row![].push(until).push(configure).spacing(6);
-        column![column![line, moods]].push(self.award()).push(ends).spacing(10).into()
+        let edge = until.is_some().then(super::shell::line);
+        let all = column(moods).push(edge).push(until).spacing(2);
+        super::motion::enter(1_u64, container(all).padding(6).width(184).style(theme::panel))
     }
 
     pub fn view(self) -> Element<'a, Message> {
@@ -298,8 +327,7 @@ impl<'a> Profile<'a> {
         let more = if phrase.is_some() { GAP } else { 0.0 };
         let head = stack![column![wide, space().height(rest + more)], face].push(phrase);
         let body = container(self.body()).padding(Padding::new(PADDING).top(10));
-        let content =
-            scrollable(column![head, super::halo::front(body)]).style(theme::scroll).height(Shrink);
+        let content = rolling(column![head, super::halo::front(body)]).height(Shrink);
         container(content).width(WIDTH).padding(1).style(theme::panel).into()
     }
 
@@ -308,8 +336,10 @@ impl<'a> Profile<'a> {
         let name = text(shorten(&self.name, 32)).size(20).font(fonts::BOLD);
         let name = row![name].push(super::hubs::bot_tag(self.t, self.is_bot));
         let name = name.spacing(8).align_y(Center);
+        let name =
+            row![name.width(Fill)].push(self.is_me.then(|| pencil(self.t, Message::OpenProfile)));
         let status = mood_line(self.t, self.mood, f.offline);
-        let playing = self.playing.map(|(playing, icon)| playing_line(playing, icon, 170.0));
+        let game = self.playing.map(|(playing, icon)| game(playing, icon));
         let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover));
         let copy = send(ProfileMessage::Copy);
         let copy = super::done::done(Icon::Copy, self.copied, f.copy, theme::CONTROL_SMALL, copy);
@@ -338,12 +368,12 @@ impl<'a> Profile<'a> {
             column![head].extend(places).spacing(8)
         });
         let medal = super::medal::chips(self.t, &self.medals);
-        column![column![name, status].push(playing).spacing(3)]
+        column![column![name, status].spacing(3)]
             .push(medal)
+            .push(game)
             .push(tune)
             .push(id)
             .push(places)
-            .push(self.award())
             .push(self.last())
             .spacing(14)
             .into()
@@ -360,21 +390,13 @@ impl<'a> Profile<'a> {
         Some(action(label, kind, 0.0).width(Fill).on_press(send(message)).into())
     }
 
-    /// Dar ou tirar insígnias, só no computador de quem criou o programa.
-    fn award(&self) -> Option<Element<'a, Message>> {
-        let choices = || super::medal::choices(self.t, self.key, &self.medals, self.is_me);
-        let head = text(self.t.medals.title).size(12).font(fonts::BOLD);
-        let head = head.style(theme::tinted(|c| c.secondary));
-        self.gives.then(|| column![head, choices()].spacing(8).into())
-    }
-
     /// O que dá para fazer com esta pessoa. Escrever vale para todos.
     fn last(&self) -> Option<Element<'a, Message>> {
         let f = &self.t.friends;
         let wide = |label, kind, message| action(label, kind, 0.0).width(Fill).on_press(message);
+        // O meu se muda pelo lápis.
         if self.is_me {
-            let configure = self.t.settings.configure;
-            return Some(wide(configure, Kind::Primary, Message::OpenProfile).into());
+            return None;
         }
         let watch = self.watch();
         if !self.has_friends {

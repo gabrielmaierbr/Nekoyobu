@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use iced::advanced::image::{self, Handle, Renderer as _};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Tree, Widget, tree};
-use iced::advanced::{Clipboard, Shell, renderer};
+use iced::advanced::{Clipboard, Renderer as _, Shell, renderer};
 use iced::mouse::Cursor;
 use iced::{
     Element, Event, Length, Point, Radians, Rectangle, Renderer, Size, Theme, Vector, window,
@@ -27,6 +27,9 @@ const FADE: Duration = Duration::from_millis(200);
 const TURN: Duration = Duration::from_millis(1600);
 /// Lado do desenho original, em que estão as medidas daqui.
 const SIDE: f32 = 280.0;
+
+/// A altura da barra em que a luz corre.
+const SWEEP: f32 = 4.0;
 
 /// Pontos da imagem para cada ponto do programa. Serve até em uma tela com escala de 200%.
 const DETAIL: f32 = 2.0;
@@ -176,6 +179,12 @@ fn between(points: &[(f32, f32)], now: f32) -> f32 {
 
 /// Cada peça com o centro, o lado e o giro, de trás para a frente. `now` é a parte da volta.
 fn pieces(now: f32) -> [(Piece, Point, f32, f32); 8] {
+    swaying(now, 1.0)
+}
+
+/// O mesmo, com só uma parte do balanço. Sem nenhum, o gato fica reto.
+fn swaying(now: f32, part: f32) -> [(Piece, Point, f32, f32); 8] {
+    let between = |points: &[(f32, f32)], now| between(points, now) * part;
     let orbit = Turn::new(MIDDLE, 36.0 + 360.0 * now);
     let cat = Turn {
         step: Vector::new(0.0, between(&[(0.0, 3.0), (0.5, -4.0), (1.0, 3.0)], now)),
@@ -186,7 +195,7 @@ fn pieces(now: f32) -> [(Piece, Point, f32, f32); 8] {
     let wave = [(0.0, 7.0), (0.25, -7.0), (0.5, 7.0), (0.75, -7.0), (1.0, 7.0)];
     let wave = between(&wave, now);
     let blink = [(0.0, 1.0), (0.58, 1.0), (0.62, 0.1), (0.63, 0.1), (0.68, 1.0), (1.0, 1.0)];
-    let eyes = match between(&blink, now) {
+    let eyes = match self::between(&blink, now) {
         open if open > 0.75 => Piece::Eyes,
         open if open > 0.3 => Piece::EyesHalf,
         _ => Piece::EyesShut,
@@ -202,6 +211,209 @@ fn pieces(now: f32) -> [(Piece, Point, f32, f32); 8] {
         (Piece::Knot, cat.of(KNOT_AT.0), KNOT_AT.1, cat.by + knot.by),
         whole(Piece::Front, cat),
     ]
+}
+
+/// O gato parado. Quando algo acontece, ele encolhe um pouco, e a volta da estrela surge ao redor.
+pub fn mascot<'a, Message: 'a>(size: f32, is_busy: bool) -> Element<'a, Message> {
+    Element::new(Mascot { size, is_busy })
+}
+
+struct Mascot {
+    size: f32,
+    is_busy: bool,
+}
+
+struct Turning {
+    is_busy: bool,
+    /// Desde quando está assim, e quanto da volta já aparecia então.
+    changed: Instant,
+    from: f32,
+    began: Instant,
+}
+
+impl Turning {
+    /// Quanto da volta aparece agora, de 0 a 1.
+    fn amount(&self, now: Instant) -> f32 {
+        let to = if self.is_busy { 1.0 } else { 0.0 };
+        if !motion::is_on() {
+            return to;
+        }
+        let part = motion::progress_at(self.changed, now, FADE);
+        self.from + (to - self.from) * part
+    }
+}
+
+impl<Message> Widget<Message, Theme, Renderer> for Mascot {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Turning>()
+    }
+
+    fn state(&self) -> tree::State {
+        let now = Instant::now();
+        let from = if self.is_busy { 1.0 } else { 0.0 };
+        tree::State::new(Turning { is_busy: self.is_busy, changed: now, from, began: now })
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        let state = tree.state.downcast_mut::<Turning>();
+        if state.is_busy != self.is_busy {
+            let now = Instant::now();
+            state.from = state.amount(now);
+            if self.is_busy && state.from == 0.0 {
+                state.began = now;
+            }
+            (state.is_busy, state.changed) = (self.is_busy, now);
+        }
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(self.size.into(), self.size.into())
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, _: &layout::Limits) -> layout::Node {
+        layout::Node::new(Size::new(self.size, self.size))
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        _: Layout<'_>,
+        _: Cursor,
+        _: &Renderer,
+        _: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        _: &Rectangle,
+    ) {
+        if let Event::Window(window::Event::RedrawRequested(now)) = event {
+            // Parado, não gasta nada.
+            if motion::is_on() && tree.state.downcast_ref::<Turning>().amount(*now) > 0.0
+                || self.is_busy && motion::is_on()
+            {
+                shell.request_redraw();
+            }
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        _: &Theme,
+        _: &renderer::Style,
+        layout: Layout<'_>,
+        _: Cursor,
+        _: &Rectangle,
+    ) {
+        /// Quanto ele é maior sem a volta.
+        const ALONE: f32 = 1.16;
+        let (state, now) = (tree.state.downcast_ref::<Turning>(), Instant::now());
+        let shown = state.amount(now);
+        let turn = now.saturating_duration_since(state.began).as_secs_f32() / TURN.as_secs_f32();
+        let turn = if motion::is_on() { turn.fract() } else { 0.0 };
+        let bounds = layout.bounds();
+        let scale = self.size / SIDE;
+        for (piece, at, side, by) in swaying(turn, shown) {
+            let is_around = matches!(piece, Piece::Ring | Piece::Trail | Piece::Star);
+            let (grown, opacity) =
+                if is_around { (1.0, shown) } else { (ALONE + (1.0 - ALONE) * shown, 1.0) };
+            // Olhos abertos enquanto descansa.
+            let is_eyes = matches!(piece, Piece::EyesHalf | Piece::EyesShut);
+            let piece = if is_eyes && shown < 1.0 { Piece::Eyes } else { piece };
+            if opacity <= 0.0 {
+                continue;
+            }
+            let at = MIDDLE + (at - MIDDLE) * grown;
+            let drawn = side * scale * grown;
+            let corner = bounds.position() + Vector::new(at.x * scale, at.y * scale)
+                - Vector::new(drawn / 2.0, drawn / 2.0);
+            let place = Rectangle::new(corner, Size::new(drawn, drawn));
+            // Uma imagem só para cada peça, feita do maior tamanho: crescer não a refaz a cada quadro.
+            let Some(picture) = piece.picture(side * scale * ALONE) else { continue };
+            let picture =
+                image::Image::new(picture).rotation(Radians(by.to_radians())).opacity(opacity);
+            renderer.draw_image(picture, place, bounds.expand(self.size * 0.1));
+        }
+    }
+}
+
+/// Uma barra em que a luz corre, quando não se sabe quanto falta.
+pub fn sweep<'a, Message: 'a>() -> Element<'a, Message> {
+    Element::new(Sweep)
+}
+
+struct Sweep;
+
+impl<Message> Widget<Message, Theme, Renderer> for Sweep {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Since>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Since(Instant::now()))
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, SWEEP.into())
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::Node::new(Size::new(limits.max().width, SWEEP))
+    }
+
+    fn update(
+        &mut self,
+        _: &mut Tree,
+        event: &Event,
+        _: Layout<'_>,
+        _: Cursor,
+        _: &Renderer,
+        _: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        _: &Rectangle,
+    ) {
+        if matches!(event, Event::Window(window::Event::RedrawRequested(_))) && motion::is_on() {
+            shell.request_redraw();
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        _: &renderer::Style,
+        layout: Layout<'_>,
+        _: Cursor,
+        _: &Rectangle,
+    ) {
+        /// A parte da barra que a luz ocupa.
+        const LIGHT: f32 = 0.5;
+        let (bounds, c) = (layout.bounds(), super::theme::colors(theme));
+        let since = tree.state.downcast_ref::<Since>().0;
+        let part = since.elapsed().as_secs_f32() / TURN.as_secs_f32();
+        let part = if motion::is_on() { part.fract() } else { 0.5 };
+        let border = iced::border::rounded(SWEEP / 2.0);
+        let track = renderer::Quad { bounds, border, ..renderer::Quad::default() };
+        renderer.fill_quad(track, c.accent.scale_alpha(0.18));
+        let width = bounds.width * LIGHT;
+        let x = bounds.x - width + (bounds.width + width) * part;
+        // Só a parte dela que está dentro da barra: a luz não sai pelas pontas.
+        let light = Rectangle { x, width, ..bounds };
+        let Some(seen) = light.intersection(&bounds) else { return };
+        let at = |x: f32| {
+            let part = (x - light.x) / light.width;
+            c.accent.scale_alpha(1.0 - (2.0 * part - 1.0).abs())
+        };
+        let middle = (light.center_x() - seen.x) / seen.width;
+        let mut fall = iced::gradient::Linear::new(iced::Degrees(90.0)).add_stop(0.0, at(seen.x));
+        if (0.0..=1.0).contains(&middle) {
+            fall = fall.add_stop(middle, c.accent);
+        }
+        let fall = fall.add_stop(1.0, at(seen.x + seen.width));
+        let quad = renderer::Quad { bounds: seen, border, ..renderer::Quad::default() };
+        renderer.fill_quad(quad, iced::Background::Gradient(fall.into()));
+    }
 }
 
 impl<Message> Widget<Message, Theme, Renderer> for Loader {

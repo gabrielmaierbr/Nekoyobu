@@ -380,7 +380,6 @@ pub(crate) static TEXTS: Texts = Texts {
         comes_back: "You leave the room for a few seconds and come back automatically.",
         version: |a0| format!("Version {a0}"),
         auto: "Update automatically",
-        auto_hint: "The app downloads the update while you use it and installs it next time you open it. Calls are never interrupted.",
         check: "Check now",
         checking: "Checking…",
         latest: "You are on the latest version.",
@@ -394,7 +393,7 @@ pub(crate) static TEXTS: Texts = Texts {
         install: "Restart",
         not_installed: "Could not replace the app. Check that its folder allows writing.",
         news: "What's new",
-        news_hint: "See what changed in the latest version of Nekoyobu.",
+        news_hint: "See what changed in the latest version.",
         see_news: "See what's new",
     },
     about: AboutTexts {

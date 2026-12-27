@@ -1,6 +1,7 @@
 //! Peças que se repetem nas telas, já no padrão da interface.
 
 use iced::widget::image::{self, Handle};
+use iced::widget::scrollable::{Direction, Scrollable, Scrollbar};
 use iced::widget::text::Wrapping;
 use iced::widget::{Column, Text, center, column, container, pick_list, row, space, text};
 use iced::{Center, Element, Fill, Theme};
@@ -376,9 +377,17 @@ pub fn footer<'a, Message: 'a>(
     row![others.into(), space::horizontal(), main.into()].align_y(Center).into()
 }
 
+/// O que rola, com uma barra fina. O lugar de a pegar continua largo.
+pub fn rolling<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+) -> Scrollable<'a, Message> {
+    let bar = Scrollbar::new().width(10).scroller_width(4);
+    iced::widget::scrollable(content).direction(Direction::Vertical(bar)).style(theme::scroll)
+}
+
 pub fn scroll<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     // A barra fica ao lado do conteúdo, e só quando há o que rolar.
-    let bar = iced::widget::scrollable(content).spacing(4).style(theme::scroll);
+    let bar = rolling(content).spacing(4);
     super::motion::glide(bar.width(Fill).height(Fill))
 }
 
@@ -391,7 +400,7 @@ pub fn scroll_list<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     let content = container(content).padding(iced::Padding::ZERO.right(BAR));
-    let bar = iced::widget::scrollable(content).style(theme::scroll);
+    let bar = rolling(content);
     super::motion::glide(bar.width(Fill).height(Fill))
 }
 

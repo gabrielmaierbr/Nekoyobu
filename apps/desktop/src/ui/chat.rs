@@ -3,8 +3,7 @@
 use iced::widget::image::Handle;
 use iced::widget::text::Span;
 use iced::widget::{
-    column, container, image, mouse_area, responsive, rich_text, row, scrollable, space, span,
-    stack, text,
+    column, container, image, mouse_area, responsive, rich_text, row, space, span, stack, text,
 };
 use iced::{Center, ContentFit, Element, Fill, Padding, mouse};
 use nekoyobu_hub::Member;
@@ -20,7 +19,7 @@ use super::hint::{self, hint};
 use super::icons::Icon;
 use super::menu::{self, Target, Wish};
 use super::theme::{self, Kind};
-use super::widgets::{caption, input, select, title};
+use super::widgets::{caption, input, rolling, select, title};
 use super::{files, fonts, widgets};
 use crate::app::Message;
 use crate::chat::{Author, Chat, ChatMessage, Line, Recipient};
@@ -159,7 +158,7 @@ impl<'a> ChatView<'a> {
         // Com pouco escrito, fica embaixo, perto do campo de escrever.
         let lines = row![space().width(1).height(size.height), lines].align_y(iced::Bottom);
         // Presa embaixo: a mensagem nova aparece, a não ser que a pessoa esteja lendo acima.
-        let lines = scrollable(lines).anchor_bottom().style(theme::scroll);
+        let lines = rolling(lines).anchor_bottom();
         super::motion::glide(lines.width(Fill).height(Fill))
     }
 
@@ -391,7 +390,7 @@ impl<'a> ChatView<'a> {
         let list = column![].push(shown).extend(rows).spacing(4);
         let list = container(list).padding(8).style(theme::inset);
         // Muitos anexos rolam, em vez de tomar a conversa.
-        container(scrollable(list.width(Fill)).style(theme::scroll)).max_height(room).into()
+        container(rolling(list.width(Fill))).max_height(room).into()
     }
 
     fn compose(self, room: f32) -> Element<'a, Message> {

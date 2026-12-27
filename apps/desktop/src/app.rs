@@ -875,7 +875,6 @@ impl App {
         let people_blocked = blocked(&settings.people);
         let mut portraits = Portraits::default();
         portraits.medals = medals::saved(&settings.medals);
-        portraits.me = identity.as_ref().map(|it| it.key());
         let motion = store.as_ref().and_then(Store::motion).map(Into::into);
         portraits.set(None, store.as_ref().and_then(Store::photo).map(Into::into), motion);
         let (still, motion) = store.as_ref().map(Store::banner).unwrap_or_default();
@@ -3473,6 +3472,7 @@ impl App {
             here: self.saved_as.as_deref().filter(|_| matches!(self.stage, Stage::Call(_))),
             friends: self.friends_view(),
             game: self.suggested_game().filter(|_| self.settings.video.suggest_games),
+            tune: self.my_tune(),
             mood: self.mood(),
             phrase: self.phrase(),
             mute: self.my_mute(),

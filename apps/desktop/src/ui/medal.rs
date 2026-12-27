@@ -10,7 +10,7 @@
 use iced::widget::{container, row, svg, text};
 use iced::{Center, Color, Element, color};
 use nekoyobu_i18n::Texts;
-use nekoyobu_network::{Award, Medals, PublicKey, code};
+use nekoyobu_network::{Award, Medals};
 
 use super::button::button;
 use super::theme::{self, Kind, Pick};
@@ -80,52 +80,21 @@ impl Badge {
     }
 }
 
-/// Ao lado do nome, em uma lista ou em um cartão. Quem para o mouse lê o que é.
-pub fn mark<'a>(
-    t: &Texts,
-    medals: &Medals,
-    key: Option<PublicKey>,
-) -> Option<Element<'a, Message>> {
-    /// Quantas cabem ao lado de um nome. As outras ficam no perfil.
-    const BESIDE: usize = 3;
-    let all = medals.of(key?).into_iter();
-    let all = all.filter_map(|award| Some((badge(award.kind)?, award.number))).take(BESIDE);
-    let all = all
-        .map(|(badge, number)| hint::hint(badge.icon(), badge.words(t, number), hint::Side::Above));
-    let all: Vec<_> = all.collect();
-    (!all.is_empty()).then(|| row(all).spacing(4).align_y(Center).into())
-}
-
-/// No perfil, com o nome de cada uma.
+/// No perfil, com um nome curto. Quem para o mouse lê o inteiro.
 pub fn chips<'a>(t: &Texts, all: &[Award]) -> Option<Element<'a, Message>> {
     let known = all.iter().filter_map(|award| Some((badge(award.kind)?, award.number)));
     let chips = known.map(|(badge, number)| {
-        let words = text(badge.words(t, number)).size(12).font(fonts::SEMIBOLD);
+        let whole = badge.words(t, number);
+        let short =
+            if badge.amount == Amount::Mine { t.prefs.creator.into() } else { whole.clone() };
+        let words = text(short).size(11).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
         let words = words.style(theme::tinted(badge.color));
-        let chip = row![badge.icon(), words].spacing(6).align_y(Center);
-        container(chip).padding([4, 8]).style(theme::badge(badge.color)).into()
+        let chip = row![badge.icon().width(13).height(13), words].spacing(5).align_y(Center);
+        let chip = container(chip).padding([4, 7]).style(theme::badge(badge.color));
+        hint::hint(chip, whole, hint::Side::Below)
     });
     let chips: Vec<_> = chips.collect();
-    (!chips.is_empty()).then(|| row(chips).spacing(6).wrap().vertical_spacing(6).into())
-}
-
-/// O que quem as assina pode dar a esta pessoa. As que ela já tem ficam marcadas, e saem com outro
-/// clique.
-pub fn choices<'a>(t: &Texts, key: PublicKey, has: &[Award], is_me: bool) -> Element<'a, Message> {
-    let fits = |badge: &&Badge| is_me || badge.amount != Amount::Mine;
-    let choices = BADGES.iter().filter(fits).map(|badge| {
-        let given = has.iter().find(|award| award.kind == badge.kind);
-        let (kind, message) = match given {
-            Some(award) => (Kind::Selected, MedalMessage::Take(code(key), *award)),
-            None => (Kind::Secondary, MedalMessage::Give(code(key), badge.kind)),
-        };
-        let name = text((badge.name)(t)).size(12).font(fonts::SEMIBOLD);
-        let name = name.wrapping(text::Wrapping::None);
-        let choice = row![badge.icon(), name].spacing(6).align_y(Center);
-        let choice = button(container(choice).center_y(theme::CONTROL_SMALL)).kind(kind);
-        choice.padding([0, 10]).on_press(Message::Medal(message)).into()
-    });
-    row(choices.collect::<Vec<_>>()).spacing(6).wrap().vertical_spacing(6).into()
+    (!chips.is_empty()).then(|| row(chips).spacing(5).wrap().vertical_spacing(5).into())
 }
 
 /// As que se dão a outras pessoas, para escolher uma. Com quantas já foram dadas.

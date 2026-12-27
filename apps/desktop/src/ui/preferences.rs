@@ -20,7 +20,6 @@ use super::frame::bar;
 use super::friends::FriendsMessage;
 use super::home::{Home, ROOMY};
 use super::icons::Icon;
-use super::loader::loader;
 use super::lobby::{self, Lobby};
 use super::medal::Amount;
 use super::motion::enter;
@@ -54,6 +53,9 @@ const TWO_COLUMNS: f32 = 1024.0;
 const ONE_COLUMN: f32 = 720.0;
 /// E a de duas colunas, em uma janela grande. O menu não sai da esquerda.
 const WIDEST: f32 = 1760.0;
+
+/// Largura do botão das atualizações.
+const UPDATE: f32 = 154.0;
 
 const SITE: &str = "https://nekoyobu.gmaier.com.br/";
 const SOURCE: &str = "https://github.com/gabrielmaierbr/Nekoyobu";
@@ -420,7 +422,7 @@ impl<'a> Preferences<'a> {
             Tab::Look => self.look(is_wide),
             Tab::Connection => self.connection(is_wide),
             Tab::Privacy => self.safety.view(self.t, is_wide, self.seeking.hides_kept),
-            Tab::Updates => self.updates(is_wide),
+            Tab::Updates => self.updates(is_wide, room),
             Tab::About => self.about(is_wide),
             Tab::Medals => self.medals(),
         };
@@ -1283,69 +1285,95 @@ impl<'a> Preferences<'a> {
         columns(is_wide, (1, 1), [vec![sheet(network).into()], right])
     }
 
-    fn updates(self, is_wide: bool) -> Element<'a, Message> {
+    /// À esquerda, a versão e o que fazer com ela. À direita, o que há de novo. Os dois da mesma altura,
+    /// e maiores em uma janela grande.
+    fn updates(self, is_wide: bool, room: f32) -> Element<'a, Message> {
         let (t, p) = (&self.t.update, &self.t.prefs);
-        let (status, color): (Option<String>, Pick) = match self.update {
-            Status::Unknown => (None, |c| c.secondary),
-            Status::Unavailable => (Some(t.unavailable.to_owned()), |c| c.secondary),
-            Status::Checking => (Some(t.checking.to_owned()), |c| c.secondary),
-            Status::Latest => (Some(t.latest.to_owned()), |c| c.success),
-            Status::Failed => (Some(t.failed.to_owned()), |c| c.warning),
-            Status::Found(version) => (Some((t.found)(version)), |c| c.fresh),
+        let is_grand = is_wide && room >= 1250.0;
+        let (cat, times, tall) = if is_grand { (150.0, 1.5, 300.0) } else { (104.0, 1.1, 236.0) };
+        let is_busy = matches!(self.update, Status::Checking | Status::Downloading(..));
+        let words = column![
+            super::icons::named(self.home.dark, times),
+            text((t.version)(version())).size(if is_grand { 16 } else { 13 }).font(fonts::MEDIUM),
+            self.update_status(),
+        ];
+        let cat = super::loader::mascot(cat, is_busy);
+        let top = row![cat, words.spacing(if is_grand { 10 } else { 7 }).width(Fill)];
+        let top = top.push(self.update_button()).spacing(if is_grand { 26 } else { 12 });
+        let top = container(top.align_y(Center)).center_y(Fill);
+        let auto = option(t.auto, "", self.auto_update, Message::AutoUpdate);
+        let below = |content| container(content).center_y(58).width(Fill);
+        let edge = super::shell::line;
+        let main = column![top, edge(), below(auto)].padding(Padding::from([0.0, INSIDE]).top(6));
+        let art = iced::widget::svg(iced::widget::svg::Handle::from_memory(include_bytes!(
+            "../../../../assets/art/riscos.svg"
+        )));
+        let art = art.width(190).height(140).style(theme::icon(|c| c.accent.scale_alpha(0.3)));
+        let main = iced::widget::stack![container(art).width(Fill).height(Fill).clip(true), main];
+        let main = container(main).padding(1).width(Fill).style(theme::branded);
+        // Em uma coluna só, cada um tem a altura do que há nele.
+        let main = main.height(if is_wide { tall } else { 214.0 });
+
+        let see = row![
+            text(t.see_news).size(14).font(fonts::SEMIBOLD),
+            super::icons::icon(Icon::Outside, 14.0, |c| c.accent)
+        ];
+        let see = button(see.spacing(8).align_y(Center)).kind(Kind::Link).padding(0);
+        let see = see.on_press(Message::OpenPage(NEWS));
+        let news = column![head_with(Icon::Megaphone, t.news, t.news_hint), see].spacing(12);
+        let clear = action(p.cache_clear, Kind::Secondary, theme::MEDIUM);
+        let clear = row![
+            super::icons::icon(Icon::Files, 18.0, |c| c.accent),
+            text(p.cache).size(14).font(fonts::SEMIBOLD).width(Fill),
+            clear.on_press(Message::AskCache(true)),
+        ];
+        let news = container(news).center_y(Fill);
+        let side = column![news, edge(), below(clear.spacing(10).align_y(Center).into())];
+        let side = side.padding(Padding::from([0.0, INSIDE]).top(6));
+        let side = container(side).width(Fill).style(theme::sheet);
+        let side = side.height(if is_wide { tall } else { 190.0 });
+        columns(is_wide, (3, 2), [vec![main.into()], vec![side.into()]])
+    }
+
+    /// O que se sabe das versões novas. Enquanto procura ou baixa, uma barra no mesmo lugar.
+    fn update_status(self) -> Element<'a, Message> {
+        let t = &self.t.update;
+        let (status, icon, color): (String, _, Pick) = match self.update {
+            Status::Unknown => return space().height(18).into(),
+            Status::Checking => {
+                return container(super::loader::sweep()).center_y(18).max_width(260).into();
+            }
             Status::Downloading(version, percent) => {
-                (Some((t.downloading)(version, &percent.to_string())), |c| c.secondary)
+                let bar = progress_bar(0.0..=100.0, f32::from(*percent)).girth(4);
+                let words = caption((t.downloading)(version, &percent.to_string()));
+                return column![words, bar.style(theme::meter)].spacing(7).max_width(300).into();
             }
-            Status::Ready(version) => (Some((t.ready)(version)), |c| c.fresh),
-            Status::NotInstalled => (Some(t.not_installed.to_owned()), |c| c.danger),
+            Status::Unavailable => (t.unavailable.to_owned(), Icon::Info, |c| c.secondary),
+            Status::Latest => (t.latest.to_owned(), Icon::Check, |c| c.success),
+            Status::Failed => (t.failed.to_owned(), Icon::Info, |c| c.warning),
+            Status::Found(version) => ((t.found)(version), Icon::Download, |c| c.fresh),
+            Status::Ready(version) => ((t.ready)(version), Icon::Check, |c| c.fresh),
+            Status::NotInstalled => (t.not_installed.to_owned(), Icon::Info, |c| c.danger),
         };
-        // O mesmo botão, no mesmo lugar e do mesmo tamanho.
-        let button = match self.update {
-            Status::Ready(_) => {
-                action(t.install, Kind::Primary, theme::MEDIUM).on_press(Message::InstallUpdate)
-            }
-            Status::Found(_) => {
-                action(t.get, Kind::Primary, theme::MEDIUM).on_press(Message::DownloadUpdate)
-            }
-            Status::Downloading(..) => action(t.getting, Kind::Secondary, theme::MEDIUM),
-            status => action(t.check, Kind::Primary, theme::MEDIUM)
-                .on_press_maybe((*status != Status::Checking).then_some(Message::LookForUpdate)),
-        };
-        let status = status.map(|status| {
-            let is_busy = matches!(self.update, Status::Checking | Status::Downloading(..));
-            let is_done = matches!(self.update, Status::Latest);
-            let mark: Option<Element<'a, Message>> = if is_busy {
-                Some(loader(34.0))
-            } else {
-                is_done.then(|| super::icons::icon(Icon::Check, 16.0, color).into())
-            };
-            let words = text(status).size(13).font(fonts::SEMIBOLD).style(theme::tinted(color));
-            row![].push(mark).push(words.width(Fill)).spacing(8).align_y(Center)
-        });
-        let name = text(format!("Nekoyobu {}", version())).size(18).font(fonts::BOLD);
-        let version = column![name].push(status).spacing(4).width(Fill);
-        let version = row![version, button].spacing(12).align_y(Center);
-        let bar = match self.update {
-            Status::Downloading(_, percent) => {
-                Some(progress_bar(0.0..=100.0, f32::from(*percent)).girth(6).style(theme::meter))
-            }
-            _ => None,
-        };
+        let words = text(status).size(12).font(fonts::SEMIBOLD).style(theme::tinted(color));
+        let line = row![super::icons::icon(icon, 14.0, color), words.width(Fill)].spacing(6);
         let is_ready = matches!(self.update, Status::Ready(_));
         let comes_back = (is_ready && self.in_call).then(|| caption(t.comes_back));
-        let installed = column![head(Icon::Refresh, p.installed), version]
-            .push(bar)
-            .push(comes_back)
-            .push(super::shell::line())
-            .push(option(t.auto, t.auto_hint, self.auto_update, Message::AutoUpdate))
-            .spacing(16);
-        let news = column![
-            head_with(Icon::Sparkles, t.news, t.news_hint),
-            jump(Icon::Document, t.see_news, NEWS),
-        ];
-        let clear = action(p.cache_clear, Kind::Secondary, theme::MEDIUM);
-        let clear = entry(p.cache, None, clear.on_press(Message::AskCache(true)));
-        let left = vec![sheet(installed).into()];
-        columns(is_wide, (1, 1), [left, vec![sheet(news.spacing(14)).into(), sheet(clear).into()]])
+        column![line.align_y(Center)].push(comes_back).spacing(4).into()
+    }
+
+    /// O mesmo botão, no mesmo lugar e do mesmo tamanho.
+    fn update_button(self) -> Element<'a, Message> {
+        let t = &self.t.update;
+        let (icon, label, message) = match self.update {
+            Status::Ready(_) => (Icon::Refresh, t.install, Some(Message::InstallUpdate)),
+            Status::Found(_) => (Icon::Download, t.get, Some(Message::DownloadUpdate)),
+            Status::Downloading(..) => return action(t.getting, Kind::Primary, UPDATE).into(),
+            Status::Checking => return action(t.checking, Kind::Primary, UPDATE).into(),
+            _ => (Icon::Refresh, t.check, Some(Message::LookForUpdate)),
+        };
+        let size = (UPDATE, theme::CONTROL);
+        with_icon(icon, label, (14.0, 9.0), Kind::Primary, size).on_press_maybe(message).into()
     }
 
     fn about(self, is_wide: bool) -> Element<'a, Message> {
