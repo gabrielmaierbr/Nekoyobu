@@ -963,6 +963,17 @@ impl Association {
         self.quickest.take()
     }
 
+    /// Nekoyobu: without a window of its own, what an association may have in flight. The peer lets much
+    /// more, for who paces itself: the rules here would only stop after filling every queue on the way.
+    const MOST_UNPACED: u32 = 1024 * 1024;
+
+    /// Nekoyobu: see `MOST_UNPACED`.
+    fn keep_unpaced(&mut self) {
+        if self.window.is_none() {
+            self.cwnd = self.cwnd.min(Self::MOST_UNPACED);
+        }
+    }
+
     /// Nekoyobu: bytes that may be in flight now.
     fn flight_limit(&self) -> u32 {
         self.window.map_or(self.cwnd, |window| window.max(self.cwnd))
@@ -1642,7 +1653,7 @@ impl Association {
         //  o  The initial value of ssthresh MAY be arbitrarily high (for
         //     example, implementations MAY use the size of the receiver
         //     advertised window).
-        self.ssthresh = self.rwnd;
+        self.ssthresh = self.rwnd.min(Self::MOST_UNPACED);
         trace!(
             "[{}] updated cwnd={} ssthresh={} inflight={} ({})",
             self.side,
@@ -2649,6 +2660,7 @@ impl Association {
             self.cumulative_tsn_ack_point = d.cumulative_tsn_ack;
             cum_tsn_ack_point_advanced = true;
             self.on_cumulative_tsn_ack_point_advanced(total_bytes_acked, now);
+            self.keep_unpaced();
         }
 
         for (si, n_bytes_acked) in &bytes_acked_per_stream {

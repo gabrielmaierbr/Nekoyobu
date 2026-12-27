@@ -34,7 +34,7 @@ Apache 2.0, e duas mudanças:
 - `set_window`, para quem cuida do próprio ritmo, como `crates/network/src/pace.rs`. As regras comuns
   cortam a velocidade pela metade a cada perda e recuperam um pacote por ida e volta. Com ela, as perdas
   são achadas e repetidas todas juntas, e o ritmo segue o atraso. Só vale depois de um arquivo começar a
-  sair. Para medir: testes `a_file_uses_what_the_connection_has`, `how_fast_a_file_goes` e
+  sair. Sem ela, no máximo 1 MB a caminho (`MOST_UNPACED`), mesmo que o outro lado aceite mais. Para medir: testes `a_file_uses_what_the_connection_has`, `how_fast_a_file_goes` e
   `a_file_beside_a_screen`, em `crates/network/src/band.rs`. As provas da própria biblioteca rodam com
   `cargo test --lib` dentro da pasta dela.
 

@@ -5090,11 +5090,26 @@ pub mod tests {
     }
 
     /// Anda com os dois até acontecer.
+    /// O que a pessoa via, para quem lê a falha.
+    fn seen(app: &App) -> String {
+        let stage = match &app.stage {
+            Stage::Call(call) => format!(
+                "em chamada, abriu {}, com PIN {}, alcance {:?}",
+                call.snapshot.is_host,
+                call.snapshot.pin.is_some(),
+                call.snapshot.reach
+            ),
+            Stage::Lobby(_) => "antes de entrar".into(),
+            _ => "fora".into(),
+        };
+        format!("{stage}, pede PIN {}, aviso {:?}", app.locked.is_some(), app.notice)
+    }
+
     pub fn until(apps: [&mut App; 2], what: &str, mut done: impl FnMut(&App, &App) -> bool) {
         let limit = Instant::now() + Duration::from_secs(14);
         let [a, b] = apps;
         while !done(a, b) {
-            assert!(Instant::now() < limit, "não aconteceu: {what}");
+            assert!(Instant::now() < limit, "não aconteceu: {what}. {}; {}", seen(a), seen(b));
             std::thread::sleep(TICK);
             let _ = a.update(Message::Tick);
             let _ = b.update(Message::Tick);
