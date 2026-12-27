@@ -86,6 +86,7 @@ icons! {
     Reply => r#"<path d="M9 14 4 9l5-5"/><path d="M4 9h9a7 7 0 0 1 7 7v4"/>"#,
     Music => r#"<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>"#,
     Pencil => r#"<path d="M17 3a2.83 2.83 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>"#,
+    Speaking => r#"<circle cx="9" cy="8" r="4"/><path d="M2 21v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M17 5.5a5 5 0 0 1 0 5M20 3a9.5 9.5 0 0 1 0 10"/>"#,
     Person => r#"<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>"#,
     Plus => r#"<circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/>"#,
     Pulse => r#"<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>"#,

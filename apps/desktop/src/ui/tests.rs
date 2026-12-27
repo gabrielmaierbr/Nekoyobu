@@ -1080,6 +1080,24 @@ fn portraits() -> &'static Portraits {
     })
 }
 
+/// A minha foto é um GIF.
+fn moving_portraits() -> Portraits {
+    let path = std::env::temp_dir().join(format!("turma-gif-{}.gif", std::process::id()));
+    let frame = |shade| {
+        let picture = image::RgbaImage::from_pixel(64, 64, image::Rgba([shade, 60, 150, 255]));
+        image::Frame::from_parts(picture, 0, 0, image::Delay::from_numer_denom_ms(100, 1))
+    };
+    let file = std::fs::File::create(&path).unwrap();
+    image::codecs::gif::GifEncoder::new(file).encode_frames([frame(255), frame(90)]).unwrap();
+    let draft = crate::portraits::open(&path).unwrap();
+    let made = crate::portraits::make(&draft, crate::portraits::Cut::default()).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let mut all = Portraits::default();
+    all.set(None, Some(made.photo.into()), made.motion.map(Into::into));
+    assert_eq!(all.only_talking(), Some(false));
+    all
+}
+
 /// Uma foto deitada, com um círculo claro fora do meio.
 fn draft() -> crate::portraits::Draft {
     let path = std::env::temp_dir().join(format!("turma-recorte-{}.png", std::process::id()));
@@ -4020,6 +4038,13 @@ fn photos() {
     for tab in Tab::ALL {
         let page = preferences(pt, tab, &sounds, &devices);
         photo(&format!("larga-{tab:?}").to_lowercase(), true, WIDE, page.view());
+    }
+    let moving = moving_portraits();
+    for (name, t, dark, size) in
+        [("gif-perfil", pt, true, WIDE), ("gif-min-es", es, false, SMALLEST)]
+    {
+        let page = Preferences { portraits: &moving, ..preferences(t, Tab::Profile, &sounds, &[]) };
+        photo(name, dark, size, page.view());
     }
     for (name, t, size, update) in [
         ("atualizar", pt, USUAL, Status::Latest),

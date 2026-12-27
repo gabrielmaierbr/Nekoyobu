@@ -540,7 +540,9 @@ impl<'a> Preferences<'a> {
         // Só uma foto animada tem o que parar.
         let talking = self.portraits.only_talking().map(|only| {
             let change = |on| send(PhotoMessage::OnlyTalking(on));
-            container(option(p.photo_talking, "", only, change)).padding(Padding::ZERO.left(27))
+            let icon = super::icons::icon(Icon::Speaking, 17.0, |c| c.secondary);
+            let choice = option(p.photo_talking, "", only, change);
+            row![icon, choice].spacing(10).align_y(Center).height(theme::CONTROL)
         });
         let lines = column![photo].push(talking).push(banner).push(effect).spacing(10);
         let content = column![head_with(Icon::Picture, p.pictures, p.pictures_hint)];
