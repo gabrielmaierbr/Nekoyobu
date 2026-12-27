@@ -69,6 +69,92 @@ fn simulate(element: Element<'_, Message>, size: Size) -> Simulator<'_, Message>
     Simulator::with_size(settings, size, element)
 }
 
+/// A tela como sai no monitor, ponto por ponto, com esta escala do Windows. As fotos do `Simulator`
+/// saem sempre no dobro do tamanho, e nelas nenhum serrilhado aparece.
+fn real_shot(
+    element: Element<'_, Message>,
+    size: Size,
+    tone: Tone,
+    scale: f32,
+) -> image::RgbaImage {
+    use iced::advanced::renderer::{Headless, Style};
+    use iced::theme::Base;
+    use iced_test::runtime::{UserInterface, user_interface::Cache};
+
+    // Quem abre as letras é o `Simulator`.
+    drop(simulate(iced::widget::space().into(), size));
+    let new = <iced::Renderer as Headless>::new(fonts::REGULAR, 16.into(), None);
+    let mut renderer = iced_test::futures::futures::executor::block_on(new).unwrap();
+    let mut screen = UserInterface::build(element, size, Cache::default(), &mut renderer);
+    let (theme, away) = (theme::new(tone), iced::mouse::Cursor::Unavailable);
+    let redraw = iced::window::Event::RedrawRequested(std::time::Instant::now());
+    let clipboard = &mut iced::advanced::clipboard::Null;
+    let events = [iced::Event::Window(redraw)];
+    let _ = screen.update(&events, away, &mut renderer, clipboard, &mut Vec::new());
+    let base = theme.base();
+    screen.draw(&mut renderer, &theme, &Style { text_color: base.text_color }, away);
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "tamanho de tela")]
+    let points = |length: f32| (length * scale).round() as u32;
+    let (width, height) = (points(size.width), points(size.height));
+    let whole = Size::new(width, height);
+    let all = renderer.screenshot(whole, scale, base.background_color);
+    image::RgbaImage::from_raw(width, height, all).unwrap()
+}
+
+/// Uma diagonal desenhada em SVG anda sempre o mesmo tanto de uma linha de pontos para a outra. Um ponto
+/// a mais no desenho fazia uma linha sumir, e a diagonal ganhava um degrau.
+#[test]
+fn drawings_have_no_steps_at_any_scale() {
+    const LINE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 60"><path d="M0 60 60 0" stroke="#fff" stroke-width="6"/></svg>"##;
+    let handle = iced::widget::svg::Handle::from_memory(LINE.as_bytes());
+    for scale in [1.0, 1.25, 1.5, 1.75] {
+        for (side, from) in [(41.0, 10.0), (45.0, 10.3), (58.0, 11.7), (50.6, 12.1)] {
+            let line = iced::widget::svg(handle.clone()).width(side).height(side);
+            let place = iced::widget::container(line).padding(from);
+            let picture = real_shot(place.into(), Size::new(100.0, 100.0), Tone::Oled, scale);
+            let middles = picture.rows().filter_map(|row| {
+                let weight = |(x, point): (u32, &image::Rgba<u8>)| {
+                    (f64::from(x) * f64::from(point.0[1]), f64::from(point.0[1]))
+                };
+                let sum = |a: (f64, f64), b: (f64, f64)| (a.0 + b.0, a.1 + b.1);
+                let (at, all) = (0..).zip(row).map(weight).fold((0.0, 0.0), sum);
+                (all > 300.0).then(|| at / all)
+            });
+            let middles: Vec<_> = middles.collect();
+            assert!(middles.len() > 30, "{} linhas", middles.len());
+            // As pontas são cortadas na diagonal, e ali o meio anda diferente.
+            for pair in middles[10..middles.len() - 10].windows(2) {
+                let step = pair[0] - pair[1];
+                assert!((step - 1.0).abs() < 0.3, "{step} em {scale}, de {side} e {from}");
+            }
+        }
+    }
+}
+
+/// `ESCALA=antes cargo test -p nekoyobu real_size -- --ignored` deixa as fotos em `target/escala`.
+#[test]
+#[ignore = "tira fotos para comparar"]
+fn real_size() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/escala");
+    std::fs::create_dir_all(&folder).unwrap();
+    let name = std::env::var("ESCALA").unwrap_or_else(|_| "agora".into());
+    let (t, sounds) = (Language::PortugueseBrazil.texts(), Sounds::default());
+    let (some, speaking) = (room(4), [PeerId(0)]);
+    for scale in [1.0, 1.25, 1.5] {
+        let update =
+            Preferences { update: &Status::Latest, ..preferences(t, Tab::Updates, &sounds, &[]) };
+        let all: [(&str, Element<'_, Message>); 3] = [
+            ("atualizar", update.view()),
+            ("inicio", Home { invite: "", ..home(t) }.view()),
+            ("chamada", call(t, &some, &speaking).view()),
+        ];
+        for (screen, element) in all {
+            let picture = real_shot(element, USUAL, Tone::Oled, scale);
+            picture.save(folder.join(format!("{screen}-{scale}-{name}.png"))).unwrap();
+        }
+    }
+}
+
 /// O que dá para clicar nesta tela com este texto.
 fn click(element: Element<'_, Message>, size: Size, label: &str) -> Vec<Message> {
     let mut screen = simulate(element, size);

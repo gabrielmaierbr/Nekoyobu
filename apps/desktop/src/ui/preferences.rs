@@ -1376,7 +1376,7 @@ impl<'a> Preferences<'a> {
             Status::NotInstalled => (t.not_installed.to_owned(), Icon::Info, |c| c.danger),
         };
         let words = text(status).size(12).font(fonts::SEMIBOLD).style(theme::tinted(color));
-        let line = row![super::icons::icon(icon, 14.0, color), words.width(Fill)].spacing(6);
+        let line = row![super::icons::icon(icon, 16.0, color), words.width(Fill)].spacing(6);
         let is_ready = matches!(self.update, Status::Ready(_));
         let comes_back = (is_ready && self.in_call).then(|| caption(t.comes_back));
         column![line.align_y(Center)].push(comes_back).spacing(4).into()
