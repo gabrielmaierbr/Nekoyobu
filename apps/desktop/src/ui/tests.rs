@@ -2461,7 +2461,7 @@ fn medals_are_given_by_id() {
         let seek =
             |holder: &str, badge| Seeking { holder: holder.into(), badge, ..Seeking::default() };
         let page = |seeking| Preferences {
-            holders: Some(Holders { people: &[], decorated: &[] }),
+            holders: Some(Holders { people: &[], decorated: &[], is_auto: true }),
             seeking,
             ..preferences(t, Tab::Medals, &sounds, &[])
         };
@@ -3949,7 +3949,11 @@ fn photos() {
         let seeking =
             super::preferences::Seeking { holder: holder.into(), badge: 1, ..Default::default() };
         let page = Preferences {
-            holders: Some(super::preferences::Holders { people: &[], decorated: &decorated }),
+            holders: Some(super::preferences::Holders {
+                people: &[],
+                decorated: &decorated,
+                is_auto: true,
+            }),
             seeking: &seeking,
             ..preferences(t, Tab::Medals, &sounds, &devices)
         };

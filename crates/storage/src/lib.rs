@@ -817,6 +817,10 @@ pub struct Settings {
     pub medals: Vec<String>,
     /// Os IDs de quem recebeu uma daqui. Só no computador de quem as dá.
     pub decorated: Vec<String>,
+    /// Quem as dá prefere dar uma por uma, também as dos primeiros.
+    pub gives_by_hand: bool,
+    /// Quantas vezes já pedi a minha.
+    pub medal_asks: u8,
 }
 
 impl Settings {
@@ -844,6 +848,9 @@ struct MedalsFile {
     all: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     to: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    by_hand: bool,
+    asks: u8,
 }
 
 /// Onde os avisos sonoros ficavam antes de irem para `audio.toml`.
@@ -884,7 +891,8 @@ impl Store {
         let AudioFile { audio, alerts } = self.read("audio");
         let PeopleFile { people, quiet } = self.read("people");
         let (friends, folders, gone) = self.read_friends();
-        let MedalsFile { all: medals, to: decorated } = self.read("medals");
+        let MedalsFile { all: medals, to: decorated, by_hand: gives_by_hand, asks: medal_asks } =
+            self.read("medals");
         let mut settings = Settings {
             interface: self.read("interface"),
             audio: audio.checked(),
@@ -901,6 +909,8 @@ impl Store {
             reminders: self.read_reminders(),
             medals,
             decorated,
+            gives_by_hand,
+            medal_asks,
         };
         settings.sounds.volume = settings.sounds.volume.min(100);
         settings
@@ -927,9 +937,10 @@ impl Store {
         }
         self.write_servers(&settings.servers)?;
         self.write_reminders(&settings.reminders)?;
-        if !settings.medals.is_empty() {
+        if !settings.medals.is_empty() || settings.medal_asks > 0 || settings.gives_by_hand {
             let (all, to) = (settings.medals.clone(), settings.decorated.clone());
-            self.write("medals", &MedalsFile { all, to })?;
+            let (by_hand, asks) = (settings.gives_by_hand, settings.medal_asks);
+            self.write("medals", &MedalsFile { all, to, by_hand, asks })?;
         }
         self.write_rooms(&settings.rooms)
     }
@@ -1416,6 +1427,8 @@ mod tests {
             folders: vec![Folder { name: "Time".into(), folded: true }],
             medals: vec!["{\"number\":7}".into()],
             decorated: vec!["AAAA-BBBB-CCCC".into()],
+            gives_by_hand: true,
+            medal_asks: 2,
         };
         fs::create_dir_all(&store.0).unwrap();
         fs::write(store.path(OLD_NETWORK, "toml"), "turn_password = \"x\"").unwrap();

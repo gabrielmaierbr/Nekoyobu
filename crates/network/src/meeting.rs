@@ -591,6 +591,31 @@ pub fn gather_notes(servers: &[String], me: &Identity) -> Option<Vec<Vec<u8>>> {
     (!found.is_empty()).then(|| found.concat())
 }
 
+/// Recolhe os pedidos deixados nesta porta, e os tira de lá. `pass` prova de quem ela é.
+pub fn collect(servers: &[String], secret: &str, pass: &str) -> Vec<Request> {
+    let Some(seal) = Seal::new(secret) else { return Vec::new() };
+    let Some(room) = seal.room() else { return Vec::new() };
+    let collect = |server: &String| -> io::Result<Vec<Request>> {
+        let mut socket = connect(server, &room, As::Host(pass, newest_epoch()))?;
+        let (limit, mut heard) = (Instant::now() + 2 * TIMEOUT, Instant::now());
+        let mut all = Vec::new();
+        while Instant::now() < limit && heard.elapsed() < QUIET {
+            let Some(Message::Binary(data)) = read(&mut socket).map_err(failed)? else { continue };
+            heard = Instant::now();
+            let Some((number, sealed)) = data.split_first_chunk::<4>() else { continue };
+            // Lido ou não, o que está ali já cumpriu o papel dele.
+            let read = Message::binary([&number[..], b"lido"].concat());
+            socket.send(read).map_err(failed)?;
+            let content = seal.open(sealed, None);
+            all.extend(content.and_then(|it| Request::read(&mut it.0.as_slice()).ok().flatten()));
+        }
+        let _ = socket.close(None);
+        let _ = socket.flush();
+        Ok(all)
+    };
+    servers.iter().filter_map(|server| collect(server).ok()).flatten().collect()
+}
+
 /// Se há alguém na sala desta senha. Só olha: ninguém lá fica sabendo. `None` sem resposta.
 pub fn is_open(servers: &[String], secret: &str) -> Option<bool> {
     let room = Seal::new(secret)?.room()?;

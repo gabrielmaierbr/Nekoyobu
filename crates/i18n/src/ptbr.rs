@@ -56,6 +56,8 @@ pub(crate) static TEXTS: Texts = Texts {
         take: "Remover",
         has: "Quem tem",
         others: "Outras pessoas",
+        auto: "Conceder a quem entrar",
+        won: |a0| format!("Você recebeu uma insígnia: {a0}"),
         none_left: "Todas já foram dadas",
     },
     profiles: ProfileTexts {
@@ -1312,6 +1314,7 @@ pub(crate) static TEXTS: Texts = Texts {
         terms_record: "As mensagens e o IP de cada participante ficam 6 meses no computador de todos na conversa, e podem servir de prova.",
         terms_direct: "Voz, telas e câmeras vão direto entre os computadores, e o programa não as grava. Quem está na sala e os seus amigos podem ver o seu IP.",
         terms_seen: "Os seus amigos veem o seu status, o jogo aberto, há quanto tempo você joga e o que ouve no Spotify ou no YT Music. Dá para desligar nas Preferências.",
+        terms_medal: "Seu ID vai lacrado ao autor do programa, para a insígnia dos primeiros 50. Só ele o lê, e nada mais vai junto.",
         terms_age: "Menores de 18 anos só podem usar com autorização de um responsável.",
         accept: "Li e aceito",
         leave: "Sair",

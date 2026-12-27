@@ -334,6 +334,8 @@ pub struct Holders<'a> {
     pub people: &'a [KnownPerson],
     /// Os IDs de quem já recebeu uma.
     pub decorated: &'a [String],
+    /// As dos primeiros vão sozinhas a quem entra.
+    pub is_auto: bool,
 }
 
 /// Alguém que pode receber uma.
@@ -1118,7 +1120,13 @@ impl<'a> Preferences<'a> {
         let seek = |text| Message::Medal(MedalMessage::Seek(text));
         let content =
             column![super::medal::tiles(self.t, medals, badge), find(t.seek, wanted, seek)];
-        let content = content.push(none).push(part(t.has, has)).push(part(t.others, others));
+        let is_first = badge.kind == super::medal::FIRST;
+        let auto = self
+            .holders
+            .filter(|_| is_first && !is_full)
+            .map(|it| option(t.auto, "", it.is_auto, |on| Message::Medal(MedalMessage::Auto(on))));
+        let content =
+            content.push(auto).push(none).push(part(t.has, has)).push(part(t.others, others));
         sheet(content.spacing(18)).into()
     }
 

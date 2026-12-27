@@ -327,6 +327,7 @@ impl App {
                 FriendEvent::Delivered(code) => _ = self.circle.delivered.insert(code),
                 FriendEvent::Elsewhere(on) => self.computers.elsewhere = on,
                 FriendEvent::Carry { to, data } => self.whisper(to, &data),
+                FriendEvent::Medals(news) => self.hear_news(news),
                 FriendEvent::Full(on) => self.meeting_is_full(on),
                 FriendEvent::Linked { key, link, room } => {
                     let name = self.name_of(key);

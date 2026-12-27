@@ -45,7 +45,7 @@ pub struct License {
 impl License {
     /// Só com a chave-mestra. Ver `examples/insignias.rs`.
     pub fn new(master: &Mint, key: PublicKey, kinds: Option<Vec<u8>>, at: u64) -> Self {
-        let signature = hex(master.0.sign(&Self::statement(key, kinds.as_deref(), at)).as_ref());
+        let signature = hex(master.key.sign(&Self::statement(key, kinds.as_deref(), at)).as_ref());
         Self { key, kinds, at, signature }
     }
 
@@ -142,7 +142,11 @@ impl Medal {
 }
 
 /// Uma das chaves: a mestra, a de quem criou o programa ou a de quem as dá sozinho.
-pub struct Mint(Ed25519KeyPair);
+pub struct Mint {
+    key: Ed25519KeyPair,
+    /// De onde saem os outros segredos de quem a tem.
+    root: Vec<u8>,
+}
 
 impl std::fmt::Debug for Mint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -153,17 +157,26 @@ impl std::fmt::Debug for Mint {
 impl Mint {
     /// A partir do arquivo da chave. `None` se ele não serve.
     pub fn read(file: &[u8]) -> Option<Self> {
-        Ed25519KeyPair::from_pkcs8_maybe_unchecked(file).ok().map(Self)
+        let key = Ed25519KeyPair::from_pkcs8_maybe_unchecked(file).ok()?;
+        Some(Self { key, root: digest(&SHA256, file).as_ref().to_vec() })
     }
 
     pub fn random() -> Option<Self> {
-        Ed25519KeyPair::generate().ok().map(Self)
+        let file = Ed25519KeyPair::generate().ok()?.to_pkcs8().ok()?;
+        Self::read(file.as_ref())
     }
 
     pub fn public(&self) -> PublicKey {
         let mut key = [0; 32];
-        key.copy_from_slice(self.0.public_key().as_ref());
+        key.copy_from_slice(self.key.public_key().as_ref());
         PublicKey(key)
+    }
+
+    /// Outro segredo, só para este fim, que só quem tem esta chave sabe calcular.
+    pub fn derive(&self, purpose: &[u8]) -> [u8; 32] {
+        let mut secret = [0; 32];
+        secret.copy_from_slice(digest(&SHA256, &[purpose, &self.root].concat()).as_ref());
+        secret
     }
 }
 
@@ -257,6 +270,14 @@ impl Medals {
         self.all.values().filter(|medal| medal.holder == holder).map(|it| it.award).collect()
     }
 
+    /// Só a deste tipo que esta pessoa tem, com o que prova que vale.
+    pub fn told_to(&self, id: &str, kind: u8) -> Option<Tidings> {
+        let holder = holder(id);
+        let medal = self.all.values().find(|it| it.award.kind == kind && it.holder == holder)?;
+        let license = self.licenses.get(&medal.by)?;
+        Some(Tidings { licenses: vec![license.clone()], medals: vec![medal.clone()] })
+    }
+
     /// Quantas deste tipo têm dono.
     pub fn given(&self, kind: u8) -> usize {
         let all = self.all.values().filter(|medal| medal.award.kind == kind);
@@ -283,7 +304,7 @@ impl Medals {
         // Com o relógio atrasado, ela ainda precisa valer no lugar da anterior.
         let at = self.all.get(&award).map_or(now, |old| now.max(old.at.saturating_add(1)));
         let statement = Medal::statement(award, &holder, at);
-        let signature = hex(mint.0.sign(&statement).as_ref());
+        let signature = hex(mint.key.sign(&statement).as_ref());
         let medal = Medal { award, holder, at, by: mint.public(), signature };
         self.learn(Tidings { licenses: Vec::new(), medals: vec![medal] })
     }

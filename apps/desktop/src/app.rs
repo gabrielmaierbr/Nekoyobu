@@ -172,7 +172,7 @@ const MOST_ROOMS: usize = 15;
 /// Com microfone aberto a tela acompanha a voz.
 const TICK: Duration = Duration::from_millis(50);
 /// Muda quando os termos de uso mudam, para a pessoa aceitar de novo.
-const TERMS: u32 = 4;
+const TERMS: u32 = 5;
 /// Ritmo das imagens animadas do chat.
 const FRAME: Duration = Duration::from_millis(33);
 /// E o das fotos de perfil, que ficam à vista o tempo todo.
@@ -730,6 +730,7 @@ pub struct App {
     identity: Option<Arc<Identity>>,
     /// Só no computador de quem criou o programa.
     mint: Option<Arc<nekoyobu_network::Mint>>,
+    medal_claims: medals::Claims,
     /// O segredo dela, com que entro nos servidores de grupo.
     seed: Option<[u8; 32]>,
     /// O que só este computador tem, para os servidores o reconhecerem.
@@ -1039,6 +1040,7 @@ impl App {
             code: identity.as_ref().map(|identity| code(identity.key())),
             identity,
             mint: if cfg!(test) { None } else { medals::mint().map(Arc::new) },
+            medal_claims: medals::Claims::default(),
             seed,
             device,
             room_name: String::new(),
@@ -1138,7 +1140,7 @@ impl App {
         match message {
             Message::Nickname(name) => self.settings.interface.nickname = name,
             Message::Phrase(text) => self.write_phrase(text),
-            Message::Medal(message) => self.medal(message),
+            Message::Medal(message) => return self.medal(message),
             Message::Invite(text) => (self.invite, self.bad_invite) = (text, false),
             Message::Paste => return clipboard::read().map(Message::Pasted),
             Message::Pasted(text) => {
@@ -4157,6 +4159,7 @@ impl App {
             self.look_for_cameras(),
             self.follow_game(),
             self.follow_tune(),
+            self.follow_claims(),
             self.follow_mood(),
             self.follow_unlinked(),
             self.follow_elsewhere(),
@@ -4911,6 +4914,7 @@ impl App {
                 holders: self.mint.as_ref().map(|_| Holders {
                     people: &self.settings.people,
                     decorated: &self.settings.decorated,
+                    is_auto: !self.settings.gives_by_hand,
                 }),
                 seeking: &self.seeking,
             }

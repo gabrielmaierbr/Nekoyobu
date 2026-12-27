@@ -69,6 +69,8 @@ pub enum FriendEvent {
     Elsewhere(bool),
     /// Um recado fechado, para um servidor em que estamos os dois levar.
     Carry { to: PublicKey, data: Vec<u8> },
+    /// Uma insígnia que pedi, ou outra notícia delas.
+    Medals(nekoyobu_protocol::Tidings),
     /// A cota do dia dos pontos de encontro acabou, ou voltou.
     Full(bool),
     /// Uma conversa com este amigo está se formando. Troca a anterior.
@@ -194,7 +196,7 @@ pub fn unhex(text: &str) -> Option<Vec<u8>> {
 }
 
 /// Um pedido vazio: só o `approach` interessa.
-fn empty(secret: &str, name: &str) -> Request {
+pub fn empty(secret: &str, name: &str) -> Request {
     Request {
         secret: secret.to_owned(),
         returning: None,
@@ -725,6 +727,11 @@ impl Desk {
     /// Alguém bateu. Só chega aqui quem sabe o meu ID.
     fn receive(&mut self, knock: Knock) {
         let refuse = |knock: Knock| _ = knock.answer(Err(Refusal::Denied));
+        if let Some(news) = crate::claim::news(&knock.request) {
+            let _ = knock.note();
+            let _ = self.events.send(FriendEvent::Medals(news));
+            return;
+        }
         let approach = knock.request.approach.clone();
         let Some(approach) = approach.filter(|it| is_mailbox_of(it, &self.code)) else {
             return refuse(knock);

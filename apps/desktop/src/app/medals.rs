@@ -3,11 +3,16 @@
 
 use std::path::PathBuf;
 
-use nekoyobu_network::{Award, Medals, Mint};
+use std::time::{Duration, Instant};
+
+use iced::Task;
+use nekoyobu_network::{
+    Award, CLERK, Clerk, Medals, Mint, PublicKey, Tidings, ask_medal, code, send_medal,
+};
 
 use super::alerts::Topic;
-use super::{App, now};
-use crate::ui::medal::{Amount, badge};
+use super::{App, Message, in_background, now};
+use crate::ui::medal::{Amount, FIRST, badge};
 
 /// O que só quem criou o programa pode pedir.
 #[derive(Debug, Clone)]
@@ -19,6 +24,35 @@ pub enum MedalMessage {
     /// A próxima deste tipo vai para quem tem este ID.
     Give(String, u8),
     Take(String, Award),
+    /// Dar as dos primeiros a quem pedir, ou só uma por uma.
+    Auto(bool),
+    /// Quem pediu a dele, pelos pontos de encontro.
+    Asked(Vec<PublicKey>),
+}
+
+/// De quanto em quanto tempo quem as dá recolhe os pedidos, e quantas saem sozinhas por dia: uma pessoa
+/// só, com muitas contas, não leva todas de uma vez.
+const GATHER: Duration = Duration::from_secs(2 * 60);
+const PER_DAY: usize = 10;
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// Quem pede espera o programa se acomodar, e desiste depois de tantas vezes.
+const SETTLE: Duration = Duration::from_secs(40);
+const MOST_ASKS: u8 = 10;
+
+/// O vaivém dos pedidos.
+#[derive(Debug)]
+pub struct Claims {
+    /// Quando recolher, ou pedir, de novo.
+    next: Instant,
+    is_busy: bool,
+    /// Quando cada uma saiu sozinha.
+    given: Vec<Instant>,
+}
+
+impl Default for Claims {
+    fn default() -> Self {
+        Self { next: Instant::now() + SETTLE, is_busy: false, given: Vec::new() }
+    }
 }
 
 /// A chave que as assina, se este é o computador de quem criou o programa. Fica fora do projeto e da
@@ -40,9 +74,113 @@ pub fn saved(all: &[String]) -> Medals {
 
 impl App {
     pub(super) fn hear_medals(&mut self, medals: &Medals) {
-        if self.portraits.medals.join(medals) {
-            self.spread_medals();
+        self.learn_medals(|mine| mine.join(medals));
+    }
+
+    /// Uma resposta ao meu pedido.
+    pub(super) fn hear_news(&mut self, news: Tidings) {
+        self.learn_medals(|mine| mine.learn(news));
+    }
+
+    /// Conta a mim as que são minhas, e novas.
+    fn learn_medals(&mut self, learn: impl FnOnce(&mut Medals) -> bool) {
+        let me = self.identity.as_ref().map(|it| it.key());
+        let mine = |app: &Self| me.map(|me| app.portraits.medals.of(me)).unwrap_or_default();
+        let before = mine(self);
+        if !learn(&mut self.portraits.medals) {
+            return;
         }
+        let new = mine(self).into_iter().find(|it| !before.contains(it));
+        if let Some((new, badge)) = new.and_then(|it| Some((it, badge(it.kind)?))) {
+            let t = self.t();
+            self.news = Topic::Done.tell((t.medals.won)(&badge.words(t, new.number)));
+        }
+        self.spread_medals();
+    }
+
+    /// Ainda há das dos primeiros, e quem as dá deixou que saiam sozinhas.
+    fn has_first(&self) -> bool {
+        let Some(Amount::Numbered(most)) = badge(FIRST).map(|it| it.amount) else { return false };
+        self.portraits.medals.given(FIRST) < most.into()
+    }
+
+    /// Pede a minha, uma vez por dia, até ela chegar. No computador de quem as dá, recolhe os pedidos.
+    pub(super) fn follow_claims(&mut self) -> Task<Message> {
+        if cfg!(test) || self.medal_claims.is_busy || Instant::now() < self.medal_claims.next {
+            return Task::none();
+        }
+        let servers = self.servers.clone();
+        if let Some(mint) = self.mint.clone() {
+            self.medal_claims.next = Instant::now() + GATHER;
+            if self.settings.gives_by_hand || !self.has_first() {
+                return Task::none();
+            }
+            self.medal_claims.is_busy = true;
+            let gather =
+                move || Clerk::new(&mint).map(|it| it.gather(&servers)).unwrap_or_default();
+            return in_background(gather)
+                .map(|all| Message::Medal(MedalMessage::Asked(all.unwrap_or_default())));
+        }
+        self.medal_claims.next = Instant::now() + DAY;
+        // A resposta chega pela porta dos amigos: sem ela, não adianta pedir.
+        let (Some(me), Some(_), true) = (&self.identity, &self.circle.desk, self.gate.is_none())
+        else {
+            self.medal_claims.next = Instant::now() + SETTLE;
+            return Task::none();
+        };
+        let has_mine = self.portraits.medals.of(me.key()).iter().any(|it| it.kind == FIRST);
+        if has_mine || !self.has_first() || self.settings.medal_asks >= MOST_ASKS {
+            return Task::none();
+        }
+        let (me, Ok(clerk)) = (me.clone(), CLERK.parse()) else { return Task::none() };
+        self.settings.medal_asks += 1;
+        self.persist();
+        in_background(move || ask_medal(&servers, &me, clerk)).discard()
+    }
+
+    /// Dá a próxima a cada um que pediu, e manda a insígnia.
+    fn answer_claims(&mut self, asked: Vec<PublicKey>) -> Task<Message> {
+        self.medal_claims.is_busy = false;
+        let Some(mint) = self.mint.clone().filter(|_| !self.settings.gives_by_hand) else {
+            return Task::none();
+        };
+        let Some(Amount::Numbered(most)) = badge(FIRST).map(|it| it.amount) else {
+            return Task::none();
+        };
+        let mut answers = Vec::new();
+        for key in asked {
+            if self.blocked.iter().any(|(blocked, _)| *blocked == key) {
+                continue;
+            }
+            let id = code(key);
+            let has = self.portraits.medals.of_id(&id).iter().any(|it| it.kind == FIRST);
+            if !has {
+                self.medal_claims.given.retain(|at| at.elapsed() < DAY);
+                // De quem foi tirada, não volta sozinha.
+                let was_taken = self.settings.decorated.contains(&id);
+                if was_taken || self.medal_claims.given.len() >= PER_DAY {
+                    continue;
+                }
+                let medals = &mut self.portraits.medals;
+                if medals.give(&mint, &id, (FIRST, most), now()).is_none() {
+                    break;
+                }
+                self.medal_claims.given.push(Instant::now());
+                self.settings.decorated.push(id.clone());
+            }
+            answers.extend(self.portraits.medals.told_to(&id, FIRST).map(|news| (id, news)));
+        }
+        if answers.is_empty() {
+            return Task::none();
+        }
+        self.spread_medals();
+        let servers = self.servers.clone();
+        in_background(move || {
+            for (id, news) in answers {
+                send_medal(&servers, &id, &news);
+            }
+        })
+        .discard()
     }
 
     /// Grava as que mudaram, e conta a todos com quem estou ligado.
@@ -59,10 +197,24 @@ impl App {
         self.persist();
     }
 
-    pub(super) fn medal(&mut self, message: MedalMessage) {
+    pub(super) fn medal(&mut self, message: MedalMessage) -> Task<Message> {
+        match message {
+            MedalMessage::Asked(all) => return self.answer_claims(all),
+            MedalMessage::Auto(on) => {
+                self.settings.gives_by_hand = !on;
+                self.medal_claims.next = Instant::now();
+                self.persist();
+            }
+            other => self.change_medal(other),
+        }
+        Task::none()
+    }
+
+    fn change_medal(&mut self, message: MedalMessage) {
         let (id, kind) = match message {
             MedalMessage::Choose(kind) => return self.seeking.badge = kind,
             MedalMessage::Seek(text) => return self.seeking.holder = text,
+            MedalMessage::Auto(_) | MedalMessage::Asked(_) => return,
             MedalMessage::Give(id, kind) => (id, kind),
             MedalMessage::Take(id, award) => {
                 let Some(mint) = &self.mint else { return };
@@ -136,5 +288,48 @@ mod tests {
         until([&mut ana, &mut leo], "tirada", |_, leo| of(leo, keys[1]).is_empty());
         // De outra chave, as guardadas não valem ao abrir: ficam só as que vêm com o programa.
         assert_eq!(saved(&leo.settings.medals), Medals::default());
+    }
+
+    /// Quem entra pede a dele, e quem as dá responde a cada um, sem repetir nem devolver a tirada.
+    #[test]
+    fn whoever_joins_gets_one_of_the_first() {
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        let mint = Arc::new(Mint::random().unwrap());
+        for app in [&mut ana, &mut leo] {
+            app.portraits.medals = Medals::trusting(&mint);
+        }
+        ana.mint = Some(mint.clone());
+        let clerk = Clerk::new(&mint).unwrap();
+        let key = leo.identity.as_ref().unwrap().key();
+        let _ = leo.update(Message::Friends(FriendsMessage::Enable(true)));
+        until([&mut ana, &mut leo], "a porta do Leo", |_, leo| leo.circle.desk.is_some());
+        assert!(ask_medal(&leo.servers, leo.identity.as_ref().unwrap(), clerk.public()));
+        let mut others = clerk.gather(&ana.servers);
+        assert!(others.contains(&key) && clerk.gather(&ana.servers).is_empty(), "já recolhido");
+        others.retain(|it| *it == key);
+        let _ = ana.update(Message::Medal(MedalMessage::Asked(others.clone())));
+        let first = Award { kind: FIRST, number: 1 };
+        assert_eq!(ana.portraits.medals.of(key), [first]);
+        // Sem amigos nem salas em comum, a resposta vai pelo ponto de encontro.
+        let news = ana.portraits.medals.told_to(&code(key), FIRST).unwrap();
+        assert!(send_medal(&ana.servers, &code(key), &news));
+        until([&mut ana, &mut leo], "a insígnia", |_, leo| {
+            leo.portraits.medals.of(key) == [first]
+        });
+        assert!(leo.news.is_some());
+        // Pedir de novo não dá outra, e a tirada não volta sozinha.
+        let _ = ana.update(Message::Medal(MedalMessage::Asked(others.clone())));
+        assert_eq!(ana.portraits.medals.given(FIRST), 1);
+        let _ = ana.update(Message::Medal(MedalMessage::Take(code(key), first)));
+        let _ = ana.update(Message::Medal(MedalMessage::Asked(others)));
+        assert_eq!(ana.portraits.medals.given(FIRST), 0);
+        // Em um dia, só algumas saem sozinhas. Desligado, nenhuma.
+        let crowd = |from: u8| (from..from + 15).map(|it| PublicKey([it; 32])).collect::<Vec<_>>();
+        let _ = ana.update(Message::Medal(MedalMessage::Asked(crowd(1))));
+        assert_eq!(ana.portraits.medals.given(FIRST), PER_DAY - 1);
+        let _ = ana.update(Message::Medal(MedalMessage::Auto(false)));
+        ana.medal_claims.given.clear();
+        let _ = ana.update(Message::Medal(MedalMessage::Asked(crowd(50))));
+        assert_eq!(ana.portraits.medals.given(FIRST), PER_DAY - 1);
     }
 }

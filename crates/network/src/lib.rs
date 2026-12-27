@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 mod band;
+mod claim;
 mod courier;
 mod entrance;
 mod feed;
@@ -35,6 +36,7 @@ mod traversal;
 mod tunnel;
 mod wire;
 
+pub use claim::{CLERK, Clerk, ask_medal, send_medal};
 pub use feed::{Each, Feed};
 pub use friends::{Book, Contact, Door, FriendEvent, Friends, hex, read_code, unhex};
 pub use identity::{Identity, code, shown_code, shown_id};

@@ -56,6 +56,8 @@ pub(crate) static TEXTS: Texts = Texts {
         take: "Remove",
         has: "Who has it",
         others: "Other people",
+        auto: "Grant to whoever joins",
+        won: |a0| format!("You got a badge: {a0}"),
         none_left: "All of them are taken",
     },
     profiles: ProfileTexts {
@@ -1304,6 +1306,7 @@ pub(crate) static TEXTS: Texts = Texts {
         terms_record: "Messages and each participant's IP stay for 6 months on the computer of everyone in the conversation, and may be used as evidence.",
         terms_direct: "Voice, screens and cameras go directly between computers, and the app does not record them. People in the room and your friends can see your IP.",
         terms_seen: "Your friends see your status, the open game, how long you have been playing and what you play on Spotify or YT Music. You can turn this off in Settings.",
+        terms_medal: "Your ID goes sealed to the author of the app, for the first 50 badge. Only they can read it, and nothing else goes with it.",
         terms_age: "People under 18 may only use it with a guardian's permission.",
         accept: "I read and accept",
         leave: "Quit",

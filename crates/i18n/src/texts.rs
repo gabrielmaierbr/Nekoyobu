@@ -87,6 +87,8 @@ pub struct MedalTexts {
     pub take: &'static str,
     pub has: &'static str,
     pub others: &'static str,
+    pub auto: &'static str,
+    pub won: fn(&str) -> String,
     pub none_left: &'static str,
 }
 
@@ -1382,6 +1384,7 @@ pub struct SafetyTexts {
     pub terms_record: &'static str,
     pub terms_direct: &'static str,
     pub terms_seen: &'static str,
+    pub terms_medal: &'static str,
     pub terms_age: &'static str,
     pub accept: &'static str,
     pub leave: &'static str,

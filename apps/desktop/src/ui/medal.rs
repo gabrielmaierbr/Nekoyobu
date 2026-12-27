@@ -59,6 +59,9 @@ pub const BADGES: &[Badge] = &[
     Badge { kind: 5, art: art!("shinobi"), color: |c| ink(c, color!(0x22D3EE), color!(0x0369A1)), name: |t| t.medals.shinobi, amount: Amount::Any },
 ];
 
+/// A que se dá sozinha a quem entra, enquanto há.
+pub const FIRST: u8 = 1;
+
 /// `None` para uma que só existe em versões mais novas.
 pub fn badge(kind: u8) -> Option<&'static Badge> {
     BADGES.iter().find(|badge| badge.kind == kind)
@@ -71,7 +74,7 @@ impl Badge {
     }
 
     /// O nome, e o número quando ele conta.
-    fn words(&self, t: &Texts, number: u16) -> String {
+    pub fn words(&self, t: &Texts, number: u16) -> String {
         let name = (self.name)(t);
         match self.amount {
             Amount::Numbered(_) => (t.medals.numbered)(name, &number.to_string()),
