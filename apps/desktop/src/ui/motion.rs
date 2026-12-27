@@ -566,6 +566,12 @@ impl<Message> Widget<Message, Theme, Renderer> for Unfold<'_, Message> {
         if shown <= 0.0 {
             return;
         }
+        // Há camadas lá dentro que só se cortam pelo que lhes dizem estar à vista, como a foto com
+        // efeito: com a tela inteira, elas ficavam para trás quando o resto já tinha sumido.
+        let seen = |open: Rectangle, moved: Vector| {
+            let open = open.intersection(viewport).unwrap_or_default();
+            Rectangle::new(open.position() - moved, open.size())
+        };
         // Saindo, ele se recolhe por inteiro. Entrando, já começa com um bom tamanho.
         let part = if is_leaving { shown } else { START + (1.0 - START) * shown };
         let from = match self.way {
@@ -573,7 +579,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Unfold<'_, Message> {
                 let away = Vector::new(bounds.width * (1.0 - shown), 0.0);
                 renderer.with_layer(bounds, |renderer| {
                     renderer.with_translation(away, |renderer| {
-                        content.draw(child, renderer, theme, style, layout, cursor, viewport);
+                        let seen = &seen(bounds, away);
+                        content.draw(child, renderer, theme, style, layout, cursor, seen);
                     });
                 });
                 return;
@@ -581,8 +588,10 @@ impl<Message> Widget<Message, Theme, Renderer> for Unfold<'_, Message> {
             Way::Middle => {
                 let size = Size::new(bounds.width * part, bounds.height * part);
                 let at = bounds.center() - Vector::new(size.width / 2.0, size.height / 2.0);
-                renderer.with_layer(Rectangle::new(at, size), |renderer| {
-                    content.draw(child, renderer, theme, style, layout, cursor, viewport);
+                let open = Rectangle::new(at, size);
+                renderer.with_layer(open, |renderer| {
+                    let seen = &seen(open, Vector::new(0.0, 0.0));
+                    content.draw(child, renderer, theme, style, layout, cursor, seen);
                 });
                 return;
             }
@@ -593,8 +602,10 @@ impl<Message> Widget<Message, Theme, Renderer> for Unfold<'_, Message> {
         // O conteúdo acompanha a abertura, em vez de só ser descoberto.
         let slide = (open.center_y() - bounds.center_y()) * 0.35;
         renderer.with_layer(open, |renderer| {
-            renderer.with_translation(Vector::new(0.0, slide), |renderer| {
-                content.draw(child, renderer, theme, style, layout, cursor, viewport);
+            let slide = Vector::new(0.0, slide);
+            renderer.with_translation(slide, |renderer| {
+                let seen = &seen(open, slide);
+                content.draw(child, renderer, theme, style, layout, cursor, seen);
             });
         });
         // A mesma moldura do menu, no tamanho de agora, com o fundo cobrindo o conteúdo e sumindo.
@@ -913,7 +924,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Fold<'_, Message> {
         renderer.with_layer(seen, |renderer| {
             renderer.with_translation(Vector::new(0.0, -hidden), |renderer| {
                 let cursor = mouse::Cursor::Unavailable;
-                content.draw(child, renderer, theme, style, inside, cursor, &inside.bounds());
+                let seen = &(seen + Vector::new(0.0, hidden));
+                content.draw(child, renderer, theme, style, inside, cursor, seen);
             });
         });
     }
@@ -987,6 +999,61 @@ mod tests {
             let _ = screen.simulate([frame(at)]);
         }
         assert!((offset(&mut screen) - start).abs() < 0.01, "passou do começo");
+    }
+
+    /// Fechando, nada do que há dentro aparece fora do pedaço que ainda se vê.
+    #[test]
+    fn what_closes_tells_its_content_how_much_is_seen() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        struct Probe(Rc<Cell<Rectangle>>);
+        impl Widget<(), Theme, Renderer> for Probe {
+            fn size(&self) -> Size<Length> {
+                Size::new(Length::Fixed(200.0), Length::Fixed(300.0))
+            }
+            fn layout(&mut self, _: &mut Tree, _: &Renderer, _: &layout::Limits) -> layout::Node {
+                layout::Node::new(Size::new(200.0, 300.0))
+            }
+            fn draw(
+                &self,
+                _: &Tree,
+                _: &mut Renderer,
+                _: &Theme,
+                _: &renderer::Style,
+                _: Layout<'_>,
+                _: mouse::Cursor,
+                viewport: &Rectangle,
+            ) {
+                self.0.set(*viewport);
+            }
+        }
+        let theme = theme::new(theme::Tone::Dark);
+        for way in [Way::Fold(1.0), Way::Middle, Way::Side] {
+            let seen = Rc::new(Cell::new(Rectangle::default()));
+            let content = Element::new(Probe(seen.clone()));
+            let mut view = Unfold { way, content };
+            let mut tree = Tree::new(&view as &dyn Widget<(), Theme, Renderer>);
+            let left = Instant::now().checked_sub(LEAVE / 2);
+            tree.state = tree::State::new(Unfolding { since: Instant::now(), left });
+            let mut renderer = iced::futures::executor::block_on(
+                <Renderer as iced::advanced::renderer::Headless>::new(
+                    iced::Font::default(),
+                    iced::Pixels(16.0),
+                    Some("tiny-skia"),
+                ),
+            )
+            .unwrap();
+            let limits = layout::Limits::new(Size::ZERO, Size::new(800.0, 600.0));
+            let node = view.layout(&mut tree, &renderer, &limits);
+            let whole = Rectangle::new(iced::Point::ORIGIN, Size::new(800.0, 600.0));
+            let style = renderer::Style::default();
+            let (layout, cursor) = (Layout::new(&node), mouse::Cursor::Unavailable);
+            view.draw(&tree, &mut renderer, &theme, &style, layout, cursor, &whole);
+            let seen = seen.get();
+            assert!(seen.width * seen.height < 200.0 * 300.0 * 1.01, "{seen:?}");
+            assert!(seen.width > 0.0 && seen.width < 800.0, "{seen:?}");
+        }
     }
 
     #[test]

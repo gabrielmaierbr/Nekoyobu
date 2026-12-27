@@ -1,7 +1,7 @@
 //! Desenha a imagem mais nova de cada tela direto na placa de vídeo.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use iced::widget::shader;
 use iced::{Element, Fill, Rectangle, mouse, wgpu};
@@ -92,6 +92,7 @@ impl shader::Primitive for Primitive {
     ) {
         let Some(frame) = &self.frame else { return };
         let Pipeline { render, sampler, slots } = pipeline;
+        let mut slots = lock(slots);
         let slot = slots.entry(self.id).or_insert_with(|| Slot::new(device));
         slot.idle = 0;
         let scale = self.id.1.scale(frame.size, (bounds.width, bounds.height));
@@ -109,7 +110,8 @@ impl shader::Primitive for Primitive {
     }
 
     fn draw(&self, pipeline: &Pipeline, pass: &mut wgpu::RenderPass<'_>) -> bool {
-        let slot = pipeline.slots.get(&self.id);
+        let slots = lock(&pipeline.slots);
+        let slot = slots.get(&self.id);
         if let Some(image) = slot.and_then(|slot| slot.images.get(slot.shown)) {
             pass.set_pipeline(&pipeline.render);
             pass.set_bind_group(0, &image.bindings, &[]);
@@ -137,10 +139,39 @@ struct Slot {
     idle: u8,
 }
 
+type Slots = HashMap<(u64, Look), Slot>;
+
 pub struct Pipeline {
     render: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
-    slots: HashMap<(u64, Look), Slot>,
+    slots: Arc<Mutex<Slots>>,
+}
+
+/// O que há na placa agora, para soltar sem a janela estar à vista.
+struct Card {
+    device: wgpu::Device,
+    slots: Arc<Mutex<Slots>>,
+}
+
+static CARD: LazyLock<Mutex<Option<Card>>> = LazyLock::new(Mutex::default);
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Solta as imagens das telas. Só com a janela escondida: à vista, elas piscariam.
+pub fn let_go() {
+    if let Some(card) = &*lock(&CARD) {
+        lock(&card.slots).clear();
+    }
+}
+
+/// Sem nada a desenhar, ninguém pergunta à placa o que ela já terminou, e o que foi solto continuaria
+/// lá.
+pub fn settle() {
+    if let Some(card) = &*lock(&CARD) {
+        let _ = card.device.poll(wgpu::PollType::Poll);
+    }
 }
 
 impl shader::Pipeline for Pipeline {
@@ -179,11 +210,13 @@ impl shader::Pipeline for Pipeline {
             min_filter: wgpu::FilterMode::Linear,
             ..wgpu::SamplerDescriptor::default()
         });
-        Self { render, sampler, slots: HashMap::new() }
+        let slots = Arc::<Mutex<Slots>>::default();
+        *lock(&CARD) = Some(Card { device: device.clone(), slots: slots.clone() });
+        Self { render, sampler, slots }
     }
 
     fn trim(&mut self) {
-        self.slots.retain(|_, slot| {
+        lock(&self.slots).retain(|_, slot| {
             slot.idle += 1;
             slot.idle < PATIENCE
         });

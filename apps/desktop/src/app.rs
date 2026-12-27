@@ -119,6 +119,7 @@ mod places;
 mod profile;
 mod reach;
 mod recovery;
+mod rest;
 mod rings;
 mod same_list;
 mod shelf;
@@ -213,6 +214,11 @@ pub enum Message {
     PrepareJoin,
     /// Volta à sala guardada nesta posição.
     Reopen(usize),
+    /// Pergunta antes de limpar o cache, ou desiste.
+    AskCache(bool),
+    ClearCache,
+    /// Quantos bytes saíram. `None` se não deu.
+    CacheCleared(Option<u64>),
     /// Pergunta antes de esquecer uma sala, ou desiste.
     AskForget(Option<usize>),
     /// Troca o nome de uma sala minha: começa ou desiste, escreve e salva.
@@ -253,6 +259,8 @@ pub enum Message {
     CheckNat,
     /// A janela foi minimizada ou escondida, ou voltou.
     Away(bool),
+    /// Continua fora da vista há um tempo: solta a placa. O número é o da vez em que saiu.
+    Rest(u32),
     /// Mostra o arquivo com o registro das conexões.
     ConnectionLog,
     NatChecked(Nat),
@@ -668,6 +676,8 @@ pub struct App {
     /// A nossa janela está na frente.
     /// Minimizada ou na bandeja.
     away: bool,
+    /// Quantas vezes a janela já saiu da vista ou voltou.
+    away_turn: u32,
     focused: bool,
     /// Chegou mensagem com outro programa na frente.
     is_calling: bool,
@@ -677,6 +687,7 @@ pub struct App {
     robbed: Option<Action>,
     /// Sala guardada que a pessoa talvez queira esquecer.
     forgetting: Option<usize>,
+    asks_cache: bool,
     computers: computers::Computers,
     /// Computador que a pessoa talvez queira desvincular.
     unlinking: Option<recovery::Asking>,
@@ -806,9 +817,9 @@ impl App {
         app.main = Some(main);
         app.tray = tray;
         app.focused = visible;
-        app.away = !visible;
         app.portraits.is_still = !visible;
-        let start = Task::batch(start);
+        let rest = app.set_away(!visible);
+        let start = Task::batch(start.into_iter().chain([rest]));
         if app.gate.is_some() {
             return (app, start);
         }
@@ -973,11 +984,13 @@ impl App {
             pip_spot: Spot::default(),
             pip_shows: None,
             away: false,
+            away_turn: 0,
             focused: true,
             is_calling: false,
             recording: None,
             robbed: None,
             forgetting: None,
+            asks_cache: false,
             computers,
             unlinking: None,
             recovery: None,
@@ -1118,6 +1131,20 @@ impl App {
                 } else if let Some(goal) = self.settings.rooms.get(index).and_then(reopening) {
                     self.begin(goal);
                 }
+            }
+            Message::AskCache(on) => self.asks_cache = on,
+            Message::ClearCache => {
+                self.asks_cache = false;
+                // As imagens guardadas na memória também voltam sozinhas.
+                self.stickers = None;
+                self.hubs.glimpses = glimpses::Glimpses::default();
+                let is_coming = matches!(self.update, Status::Downloading(..) | Status::Ready(_));
+                return in_background(move || crate::cache::clear(is_coming))
+                    .map(Message::CacheCleared);
+            }
+            Message::CacheCleared(freed) => {
+                let freed = crate::ui::files::size(freed.unwrap_or(0), self.t());
+                self.news = Topic::Done.tell((self.t().prefs.cache_done)(&freed));
             }
             Message::AskForget(index) => (self.forgetting, self.renaming) = (index, None),
             Message::AskRename(index) => {
@@ -1611,7 +1638,8 @@ impl App {
                     return Task::batch([away, self.window_changed()]);
                 }
             }
-            Message::Away(away) => self.away = away,
+            Message::Away(away) => return self.set_away(away),
+            Message::Rest(turn) => return self.rest(turn),
             // Clicar em qualquer outro lugar fecha o menu.
             Message::Focused(id, false) if self.tray_window == Some(id) => {
                 return self.close_tray_menu();
@@ -1824,8 +1852,8 @@ impl App {
         }
         let leave = self.set_full_screen(false);
         let hide = |main| window::set_mode(main, window::Mode::Hidden);
-        self.away = true;
-        leave.chain(Task::done(self.main).and_then(hide))
+        let rest = self.set_away(true);
+        Task::batch([leave.chain(Task::done(self.main).and_then(hide)), rest])
     }
 
     fn quit(&mut self) -> Task<Message> {
@@ -1964,8 +1992,13 @@ impl App {
                 if let Stage::Call(call) = &mut self.stage
                     && let Some(choice) = choice
                 {
+                    let is_new = call.sharing().is_none();
                     call.share(choice);
                     self.page = None;
+                    // Também para mim, venha da escolha ou do atalho do jogo aberto.
+                    if is_new {
+                        self.play(Cue::ScreenStartPeer);
+                    }
                     self.refresh_tiles();
                 }
             }
@@ -3174,6 +3207,7 @@ impl App {
             || self.cropping.take().is_some()
             || self.circle.naming.take().is_some()
             || self.forgetting.take().is_some()
+            || std::mem::take(&mut self.asks_cache)
             || self.unlinking.take().is_some()
             || self.recovery.take().is_some()
             || self.renaming.take().is_some()
@@ -4650,6 +4684,8 @@ impl App {
             self.circle.considering.as_ref().and_then(|code| self.request(code))
         {
             Some(crate::ui::friends::request(self.t(), wants, frost))
+        } else if self.asks_cache {
+            Some(crate::ui::preferences::clearing(self.t(), frost))
         } else if let Some(naming) = &self.circle.naming {
             Some(crate::ui::friends::naming(self.t(), naming, frost))
         } else {
@@ -4746,6 +4782,7 @@ impl App {
         let t = self.t();
         if let Some(tab) = self.tab {
             return Preferences {
+                home: self.home(),
                 t,
                 tab,
                 language: self.language,

@@ -29,7 +29,7 @@ use crate::chat::Author;
 use crate::portraits::Portraits;
 
 /// Abaixo desta largura, a lista da esquerda vira uma faixa só de ícones.
-const ROOMY: f32 = 1080.0;
+pub const ROOMY: f32 = 1080.0;
 const CENTER: f32 = 1400.0;
 /// Salas lado a lado, e o convite e o botão em uma linha, a partir desta largura do centro.
 const PAIR: f32 = 560.0;
@@ -159,7 +159,7 @@ fn names<'a>(all: impl Iterator<Item = &'a str>) -> String {
 impl<'a> Home<'a> {
     pub fn view(self) -> Element<'a, Message> {
         let is_start = self.friends.large().is_none();
-        let shell = Shell { home: self, server: None, roomy: ROOMY, is_start, is_call: false };
+        let shell = Shell { home: self, server: None, roomy: ROOMY, is_start };
         let body = responsive(move |size| {
             let center = shell.center(size);
             let has_friends = center - PANEL - GAP >= NARROWEST;
@@ -276,6 +276,18 @@ impl<'a> Home<'a> {
 
     /// Embaixo de tudo, do começo ao fim da coluna.
     pub fn me(self) -> Element<'a, Message> {
+        // Com a chamada na tela, os controles já estão embaixo dela.
+        let has_dock = self.mini.is_some_and(|mini| mini.is_large);
+        self.my_card(!has_dock, self.gear())
+    }
+
+    /// O mesmo, nas Preferências. A engrenagem volta.
+    pub fn me_in_settings(self, has_voice: bool) -> Element<'a, Message> {
+        let gear = tool(Icon::Gear, Kind::Selected).on_press(Message::CloseSettings);
+        self.my_card(has_voice, hinted(gear, self.t.settings.back))
+    }
+
+    fn my_card(self, has_voice: bool, gear: Element<'a, Message>) -> Element<'a, Message> {
         let status = if self.phrase.is_empty() {
             friends::mood_line(self.t, Some(self.mood), "")
         } else {
@@ -290,8 +302,9 @@ impl<'a> Home<'a> {
             .height(theme::CONTROL_LARGE)
             .on_press(my_menu());
         let who = menu::opener(who, Target::Me);
-        let [mic, all] = voice_tools(self.t, self.mute).map(|(tool, label)| hinted(tool, label));
-        let tools = row![mic, all, self.gear()].spacing(2);
+        let voice = voice_tools(self.t, self.mute).map(|(tool, label)| hinted(tool, label));
+        let voice = has_voice.then(|| row(voice).spacing(2));
+        let tools = row![].push(voice).push(gear).spacing(2);
         let me = row![who, tools].spacing(4).align_y(Center).padding(9);
         container(me).width(Fill).style(theme::block).into()
     }

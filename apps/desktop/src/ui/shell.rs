@@ -34,7 +34,7 @@ const NAMED: f32 = 1000.0;
 pub const SIDE: f32 = 272.0;
 pub const RAIL: f32 = 66.0;
 /// A largura dela, que acompanha a da janela.
-fn side(width: f32) -> f32 {
+pub fn side(width: f32) -> f32 {
     (width * 0.21).clamp(SIDE, 310.0)
 }
 
@@ -144,8 +144,6 @@ pub struct Shell<'a> {
     pub roomy: f32,
     /// Já é a tela inicial. Nas outras, a marca no alto leva a ela.
     pub is_start: bool,
-    /// Em uma chamada: ela ocupa a janela toda, e o topo tem muito o que mostrar.
-    pub is_call: bool,
 }
 
 impl<'a> Shell<'a> {
@@ -174,7 +172,7 @@ impl<'a> Shell<'a> {
         // O gato fica sempre no mesmo lugar e do mesmo tamanho. Só o nome ao lado aparece e some.
         let cat = iced::widget::center(icons::symbol(self.home.dark, icons::CAT));
         let cat = cat.width(START).height(START);
-        let brand: Element<'a, Message> = if !self.is_call && size.width >= NAMED {
+        let brand: Element<'a, Message> = if size.width >= NAMED {
             let left = (START - icons::CAT) / 2.0 + icons::CAT_TO_NAME;
             let name = container(icons::name(self.home.dark)).padding(Padding::ZERO.left(left));
             // O nome embaixo: é ele que dá a largura. Ao contrário, ficaria espremido na do gato.
@@ -290,7 +288,7 @@ impl<'a> Shell<'a> {
             .height(theme::CONTROL_LARGE)
             .on_press(large());
         let head = hint::hint(words, t.hub.back_to_call, hint::Side::Above);
-        let leave = tool(Icon::Exit, Kind::Danger).on_press(Message::Leave);
+        let leave = tool(Icon::HangUp, Kind::Danger).on_press(Message::Leave);
         // Todos do mesmo tamanho, do começo ao fim da linha.
         let wide = |(tool, label): (Button<'a, Message>, &'a str)| -> Element<'a, Message> {
             container(hinted(tool.width(Fill), label)).width(Fill).into()

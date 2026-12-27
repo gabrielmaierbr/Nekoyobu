@@ -793,6 +793,11 @@ async fn run_instance<P>(
                             &mut system_theme,
                         );
                         actions += 1;
+
+                        // Nekoyobu: ver `rescue::rest`.
+                        if rescue::wants_rest() {
+                            window_manager.rest();
+                        }
                     }
                     event::Event::WindowEvent {
                         window_id: id,
@@ -836,6 +841,22 @@ async fn run_instance<P>(
                             }
                         }
 
+                        // Nekoyobu: a janela voltou a aparecer.
+                        if window_manager.is_waking(id)
+                            && let Some(compositor_now) = compositor.as_mut()
+                            && rescue::contain(|| {
+                                window_manager.revive(compositor_now);
+                            })
+                            .is_none()
+                        {
+                            let _ = usual_backend.get_or_insert_with(|| {
+                                compositor_now.information().backend
+                            });
+                            window_manager.fall();
+                            compositor = None;
+                            continue;
+                        }
+
                         let Some(mut current_compositor) = compositor.as_mut()
                         else {
                             continue;
@@ -853,7 +874,10 @@ async fn run_instance<P>(
                         let physical_size = window.state.physical_size();
                         let mut logical_size = window.state.logical_size();
 
-                        if physical_size.width == 0 || physical_size.height == 0
+                        // Nekoyobu: escondida, também não há onde desenhar.
+                        if physical_size.width == 0
+                            || physical_size.height == 0
+                            || window.surface.is_none()
                         {
                             continue;
                         }

@@ -2828,6 +2828,7 @@ fn preferences<'a>(
     devices: &'a [DeviceChoice],
 ) -> Preferences<'a> {
     Preferences {
+        home: home(t),
         servers: &[],
         hubs: no_hubs(),
         pin_form: None,
@@ -3562,7 +3563,7 @@ fn without_a_nickname_the_program_asks_and_locked_is_locked() {
     let mut mute = MuteState::default();
     mute.toggle_deafen();
     let locked = CallView { mute, ..call(t, &snapshot, &[]) };
-    assert!(click(locked.view(), USUAL, t.room.mic_locked).is_empty());
+    assert!(click(locked.view(), USUAL, t.room.mic).is_empty());
 }
 
 /// Largura do texto desenhado com um dos arquivos da Figtree.
@@ -3660,16 +3661,7 @@ fn every_label_fits_its_fixed_button() {
         let k = &t.keys;
         labels.push((k.press, theme::LARGE, 13.0, SEMIBOLD, 0.0));
         labels.push((k.choose, theme::LARGE, 13.0, SEMIBOLD, 0.0));
-        let media = [
-            k.waiting,
-            k.talking,
-            r.mic,
-            r.mic_muted,
-            r.mic_locked,
-            r.mic_missing,
-            r.all,
-            r.all_muted,
-        ];
+        let media = [k.waiting, k.talking, r.mic, r.mic_missing, r.all];
         labels.extend(media.map(|label| (label, theme::MEDIA_NARROW, 13.0, SEMIBOLD, 25.0)));
         let cam = &t.camera;
         labels.extend(
@@ -3677,6 +3669,7 @@ fn every_label_fits_its_fixed_button() {
                 .map(|label| (label, theme::MEDIA_NARROW, 13.0, SEMIBOLD, 25.0)),
         );
         labels.push((r.settings, theme::MEDIA, 13.0, SEMIBOLD, 25.0));
+        labels.push((r.leave, super::call::LEAVE_NARROW, 13.0, SEMIBOLD, 25.0));
         labels.push((r.float, super::call::FLOAT_NARROW, 13.0, SEMIBOLD, 25.0));
         labels.push((cam.start, theme::LARGE, 14.0, BOLD, 0.0));
         let f = &t.files;

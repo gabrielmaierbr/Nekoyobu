@@ -54,7 +54,7 @@ const WHOLE_SIDE: f32 = 1240.0;
 /// Da barra de controles, com a folga até o palco.
 const DOCK: f32 = theme::CONTROL_LARGE + 18.0 + SPACE;
 /// Sair, na barra estreita.
-const LEAVE_NARROW: f32 = 94.0;
+pub const LEAVE_NARROW: f32 = 94.0;
 const ROOM_FOR_INVITE: f32 = 420.0;
 const GAP: f32 = 12.0;
 /// Do botão de minimizar até a borda do palco.
@@ -245,7 +245,7 @@ impl<'a> CallView<'a> {
     fn shell(self) -> Shell<'a> {
         let is_hidden = self.server.is_some() && self.home.hides_channels;
         let roomy = if is_hidden { f32::INFINITY } else { WHOLE_SIDE };
-        Shell { home: self.home, server: self.server, roomy, is_start: false, is_call: true }
+        Shell { home: self.home, server: self.server, roomy, is_start: false }
     }
 
     /// Quem está aqui: sozinho, só vozes, ou com telas e câmeras.
@@ -893,10 +893,11 @@ impl<'a> CallView<'a> {
             with_icon(icon, label, (13.0, 8.0), kind, (width, theme::CONTROL_LARGE))
         };
         let deafened = self.mute.is_deafened();
+        // O nome não muda: quem diz o estado são o ícone e a cor.
         let mic = if deafened {
-            hinted(media(Icon::MicOff, t.mic_locked, Kind::Locked), t.locked_hint)
+            hinted(media(Icon::MicOff, t.mic, Kind::Locked), t.locked_hint)
         } else if self.mute.is_hushed() {
-            hinted(media(Icon::MicOff, t.mic_locked, Kind::Locked), t.hushed_hint)
+            hinted(media(Icon::MicOff, t.mic, Kind::Locked), t.hushed_hint)
         } else if !self.has_microphone {
             media(Icon::MicOff, t.mic_missing, Kind::Danger).on_press(Message::OpenVoice).into()
         } else if let Some(held) = self.mute.push_to_talk().filter(|_| !self.mute.is_mic_muted()) {
@@ -910,11 +911,11 @@ impl<'a> CallView<'a> {
         } else if self.mute.sends_voice() {
             media(Icon::Mic, t.mic, Kind::Media).on_press(Message::ToggleMic).into()
         } else {
-            media(Icon::MicOff, t.mic_muted, Kind::Muted).on_press(Message::ToggleMic).into()
+            media(Icon::MicOff, t.mic, Kind::Muted).on_press(Message::ToggleMic).into()
         };
         let cut = self.mute.cut();
         let (icon, label, kind) = if deafened {
-            (Icon::HeadphonesOff, t.all_muted.to_owned(), Kind::Deaf)
+            (Icon::HeadphonesOff, t.all.to_owned(), Kind::Deaf)
         } else if cut > 0 {
             (Icon::Headphones, (t.all_reduced)(&cut.to_string()), Kind::Reduced)
         } else {
@@ -944,7 +945,8 @@ impl<'a> CallView<'a> {
         let float = named(Icon::Float, t.float, kind, dock.float, |button| {
             button.on_press(Message::Float(FloatMessage::Toggle))
         });
-        let leave = action(t.leave, Kind::Danger, dock.leave).height(theme::CONTROL_LARGE);
+        let size = (dock.leave, theme::CONTROL_LARGE);
+        let leave = with_icon(Icon::HangUp, t.leave, (13.0, 8.0), Kind::Danger, size);
         let more = self.can_end().then(|| {
             button(iced::widget::center(mark(Icon::ChevronUp, 16.0)))
                 .kind(Kind::Media)

@@ -18,6 +18,16 @@ thread_local! {
     static FALLS: RefCell<Vec<Instant>> = const { RefCell::new(Vec::new()) };
 }
 static PRETEND: AtomicBool = AtomicBool::new(false);
+static REST: AtomicBool = AtomicBool::new(false);
+
+/// As janelas que ninguém vê soltam o que têm na placa. Pode ser pedido de qualquer lugar do programa.
+pub fn rest() {
+    REST.store(true, Ordering::Relaxed);
+}
+
+pub(crate) fn wants_rest() -> bool {
+    REST.swap(false, Ordering::Relaxed)
+}
 
 /// O pânico desta thread será contido, e o programa segue. Quem anota as falhas pergunta aqui antes de
 /// fechar.

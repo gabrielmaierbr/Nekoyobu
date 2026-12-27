@@ -99,29 +99,34 @@ where
     pub fn fall(&mut self) {
         let again = Instant::now() + crate::rescue::PAUSE;
         for window in self.entries.values_mut() {
-            window.surface = None;
-            window.preedit = None;
-            // Só ocupa o lugar do que havia: mede textos e não usa a placa.
-            use crate::core::text::Renderer as _;
-            let spare = <P::Renderer as renderer::Headless>::new(
-                window.renderer.default_font(),
-                window.renderer.default_size(),
-                Some("tiny-skia"),
-            );
-            // Este nunca espera por nada.
-            if let Some(spare) =
-                crate::futures::futures::executor::block_on(spare)
-            {
-                window.renderer = spare;
-            }
+            window.rest();
             window.redraw_at = Some(again);
         }
+    }
+
+    /// Nekoyobu: o mesmo, só das que ninguém vê. Voltam quando aparecerem.
+    pub fn rest(&mut self) {
+        for window in self.entries.values_mut() {
+            if window.surface.is_some() && window.is_unseen() {
+                window.rest();
+            }
+        }
+    }
+
+    /// Nekoyobu: à vista de novo, mas ainda sem lugar para desenhar.
+    pub fn is_waking(&self, id: winit::window::WindowId) -> bool {
+        self.aliases
+            .get(&id)
+            .and_then(|id| self.entries.get(id))
+            .is_some_and(|window| {
+                window.surface.is_none() && !window.is_unseen()
+            })
     }
 
     /// Nekoyobu: o lugar de desenhar das que o perderam.
     pub fn revive(&mut self, compositor: &mut C) {
         for window in self.entries.values_mut() {
-            if window.surface.is_some() {
+            if window.surface.is_some() || window.is_unseen() {
                 continue;
             }
             let size = window.state.physical_size();
@@ -255,6 +260,31 @@ where
         };
         self.drawn_at = Some(next.filter(is_steady).unwrap_or(now));
         self.redraw_at = None;
+    }
+
+    /// Nekoyobu: minimizada ou escondida.
+    fn is_unseen(&self) -> bool {
+        self.raw.is_minimized() == Some(true)
+            || self.raw.is_visible() == Some(false)
+    }
+
+    /// Nekoyobu: solta o que ela tem na placa.
+    fn rest(&mut self) {
+        self.surface = None;
+        self.preedit = None;
+        // Só ocupa o lugar do que havia: mede textos e não usa a placa.
+        use crate::core::text::Renderer as _;
+        let spare = <P::Renderer as renderer::Headless>::new(
+            self.renderer.default_font(),
+            self.renderer.default_size(),
+            Some("tiny-skia"),
+        );
+        // Este nunca espera por nada.
+        if let Some(spare) =
+            crate::futures::futures::executor::block_on(spare)
+        {
+            self.renderer = spare;
+        }
     }
 
     /// Nekoyobu: desenha já ou, se acabou de desenhar, assim que o limite de quadros deixar.

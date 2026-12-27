@@ -61,6 +61,16 @@ impl Screens {
         self.away.store(away, Ordering::Relaxed);
     }
 
+    /// Fora da vista há um tempo: solta o que cada tela ocupa na placa, uns 250 MB em 1440p. A última
+    /// imagem fica, para a volta não ser em preto.
+    pub fn let_go(&self) {
+        if self.away.load(Ordering::Relaxed) {
+            for watched in self.lock().values_mut().filter(|it| it.viewer.is_some()) {
+                (watched.viewer, watched.skipped) = (None, true);
+            }
+        }
+    }
+
     /// Começa ou para de decodificar. Parado, não gasta placa nem memória.
     pub fn set_active(&self, feed: Feed, person: PeerId, active: bool) {
         let mut all = self.lock();

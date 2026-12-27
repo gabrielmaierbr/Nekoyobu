@@ -3,6 +3,7 @@
 
 mod app;
 mod bootstrap;
+mod cache;
 mod call;
 mod camera;
 mod chat;

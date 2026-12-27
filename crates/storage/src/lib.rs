@@ -179,7 +179,9 @@ pub struct Audio {
     /// Tira do microfone o que sai das caixas de som.
     pub cancel_echo: bool,
     pub reduce_noise: bool,
-    /// Volume, em decibéis, abaixo do qual o microfone não envia nada. `None` envia tudo.
+    /// Volume, em decibéis, abaixo do qual o microfone não envia nada. `None` é a sensibilidade
+    /// automática, e por isso falta no arquivo de quem a escolheu.
+    #[serde(default)]
     pub threshold: Option<i16>,
     /// De 0 a 200, para tudo que vem da chamada.
     pub output_volume: u16,
@@ -198,11 +200,12 @@ impl Default for Audio {
             join_muted: false,
             join_deafened: false,
             input_volume: 100,
-            auto_gain: true,
-            even_voices: true,
+            // O que é automático só entra em ação para quem quiser.
+            auto_gain: false,
+            even_voices: false,
             cancel_echo: true,
             reduce_noise: true,
-            threshold: None,
+            threshold: Some(Self::FIRST_THRESHOLD),
             output_volume: 100,
             boost: false,
             people: BTreeMap::new(),
@@ -1465,6 +1468,26 @@ mod tests {
             assert_eq!(store.load().video.bitrate, now, "{old}");
         }
         fs::remove_dir_all(data).unwrap();
+    }
+
+    /// O automático vem desligado para quem começa agora. Quem já o usava continua com ele.
+    #[test]
+    fn automatic_things_start_off_but_stay_for_who_has_them() {
+        let store = Store::at(&folder("automatico"));
+        let new = store.load().audio;
+        assert!(!new.auto_gain && !new.even_voices);
+        assert_eq!(new.threshold, Some(Audio::FIRST_THRESHOLD));
+        // Como a 0.25.0 gravava: a sensibilidade automática é a falta do limite.
+        fs::create_dir_all(&store.0).unwrap();
+        let old = "version = 1\nauto_gain = true\neven_voices = true";
+        fs::write(store.path("audio", "toml"), old).unwrap();
+        let mut settings = store.load();
+        let audio = &settings.audio;
+        assert!(audio.auto_gain && audio.even_voices && audio.threshold.is_none());
+        settings.audio.threshold = None;
+        store.save(&settings).unwrap();
+        assert_eq!(store.load().audio.threshold, None);
+        fs::remove_dir_all(store.folder().unwrap()).unwrap();
     }
 
     #[test]

@@ -394,7 +394,7 @@ impl<'a> HubView<'a> {
             let is_talk = matches!(page, HubPage::Talk(_));
             let home = self.home;
             let roomy = if is_talk { 0.0 } else { ROOMY };
-            let shell = Shell { home, server: index, roomy, is_start: false, is_call: false };
+            let shell = Shell { home, server: index, roomy, is_start: false };
             match found {
                 Some((index, saved, live)) if is_talk => {
                     let head = self.talk_head(index, saved, live, size.width >= ROOMY);
@@ -918,7 +918,7 @@ impl<'a> HubView<'a> {
         Some((shorten(&name, 24), items))
     }
 
-    /// Em Gerenciar, a imagem de um canal: escolher, ou tirar a que há.
+    /// Em Gerenciar, a imagem de um canal: escolher e, se há uma, tirar.
     fn sign_tools(self, live: &'a HubLive, of: Sign) -> Option<Element<'a, Message>> {
         let index = self.hubs.lives.iter().position(|it| std::ptr::eq(it, live))?;
         if !has_signs(&live.state.running) {
@@ -927,7 +927,11 @@ impl<'a> HubView<'a> {
         let has_one = live.state.sign(of).is_some();
         let choose = tool(Icon::Picture, if has_one { Kind::Secondary } else { Kind::Quiet });
         let choose = choose.on_press(send(HubMessage::ChooseSign(index, of)));
-        Some(hinted(choose, self.t.hub.sign_choose))
+        let drop = has_one.then(|| {
+            let drop = tool(Icon::PictureOff, Kind::Quiet);
+            hinted(drop.on_press(send(HubMessage::DropSign(index, of))), self.t.hub.sign_drop)
+        });
+        Some(row![hinted(choose, self.t.hub.sign_choose)].push(drop).spacing(8).into())
     }
 
     /// No botão direito sobre os canais.

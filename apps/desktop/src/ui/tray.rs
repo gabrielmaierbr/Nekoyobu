@@ -45,7 +45,7 @@ pub fn view<'a>(menu: TrayMenu) -> Element<'a, Message> {
             TrayEvent::Open | TrayEvent::Menu(..) => Icon::Maximize,
             TrayEvent::ToggleMic => Icon::Mic,
             TrayEvent::ToggleAll => Icon::Headphones,
-            TrayEvent::Leave => Icon::Exit,
+            TrayEvent::Leave => Icon::HangUp,
             TrayEvent::LeaveProfile => Icon::Person,
             TrayEvent::Quit => Icon::Close,
         };

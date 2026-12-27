@@ -1,5 +1,6 @@
 //! Preferências. Tudo vale na hora, sem botão de salvar.
 
+use iced::widget::image::Handle;
 use iced::widget::{Column, column, container, progress_bar, responsive, row, space, text};
 use iced::{Center, Element, Fill, Padding};
 use nekoyobu_audio::Cue;
@@ -13,6 +14,7 @@ use super::call::hinted;
 use super::fonts;
 use super::frame::bar;
 use super::friends::FriendsMessage;
+use super::home::{Home, ROOMY};
 use super::icons::Icon;
 use super::loader::loader;
 use super::lobby::{self, Lobby};
@@ -243,6 +245,8 @@ fn day(at: u64) -> String {
 
 #[derive(Clone, Copy)]
 pub struct Preferences<'a> {
+    /// O meu cartão, embaixo do menu, é o mesmo da tela inicial.
+    pub home: Home<'a>,
     pub t: &'a Texts,
     pub tab: Tab,
     pub language: Language,
@@ -311,9 +315,28 @@ impl std::fmt::Display for Around {
     }
 }
 
-/// A largura do menu.
+/// A largura do menu: a mesma da coluna da tela inicial, para nada mudar de lugar entre as duas. Onde
+/// lá só cabem os ícones, a menor em que se leem os nomes.
 fn side_width(whole: f32) -> f32 {
-    (whole * 0.18).clamp(204.0, 254.0)
+    if whole >= ROOMY { super::shell::side(whole) } else { 204.0 }
+}
+
+/// A pergunta antes de limpar o cache.
+pub fn clearing<'a>(t: &'a Texts, frost: Option<&'a Handle>) -> Element<'a, Message> {
+    let p = &t.prefs;
+    let buttons = super::widgets::footer(
+        action(t.actions.cancel, Kind::Secondary, theme::MEDIUM).on_press(Message::AskCache(false)),
+        action(p.cache_clear, Kind::Primary, theme::MEDIUM).on_press(Message::ClearCache),
+    );
+    let words = super::widgets::quiet(p.cache_text);
+    let card = super::widgets::card(
+        column![super::widgets::title(p.cache_ask), words, buttons].spacing(14),
+    );
+    super::dialog::over(
+        frost,
+        container(card.width(Fill)).width(440),
+        Some(Message::AskCache(false)),
+    )
 }
 
 impl<'a> Preferences<'a> {
@@ -338,7 +361,8 @@ impl<'a> Preferences<'a> {
         let page = container(page).center_x(Fill).padding(Padding::ZERO.bottom(GAP).right(6));
         let page = enter(10 + self.tab as u64, scroll(page));
         let all = row![
-            container(self.side(size.height - super::frame::BAR - 2.0 * GAP)).width(side),
+            container(self.side(size.height - super::frame::BAR - 2.0 * GAP, whole >= ROOMY))
+                .width(side),
             page
         ]
         .spacing(gap)
@@ -368,7 +392,7 @@ impl<'a> Preferences<'a> {
     }
 
     /// A busca, as telas em grupos e quem eu sou.
-    fn side(self, height: f32) -> Element<'a, Message> {
+    fn side(self, height: f32, is_whole: bool) -> Element<'a, Message> {
         let p = &self.t.prefs;
         // Em uma janela baixa, o perfil sai primeiro, e o que não couber rola.
         let is_low = height < 620.0;
@@ -391,26 +415,11 @@ impl<'a> Preferences<'a> {
             }
         }
         let none = shown.is_empty().then(|| container(caption(p.find_none)).padding([16, 11]));
-        let me = (!is_low).then(|| {
-            let face = avatar(self.nickname, 0, 38.0, Voice::Quiet, self.portraits.of(None));
-            let name = if self.nickname.trim().is_empty() {
-                self.t.settings.no_name
-            } else {
-                self.nickname
-            };
-            let name = text(shorten(name, 18)).size(13).font(fonts::BOLD);
-            let state = self.in_call.then(|| {
-                let words = caption(p.in_call).style(theme::tinted(|c| c.success));
-                let icon = super::icons::icon(Icon::Pulse, 13.0, |c| c.success);
-                row![icon, words].spacing(5).align_y(Center)
-            });
-            let words = column![name.wrapping(text::Wrapping::None)].push(state).spacing(1);
-            let me = row![face, words].spacing(11).align_y(Center);
-            column![super::shell::line(), container(me).padding(Padding::from([10, 7]).bottom(0))]
-        });
+        let me = (!is_low).then(|| self.home.me_in_settings(is_whole));
         let find = find(p.find, &self.seeking.tab, Message::FindTab);
-        let list = column![scroll(list.push(none))].push(me);
-        block(container(column![find, list.height(Fill)].spacing(4)).padding(12))
+        let list = container(scroll(list.push(none))).height(Fill);
+        let list = block(container(column![find, list].spacing(4)).padding(12));
+        column![list].push(me).spacing(GAP).into()
     }
 
     /// Como os outros me veem, e como me acham.
@@ -1178,8 +1187,10 @@ impl<'a> Preferences<'a> {
             head_with(Icon::Sparkles, t.news, t.news_hint),
             jump(Icon::Document, t.see_news, NEWS),
         ];
+        let clear = action(p.cache_clear, Kind::Secondary, theme::MEDIUM);
+        let clear = entry(p.cache, None, clear.on_press(Message::AskCache(true)));
         let left = vec![sheet(installed).into()];
-        columns(is_wide, (1, 1), [left, vec![sheet(news.spacing(14)).into()]])
+        columns(is_wide, (1, 1), [left, vec![sheet(news.spacing(14)).into(), sheet(clear).into()]])
     }
 
     fn about(self, is_wide: bool) -> Element<'a, Message> {

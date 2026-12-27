@@ -369,6 +369,11 @@ impl Call {
     }
 
     /// Com a janela fora da vista, as imagens dos outros não são decodificadas. O som continua.
+    /// Solta o que as telas ocupam na placa, se ninguém as vê.
+    pub fn let_go(&self) {
+        self.screens.let_go();
+    }
+
     pub fn set_away(&self, away: bool) {
         self.screens.set_away(away);
     }
