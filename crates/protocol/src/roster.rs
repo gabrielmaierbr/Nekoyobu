@@ -15,7 +15,7 @@ use crate::who::PublicKey;
 const LIST: &[u8] = b"BandoLargo computadores 1\0";
 const PROOF: &[u8] = b"BandoLargo este computador 1\0";
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
     bytes.iter().fold(String::new(), |mut text, byte| {
         let _ = write!(text, "{byte:02x}");
@@ -30,7 +30,7 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
     (0..64).map(|at| u8::from_str_radix(&text[2 * at..2 * at + 2], 16).ok()).collect()
 }
 
-fn is_signed(key: PublicKey, message: &[u8], signature: &str) -> bool {
+pub(crate) fn is_signed(key: PublicKey, message: &[u8], signature: &str) -> bool {
     let verify = |it: Vec<u8>| UnparsedPublicKey::new(&ED25519, key.0).verify(message, &it).is_ok();
     unhex(signature).is_some_and(verify)
 }

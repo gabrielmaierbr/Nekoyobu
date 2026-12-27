@@ -112,6 +112,7 @@ mod letters;
 mod lock;
 mod looks;
 mod managing;
+mod medals;
 mod mood;
 mod more;
 mod overlay;
@@ -148,6 +149,7 @@ pub use justice::{FRESH, JusticeMessage, TERMS as PENALTY_TERMS};
 pub use leaving::{Leaving, passing, slot};
 pub use lock::{LockMessage, Locked};
 pub use managing::{Duty, ManageMessage, Plan, Presence, Rooms, Section};
+pub use medals::MedalMessage;
 pub use mood::{mood_name, my_menu};
 pub use more::{HOURS, MoreMessage, USES, Which, left as invite_left};
 pub use overlay::OverlayMessage;
@@ -211,6 +213,7 @@ pub enum Message {
     Nickname(String),
     /// A frase do perfil, enquanto se escreve.
     Phrase(String),
+    Medal(MedalMessage),
     Invite(String),
     Paste,
     Pasted(Option<String>),
@@ -717,6 +720,8 @@ pub struct App {
     saved_as: Option<String>,
     /// Quem esta pessoa é para as outras.
     identity: Option<Arc<Identity>>,
+    /// Só no computador de quem criou o programa.
+    mint: Option<Arc<nekoyobu_network::Mint>>,
     /// O segredo dela, com que entro nos servidores de grupo.
     seed: Option<[u8; 32]>,
     /// O que só este computador tem, para os servidores o reconhecerem.
@@ -869,6 +874,8 @@ impl App {
         let device = device.unwrap_or_default();
         let people_blocked = blocked(&settings.people);
         let mut portraits = Portraits::default();
+        portraits.medals = medals::saved(&settings.medals);
+        portraits.me = identity.as_ref().map(|it| it.key());
         let motion = store.as_ref().and_then(Store::motion).map(Into::into);
         portraits.set(None, store.as_ref().and_then(Store::photo).map(Into::into), motion);
         let (still, motion) = store.as_ref().map(Store::banner).unwrap_or_default();
@@ -1012,6 +1019,7 @@ impl App {
             saved_as: None,
             code: identity.as_ref().map(|identity| code(identity.key())),
             identity,
+            mint: if cfg!(test) { None } else { medals::mint().map(Arc::new) },
             seed,
             device,
             room_name: String::new(),
@@ -1111,6 +1119,7 @@ impl App {
         match message {
             Message::Nickname(name) => self.settings.interface.nickname = name,
             Message::Phrase(text) => self.write_phrase(text),
+            Message::Medal(message) => self.medal(message),
             Message::Invite(text) => (self.invite, self.bad_invite) = (text, false),
             Message::Paste => return clipboard::read().map(Message::Pasted),
             Message::Pasted(text) => {
@@ -3327,6 +3336,7 @@ impl App {
             lent: None,
             presence: self.standing().clone(),
             phrase: self.phrase().to_owned(),
+            medals: self.portraits.medals.clone(),
             linked: self.computers.linked(),
             rosters: self.computers.rosters(),
         }
@@ -4294,6 +4304,7 @@ impl App {
         for event in events {
             match event {
                 Event::ShareStarted(Feed::Screen, _) => self.play(Cue::ScreenStartPeer),
+                Event::Medals(medals) => self.hear_medals(medals),
                 Event::ShareEnded(Feed::Screen, _) => self.play(Cue::ScreenStopPeer),
                 Event::ShareStarted(Feed::Camera, _) => self.play(Cue::CameraOnPeer),
                 Event::ShareEnded(Feed::Camera, _) => self.play(Cue::CameraOffPeer),

@@ -1,8 +1,8 @@
 use crate::{
     AboutTexts, ActionTexts, CameraTexts, ChatTexts, CrashTexts, CueTexts, DeedTexts, EndTexts,
     FileTexts, FriendTexts, GuideTexts, HomeTexts, HubTexts, JusticeTexts, KeyTexts, LobbyTexts,
-    MoodTexts, OverlayTexts, PickerTexts, PrefsTexts, ProfileTexts, RoomTexts, SafetyTexts,
-    SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
+    MedalTexts, MoodTexts, OverlayTexts, PickerTexts, PrefsTexts, ProfileTexts, RoomTexts,
+    SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -41,6 +41,17 @@ pub(crate) static TEXTS: Texts = Texts {
         days_ago: |a0| format!("{a0} days ago"),
         bad_invite: "This is not a room invite. Server code: use the + in Servers. Friend ID: use Add, in Friends.",
         welcome: "Welcome to Nekoyobu",
+    },
+    medals: MedalTexts {
+        title: "Badges",
+        creator: "Nekoyobu creator",
+        first: "First 50",
+        beta_tester: "Beta Tester",
+        bug_hunter: "Bug Hunter",
+        ideator: "Idea Contributor",
+        shinobi: "Shinobi",
+        numbered: |a0, a1| format!("{a0} · No. {a1}"),
+        none_left: "All of them are taken",
     },
     profiles: ProfileTexts {
         who: "Who is using it?",

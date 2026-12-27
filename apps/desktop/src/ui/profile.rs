@@ -4,7 +4,7 @@ use iced::widget::image::{Handle, Image};
 use iced::widget::{column, container, row, scrollable, space, stack, text};
 use iced::{Center, ContentFit, Element, Fill, Padding, Shrink, border};
 use nekoyobu_i18n::Texts;
-use nekoyobu_network::{Listening, Mood, PeerId, Player, Playing, PublicKey, code};
+use nekoyobu_network::{Award, Listening, Mood, PeerId, Player, Playing, PublicKey, code};
 use nekoyobu_storage::Bond;
 
 use super::button::button;
@@ -65,6 +65,9 @@ pub struct Profile<'a> {
     /// O que ela escreveu no perfil.
     pub phrase: Option<&'a str>,
     pub places: Vec<Place<'a>>,
+    pub medals: Vec<Award>,
+    /// Este é o computador de quem dá insígnias.
+    pub gives: bool,
     /// O que há entre nós na lista de amigos.
     pub bond: Option<Bond>,
     /// A lista de amigos está ligada.
@@ -218,9 +221,10 @@ impl<'a> Profile<'a> {
         let playing = self.playing.map(|(playing, icon)| playing_line(playing, icon, 170.0));
         let about = (phrase.is_some() || playing.is_some())
             .then(|| column![].push(phrase).push(playing).spacing(3));
+        let medal = super::medal::chips(self.t, &self.medals);
         let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover));
         let glimpse = self.glimpse.map(|it| glimpse(it, SMALL - 30.0));
-        let body = column![].push(about).push(glimpse).push(watch).push(tune);
+        let body = column![].push(medal).push(about).push(glimpse).push(watch).push(tune);
         let body = body.push(last).spacing(12);
         let body = container(body).padding(Padding::new(14.0).top(10));
         let content = scrollable(column![head, super::halo::front(body)]);
@@ -267,7 +271,7 @@ impl<'a> Profile<'a> {
         let configure = small(self.t.settings.configure, Kind::Secondary, 0.0).width(Fill);
         let configure = configure.on_press(close(Message::OpenProfile));
         let ends = row![].push(until).push(configure).spacing(6);
-        column![column![line, moods], ends].spacing(10).into()
+        column![column![line, moods]].push(self.award()).push(ends).spacing(10).into()
     }
 
     pub fn view(self) -> Element<'a, Message> {
@@ -333,10 +337,13 @@ impl<'a> Profile<'a> {
             let head = head.style(theme::tinted(|c| c.secondary));
             column![head].extend(places).spacing(8)
         });
+        let medal = super::medal::chips(self.t, &self.medals);
         column![column![name, status].push(playing).spacing(3)]
+            .push(medal)
             .push(tune)
             .push(id)
             .push(places)
+            .push(self.award())
             .push(self.last())
             .spacing(14)
             .into()
@@ -351,6 +358,14 @@ impl<'a> Profile<'a> {
             _ => (t.watch, Kind::Primary, ProfileMessage::Watch(self.key)),
         };
         Some(action(label, kind, 0.0).width(Fill).on_press(send(message)).into())
+    }
+
+    /// Dar ou tirar insígnias, só no computador de quem criou o programa.
+    fn award(&self) -> Option<Element<'a, Message>> {
+        let choices = || super::medal::choices(self.t, self.key, &self.medals, self.is_me);
+        let head = text(self.t.medals.title).size(12).font(fonts::BOLD);
+        let head = head.style(theme::tinted(|c| c.secondary));
+        self.gives.then(|| column![head, choices()].spacing(8).into())
     }
 
     /// O que dá para fazer com esta pessoa. Escrever vale para todos.

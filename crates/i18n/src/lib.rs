@@ -13,6 +13,6 @@ pub use language::Language;
 pub use texts::{
     AboutTexts, ActionTexts, CameraTexts, ChatTexts, CrashTexts, CueTexts, DeedTexts, EndTexts,
     FileTexts, FriendTexts, GuideTexts, HomeTexts, HubTexts, JusticeTexts, KeyTexts, LobbyTexts,
-    MoodTexts, OverlayTexts, PickerTexts, PrefsTexts, ProfileTexts, RoomTexts, SafetyTexts,
-    SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
+    MedalTexts, MoodTexts, OverlayTexts, PickerTexts, PrefsTexts, ProfileTexts, RoomTexts,
+    SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
 };

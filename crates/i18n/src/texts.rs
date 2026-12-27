@@ -4,6 +4,7 @@
 #[derive(Debug)]
 pub struct Texts {
     pub home: HomeTexts,
+    pub medals: MedalTexts,
     pub profiles: ProfileTexts,
     pub guide: GuideTexts,
     pub lobby: LobbyTexts,
@@ -68,6 +69,20 @@ pub struct HomeTexts {
     pub days_ago: fn(&str) -> String,
     pub bad_invite: &'static str,
     pub welcome: &'static str,
+}
+
+/// Insígnias ao lado do nome. O nome de cada uma, e o resto.
+#[derive(Debug)]
+pub struct MedalTexts {
+    pub title: &'static str,
+    pub creator: &'static str,
+    pub first: &'static str,
+    pub beta_tester: &'static str,
+    pub bug_hunter: &'static str,
+    pub ideator: &'static str,
+    pub shinobi: &'static str,
+    pub numbered: fn(&str, &str) -> String,
+    pub none_left: &'static str,
 }
 
 /// Perfis deste computador, e o PIN.

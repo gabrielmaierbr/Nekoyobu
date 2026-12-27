@@ -16,7 +16,7 @@ use image::RgbaImage;
 use image::imageops::{self, FilterType};
 use nekoyobu_hub::Sign;
 use nekoyobu_network::{
-    GAME_ICON, Look, MOST_MOTION, MOST_PHOTO, PeerId, Person, Photo, PublicKey,
+    GAME_ICON, Look, MOST_MOTION, MOST_PHOTO, Medals, PeerId, Person, Photo, PublicKey,
 };
 
 use crate::pictures::{self, Film, Reel};
@@ -140,6 +140,10 @@ pub struct Portraits {
     heard: HashMap<Option<PeerId>, Instant>,
     /// Os mesmos, para as fotos dos membros dos servidores e dos amigos.
     heard_keys: HashMap<PublicKey, Instant>,
+    /// As insígnias que se veem ao lado dos nomes.
+    pub medals: Medals,
+    /// Quem sou eu, para a minha também aparecer.
+    pub me: Option<PublicKey>,
 }
 
 /// Até soltar os quadros. Quem só foi ver outra janela não espera nada ao voltar.

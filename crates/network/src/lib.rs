@@ -44,9 +44,9 @@ pub use luggage::{open_own, pack, seal_own, unpack};
 pub use meeting::{Online, check as check_meeting, gather_notes, is_open, leave_notes};
 pub use nekoyobu_domain::{Action, Role};
 pub use nekoyobu_protocol::{
-    Codec, GAME_ICON, Invite, Keeping, Lent, Linked, MAX_PHRASE, MAX_TEXT_LETTERS, Mood, Pair,
-    PeerId, Pens, PublicKey, Reel, Refusal, Roster, Sketch, Stream, Ticket, clean_name,
-    clean_phrase, clean_text,
+    Award, Codec, GAME_ICON, Invite, Keeping, Lent, Linked, MAX_PHRASE, MAX_TEXT_LETTERS, Medal,
+    Medals, Mint, Mood, Pair, PeerId, Pens, PublicKey, Reel, Refusal, Roster, Sketch, Stream,
+    Ticket, clean_name, clean_phrase, clean_text,
 };
 /// A capa de uma faixa, em bytes, como ela vai aos amigos.
 pub const MOST_COVER: usize = nekoyobu_protocol::Tune::MOST_COVER;
@@ -184,6 +184,8 @@ pub struct Network {
     pub rosters: Rosters,
     /// A frase do meu perfil. Vazia, não há.
     pub phrase: String,
+    /// As insígnias que conheço, minhas e dos outros.
+    pub medals: Medals,
 }
 
 impl Network {

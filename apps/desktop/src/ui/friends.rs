@@ -485,6 +485,8 @@ impl<'a> FriendsView<'a> {
             _ => |c| c.secondary,
         };
         let name = name.wrapping(text::Wrapping::None).style(theme::tinted(color));
+        let medal = super::medal::mark(self.t, &self.portraits.medals, key);
+        let name = row![name].push(medal).spacing(6).align_y(Center);
         let words = column![name].push(status).spacing(1).width(Fill);
         let face = self.face(&friend.name, index + 1, key, live.map(|(_, live)| live), mood);
         let quiet = key.filter(|key| self.circle.quiet.contains(key));

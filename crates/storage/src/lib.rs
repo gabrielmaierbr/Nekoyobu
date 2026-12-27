@@ -813,6 +813,8 @@ pub struct Settings {
     pub gone: Vec<Gone>,
     pub servers: Vec<SavedServer>,
     pub reminders: Vec<Reminder>,
+    /// As insígnias conhecidas, cada uma como veio. Quem as lê confere a assinatura.
+    pub medals: Vec<String>,
 }
 
 impl Settings {
@@ -831,6 +833,13 @@ struct AudioFile {
     #[serde(flatten)]
     audio: Audio,
     alerts: Option<Sounds>,
+}
+
+/// `medals.toml`.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct MedalsFile {
+    all: Vec<String>,
 }
 
 /// Onde os avisos sonoros ficavam antes de irem para `audio.toml`.
@@ -885,6 +894,7 @@ impl Store {
             gone,
             servers: self.read_servers(),
             reminders: self.read_reminders(),
+            medals: self.read::<MedalsFile>("medals").all,
         };
         settings.sounds.volume = settings.sounds.volume.min(100);
         settings
@@ -911,6 +921,9 @@ impl Store {
         }
         self.write_servers(&settings.servers)?;
         self.write_reminders(&settings.reminders)?;
+        if !settings.medals.is_empty() {
+            self.write("medals", &MedalsFile { all: settings.medals.clone() })?;
+        }
         self.write_rooms(&settings.rooms)
     }
 
@@ -1394,6 +1407,7 @@ mod tests {
                 friend: String::new(),
             }],
             folders: vec![Folder { name: "Time".into(), folded: true }],
+            medals: vec!["{\"number\":7}".into()],
         };
         fs::create_dir_all(&store.0).unwrap();
         fs::write(store.path(OLD_NETWORK, "toml"), "turn_password = \"x\"").unwrap();

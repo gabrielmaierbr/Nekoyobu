@@ -855,6 +855,7 @@ impl<'a> CallView<'a> {
             photo: self.portraits.of(None),
             effect: self.portraits.effect(None),
             badge: host,
+            medal: super::medal::mark(self.t, &self.portraits.medals, self.portraits.me),
             ping: None,
             waiting: None,
             status,
@@ -873,6 +874,7 @@ impl<'a> CallView<'a> {
             photo: self.portraits.of(Some(person.id)),
             effect: self.portraits.effect(Some(person.id)),
             badge: self.is_host(person).then_some(self.t.room.host),
+            medal: super::medal::mark(self.t, &self.portraits.medals, person.identity),
             ping: self.pings.of(person.id).map(|ping| (ping, self.t.room.ping_hint)),
             waiting: (!person.connected).then_some(if person.returning {
                 self.t.room.returning
@@ -1339,6 +1341,7 @@ struct Tile<'a> {
     /// O efeito em volta dela.
     effect: Option<&'a Handle>,
     badge: Option<&'a str>,
+    medal: Option<Element<'a, Message>>,
     /// Latência em milissegundos, e o que ela quer dizer.
     ping: Option<(u32, &'a str)>,
     waiting: Option<&'a str>,
@@ -1407,6 +1410,8 @@ impl<'a> Tile<'a> {
             .size(if tiny { 12 } else { 14 })
             .font(fonts::BOLD)
             .wrapping(text::Wrapping::None);
+        let medal = self.medal.filter(|_| !tiny);
+        let name = row![name].push(medal).spacing(6).align_y(Center);
         let name = row![name, space::horizontal(),]
             .push(reduced)
             .push(self.status.mic().map(|color| status(Icon::MicOff, color)))

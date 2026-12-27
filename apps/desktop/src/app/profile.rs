@@ -256,7 +256,7 @@ impl App {
         self.profile.map(|key| self.profile_of(key))
     }
 
-    fn profile_of(&self, key: PublicKey) -> Profile<'_> {
+    pub(super) fn profile_of(&self, key: PublicKey) -> Profile<'_> {
         let t = self.t();
         let is_me = self.identity.as_ref().is_some_and(|it| it.key() == key);
         let id = code(key);
@@ -343,6 +343,8 @@ impl App {
                 all.find(|phrase| !phrase.is_empty()).filter(|_| !is_blocked)
             },
             places: places.collect(),
+            medals: self.portraits.medals.of(key),
+            gives: self.mint.is_some() && !is_bot,
             bond: friend.map(|friend| friend.bond),
             has_friends: self.settings.interface.friends,
             is_blocked,

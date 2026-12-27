@@ -392,6 +392,10 @@ impl App {
                     self.ring(key, invite.clone(), room.clone());
                     continue;
                 }
+                Event::Medals(medals) => {
+                    self.hear_medals(medals.clone());
+                    continue;
+                }
                 Event::Ringing => {
                     self.rang(key);
                     continue;

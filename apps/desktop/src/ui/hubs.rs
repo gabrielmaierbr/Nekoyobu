@@ -1678,6 +1678,8 @@ impl<'a> HubView<'a> {
         let dash = (role.is_some() && away.is_some()).then(|| caption("·"));
         let status = (role.is_some() || away.is_some())
             .then(|| row![].push(role.map(caption)).push(dash).push(away).spacing(4));
+        let medal = super::medal::mark(self.t, &self.portraits.medals, Some(member.key));
+        let name = row![name].push(medal).spacing(6).align_y(Center);
         let words = column![name].push(status).push(grades).push(phrase).spacing(1);
         let dot = container(space()).width(12).height(12).style(theme::dot(mood));
         let dot = container(dot).align_right(Fill).align_bottom(Fill);

@@ -353,6 +353,11 @@ impl Room {
     }
 
     /// Conta a todos a frase do meu perfil.
+    /// Conta aos outros as insígnias que eles ainda não conhecem.
+    pub fn set_medals(&self, medals: &nekoyobu_protocol::Medals) {
+        self.command(Command::Medals(medals.clone()));
+    }
+
     pub fn set_phrase(&self, phrase: &str) {
         self.command(Command::Phrase(phrase.to_owned()));
     }

@@ -6,6 +6,7 @@ mod control;
 mod file;
 mod greeting;
 mod invite;
+mod medal;
 mod mood;
 mod relay;
 mod roster;
@@ -20,6 +21,7 @@ pub use greeting::{
     clean_phrase, clean_text,
 };
 pub use invite::{Invite, Lent, group_letters, is_local, random_secret, same_secret};
+pub use medal::{Award, Medal, Medals, Mint};
 pub use mood::{GAME_ICON, Mood, Presence, Tune};
 pub use relay::{
     LentPass, Number, READY_WORD, Relayed, Ticket, address_of, number_of, read_relayed,

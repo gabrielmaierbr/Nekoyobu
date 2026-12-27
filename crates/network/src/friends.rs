@@ -89,6 +89,7 @@ enum Ask {
     Me(String, Look, Look, Look),
     Presence(Standing),
     Phrase(String),
+    Medals(nekoyobu_protocol::Medals),
     Link(Option<Arc<Linked>>, Rosters),
     /// Passo a atender aqui, no lugar do outro computador.
     Claim,
@@ -349,6 +350,11 @@ impl Friends {
         let _ = self.asks.send(Ask::Claim);
     }
 
+    /// As insígnias, para as próximas ligações.
+    pub fn set_medals(&self, medals: &nekoyobu_protocol::Medals) {
+        let _ = self.asks.send(Ask::Medals(medals.clone()));
+    }
+
     /// A frase do perfil, para as próximas ligações.
     pub fn set_phrase(&self, phrase: &str) {
         let _ = self.asks.send(Ask::Phrase(phrase.to_owned()));
@@ -443,6 +449,7 @@ impl Desk {
             }
             Ask::Presence(presence) => self.network.presence = presence,
             Ask::Phrase(phrase) => self.network.phrase = phrase,
+            Ask::Medals(medals) => self.network.medals = medals,
             Ask::Link(linked, rosters) => {
                 (self.network.linked, self.network.rosters) = (linked, rosters);
             }

@@ -5,6 +5,7 @@ use std::net::SocketAddr;
 use serde::{Deserialize, Serialize};
 
 use crate::file::FileNote;
+use crate::medal::Medal;
 use crate::mood::Presence;
 use crate::roster::{Badge, Roster};
 use crate::who::PublicKey;
@@ -268,6 +269,8 @@ pub enum Control {
     Presence(Presence),
     /// A frase do perfil de quem envia. Vazia, não há. Desde a 0.17.1.
     Phrase(String),
+    /// As insígnias que quem envia conhece. Ver [`crate::Medals`]. Desde a 0.26.4.
+    Medals(Vec<Medal>),
     /// Quem envia está escrevendo para quem recebe. Desde a 0.20.0, como a de baixo.
     Typing,
     /// Quem envia salvou os últimos segundos da tela desta pessoa.
@@ -375,6 +378,7 @@ mod tests {
             Control::CallOff,
             Control::Presence(Presence::default()),
             Control::Phrase("Já volto".into()),
+            Control::Medals(Vec::new()),
             Control::Identity { key: PublicKey([1; 32]), proof: vec![2; 64] },
             Control::Claim,
             Control::Near,

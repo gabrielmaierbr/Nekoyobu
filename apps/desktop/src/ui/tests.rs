@@ -1069,6 +1069,12 @@ fn portraits() -> &'static Portraits {
             photo.write_to(&mut file, image::ImageFormat::Jpeg).unwrap();
             all.set(id, Some(file.into_inner().into()), None);
         }
+        let mint = nekoyobu_network::Mint::random().unwrap();
+        all.medals = nekoyobu_network::Medals::under(mint.public());
+        assert!(all.medals.assign(&mint, PublicKey([0; 32]), 0, 1));
+        for key in [1, 3] {
+            assert!(all.medals.give(&mint, PublicKey([key; 32]), (1, 50), 1).is_some());
+        }
         all
     })
 }
@@ -2419,10 +2425,37 @@ fn stranger(t: &'static Texts, is_bot: bool) -> Profile<'static> {
         playing: None,
         listening: None,
         places: Vec::new(),
+        medals: Vec::new(),
+        gives: false,
         bond: None,
         has_friends: true,
         is_blocked: false,
         copied: None,
+    }
+}
+
+/// Quem recebeu uma insígnia a mostra, e só quem criou o programa as dá e tira, com um clique.
+#[test]
+fn medals_are_told_in_the_profile() {
+    use crate::app::MedalMessage;
+    let seventh = nekoyobu_network::Award { kind: 1, number: 7 };
+    for language in Language::ALL {
+        let t = language.texts();
+        let has = Profile { medals: vec![seventh], ..stranger(t, false) };
+        let told = (t.medals.numbered)(t.medals.first, "7");
+        let mut screen = simulate(has.clone().view(), USUAL);
+        assert!(screen.find(told.as_str()).is_ok() && screen.find(t.medals.title).is_err());
+        // A de quem criou o programa não se dá a outra pessoa.
+        let none = Profile { gives: true, ..stranger(t, false) };
+        let mut screen = simulate(none.clone().view(), USUAL);
+        assert!(screen.find(t.medals.creator).is_err());
+        let sent = click(none.view(), USUAL, t.medals.first);
+        assert!(matches!(sent[..], [Message::Medal(MedalMessage::Give(_, 1))]), "{sent:?}");
+        let sent = click(Profile { gives: true, ..has }.view(), USUAL, t.medals.first);
+        assert!(
+            matches!(sent[..], [Message::Medal(MedalMessage::Take(_, it))] if it == seventh),
+            "{sent:?}"
+        );
     }
 }
 
@@ -4955,6 +4988,8 @@ fn photos() {
             role: Some(t.hub.admin),
             grades: vec![("guarda", 2), ("mesa", 4)],
         }],
+        medals: vec![nekoyobu_network::Award { kind: 1, number: 7 }],
+        gives: false,
         bond,
         has_friends: true,
         is_blocked: false,
@@ -4987,6 +5022,30 @@ fn photos() {
             true,
             USUAL,
             Profile { screen: Some((PeerId(1), false)), ..shown(pt, None, Some(Bond::Friends)) },
+        ),
+        (
+            "perfil-dar",
+            pt,
+            true,
+            USUAL,
+            Profile {
+                medals: Vec::new(),
+                gives: true,
+                ..shown(pt, Some(&wide), Some(Bond::Friends))
+            },
+        ),
+        (
+            "perfil-criador",
+            pt,
+            true,
+            USUAL,
+            Profile {
+                medals: vec![
+                    nekoyobu_network::Award::only(0),
+                    nekoyobu_network::Award { kind: 1, number: 7 },
+                ],
+                ..shown(pt, Some(&wide), None)
+            },
         ),
         ("perfil-min-es", es, false, SMALLEST, shown(es, Some(&wide), None)),
     ] {

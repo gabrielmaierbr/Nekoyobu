@@ -77,6 +77,7 @@ Cada pessoa tem um **ID permanente**, que sai da chave do computador dela. Com a
 
 - **Os seus amigos** veem o seu status (online, ausente ou ocupado), o jogo aberto e há quanto tempo você joga. O status **Ausente** entra sozinho depois de 10 minutos sem ninguém mexer no computador. Dá para não mostrar o jogo em Preferências, Transmissão.
 - **A frase do perfil**, se você escrever uma, aparece para os amigos, para quem está em uma sala com você e para os membros dos seus servidores.
+- **Insígnias** são dadas pelo autor do projeto, a quem ele escolhe. Os programas contam uns aos outros quais existem, só com um resumo do ID de cada pessoa: quem já conhece alguém vê a insígnia dela, e o resumo não revela o ID a mais ninguém. Quem não quiser a sua pode pedir para tirar.
 - **Invisível:** você aparece como offline para os amigos e nos servidores, e continua recebendo mensagens. O programa dos seus amigos sabe que você está ligado, e só não mostra. Quem hospeda um servidor em que você está também pode saber.
 - **Os seus amigos** veem quando você está com o programa aberto, e os computadores de vocês ficam ligados direto. Por isso, **eles podem ver o seu IP mesmo fora de uma sala**.
 - **Um amigo** pode chamar você para conversar. Se você estiver com outro programa na frente, o aviso aparece por cima dele. A chamada vai direto ao seu computador, e quem chama sabe se você recusou.

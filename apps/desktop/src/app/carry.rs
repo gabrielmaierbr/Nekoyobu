@@ -443,6 +443,7 @@ impl App {
         self.seed = Some(secret.0);
         self.reopen_hubs();
         self.code = Some(code(identity.key()));
+        self.portraits.me = Some(identity.key());
         self.identity = Some(Arc::new(identity));
         self.circle.erased.clear();
         // A lista que valia aqui era a da outra conta. Da mesma, um arquivo sem lista não a tira.

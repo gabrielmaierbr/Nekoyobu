@@ -29,6 +29,7 @@ pub mod justice;
 pub mod loader;
 pub mod lobby;
 pub mod manage;
+pub mod medal;
 pub mod menu;
 pub mod more;
 pub mod mosaic;

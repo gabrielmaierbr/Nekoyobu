@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 
 use nekoyobu_domain::MAX_PEOPLE;
 use nekoyobu_protocol::{
-    Codec, Control, Invite, Keeping, Linked, Member, Mood, PeerId, Pens, Presence, PublicKey,
-    Sketch, Stream, clean_name, clean_phrase, judge, number_of,
+    Codec, Control, Invite, Keeping, Linked, Medals, Member, Mood, PeerId, Pens, Presence,
+    PublicKey, Sketch, Stream, clean_name, clean_phrase, judge, number_of,
 };
 
 pub use chat::Chat;
@@ -144,6 +144,7 @@ pub enum Command {
     CallOff,
     Presence(Standing),
     Phrase(String),
+    Medals(Medals),
     /// Estou escrevendo, para todos ou só para esta pessoa.
     Typing(Option<PeerId>),
     Clipped(PeerId),
@@ -298,6 +299,12 @@ impl Node {
         self.hosting.is_some()
     }
 
+    fn tell_medals(&mut self, all: &[nekoyobu_protocol::Medal]) {
+        for some in all.chunks(Medals::AT_ONCE) {
+            self.broadcast(&Control::Medals(some.to_vec()));
+        }
+    }
+
     fn tick(&mut self, now: Instant) -> Option<End> {
         for peer in &mut self.peers {
             peer.ping();
@@ -431,6 +438,10 @@ impl Node {
         }
         if !self.network.phrase.is_empty() {
             self.send(id, &Control::Phrase(self.network.phrase.clone()));
+        }
+        let medals = self.network.medals.list();
+        for some in medals.chunks(Medals::AT_ONCE) {
+            self.send(id, &Control::Medals(some.to_vec()));
         }
         if self.network.photo.is_some() {
             self.send(id, &photo::message(&self.network.photo));
@@ -600,6 +611,14 @@ impl Node {
             Control::Phrase(text) => {
                 if let Some(peer) = self.peer(from) {
                     peer.phrase = clean_phrase(&text);
+                }
+            }
+            Control::Medals(medals) => {
+                if self.network.medals.learn(medals) {
+                    // Segue daqui para quem ainda não as conhece. Sem novidade, para.
+                    let all = self.network.medals.list();
+                    self.tell_medals(&all);
+                    self.board.tell(Event::Medals(all));
                 }
             }
             Control::Photo(text) => {
@@ -980,6 +999,11 @@ impl Node {
             Command::Phrase(phrase) => {
                 self.broadcast(&Control::Phrase(phrase.clone()));
                 self.network.phrase = phrase;
+            }
+            Command::Medals(medals) => {
+                if self.network.medals.learn(medals.list()) {
+                    self.tell_medals(&self.network.medals.list());
+                }
             }
             Command::Link(linked, rosters) => {
                 (self.network.linked, self.network.rosters) = (linked, rosters);

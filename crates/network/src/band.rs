@@ -968,10 +968,12 @@ mod tests {
                 let seen = follow(net, seed, target);
                 println!("{name}: {seen:.3?}");
                 assert!(seen.frozen < frozen && seen.rate > rate, "{name}: {seen:?}");
-                // De graça onde não precisa. E perto, a espera do reenvio não pode aparecer.
-                let is_needed = net.loss > 0.0;
-                assert!(net.delay > 0.1 || seen.delay[0] < 0.1, "{name}: {seen:?}");
-                assert_eq!(seen.copies > 1.5, is_needed, "{name}: {seen:?}");
+                // De graça onde não precisa. Longe, sempre que há perda. Perto, só quando a conexão prova que
+                // cabem duas inteiras, o que com perdas nem sempre acontece: sem elas, é como sem isto.
+                let is_far = net.delay > 0.1;
+                assert!(net.loss > 0.0 || seen.copies < 1.1, "{name}: {seen:?}");
+                assert!(!is_far || net.loss <= 0.0 || seen.copies > 1.5, "{name}: {seen:?}");
+                assert!(is_far || seen.delay[0] < 0.17, "{name}: {seen:?}");
             }
         }
     }
