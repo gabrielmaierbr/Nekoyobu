@@ -34,6 +34,7 @@ mod stamp;
 mod trace;
 mod traversal;
 mod tunnel;
+mod vault;
 mod wire;
 
 pub use claim::{CLERK, Clerk, ask_medal, send_medal};
@@ -66,6 +67,7 @@ pub use snapshot::{
 pub use trace::trace_to;
 pub use traversal::{Nat, check_nat};
 pub use tunnel::{Admission, Gate, Tunnel, Way};
+pub use vault::{Found, Vault};
 
 /// JPEG quadrado e pequeno, ou nada.
 pub type Photo = Option<Arc<[u8]>>;

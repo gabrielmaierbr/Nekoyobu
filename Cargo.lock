@@ -2941,6 +2941,7 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
  "brand",
+ "flate2",
  "if-addrs",
  "nekoyobu-clock",
  "nekoyobu-domain",

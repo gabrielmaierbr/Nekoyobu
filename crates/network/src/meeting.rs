@@ -122,6 +122,8 @@ enum As<'a> {
     Host(&'a str, u64),
     /// Com um recado que pode ficar à espera. O mesmo nome troca o anterior.
     Writer(&'a str),
+    /// Dono da cópia de um perfil.
+    Keeper(&'a str),
 }
 
 /// O que o servidor disse neste cabeçalho, com qualquer dos nomes.
@@ -132,7 +134,11 @@ fn header<'a>(all: &'a HeaderMap, name: &str) -> Option<&'a str> {
 
 /// Vai sempre com o primeiro nome: é o que todos os servidores entendem.
 fn connect(server: &str, room: &str, who: As<'_>) -> io::Result<Socket> {
-    let address = address(server, &format!("room/{room}"));
+    connect_to(server, &format!("room/{room}"), who)
+}
+
+fn connect_to(server: &str, path: &str, who: As<'_>) -> io::Result<Socket> {
+    let address = address(server, path);
     let mut request = address.into_client_request().map_err(failed)?;
     let headers = request.headers_mut();
     match who {
@@ -143,6 +149,9 @@ fn connect(server: &str, room: &str, who: As<'_>) -> io::Result<Socket> {
         }
         As::Writer(name) => {
             headers.insert("X-Bando-Letter", name.parse().map_err(failed)?);
+        }
+        As::Keeper(owner) => {
+            headers.insert("X-Bando-Owner", owner.parse().map_err(failed)?);
         }
     }
     match call(server, request)? {
@@ -523,6 +532,33 @@ pub fn leave(servers: &[String], secret: &str, name: &str, request: Option<&Requ
     let left = |server: &String| leave_at(server, &room, name, &sealed).unwrap_or(false);
     // Um que não conhece recados, ou está fora do ar, só não conta.
     servers.iter().filter(|server| left(server)).count() > 0
+}
+
+/// Deixa a cópia de um perfil neste lugar ou, vazia, a apaga. Falso se o servidor não a quis.
+pub fn keep_at(server: &str, place: &str, owner: &str, sealed: &[u8]) -> io::Result<bool> {
+    let mut socket = connect_to(server, &format!("vault/{place}"), As::Keeper(owner))?;
+    socket.send(Message::binary(sealed.to_vec())).map_err(failed)?;
+    let limit = Instant::now() + 3 * TIMEOUT;
+    while Instant::now() < limit {
+        if let Some(Message::Close(frame)) = read(&mut socket).map_err(failed)? {
+            return Ok(frame.is_some_and(|frame| u16::from(frame.code) == LEFT));
+        }
+    }
+    Err(ErrorKind::TimedOut.into())
+}
+
+/// A que está neste lugar.
+pub fn kept_at(server: &str, place: &str) -> io::Result<Vec<u8>> {
+    let mut socket = connect_to(server, &format!("vault/{place}"), As::Guest)?;
+    let limit = Instant::now() + 3 * TIMEOUT;
+    while Instant::now() < limit {
+        if let Some(Message::Binary(data)) = read(&mut socket).map_err(failed)? {
+            let _ = socket.close(None);
+            let _ = socket.flush();
+            return Ok(data.to_vec());
+        }
+    }
+    Err(ErrorKind::TimedOut.into())
 }
 
 fn leave_at(server: &str, room: &str, name: &str, sealed: &[u8]) -> io::Result<bool> {

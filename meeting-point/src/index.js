@@ -23,6 +23,13 @@ const MAX_LETTER = 4 * 1024;
 const MAX_LETTERS = 32;
 const KEEP_LETTER = 30 * 24 * 60 * 60 * 1000;
 
+/**
+ * A cópia de um perfil, para quem perder o computador. Chega cifrada, e o endereço dela sai do código de
+ * recuperação da pessoa: aqui não se sabe de quem é. Sem ninguém a renovar por um ano, é apagada.
+ */
+const MAX_VAULT = 256 * 1024;
+const KEEP_VAULT = 365 * 24 * 60 * 60 * 1000;
+
 /** Outro anfitrião assumiu a sala. */
 const REPLACED = 4001;
 const TOO_MUCH = 4002;
@@ -37,6 +44,7 @@ const LEFT = 4005;
  */
 const STAMP = /^\/v1\/stamp\/([0-9a-f]{64})$/;
 const PATH = /^\/v1\/room\/([0-9a-f]{64})$/;
+const VAULT = /^\/v1\/vault\/([0-9a-f]{64})$/;
 const OWNER = /^[0-9a-f]{64}$/;
 /** De quem é o pedido. O mesmo remetente tem sempre um só, e o número não diz quem ele é. */
 const LETTER = /^[0-9a-f]{64}$/;
@@ -53,8 +61,9 @@ export default {
     const { pathname } = new URL(request.url);
     const path = PATH.exec(pathname);
     const hash = STAMP.exec(pathname);
+    const vault = env.VAULTS === undefined ? null : VAULT.exec(pathname);
     const isCount = pathname === ONLINE && env.ONLINE !== undefined;
-    if ((!path && !hash && !isCount) || request.headers.get("Upgrade") !== "websocket") {
+    if ((!path && !hash && !vault && !isCount) || request.headers.get("Upgrade") !== "websocket") {
       return new Response("Ponto de encontro do Nekoyobu\n", { status: path ? 426 : 200 });
     }
     // A Cloudflare sempre informa o endereço. Só em testes neste computador ele é local.
@@ -66,6 +75,7 @@ export default {
     if (hash) return stamp(env, hash[1]);
     try {
       if (isCount) return await env.ONLINE.get(env.ONLINE.idFromName("todos")).fetch(request);
+      if (vault) return await env.VAULTS.get(env.VAULTS.idFromName(vault[1])).fetch(request);
       return await env.ROOMS.get(env.ROOMS.idFromName(path[1])).fetch(request);
     } catch (error) {
       // A cota grátis do dia acabou: o programa espera ela voltar, em vez de insistir.
@@ -166,6 +176,59 @@ export class Presence extends DurableObject {
     this.answer(present.length);
     if (present.length === 0) return this.ctx.storage.deleteAll();
     await this.recountLater();
+  }
+}
+
+/** Uma cópia só, que cada renovação troca. Lê quem sabe o endereço, e muda quem mostra a prova. */
+export class Vault extends DurableObject {
+  async fetch(request) {
+    const owner = said(request, "Owner");
+    const kept = await this.ctx.storage.get("kept");
+    if (owner === null) {
+      if (kept === undefined) return new Response(null, { status: 404, headers: HERE });
+      const [client, server] = this.open(null);
+      server.send(kept.data);
+      return client;
+    }
+    if (!OWNER.test(owner)) return new Response(null, { status: 400 });
+    if (kept !== undefined && kept.owner !== owner) return new Response(null, { status: 409 });
+    return this.open(owner)[0];
+  }
+
+  open(owner) {
+    const [client, server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ owner, at: Date.now() });
+    return [new Response(null, { status: 101, webSocket: client }), server];
+  }
+
+  async webSocketMessage(socket, data) {
+    const { owner } = socket.deserializeAttachment();
+    if (owner === null || typeof data === "string" || data.byteLength > MAX_VAULT) {
+      return close(socket, TOO_MUCH);
+    }
+    // Outra pode ter chegado antes desta, com outra prova.
+    const kept = await this.ctx.storage.get("kept");
+    if (kept !== undefined && kept.owner !== owner) return close(socket, TOO_MUCH);
+    if (data.byteLength === 0) {
+      await this.ctx.storage.deleteAlarm();
+      await this.ctx.storage.deleteAll();
+    } else {
+      await this.ctx.storage.put("kept", { owner, at: Date.now(), data });
+      await this.ctx.storage.setAlarm(Date.now() + KEEP_VAULT);
+    }
+    close(socket, LEFT);
+  }
+
+  async webSocketClose(socket) {
+    close(socket, 1000);
+  }
+
+  async alarm() {
+    const kept = await this.ctx.storage.get("kept");
+    const left = (kept?.at ?? 0) + KEEP_VAULT - Date.now();
+    if (left > 0) await this.ctx.storage.setAlarm(Date.now() + left);
+    else await this.ctx.storage.deleteAll();
   }
 }
 

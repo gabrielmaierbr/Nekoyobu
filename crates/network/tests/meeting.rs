@@ -185,3 +185,72 @@ fn letters_wait_once_and_have_limits() {
     host.send(Message::text("ping")).unwrap();
     assert!(host.read().unwrap().is_text(), "o pedido lido voltou");
 }
+
+/// A cópia de um perfil volta inteira com o código, e só com ele. Quem a deixou a troca e a apaga.
+#[test]
+fn a_lost_profile_comes_back_with_the_code() {
+    use nekoyobu_network::{Found, Vault};
+    let server = server();
+    let here = std::slice::from_ref(&server);
+    let vault = Vault::of(&nekoyobu_network::pack(b"x").unwrap().1).unwrap();
+    assert_eq!(vault.find(here), Found::Nothing);
+    let first = vault.pack([b"primeiro".to_vec()], 10).unwrap();
+    assert!(vault.keep(here, &first));
+    assert_eq!(vault.find(here), Found::Here(b"primeiro".to_vec()));
+    // Uma grande, mais nova, no lugar da outra.
+    let mut noise = vec![0_u8; 200 * 1024];
+    let mut seed = 7_u32;
+    for byte in &mut noise {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        *byte = seed.to_be_bytes()[0];
+    }
+    assert!(vault.keep(here, &vault.pack([noise.clone()], 11).unwrap()));
+    assert_eq!(vault.find(here), Found::Here(noise.clone()));
+    // Um servidor fora do ar não esconde a que há em outro. Sem nenhuma, não se diz que não existe.
+    let both = ["127.0.0.1:1".to_owned(), server.clone()];
+    assert_eq!(vault.find(&both), Found::Here(noise));
+    let other = Vault::of(&nekoyobu_network::pack(b"x").unwrap().1).unwrap();
+    assert_eq!(other.find(&both), Found::Unreachable);
+    assert_eq!(other.find(here), Found::Nothing);
+    assert!(!vault.forget(&both) && vault.forget(here));
+    assert_eq!(vault.find(here), Found::Nothing);
+}
+
+/// Quem descobrisse o lugar de uma cópia não conseguiria trocá-la, nem apagá-la, nem enchê-lo.
+#[test]
+fn a_copy_belongs_to_whoever_left_it() {
+    let place = room();
+    let go = |owner: Option<&str>| {
+        let address = format!("ws://{}/v1/vault/{place}", server());
+        let mut request = address.into_client_request().unwrap();
+        if let Some(owner) = owner {
+            request.headers_mut().insert("X-Bando-Owner", owner.repeat(64).parse().unwrap());
+        }
+        match connect(request) {
+            Ok((socket, _)) => Ok(socket),
+            Err(Error::Http(answer)) => Err(answer.status().as_u16()),
+            Err(error) => panic!("{error}"),
+        }
+    };
+    let end = |mut socket: Socket, data: Vec<u8>| {
+        socket.send(Message::binary(data)).unwrap();
+        loop {
+            match socket.read() {
+                Ok(Message::Close(frame)) => return frame.map(|it| u16::from(it.code)),
+                Ok(_) => {}
+                Err(error) => panic!("{error}"),
+            }
+        }
+    };
+    assert_eq!(go(None).err(), Some(404));
+    assert_eq!(end(go(Some("a")).unwrap(), vec![1; 9]), Some(4005));
+    assert_eq!(go(Some("b")).err(), Some(409));
+    assert_eq!(end(go(Some("a")).unwrap(), vec![1; 256 * 1024 + 1]), Some(4002));
+    // Quem só lê não muda nada.
+    let mut reader = go(None).unwrap();
+    assert_eq!(binary(&mut reader), [1; 9]);
+    assert_eq!(end(reader, Vec::new()), Some(4002));
+    assert_eq!(binary(&mut go(None).unwrap()), [1; 9]);
+    assert_eq!(end(go(Some("a")).unwrap(), Vec::new()), Some(4005));
+    assert_eq!(go(None).err(), Some(404));
+}

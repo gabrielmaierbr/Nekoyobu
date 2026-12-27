@@ -15,7 +15,7 @@ const OWN: &[u8] = b"BandoLargo conta 1\0";
 const GROUPS: usize = 4;
 
 /// Sem espaços, traços nem minúsculas, que se perdem ao anotar.
-fn plain(code: &str) -> String {
+pub fn plain(code: &str) -> String {
     code.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_uppercase()
 }
 
