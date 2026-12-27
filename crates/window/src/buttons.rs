@@ -340,6 +340,8 @@ mod tests {
         pump(500);
         buttons.show(None);
         buttons.mark(Some((one("").icon, "3".into())));
+        // Para olhar a bolha na barra: `NEKO_ESPERA=8000`.
+        pump(std::env::var("NEKO_ESPERA").map_or(0, |time| time.parse().unwrap()));
         buttons.mark(None);
         pump(500);
         let click = WPARAM(((THBN_CLICKED as usize) << 16) | 2);

@@ -661,14 +661,9 @@ pub struct App {
     awake: Option<(Awake, Option<Keeper>)>,
     /// Ícone ao lado do relógio. `None` onde não há esse lugar.
     tray: Option<Tray>,
-    /// Os botões na miniatura da barra de tarefas, e como estão. Só em uma chamada.
+    /// O lugar da janela na barra de tarefas. É da janela, e não de quem entrou.
     #[cfg(windows)]
-    thumbs: Option<nekoyobu_window::ThumbButtons>,
-    #[cfg(windows)]
-    thumbs_show: Option<MuteState>,
-    /// O número na bolha do ícone da barra, e quando foi contado.
-    #[cfg(windows)]
-    bubble: (usize, Instant),
+    taskbar: tray::thumbs::Taskbar,
     /// Abre junto com o computador.
     starts: bool,
     /// O menu dele, em uma janela própria.
@@ -1007,11 +1002,7 @@ impl App {
             awake: None,
             tray: None,
             #[cfg(windows)]
-            thumbs: None,
-            #[cfg(windows)]
-            thumbs_show: None,
-            #[cfg(windows)]
-            bubble: (0, Instant::now()),
+            taskbar: tray::thumbs::Taskbar::default(),
             starts: false,
             tray_window: None,
             tray_menu: TrayMenu::new(),
@@ -1818,8 +1809,7 @@ impl App {
             #[cfg(windows)]
             Message::HasWindow(handle) => {
                 // O que já esperava aparece assim que há onde.
-                self.bubble.0 = 0;
-                self.thumbs = tray::thumbs::attach(handle.cast_signed() as isize);
+                self.taskbar = tray::thumbs::Taskbar::of(handle.cast_signed() as isize);
             }
             Message::Picture => {}
             Message::CloseWindow(id) if self.float == Some(id) => {
@@ -1886,9 +1876,9 @@ impl App {
             _ => None,
         };
         #[cfg(windows)]
-        if mute != self.thumbs_show {
-            self.thumbs_show = mute;
-            if let Some(thumbs) = &self.thumbs {
+        if mute != self.taskbar.shown {
+            self.taskbar.shown = mute;
+            if let Some(thumbs) = &self.taskbar.buttons {
                 thumbs.show(mute.map(|mute| tray::thumbs::buttons(self.t(), mute)));
             }
         }
@@ -1903,7 +1893,11 @@ impl App {
 
     /// O que há por ler e é para mim: mensagens de amigos, pedidos de amizade e marcas nos servidores.
     #[cfg(any(windows, test))]
+    /// Só de quem está usando agora: na escolha de perfil, ninguém está.
     pub(crate) fn waiting(&self) -> usize {
+        if self.gate.is_some() {
+            return 0;
+        }
         let me = self.identity.as_ref().map(|it| it.key());
         let hubs = self.hubs.lives.iter().zip(&self.settings.servers);
         let marks = hubs.flat_map(|(live, saved)| {
@@ -1917,13 +1911,14 @@ impl App {
     /// A bolha com esse número no ícone da barra de tarefas do Windows.
     #[cfg(windows)]
     fn follow_bubble(&mut self) {
-        let (shown, at) = self.bubble;
-        if at.elapsed() < Duration::from_millis(500) {
+        if self.taskbar.counted.is_some_and(|at| at.elapsed() < Duration::from_millis(500)) {
             return;
         }
         let count = self.waiting();
-        self.bubble = (count, Instant::now());
-        if let Some(thumbs) = self.thumbs.as_ref().filter(|_| shown.min(10) != count.min(10)) {
+        let shown = std::mem::replace(&mut self.taskbar.bubble, count);
+        self.taskbar.counted = Some(Instant::now());
+        let buttons = self.taskbar.buttons.as_ref();
+        if let Some(thumbs) = buttons.filter(|_| shown.min(10) != count.min(10)) {
             let side = nekoyobu_window::icon_side();
             thumbs.mark(
                 (count > 0).then(|| (crate::ui::icons::bubble(count, side), count.to_string())),

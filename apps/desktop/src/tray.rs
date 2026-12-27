@@ -61,13 +61,32 @@ pub fn menu(t: &Texts, mute: Option<MuteState>, has_profile: bool) -> TrayMenu {
 /// Os botões na miniatura da barra de tarefas do Windows: microfone, áudio total e sair.
 #[cfg(windows)]
 pub mod thumbs {
+    use std::time::Instant;
+
     use nekoyobu_window::{BUTTONS, ThumbButton, ThumbButtons, icon_side, is_taskbar_light};
 
     use super::{MuteState, Texts, TrayEvent, send};
     use crate::ui::icons::{Icon, points};
     use crate::ui::theme::{Tone, colors_of};
 
-    pub fn attach(window: isize) -> Option<ThumbButtons> {
+    /// O lugar da janela na barra, e o que está nele.
+    #[derive(Default)]
+    pub struct Taskbar {
+        pub buttons: Option<ThumbButtons>,
+        /// Como os botões estão. Só em uma chamada.
+        pub shown: Option<MuteState>,
+        /// O número na bolha, e quando foi contado.
+        pub bubble: usize,
+        pub counted: Option<Instant>,
+    }
+
+    impl Taskbar {
+        pub fn of(window: isize) -> Self {
+            Self { buttons: attach(window), ..Self::default() }
+        }
+    }
+
+    fn attach(window: isize) -> Option<ThumbButtons> {
         const PRESSED: [TrayEvent; BUTTONS] =
             [TrayEvent::ToggleMic, TrayEvent::ToggleAll, TrayEvent::Leave];
         ThumbButtons::attach(window, |index| {

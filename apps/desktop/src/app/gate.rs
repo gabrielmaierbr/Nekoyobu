@@ -163,6 +163,11 @@ pub fn arrive(hidden: bool) -> (Settings, Option<Store>, Option<Gate>) {
 impl App {
     /// O que passa com a porta fechada: ela, a janela, o ícone e a versão nova.
     pub(super) const fn passes_gate(message: &Message) -> bool {
+        // A janela é a mesma antes e depois da escolha, e só se apresenta uma vez.
+        #[cfg(windows)]
+        if matches!(message, Message::HasWindow(_)) {
+            return true;
+        }
         matches!(
             message,
             Message::Gate(_)
@@ -303,6 +308,10 @@ impl App {
         next.gate = gate;
         next.main = self.main;
         next.tray = self.tray.take();
+        #[cfg(windows)]
+        {
+            next.taskbar = std::mem::take(&mut self.taskbar);
+        }
         next.starts = self.starts;
         next.suspects = self.suspects;
         next.servers = std::mem::take(&mut self.servers);
@@ -463,6 +472,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use nekoyobu_storage::{Bond, Friend};
+
     use super::*;
     use crate::app::tests::app;
     use crate::app::{CarryMessage, GuideMessage, SafetyMessage};
@@ -474,6 +485,30 @@ mod tests {
     fn enter_text(app: &mut App, typed: &str) {
         say(app, Message::Gate(GateMessage::Typed(typed.into())));
         say(app, Message::Gate(GateMessage::Enter));
+    }
+
+    /// A janela não muda com o perfil: a bolha e os botões da barra continuam com ela.
+    #[cfg(windows)]
+    #[test]
+    fn the_taskbar_stays_with_the_window() {
+        assert!(App::passes_gate(&Message::HasWindow(0)));
+        // Só conta o que é de quem está usando agora.
+        let with = |requests: usize| {
+            let ask = |_| Friend { bond: Bond::Wants, ..Friend::default() };
+            Settings { friends: (0..requests).map(ask).collect(), ..Settings::default() }
+        };
+        let count = |app: &mut App| {
+            app.taskbar.counted = None;
+            let _ = app.handle(Message::Picture);
+            app.taskbar.bubble
+        };
+        let mut app = App::new(with(3), None, None);
+        assert_eq!(count(&mut app), 3);
+        app.replace(with(1), None, None);
+        assert_eq!(app.taskbar.bubble, 3, "quem entra sabe o que está lá, e corrige");
+        assert_eq!(count(&mut app), 1);
+        app.replace(with(2), None, Some(Gate::default()));
+        assert_eq!(count(&mut app), 0, "na escolha, ninguém está usando");
     }
 
     /// Um de cada vez: a pasta e a camada do PIN são do programa inteiro.
