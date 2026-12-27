@@ -1902,6 +1902,7 @@ impl App {
     }
 
     /// O que há por ler e é para mim: mensagens de amigos, pedidos de amizade e marcas nos servidores.
+    #[cfg(any(windows, test))]
     pub(crate) fn waiting(&self) -> usize {
         let me = self.identity.as_ref().map(|it| it.key());
         let hubs = self.hubs.lives.iter().zip(&self.settings.servers);

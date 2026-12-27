@@ -67,7 +67,7 @@ jobs:
       - name: Abre
         run: |
           mkdir -p fotos; own="$HOME/Library/Application Support/Nekoyobu/Settings"; mkdir -p "$own"
-          printf 'version = 2\nterms = 4\nnickname = "Teste"\nauto_update = false\nlanguage = "pt-BR"\n' > "$own/interface.toml"
+          printf 'version = 2\nterms = 5\nnickname = "Teste"\nauto_update = false\nlanguage = "pt-BR"\n' > "$own/interface.toml"
           open -n saida/Nekoyobu.app; sleep 12; screencapture -x fotos/aberto.png || true
           pgrep -x Nekoyobu || { ls ~/Library/Logs/DiagnosticReports; cat ~/Library/Logs/DiagnosticReports/Nekoyobu* 2>/dev/null | head -80; cat "$own/../falha.txt" 2>/dev/null; exit 1; }
           ps -o rss,command -p "$(pgrep -x Nekoyobu | head -1)"; ls -la "$own"
@@ -86,7 +86,7 @@ jobs:
           NEKO_TEST_VERSION=0.20.0 NEKO_TEST_RELEASES=http://127.0.0.1:8799 cargo build --release --locked --target aarch64-apple-darwin -p nekoyobu
           new=target/aarch64-apple-darwin/release/Nekoyobu
           tools/mac-app.sh $new target/x86_64-apple-darwin/release/Nekoyobu velho
-          touch velho/portatil.txt; printf 'version = 2\nterms = 4\nnickname = "Fica"\n' > velho/Data/Settings/interface.toml
+          touch velho/portatil.txt; printf 'version = 2\nterms = 5\nnickname = "Fica"\n' > velho/Data/Settings/interface.toml
           python3 tools/release-server.py prova/lancamento "$version" & server=$!; sleep 1
           open -n velho/Nekoyobu.app
           for _ in $(seq 60); do [ -e velho/Nekoyobu-atualizacao/update.json ] && break; sleep 1; done
