@@ -27,8 +27,8 @@ join() {
 calm() {
     local tone
     for _ in $(seq 40); do
-        tone=$(import -window root miff:- | convert - -crop 1x1+640+511 -format '%[fx:int(255*r)]' info:-)
-        if [ "${tone:-0}" -gt 18 ]; then sleep 0.7; press 501 511; sleep 1; return; fi
+        tone=$(import -window root miff:- | convert - -crop 1x1+640+537 -format '%[fx:int(255*r)]' info:-)
+        if [ "${tone:-0}" -gt 18 ]; then sleep 0.7; press 501 537; sleep 1; return; fi
         sleep 0.5
     done
 }

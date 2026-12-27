@@ -129,7 +129,7 @@ fn drawings_have_no_steps_at_any_scale() {
                 };
                 let sum = |a: (f64, f64), b: (f64, f64)| (a.0 + b.0, a.1 + b.1);
                 let (at, all) = (0..).zip(row).map(weight).fold((0.0, 0.0), sum);
-                (all > 300.0).then(|| at / all)
+                (all > 300.0).then_some(at / all)
             });
             let middles: Vec<_> = middles.collect();
             assert!(middles.len() > 30, "{} linhas", middles.len());
