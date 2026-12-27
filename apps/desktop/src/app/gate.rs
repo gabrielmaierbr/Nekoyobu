@@ -472,8 +472,6 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use nekoyobu_storage::{Bond, Friend};
-
     use super::*;
     use crate::app::tests::app;
     use crate::app::{CarryMessage, GuideMessage, SafetyMessage};
@@ -491,6 +489,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_taskbar_stays_with_the_window() {
+        use nekoyobu_storage::{Bond, Friend};
         assert!(App::passes_gate(&Message::HasWindow(0)));
         // Só conta o que é de quem está usando agora.
         let with = |requests: usize| {
