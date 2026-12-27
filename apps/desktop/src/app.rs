@@ -6352,7 +6352,7 @@ pub mod tests {
 
         // Minimizada, quem assiste não decodifica nada. Na volta, a imagem continua dali.
         let latest = |leo: &App| {
-            shared(&leo).screen.as_ref().and_then(|screen| Some(screen.latest()?.captured_at))
+            shared(leo).screen.as_ref().and_then(|screen| Some(screen.latest()?.captured_at))
         };
         let _ = leo.update(Message::Away(true));
         let since = Instant::now();
@@ -6381,13 +6381,13 @@ pub mod tests {
         send(&mut ana, ShareMessage::Bitrate(3000));
         let since = Instant::now();
         until([&mut ana, &mut leo], "taxa fixa", |ana, _| {
-            assert!(!shared(&ana).reduced, "reduziu sem precisar");
+            assert!(!shared(ana).reduced, "reduziu sem precisar");
             since.elapsed() > Duration::from_secs(6)
         });
         send(&mut ana, ShareMessage::Bitrate(20_000));
 
         // Com pouco envio, a imagem diminui em vez de borrar. Com folga, volta.
-        let seen = |leo: &App| shared(&leo).screen.as_ref().unwrap().stats().size.1;
+        let seen = |leo: &App| shared(leo).screen.as_ref().unwrap().stats().size.1;
         let full = seen(&leo);
         let _ = ana.update(Message::Share(ShareMessage::Upload(3)));
         until([&mut ana, &mut leo], "menor", |_, leo| seen(leo) < full);
