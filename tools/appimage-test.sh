@@ -22,8 +22,16 @@ join() {
     xdotool windowfocus --sync "$(xdotool getmouselocation --shell | sed -n 's/^WINDOW=//p')" || true
     xdotool key shift+Tab; sleep 0.3; xdotool key Return; sleep 0.5
 }
-# O código de recuperação aparece em uma conta nova. O botão Depois o fecha.
-calm() { press 501 511; sleep 1; }
+# O código de recuperação aparece em uma conta nova, quando o ponto de encontro responde. Entre os dois
+# botões dele, o fundo é mais claro que o da tela. O botão Depois o fecha.
+calm() {
+    local tone
+    for _ in $(seq 40); do
+        tone=$(import -window root miff:- | convert - -crop 1x1+640+511 -format '%[fx:int(255*r)]' info:-)
+        if [ "${tone:-0}" -gt 18 ]; then sleep 0.7; press 501 511; sleep 1; return; fi
+        sleep 0.5
+    done
+}
 window() { xdotool search --sync --onlyvisible --name Nekoyobu | head -1; }
 
 echo "== abre e traz os dados que estavam ao lado"
