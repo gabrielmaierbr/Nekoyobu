@@ -60,8 +60,11 @@ impl Guesses {
 
 #[test]
 fn only_the_pin_fits_and_guessing_is_held() {
+    // Comprido: quatro algarismos aparecem no resumo por acaso, uma vez a cada mil.
+    let long = "432109876543";
+    assert!(!seal_pin(long).unwrap().contains(long));
     let sealed = seal_pin("4321").unwrap();
-    assert!(!sealed.contains("4321") && sealed != seal_pin("4321").unwrap());
+    assert!(sealed != seal_pin("4321").unwrap());
     assert!(pin_fits(&sealed, "4321") && !pin_fits(&sealed, "1234") && !pin_fits(&sealed, ""));
     assert!(!pin_fits("", "") && !pin_fits("sal", "4321") && !pin_fits("sal zz", "4321"));
     let mut guesses = Guesses::default();
