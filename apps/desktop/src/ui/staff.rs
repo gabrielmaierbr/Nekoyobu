@@ -2,12 +2,14 @@
 
 use iced::widget::{column, container, row, scrollable, text};
 use iced::{Center, Element, Fill, Padding};
-use nekoyobu_hub::{Deed, Penalty, Phase, Record, Role};
+use nekoyobu_hub::{Deed, Penalty, Record, Role};
 use nekoyobu_i18n::Texts;
 
 use super::fonts;
 use super::hubs::{HubView, when};
+use super::icons::Icon;
 use super::motion::glide;
+use super::sheet::{head, head_with, sheet};
 use super::theme::{self, Kind};
 use super::widgets::{action, caption, card, footer, input, option, quiet, shorten, small, title};
 use crate::app::{HubDialog, HubLive, HubMessage, HubPage, Message};
@@ -129,17 +131,16 @@ impl<'a> HubView<'a> {
     }
 
     /// Segurança: para todos a segunda verificação, e para a administração o resto.
-    pub fn manage_safety(self, live: &'a HubLive) -> Option<Element<'a, Message>> {
+    pub fn manage_safety(self, live: &'a HubLive) -> [Option<Element<'a, Message>>; 2] {
         let t = &self.t.hub;
-        let rules = live.state.rules.filter(|_| live.state.phase == Phase::Open)?;
+        let Some(rules) = live.state.rules else { return [None, None] };
         let is_admin = live.state.role >= Role::Admin;
         let label = if rules.guarded { t.guard_off } else { t.guard_on };
         let kind = if rules.guarded { Kind::Secondary } else { Kind::Primary };
         let turn = small(label, kind, theme::SMALL)
             .on_press(send(HubMessage::Open(Some(HubDialog::Guard))));
-        let words =
-            column![text(t.guard).size(14).font(fonts::SEMIBOLD), caption(t.guard_hint)].spacing(2);
-        let guard = row![words.width(Fill), turn].spacing(12).align_y(Center);
+        let guard = head_with(Icon::Lock, t.guard, t.guard_text);
+        let guard = sheet(column![guard, turn].spacing(16)).into();
         let strict = (live.state.role == Role::Owner)
             .then(|| option(t.strict, "", rules.strict, |on| send(HubMessage::Strict(on))));
         let log = is_admin.then(|| {
@@ -147,9 +148,11 @@ impl<'a> HubView<'a> {
                 .width(Fill)
                 .on_press(send(HubMessage::Open(Some(HubDialog::Log))))
         });
-        let head = text(t.safety).size(14).font(fonts::SEMIBOLD);
-        let content = column![head, guard].push(strict).push(log).spacing(16);
-        Some(card(content).width(Fill).into())
+        let staff = is_admin.then(|| {
+            let content = column![head(Icon::Shield, t.staff)].push(strict).push(log);
+            sheet(content.spacing(16)).into()
+        });
+        [Some(guard), staff]
     }
 
     fn proof_field(self, ready: Option<Message>) -> iced::widget::TextInput<'a, Message> {

@@ -2,7 +2,7 @@
 
 use iced::widget::{column, container, row, space, text};
 use iced::{Center, Element, Fill};
-use nekoyobu_hub::{Grade, Invitation, Member, Music, Phase, Power, Rest, Role, VoiceChannel};
+use nekoyobu_hub::{Grade, Invitation, Member, Music, Phase, Power, Role};
 use nekoyobu_network::PublicKey;
 
 use super::button::button;
@@ -10,9 +10,11 @@ use super::call::hinted;
 use super::fonts;
 use super::hubs::{HubView, chips, send, tool};
 use super::icons::{self, Icon};
+use super::sheet::{head_with, ruled, sheet};
+use super::shell::line;
 use super::staff::span;
 use super::theme::{self, Kind};
-use super::widgets::{action, caption, card, field, footer, input, quiet, shorten, small, title};
+use super::widgets::{action, caption, field, footer, input, quiet, shorten, title};
 use crate::app::{HOURS, HubDialog, HubLive, HubMessage, Message, MoreMessage, USES, invite_left};
 use crate::film::clock;
 
@@ -22,10 +24,6 @@ const SWATCH: f32 = 26.0;
 
 const fn more(message: MoreMessage) -> Message {
     send(HubMessage::More(message))
-}
-
-fn open(dialog: HubDialog) -> Message {
-    send(HubMessage::Open(Some(dialog)))
 }
 
 impl<'a> HubView<'a> {
@@ -76,12 +74,11 @@ impl<'a> HubView<'a> {
                 .align_y(Center)
                 .into()
         });
-        let empty = live.state.invites.is_empty().then(|| caption(t.invite_empty));
-        let new = small(t.invite_new, Kind::Secondary, 0.0).width(Fill);
-        let new = new.on_press(open(HubDialog::Invite));
-        let head = text(t.invites).size(14).font(fonts::SEMIBOLD);
-        let content = column![head].push(empty).extend(rows).push(new).spacing(12);
-        Some(card(content).width(Fill).into())
+        let empty = live.state.invites.is_empty().then(|| quiet(t.invite_empty).size(13));
+        let rows = empty.is_none().then(|| ruled(rows, 12.0));
+        let head = head_with(Icon::Link, t.invites, t.invite_note);
+        let content = column![head, line()].push(empty).push(rows).spacing(14);
+        Some(sheet(content).into())
     }
 
     pub fn invite_dialog(self) -> Element<'a, Message> {
@@ -167,12 +164,8 @@ impl<'a> HubView<'a> {
     }
 
     /// Os bots do servidor, à administração.
-    pub fn manage_bots(self, live: &'a HubLive) -> Option<Element<'a, Message>> {
+    pub fn bot_rows(self, live: &'a HubLive) -> Vec<Element<'a, Message>> {
         let t = &self.t.hub;
-        let is_open = live.state.phase == Phase::Open && live.state.is_newest;
-        if !is_open || live.state.role < Role::Admin {
-            return None;
-        }
         let rows = live.state.members.iter().filter(|it| it.made).map(|bot| {
             let name = text(shorten(&bot.name, 24)).size(13).font(fonts::SEMIBOLD);
             let words = if bot.online { t.bot_on } else { t.bot_off };
@@ -180,12 +173,10 @@ impl<'a> HubView<'a> {
             let icon = icons::icon(Icon::Bot, 16.0, |c| c.info);
             let drop = tool(Icon::Close, Kind::Quiet);
             let drop = drop.on_press(more(MoreMessage::DropBot(bot.key)));
-            row![icon, words, hinted(drop, t.bot_drop)].spacing(10).align_y(Center).into()
+            let line = row![icon, words, hinted(drop, t.bot_drop)].spacing(12).align_y(Center);
+            container(line).padding([8, 8]).into()
         });
-        let new = small(t.bot_new, Kind::Secondary, 0.0).width(Fill);
-        let new = new.on_press(open(HubDialog::Bot));
-        let head = text(t.bots).size(14).font(fonts::SEMIBOLD);
-        Some(card(column![head].extend(rows).push(new).spacing(12)).width(Fill).into())
+        rows.collect()
     }
 
     /// Criar um bot e, criado, a chave dele.
@@ -222,38 +213,6 @@ impl<'a> HubView<'a> {
             .push(footer(self.cancel(), go))
             .spacing(20)
             .into()
-    }
-
-    /// Em um canal de voz, em Gerenciar: o botão que faz dele o de quem está ausente, e o tempo.
-    pub fn rest(
-        self,
-        live: &'a HubLive,
-        voice: &'a VoiceChannel,
-        is_open: bool,
-        edit: Message,
-    ) -> (Option<Element<'a, Message>>, Option<Element<'a, Message>>) {
-        if !live.state.is_newest {
-            return (None, None);
-        }
-        let t = &self.t.hub;
-        let now = live.state.rest.filter(|rest| rest.voice == voice.id).map(|rest| rest.minutes);
-        let kind = match (is_open, now) {
-            (true, _) => Kind::Selected,
-            (false, None) => Kind::Quiet,
-            (false, Some(_)) => Kind::Secondary,
-        };
-        let choices = is_open.then(|| {
-            let off =
-                (t.rest_off.to_owned(), now.is_none(), HubMessage::More(MoreMessage::Rest(None)));
-            let all = Rest::TIMES.map(|minutes| {
-                let rest = Rest { voice: voice.id, minutes };
-                let press = HubMessage::More(MoreMessage::Rest(Some(rest)));
-                (span(u64::from(minutes) * 60), now == Some(minutes), press)
-            });
-            let all = chips(std::iter::once(off).chain(all));
-            column![caption(t.rest_after), all].spacing(6).into()
-        });
-        (Some(hinted(tool(Icon::Moon, kind).on_press(edit), t.rest)), choices)
     }
 
     /// O que vem depois do que toca agora.

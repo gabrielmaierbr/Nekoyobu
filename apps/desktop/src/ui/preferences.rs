@@ -34,7 +34,7 @@ use super::widgets::{
 };
 use crate::app::{
     Carry, CarryMessage, Computers, DeviceChoice, GameMessage, HubMessage, Hubs, Message, Out,
-    OverlayMessage, PhotoMessage, PinForm, PinMessage, RecoveryMessage,
+    OverlayMessage, OwnSound, PhotoMessage, PinForm, PinMessage, RecoveryMessage,
 };
 use crate::effect::Ready;
 use crate::portraits::{Portraits, Shape};
@@ -483,7 +483,12 @@ impl<'a> Preferences<'a> {
         let effect = line(Icon::Sparkles, t.effect, self.effect(), template);
         let trouble =
             self.bad_photo.then(|| caption(t.photo_bad).style(theme::tinted(|c| c.danger)));
-        let lines = column![photo, banner, effect].spacing(10);
+        // Só uma foto animada tem o que parar.
+        let talking = self.portraits.only_talking().map(|only| {
+            let change = |on| send(PhotoMessage::OnlyTalking(on));
+            container(option(p.photo_talking, "", only, change)).padding(Padding::ZERO.left(27))
+        });
+        let lines = column![photo].push(talking).push(banner).push(effect).spacing(10);
         let content = column![head_with(Icon::Picture, p.pictures, p.pictures_hint)];
         sheet(content.push(trouble).push(lines).spacing(12)).into()
     }
@@ -782,13 +787,31 @@ impl<'a> Preferences<'a> {
             let size = (theme::SMALL - 18.0, 34.0);
             let listen = with_icon(Icon::Play, t.listen, (13.0, 8.0), Kind::Secondary, size);
             let listen = listen.on_press(Message::TryCue(*cue));
-            let name = text(*name).size(14).font(fonts::MEDIUM).width(Fill);
-            row![name, listen].spacing(12).align_y(Center).into()
+            let own = self.sounds.own.get(cue.name());
+            // O nome do arquivo diz que este não é o de sempre.
+            let file = own.map(|file| caption(shorten(file, 34)).wrapping(text::Wrapping::None));
+            let name = column![text(*name).size(14).font(fonts::MEDIUM)].push(file).spacing(1);
+            let send = |message| Message::OwnSound(message);
+            let back = own.map(|_| {
+                let back = super::hubs::tool(Icon::History, Kind::Quiet);
+                hinted(back.on_press(send(OwnSound::Restore(*cue))), p.sound_back)
+            });
+            let change = super::hubs::tool(Icon::Upload, Kind::Quiet);
+            let change = hinted(change.on_press(send(OwnSound::Choose(*cue))), p.sound_change);
+            let name = container(name).width(Fill).clip(true);
+            row![name].push(back).push(change).push(listen).spacing(8).align_y(Center).into()
         });
         let none = shown.is_empty().then(|| caption(p.find_none));
         let find =
             find(&(p.find_sound)(&all.len().to_string()), &self.seeking.cue, Message::FindCue);
-        let hear = column![head(Icon::Headphones, p.hear), find, count];
+        // Todos de uma vez, só quando há algum trocado.
+        let all_back = (!self.sounds.own.is_empty()).then(|| {
+            let back = small(p.sounds_back, Kind::Secondary, theme::LARGE);
+            back.on_press(Message::OwnSound(OwnSound::RestoreAll))
+        });
+        let title = container(head(Icon::Headphones, p.hear)).width(Fill);
+        let title = row![title].push(all_back).align_y(Center).height(theme::CONTROL_SMALL);
+        let hear = column![title, find, count];
         let hear = hear.push(none).push(ruled(rows, 9.0)).spacing(14);
         let left = vec![sheet(alerts).into(), sheet(groups).into()];
         columns(is_wide, (2, 3), [left, vec![sheet(hear).into()]])

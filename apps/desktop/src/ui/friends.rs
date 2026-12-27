@@ -147,6 +147,8 @@ pub struct FriendsView<'a> {
     pub circle: &'a Circle,
     /// Estou em uma sala, e dá para chamar alguém.
     pub can_invite: bool,
+    /// Quem está nela comigo: não há por que chamar.
+    pub here: &'a [nekoyobu_network::Person],
     /// Outro computador meu atende os amigos.
     pub elsewhere: bool,
 }
@@ -500,7 +502,8 @@ impl<'a> FriendsView<'a> {
             .width(Fill)
             .height(52)
             .on_press_maybe(open);
-        let invite = live.filter(|_| is_online && self.can_invite).map(|(key, _)| self.invite(key));
+        let invite = live.filter(|(key, _)| is_online && self.is_missing(*key));
+        let invite = invite.map(|(key, _)| self.invite(key));
         let entry = match live {
             Some((key, _)) => spot(entry, Target::Friend(key)),
             None => entry.into(),
@@ -520,6 +523,11 @@ impl<'a> FriendsView<'a> {
             .height(theme::CONTROL_SMALL)
             .on_press(send(FriendsMessage::Open(key)));
         hinted(talk, self.t.friends.message)
+    }
+
+    /// Dá para chamar esta pessoa para a sala em que estou, e ela ainda não está lá.
+    fn is_missing(self, key: PublicKey) -> bool {
+        self.can_invite && self.here.iter().all(|person| person.identity != Some(key))
     }
 
     fn invite(self, key: PublicKey) -> Element<'a, Message> {
@@ -589,7 +597,7 @@ impl<'a> FriendsView<'a> {
         ];
         let who = with_menu(who.spacing(10).align_y(Center), Target::Friend(key));
         let who = peek(who, Whom::Key(key));
-        let invite = (is_online && self.can_invite).then(|| self.invite(key));
+        let invite = (is_online && self.is_missing(key)).then(|| self.invite(key));
         let expand = (!is_large).then(|| {
             let expand = button(iced::widget::center(mark(Icon::Expand, 15.0)))
                 .kind(Kind::Quiet)

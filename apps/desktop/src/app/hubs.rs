@@ -24,6 +24,7 @@ use super::backup::{self, BackupMessage, Kept, Restoring};
 use super::doors::DoorMessage;
 use super::extra::{self, Draft, ExtraMessage, Jingles, Replying};
 use super::hosting::{Broken, Hosted, Move, code_of, prepare, read_place};
+use super::managing::{ManageMessage, Managing, Section};
 use super::more::{self, More, MoreMessage};
 use super::shelf::Shelf;
 use super::{App, CallPlace, Goal, Message, dialog, in_background};
@@ -147,8 +148,8 @@ pub enum HubMessage {
         name: String,
         access: Access,
     },
-    /// Abre ou fecha os ajustes de um item da lista.
-    Edit(Option<Editing>),
+    /// O que está à vista em Gerenciar.
+    Manage(ManageMessage),
     NewCategory(String),
     AddCategory,
     CategoryName(String),
@@ -166,6 +167,7 @@ pub enum HubMessage {
     AddGrade,
     GradeName(String),
     ChangeGrade(Grade),
+    AskDropGrade(Option<i64>),
     DropGrade(i64),
     Grant(PublicKey, Vec<i64>),
     Unban(PublicKey),
@@ -222,14 +224,10 @@ pub enum HubMessage {
     /// Registros mais antigos.
     OlderLog,
     SetRole(PublicKey, Role),
-    /// Passar a posse não se desfaz sozinho: pergunta antes.
-    AskGive(Option<PublicKey>),
     Give(PublicKey),
-    Ban(PublicKey),
     Leave {
         erase: bool,
     },
-    Remove,
     /// Sai deste servidor da lista, ou só o tira dela, se não estou nele.
     LeaveFrom(usize),
 }
@@ -243,28 +241,6 @@ fn put<T>(all: &mut Vec<T>, id_of: impl Fn(&T) -> i64, id: i64, before: Option<i
     let item = all.remove(at);
     let to = all.iter().position(|it| Some(id_of(it)) == before).unwrap_or(all.len());
     all.insert(to, item);
-}
-
-/// O que está aberto em Gerenciar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Editing {
-    Channel(i64),
-    Voice(i64),
-    Grade(i64),
-    /// Pergunta antes de apagar.
-    DroppingGrade(i64),
-    /// Os cargos desta pessoa.
-    Member(PublicKey),
-    /// O modo lento deste canal.
-    Slow(i64),
-    /// Se este canal de voz é o de quem está ausente.
-    Rest(i64),
-    /// Que tipo de canal é este.
-    Mode(i64),
-    /// Os canais desta categoria.
-    Category(i64),
-    /// Pergunta antes de desligar a verificação de alguém.
-    Unguarding(PublicKey),
 }
 
 /// Um quadro por cima da tela em que a pessoa está.
@@ -314,6 +290,19 @@ pub enum HubDialog {
     Nick(usize, PublicKey),
     /// Sair deste servidor da lista?
     Leave(usize),
+    /// Sair do servidor à vista: o que escrevi fica? Verdadeiro pergunta de novo antes de apagar.
+    Quit(bool),
+    /// Mudar este canal do servidor à vista.
+    Room(Sign),
+    /// Um canal ou uma categoria, conforme a lista à vista em Gerenciar.
+    NewRoom,
+    Category(i64),
+    NewGrade,
+    Grade(i64),
+    /// Passar a posse a esta pessoa? Não se desfaz sozinho.
+    Give(PublicKey),
+    /// Desligar a verificação de quem perdeu o celular?
+    Unguard(PublicKey),
     /// Sair da chamada em que estou, para ir a [`Hubs::going`]?
     Switch,
 }
@@ -449,7 +438,9 @@ pub struct Hubs {
     pub dropping: Option<i64>,
     pub new_voice: String,
     pub dropping_voice: Option<i64>,
-    pub editing: Option<Editing>,
+    /// Cargo que talvez se queira apagar.
+    pub dropping_grade: Option<i64>,
+    pub managing: Managing,
     pub guarding: Option<Guarding>,
     /// O código de seis números que a pessoa está escrevendo.
     pub proof: String,
@@ -477,8 +468,6 @@ pub struct Hubs {
     pub category_name: String,
     pub new_grade: String,
     pub grade_name: String,
-    /// Quem talvez receba a posse do servidor.
-    pub giving: Option<PublicKey>,
     /// Os que estão ligados aqui, pela chave.
     pub hosted: HashMap<String, Hosted>,
     /// Os que não ligaram, e por quê.
@@ -755,6 +744,7 @@ impl App {
         for index in 0..count {
             has_changed |= self.follow_hub(index);
         }
+        self.drop_stale_dialog();
         has_changed |= self.join_twins();
         self.follow_doors();
         let mut all = self.hubs.lives.iter();
@@ -912,7 +902,7 @@ impl App {
                     return;
                 }
                 let words = (t.knocked)(name, &live.state.server);
-                self.news = Topic::Server.lead(words, Lead::Manage(key));
+                self.news = Topic::Server.lead(words, Lead::Manage(key, Section::Members));
                 self.play(Cue::JoinRequest);
             }
             Event::Expelled(by) => {
@@ -933,7 +923,7 @@ impl App {
             }
             Event::Reported(_) => {
                 let words = (t.reported)(&live.state.server);
-                self.news = Topic::Server.lead(words, Lead::Manage(key));
+                self.news = Topic::Server.lead(words, Lead::Manage(key, Section::Reports));
                 self.play(Cue::JoinRequest);
             }
             Event::Carried(channel, by, keep) => self.carried(index, *channel, by, *keep),
@@ -1051,6 +1041,9 @@ impl App {
                     self.hubs.code.clear();
                 }
                 (self.hubs.guarding, self.hubs.proof) = (None, String::new());
+                (self.hubs.dropping, self.hubs.dropping_voice) = (None, None);
+                self.hubs.dropping_grade = None;
+                self.open_to_change(dialog);
                 extra::open(self, dialog);
                 more::open(self, dialog);
                 super::justice::open(self, dialog);
@@ -1060,6 +1053,9 @@ impl App {
                         self.hubs.guarding = shown.and_then(|index| self.start_guard(index))
                     }
                     Some(HubDialog::Log) => ask(self, Ask::Log { before: None }),
+                    Some(HubDialog::NewRoom | HubDialog::NewGrade) => {
+                        return iced::widget::operation::focus(crate::ui::manage::NEW);
+                    }
                     // Fechar sem dizer que anotou também vale: elas não aparecem de novo.
                     None if before == Some(HubDialog::Guard) => {
                         return self.hub(HubMessage::SpareKept);
@@ -1084,7 +1080,8 @@ impl App {
                 }
                 self.hubs.arranging = self.hubs.arranging.filter(|it| self.shown() == Some(*it));
                 (self.hubs.dropping, self.hubs.dropping_voice) = (None, None);
-                (self.hubs.giving, self.hubs.editing) = (None, None);
+                self.hubs.dropping_grade = None;
+                self.hubs.managing.clear();
                 (self.hubs.name, self.hubs.search) = Default::default();
                 (self.hubs.address, self.hubs.code) = Default::default();
                 if let Some(index) = self.shown() {
@@ -1113,6 +1110,9 @@ impl App {
                 self.hubs.lives.push(Live::default());
                 self.persist();
                 let index = self.settings.servers.len() - 1;
+                // Falta escolher onde ele fica.
+                let key = &self.settings.servers[index].key;
+                self.hubs.managing.open(key, Section::Overview);
                 return self.hub(HubMessage::Go(Some(HubPage::Manage(index))));
             }
             HubMessage::Address(address) => self.hubs.address = address,
@@ -1272,6 +1272,9 @@ impl App {
             }
             HubMessage::GuardOf(index) => {
                 self.close_settings();
+                if let Some(saved) = self.settings.servers.get(index) {
+                    self.hubs.managing.open(&saved.key, Section::Safety);
+                }
                 let there = self.hub(HubMessage::Go(Some(HubPage::Manage(index))));
                 let open = self.hub(HubMessage::Open(Some(HubDialog::Guard)));
                 return Task::batch([there, open]);
@@ -1439,12 +1442,13 @@ impl App {
             }
             HubMessage::NewChannel(name) => self.hubs.new_channel = name,
             HubMessage::AddChannel => {
+                self.hubs.dialog = None;
                 let name = std::mem::take(&mut self.hubs.new_channel);
                 ask(self, Ask::NewChannel { name });
             }
             HubMessage::AskDrop(id) => self.hubs.dropping = id,
             HubMessage::Drop(id) => {
-                self.hubs.dropping = None;
+                (self.hubs.dropping, self.hubs.dialog) = (None, None);
                 ask(self, Ask::DropChannel { id });
             }
             HubMessage::React(id, emoji) => self.react(id, &emoji),
@@ -1462,35 +1466,22 @@ impl App {
             }
             HubMessage::NewVoice(name) => self.hubs.new_voice = name,
             HubMessage::AddVoice => {
+                self.hubs.dialog = None;
                 let name = std::mem::take(&mut self.hubs.new_voice);
                 ask(self, Ask::NewVoice { name });
             }
             HubMessage::AskDropVoice(id) => self.hubs.dropping_voice = id,
             HubMessage::DropVoice(id) => {
-                self.hubs.dropping_voice = None;
+                (self.hubs.dropping_voice, self.hubs.dialog) = (None, None);
                 ask(self, Ask::DropVoice { id });
             }
             HubMessage::ChangeVoice { id, name, access } => {
                 ask(self, Ask::ChangeVoice { id, name, access });
             }
-            HubMessage::Edit(editing) => {
-                self.hubs.editing = editing;
-                self.hubs.pin.clear();
-                if let (Some(Editing::Category(id)), Some(live)) =
-                    (editing, shown.and_then(|index| self.hubs.lives.get(index)))
-                {
-                    let found = live.state.categories.iter().find(|it| it.id == id);
-                    self.hubs.category_name = found.map_or_else(String::new, |it| it.name.clone());
-                }
-                if let (Some(Editing::Grade(id)), Some(live)) =
-                    (editing, shown.and_then(|index| self.hubs.lives.get(index)))
-                {
-                    let grade = live.state.grades.iter().find(|grade| grade.id == id);
-                    self.hubs.grade_name = grade.map_or_else(String::new, |it| it.name.clone());
-                }
-            }
+            HubMessage::Manage(message) => return self.manage(message),
             HubMessage::NewCategory(name) => self.hubs.new_category = name,
             HubMessage::AddCategory => {
+                self.hubs.dialog = None;
                 let name = std::mem::take(&mut self.hubs.new_category);
                 ask(self, Ask::NewCategory { name });
             }
@@ -1499,7 +1490,10 @@ impl App {
                 let name = self.hubs.category_name.trim().to_owned();
                 ask(self, Ask::RenameCategory { id, name });
             }
-            HubMessage::DropCategory(id) => ask(self, Ask::DropCategory { id }),
+            HubMessage::DropCategory(id) => {
+                self.hubs.dialog = None;
+                ask(self, Ask::DropCategory { id });
+            }
             HubMessage::MoveCategory(id, before) => ask(self, Ask::MoveCategory { id, before }),
             HubMessage::Place(index, room, category) => {
                 if let Some(live) = self.hubs.lives.get(index) {
@@ -1530,13 +1524,15 @@ impl App {
             }
             HubMessage::NewGrade(name) => self.hubs.new_grade = name,
             HubMessage::AddGrade => {
+                self.hubs.dialog = None;
                 let name = std::mem::take(&mut self.hubs.new_grade);
                 ask(self, Ask::NewGrade { name });
             }
             HubMessage::GradeName(name) => self.hubs.grade_name = name,
             HubMessage::ChangeGrade(grade) => ask(self, Ask::ChangeGrade(grade)),
+            HubMessage::AskDropGrade(id) => self.hubs.dropping_grade = id,
             HubMessage::DropGrade(id) => {
-                self.hubs.editing = None;
+                (self.hubs.dropping_grade, self.hubs.dialog) = (None, None);
                 ask(self, Ask::DropGrade { id });
             }
             HubMessage::Grant(key, grades) => ask(self, Ask::Grant { key, grades }),
@@ -1592,9 +1588,8 @@ impl App {
             }
             HubMessage::Admit(key, yes) => ask(self, Ask::Admit { key, yes }),
             HubMessage::SetRole(key, role) => ask(self, Ask::SetRole { key, role }),
-            HubMessage::AskGive(key) => self.hubs.giving = key,
             HubMessage::Give(key) => {
-                self.hubs.giving = None;
+                self.hubs.dialog = None;
                 ask(self, Ask::SetRole { key, role: Role::Owner });
             }
             HubMessage::Approval(on) => {
@@ -1678,7 +1673,7 @@ impl App {
                 }
             }
             HubMessage::Unguard(key) => {
-                self.hubs.editing = None;
+                self.hubs.dialog = None;
                 ask(self, Ask::Unguard { key, code: String::new() });
             }
             HubMessage::Prove => {
@@ -1712,15 +1707,9 @@ impl App {
                     put(&mut live.state.voices, |it| it.id, id, before);
                 }
             }
-            HubMessage::Ban(key) => ask(self, Ask::Ban { key, on: true }),
             HubMessage::Leave { erase } => {
                 if let Some(index) = shown {
                     self.leave_hub(index, erase);
-                }
-            }
-            HubMessage::Remove => {
-                if let Some(index) = shown {
-                    self.drop_hub(index);
                 }
             }
             HubMessage::LeaveFrom(index) => {
@@ -1736,7 +1725,32 @@ impl App {
         Task::none()
     }
 
+    /// O que se vai mudar começa como está.
+    fn open_to_change(&mut self, dialog: Option<HubDialog>) {
+        let live = self.shown().and_then(|index| self.hubs.lives.get(index));
+        let Some((live, dialog)) = live.zip(dialog) else { return };
+        match dialog {
+            HubDialog::Room(of) => self.hubs.managing.plan = live.plan(of),
+            HubDialog::NewRoom => {
+                self.hubs.new_channel.clear();
+                self.hubs.new_voice.clear();
+                self.hubs.new_category.clear();
+            }
+            HubDialog::NewGrade => self.hubs.new_grade.clear(),
+            HubDialog::Category(id) => {
+                let found = live.state.categories.iter().find(|it| it.id == id);
+                self.hubs.category_name = found.map_or_else(String::new, |it| it.name.clone());
+            }
+            HubDialog::Grade(id) => {
+                let found = live.state.grades.iter().find(|it| it.id == id);
+                self.hubs.grade_name = found.map_or_else(String::new, |it| it.name.clone());
+            }
+            _ => {}
+        }
+    }
+
     fn leave_hub(&mut self, index: usize, erase: bool) {
+        self.hubs.dialog = None;
         if let Some(live) = self.hubs.lives.get_mut(index) {
             live.ask(Ask::Leave { erase });
             // Dá tempo de o pedido sair antes de a ligação acabar.
@@ -2028,7 +2042,7 @@ mod tests {
         assert_eq!(leo.settings.servers.len(), 1);
         assert_eq!((leo.hubs.lives.len(), leo.hubs.page), (1, Some(HubPage::Manage(0))));
         assert_eq!(leo.settings.servers[0].name, "Outro");
-        let _ = leo.update(Message::Hub(HubMessage::Remove));
+        let _ = leo.update(Message::Hub(HubMessage::LeaveFrom(0)));
         assert!(leo.settings.servers.is_empty() && leo.hubs.page.is_none());
         until([&mut ana, &mut leo], "Leo sair", |ana, _| {
             ana.hubs.lives[0].state.members.len() == 1
@@ -2371,7 +2385,7 @@ mod tests {
         let me = leo.my_key().unwrap();
         nekoyobu_hub::download((&place, &me, server), &sent, &back, |_| true).unwrap();
         assert!(std::fs::read(back).unwrap() == content);
-        press(&mut ana, HubMessage::Remove);
+        press(&mut ana, HubMessage::LeaveFrom(0));
         assert_eq!(Setup::read(&data).unwrap().key, setup.key, "a chave fica com os dados");
         ana.stop_hosting();
         leo.stop_hosting();
@@ -3119,7 +3133,7 @@ mod tests {
                 !all.is_empty() && all.iter().all(|it| ["Ana", "Leo"].contains(&&*it.by.name))
             })
         });
-        assert!(leo.home().hub().manage_safety(&leo.hubs.lives[0]).is_some());
+        assert!(leo.home().hub().manage_safety(&leo.hubs.lives[0])[0].is_some());
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }
@@ -3912,7 +3926,7 @@ mod tests {
             people.len() == 1 && people[0].identity.is_some()
         });
         press(&mut ana, HubMessage::Go(Some(HubPage::Manage(0))));
-        press(&mut ana, HubMessage::Ban(leo.identity.as_ref().unwrap().key()));
+        press(&mut ana, HubMessage::BanFrom(0, leo.identity.as_ref().unwrap().key()));
         press(&mut ana, HubMessage::Go(None));
         until([&mut ana, &mut leo], "Ana ficar no canal, sem Leo", |ana, leo| {
             let Stage::Call(call) = &ana.stage else { return false };
@@ -3989,7 +4003,7 @@ mod tests {
 
         // Banido, sai da chamada na hora, e a de quem fica continua.
         hub(&mut ana, HubMessage::Go(Some(HubPage::Manage(0))));
-        hub(&mut ana, HubMessage::Ban(key));
+        hub(&mut ana, HubMessage::BanFrom(0, key));
         hub(&mut ana, HubMessage::Go(None));
         until([&mut ana, &mut leo], "Leo sair", |ana, leo| {
             matches!(leo.stage, Stage::Home) && call(ana).snapshot.people.is_empty()

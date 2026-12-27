@@ -273,11 +273,14 @@ pub struct Sounds {
     pub group: u8,
     /// A música dos bots.
     pub music: u8,
+    /// Os avisos com o som trocado, pelo nome deles, e como se chamava o arquivo. O som fica à parte.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub own: BTreeMap<String, String>,
 }
 
 impl Default for Sounds {
     fn default() -> Self {
-        Self { enabled: true, volume: 75, group: 60, music: 50 }
+        Self { enabled: true, volume: 75, group: 60, music: 50, own: BTreeMap::new() }
     }
 }
 
@@ -1078,6 +1081,15 @@ impl Store {
         self.save_picture("banner", "anim", motion)
     }
 
+    /// O som que a pessoa pôs no lugar de um aviso.
+    pub fn sound(&self, cue: &str) -> Option<Vec<u8>> {
+        self.picture(&format!("som-{cue}"), "som")
+    }
+
+    pub fn save_sound(&self, cue: &str, sound: Option<&[u8]>) -> io::Result<()> {
+        self.save_picture(&format!("som-{cue}"), "som", sound)
+    }
+
     fn save_picture(&self, name: &str, kind: &str, picture: Option<&[u8]>) -> io::Result<()> {
         let path = self.path(name, kind);
         match picture {
@@ -1288,7 +1300,13 @@ mod tests {
                 boost: true,
                 people: BTreeMap::from([("Zé “Aspas”".into(), 240)]),
             },
-            sounds: Sounds { enabled: false, volume: 30, group: 45, music: 35 },
+            sounds: Sounds {
+                enabled: false,
+                volume: 30,
+                group: 45,
+                music: 35,
+                own: BTreeMap::from([("mic_on".into(), "gato.mp3".into())]),
+            },
             video: Video {
                 height: 0,
                 fps: 15,
@@ -1448,10 +1466,7 @@ mod tests {
         assert_eq!((loud.input_volume, loud.volume_of("Bia")), (200, 200));
         // Campo que falta usa o padrão, sem perder o resto.
         fs::write(store.path("audio", "toml"), "version = 1\n[alerts]\nvolume = 200").unwrap();
-        assert_eq!(
-            store.load().sounds,
-            Sounds { enabled: true, volume: 100, group: 60, music: 50 }
-        );
+        assert_eq!(store.load().sounds, Sounds { volume: 100, ..Sounds::default() });
         fs::write(
             store.path("video", "toml"),
             "version = 1\nheight = 7\nfps = 30\nupload = 0\ncamera_fps = 7",
@@ -1498,7 +1513,7 @@ mod tests {
         fs::write(store.path("audio", "toml"), "version = 1\njoin_muted = true").unwrap();
         fs::write(store.path("sons", "toml"), "version = 1\nenabled = false\nvolume = 20").unwrap();
         let settings = store.load();
-        assert_eq!(settings.sounds, Sounds { enabled: false, volume: 20, group: 60, music: 50 });
+        assert_eq!(settings.sounds, Sounds { enabled: false, volume: 20, ..Sounds::default() });
         assert!(settings.audio.join_muted);
         store.save(&settings).unwrap();
         assert!(!store.path("sons", "toml").exists());

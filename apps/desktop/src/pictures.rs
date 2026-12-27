@@ -91,6 +91,11 @@ impl Film {
         (!frames.is_empty()).then(|| Self { frames, size, since: Instant::now() })
     }
 
+    /// Volta ao primeiro quadro.
+    pub fn restart(&mut self) {
+        self.since = Instant::now();
+    }
+
     pub const fn frames(&self) -> &Arc<Reel> {
         &self.frames
     }

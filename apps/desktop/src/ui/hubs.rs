@@ -16,8 +16,6 @@ use super::call::hinted;
 use super::carry as seats;
 use super::chat::ChatView;
 use super::dialog;
-use super::files::size;
-use super::friends::FriendsMessage;
 use super::home::Home;
 use super::icons::Icon;
 use super::loader::loader;
@@ -29,13 +27,12 @@ use super::shell::{GAP, Shell, block, line};
 use super::stage::{Status, voice_of};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{
-    action, avatar, caption, card, field, footer, input, option, quiet, scroll, select, shorten,
-    small, title,
+    action, avatar, caption, card, field, footer, input, quiet, scroll, shorten, small, title,
 };
 use super::{fonts, hint};
 use crate::app::{
-    Broken, Editing, Hosted, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message, MoreMessage,
-    passing, read_place, to_other,
+    Broken, Hosted, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message, MoreMessage, passing,
+    read_place, to_other,
 };
 use crate::chat::ChatMessage;
 use crate::emoji::flat;
@@ -62,11 +59,6 @@ const ATTACHED: f32 = 190.0;
 const ROOMY: f32 = 1104.0;
 /// Cada página de cada servidor surge ao ser aberta. As outras telas usam os números menores.
 const PAGES: u64 = 1000;
-/// Em Gerenciar, a coluna sobre o servidor, e o mínimo de cada coluna ao lado dela.
-const ABOUT: f32 = 330.0;
-const NARROW: f32 = 380.0;
-const SAVE: f32 = 84.0;
-
 #[derive(Clone, Copy)]
 pub struct HubView<'a> {
     pub t: &'a Texts,
@@ -87,16 +79,6 @@ fn marked<'a>(count: usize) -> Element<'a, Message> {
     super::widgets::tally(count)
 }
 
-/// Quanto tempo cada canal guarda.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Keep(Option<u32>, String);
-
-impl std::fmt::Display for Keep {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.1)
-    }
-}
-
 /// Continua o que `first` começou: a mesma pessoa, para os mesmos, logo depois.
 fn goes_with(said: &Said, first: &Said) -> bool {
     let gap = said.post.at.saturating_sub(first.post.at) / 1000;
@@ -112,7 +94,7 @@ pub fn when(at: u64) -> String {
 }
 
 /// A partir desta, o servidor aceita passar a posse.
-const GIVES: [u32; 3] = [0, 12, 1];
+pub const GIVES: [u32; 3] = [0, 12, 1];
 /// E desta, os canais de voz e as fotos.
 const SPEAKS: [u32; 3] = [0, 12, 2];
 
@@ -129,7 +111,7 @@ pub const EFFECTS: [u32; 3] = [0, 23, 0];
 /// E desta, contar o que falta ler.
 pub const COUNTS: [u32; 3] = [0, 23, 0];
 /// E desta, as imagens largas, e a administração também muda a do servidor.
-const SIGNS: [u32; 3] = [0, 15, 4];
+pub const SIGNS: [u32; 3] = [0, 15, 4];
 /// Largura da lista de canais, para a altura da imagem do alto.
 const CHANNELS: f32 = 196.0;
 /// Do botão em volta da imagem: a cor de quem está escolhido aparece aí.
@@ -138,7 +120,7 @@ const EDGE: f32 = 2.0;
 const MOST_CARRY: usize = 14;
 
 /// E desta, os cargos.
-fn has_grades(running: &str) -> bool {
+pub fn has_grades(running: &str) -> bool {
     version(running) >= [0, 12, 5]
 }
 
@@ -186,7 +168,7 @@ pub fn version(text: &str) -> [u32; 3] {
 }
 
 /// Os cargos de uma pessoa, na ordem em que foram criados.
-fn grades_of<'a>(live: &'a HubLive, member: &'a Member) -> impl Iterator<Item = &'a Grade> {
+pub fn grades_of<'a>(live: &'a HubLive, member: &'a Member) -> impl Iterator<Item = &'a Grade> {
     live.state.grades.iter().filter(|grade| member.grades.contains(&grade.id))
 }
 
@@ -217,7 +199,7 @@ pub fn grouped<'a>(
 }
 
 /// Põe ou tira.
-fn toggled(all: &[i64], id: i64) -> Vec<i64> {
+pub fn toggled(all: &[i64], id: i64) -> Vec<i64> {
     let mut next: Vec<_> = all.iter().copied().filter(|it| *it != id).collect();
     next.extend((next.len() == all.len()).then_some(id));
     next
@@ -445,6 +427,14 @@ impl<'a> HubView<'a> {
             HubDialog::Nick(index, key) => self.nick_dialog(index, key),
             HubDialog::Leave(index) => self.confirm_leave(index),
             HubDialog::Switch => self.confirm_switch(),
+            HubDialog::Quit(is_erasing) => self.quit_dialog(is_erasing),
+            HubDialog::Room(of) => self.room_dialog(of),
+            HubDialog::NewRoom => self.new_room_dialog(),
+            HubDialog::Category(id) => self.category_dialog(id),
+            HubDialog::NewGrade => self.new_grade_dialog(),
+            HubDialog::Grade(id) => self.grade_dialog(id),
+            HubDialog::Give(key) => self.give_dialog(key),
+            HubDialog::Unguard(key) => self.unguard_dialog(key),
         };
         let is_wide = matches!(
             dialog,
@@ -454,6 +444,7 @@ impl<'a> HubView<'a> {
                 | HubDialog::Order
                 | HubDialog::Report(_)
                 | HubDialog::Backup
+                | HubDialog::Category(_)
         );
         let width = if is_wide { 620 } else { 480 };
         dialog::over(frost, card(content).max_width(width), Some(send(HubMessage::Open(None))))
@@ -918,34 +909,6 @@ impl<'a> HubView<'a> {
         Some((shorten(&name, 24), items))
     }
 
-    /// Em Gerenciar, a imagem de um canal: um botão só, para o nome caber. Se há uma, ele pergunta se é
-    /// para trocar ou tirar.
-    fn sign_tools(self, live: &'a HubLive, of: Sign) -> Option<Element<'a, Message>> {
-        let index = self.hubs.lives.iter().position(|it| std::ptr::eq(it, live))?;
-        if !has_signs(&live.state.running) {
-            return None;
-        }
-        let t = &self.t.hub;
-        if live.state.sign(of).is_none() {
-            let choose = tool(Icon::Picture, Kind::Quiet);
-            let choose = choose.on_press(send(HubMessage::ChooseSign(index, of)));
-            return Some(hinted(choose, t.sign_choose));
-        }
-        let target = Target::Banner(index, of);
-        let open = Message::Menu(Some(menu::Menu { target, at: None }));
-        let change = tool(Icon::Picture, Kind::Secondary).on_press(open);
-        Some(menu::opener(hinted(change, t.sign_change), target))
-    }
-
-    pub fn banner_options(self, index: usize, of: Sign) -> (String, Vec<Item<'a>>) {
-        let t = &self.t.hub;
-        let items = vec![
-            Item::Action(t.sign_choose, send(HubMessage::ChooseSign(index, of))),
-            Item::Danger(t.sign_drop, send(HubMessage::DropSign(index, of))),
-        ];
-        (t.sign.to_owned(), items)
-    }
-
     /// No botão direito sobre os canais.
     pub fn channel_options(self, index: usize) -> Option<(String, Vec<Item<'a>>)> {
         let (saved, live) = (self.servers.get(index)?, self.hubs.lives.get(index)?);
@@ -1251,7 +1214,7 @@ impl<'a> HubView<'a> {
         (status.voice(false), status)
     }
 
-    fn face(self, index: usize, key: PublicKey, name: &str, size: f32) -> Element<'a, Message> {
+    pub fn face(self, index: usize, key: PublicKey, name: &str, size: f32) -> Element<'a, Message> {
         let photo = if Some(key) == self.me {
             self.portraits.of(None)
         } else {
@@ -1262,7 +1225,7 @@ impl<'a> HubView<'a> {
 
     /// Enquanto não há o que mostrar: como está a ligação, e o gato se ela ainda pode vir.
     /// `offers` põe aqui o botão de hospedar, que em Gerenciar já está ao lado.
-    fn waiting(
+    pub fn waiting(
         self,
         saved: &'a SavedServer,
         live: &'a HubLive,
@@ -1302,7 +1265,11 @@ impl<'a> HubView<'a> {
     }
 
     /// Onde o servidor fica, para quem o criou: neste computador ou em outro.
-    fn hosting(self, saved: &'a SavedServer, live: &'a HubLive) -> Option<Element<'a, Message>> {
+    pub fn hosting(
+        self,
+        saved: &'a SavedServer,
+        live: &'a HubLive,
+    ) -> Option<Element<'a, Message>> {
         let t = &self.t.hub;
         if can_host(saved, live) {
             let host = self.host().width(Fill);
@@ -1752,573 +1719,5 @@ impl<'a> HubView<'a> {
         let head = super::sheet::counted(self.t.hub.knocking, live.state.waiting.len());
         let head = container(head).padding([0, 8]);
         Some(column![head].extend(rows).spacing(8).into())
-    }
-
-    /// À esquerda, o servidor e como sair dele. No resto, o que há nele para cuidar e quem é dele.
-    fn manage(
-        self,
-        index: usize,
-        saved: &'a SavedServer,
-        live: &'a HubLive,
-    ) -> Element<'a, Message> {
-        iced::widget::responsive(move |size| {
-            let about = self.about(index, saved, live);
-            let leave = self.leave(saved, live);
-            let cards = self.manage_cards(live);
-            let is_open = live.state.phase == Phase::Open;
-            if size.width < ABOUT + NARROW {
-                let about = card(column![about, leave].spacing(20)).width(Fill);
-                let members = card(self.manage_members(live)).width(Fill);
-                let members = is_open.then_some(members);
-                let all = column![about].extend(cards).push(members);
-                return scroll(all.spacing(GAP));
-            }
-            let about = column![scroll(about), leave].spacing(16);
-            let about = container(block(container(about).padding(20))).width(ABOUT);
-            let members = self.manage_members(live);
-            let rest: Element<'a, Message> = if !is_open {
-                block(self.waiting(saved, live, false))
-            } else if !live.state.can(self.me, Power::Channels) && live.state.role < Role::Admin {
-                // Quem só participa vê as pessoas, na altura toda.
-                let all = column![members].extend(cards).spacing(20);
-                block(scroll(container(all).padding(20)))
-            } else {
-                let is_wide = size.width >= ABOUT + 2.0 * NARROW + GAP;
-                let members = card(members).width(Fill).into();
-                scroll(super::widgets::columns(is_wide, [cards, vec![members]]))
-            };
-            row![about, rest].spacing(GAP).into()
-        })
-        .into()
-    }
-
-    /// Os cartões de quem cuida do servidor. Vazio para quem só participa.
-    fn manage_cards(self, live: &'a HubLive) -> Vec<Element<'a, Message>> {
-        let running = &live.state.running;
-        let is_open = live.state.phase == Phase::Open;
-        let has_channels = is_open && live.state.can(self.me, Power::Channels);
-        let channels = has_channels.then(|| self.manage_channels(live));
-        let voices = (has_channels && has_faces(running)).then(|| self.manage_voices(live));
-        let has_grades = is_open && live.state.role >= Role::Admin && has_grades(running);
-        let grades = has_grades.then(|| self.manage_grades(live));
-        let (reports, sounds) = (self.manage_reports(live), self.manage_sounds(live));
-        let safety = self.manage_safety(live);
-        let wishes = self.wishes(live).map(|it| card(it).width(Fill).into());
-        let apart = has_channels.then(|| self.apart(live)).flatten();
-        let categories = self.manage_categories(live);
-        let (invites, bots) = (self.manage_invites(live), self.manage_bots(live));
-        let order = self.manage_order(live);
-        let people = [order, invites, reports, channels, voices, apart, categories];
-        [wishes].into_iter().chain(people).chain([sounds, grades, bots, safety]).flatten().collect()
-    }
-
-    /// Imagem, nome, endereço, espaço e versão.
-    fn about(
-        self,
-        index: usize,
-        saved: &'a SavedServer,
-        live: &'a HubLive,
-    ) -> Element<'a, Message> {
-        let t = &self.t.hub;
-        let is_open = live.state.phase == Phase::Open;
-        let photo = live.state.key.and_then(|key| self.portraits.of_member(key));
-        let face = avatar(&saved.name, index + 1, 72.0, Voice::Quiet, photo);
-        let status = match status(self.t, saved, Some(live)) {
-            Some((words, color)) => caption(words).style(theme::tinted(color)),
-            None => caption((t.online)(&live.state.online().to_string())),
-        };
-        let name = text(shorten(&saved.name, 40)).size(16).font(fonts::BOLD);
-        let head = row![face, column![name, status].spacing(4).width(Fill)];
-        let head = head.spacing(14).align_y(Center);
-
-        // O nome é de quem é dono. As imagens, também da administração.
-        let is_owner = is_open && live.state.role == Role::Owner;
-        let running = version(&live.state.running);
-        let is_admin = is_open && live.state.role >= Role::Admin && running >= SIGNS;
-        let pick = |choose, drop, has_one: bool, words: (&'a str, &'a str)| {
-            let choose = small(words.0, Kind::Secondary, 0.0).width(Fill).on_press(send(choose));
-            let remove = small(words.1, Kind::Quiet, 0.0).width(Fill).on_press(send(drop));
-            column![choose].push(has_one.then_some(remove)).spacing(6)
-        };
-        let image = ((is_owner && running >= [0, 13, 0]) || is_admin).then(|| {
-            let words = (self.t.settings.photo_choose, t.drop_image);
-            let has_one = live.state.image.is_some();
-            pick(HubMessage::ChooseImage, HubMessage::DropImage, has_one, words)
-        });
-        let of = Sign::Server;
-        let banner = is_admin.then(|| {
-            let shown = live.state.key.and_then(|key| self.portraits.sign(key, of));
-            let shown = shown.map(|shown| {
-                let picture = super::profile::banner(Some(shown), index, theme::RADIUS.into());
-                container(picture).height((ABOUT / Shape::Wide.ratio()).floor())
-            });
-            let (choose, drop) =
-                (HubMessage::ChooseSign(index, of), HubMessage::DropSign(index, of));
-            let has_one = live.state.sign(of).is_some();
-            let tools = pick(choose, drop, has_one, (t.sign_choose, t.sign_drop));
-            column![].push(shown).push(tools).spacing(8)
-        });
-        let rename = is_owner.then(|| {
-            let is_new = self.hubs.name.trim() != saved.name && !self.hubs.name.trim().is_empty();
-            let ready = is_new.then(|| send(HubMessage::Rename));
-            let name = input(t.name, &self.hubs.name, |name| send(HubMessage::Name(name)));
-            self.saving(t.name, name.on_submit_maybe(ready.clone()), ready)
-        });
-        let place = read_place(&self.hubs.address).filter(|place| *place != saved.address);
-        let ready = place.map(|_| send(HubMessage::SaveAddress));
-        let address = input(t.address_hint, &self.hubs.address, |it| send(HubMessage::Address(it)));
-        let label = if saved.here { t.server_code } else { t.address };
-        let address = self.saving(label, address.on_submit_maybe(ready.clone()), ready);
-        let hosting = self.hosting(saved, live);
-
-        let used = live.state.limits.filter(|_| is_open).map(|limits| {
-            #[allow(clippy::cast_precision_loss)]
-            let part = limits.used as f32 / limits.total.max(1) as f32;
-            let words = (t.used)(&size(limits.used, self.t), &size(limits.total, self.t));
-            let bar = iced::widget::progress_bar(0.0..=1.0, part).girth(6).style(theme::meter);
-            column![bar, caption(words)].spacing(6)
-        });
-        let running = is_open.then(|| {
-            let running = live.state.running.as_str();
-            if version(running) < version(env!("CARGO_PKG_VERSION")) {
-                caption((t.old_server)(running)).style(theme::tinted(|c| c.warning))
-            } else {
-                caption((t.running)(running))
-            }
-        });
-        // Quem criou aqui tem a chave: é o único lugar de onde ela sai.
-        let kit = (!saved.setup.is_empty()).then(|| {
-            let export = small(t.export, Kind::Secondary, 0.0).width(Fill);
-            let export = export.on_press(send(HubMessage::Export));
-            column![line(), caption(t.export_note), export].spacing(12)
-        });
-        column![head]
-            .push(image)
-            .push(banner)
-            .push(rename)
-            .push(address)
-            .push(hosting)
-            .push(used)
-            .push(running)
-            .push(kit)
-            .spacing(16)
-            .into()
-    }
-
-    /// Um campo com o botão de salvar, que só acende quando há o que salvar.
-    fn saving(
-        self,
-        label: &'a str,
-        input: iced::widget::TextInput<'a, Message>,
-        ready: Option<Message>,
-    ) -> Element<'a, Message> {
-        let save = action(self.t.hub.save, Kind::Primary, SAVE).on_press_maybe(ready);
-        field(label, row![input, save].spacing(8)).into()
-    }
-
-    fn manage_channels(self, live: &'a HubLive) -> Element<'a, Message> {
-        let t = &self.t.hub;
-        let ready =
-            (!self.hubs.new_channel.trim().is_empty()).then(|| send(HubMessage::AddChannel));
-        let name = &self.hubs.new_channel;
-        let name = input(t.new_channel, name, |name| send(HubMessage::NewChannel(name)));
-        let add = action(self.t.friends.add, Kind::Secondary, theme::SMALL);
-        let new = row![name.on_submit_maybe(ready.clone()), add.on_press_maybe(ready)].spacing(8);
-        let keep = |days: Option<u32>| {
-            let label = days.map_or_else(|| t.forever.to_owned(), |it| (t.days)(&it.to_string()));
-            Keep(days, label)
-        };
-        let is_last = live.state.channels.len() < 2;
-        let rows = live.state.channels.iter().map(|channel| {
-            let name = text(format!("# {}", shorten(&channel.name, 24))).size(14);
-            let name = name.font(fonts::SEMIBOLD).width(Fill);
-            if self.hubs.dropping == Some(channel.id) {
-                let no = small(self.t.actions.cancel, Kind::Secondary, theme::SMALL);
-                let yes = small(t.drop_sure, Kind::Danger, theme::MEDIUM);
-                return row![
-                    name,
-                    no.on_press(send(HubMessage::AskDrop(None))),
-                    yes.on_press(send(HubMessage::Drop(channel.id))),
-                ]
-                .spacing(8)
-                .align_y(Center)
-                .into();
-            }
-            let mut options = [None, Some(365), Some(90), Some(30), Some(7)].map(keep).to_vec();
-            let now = keep(channel.keep_days);
-            if !options.contains(&now) {
-                options.push(now.clone());
-            }
-            let choose = move |Keep(keep_days, _)| {
-                send(HubMessage::Keep(Channel { keep_days, ..channel.clone() }))
-            };
-            let keep = container(select(options, Some(now), choose)).width(150);
-            let drop = tool(Icon::Close, Kind::Quiet);
-            let ask = (!is_last).then(|| send(HubMessage::AskDrop(Some(channel.id))));
-            let drop = hinted(drop.on_press_maybe(ask), t.drop_channel);
-            let keep = hint::hint(keep, t.keep, hint::Side::Above);
-            let editing = Editing::Channel(channel.id);
-            let (gate, choices) =
-                self.gate(live, editing, channel.access.as_ref(), move |access| {
-                    HubMessage::Keep(Channel { access: Some(access), ..channel.clone() })
-                });
-            let door = (channel.circle.as_ref(), channel.locked);
-            let choices = self.with_doors(live, Sign::Text(channel.id), door, choices);
-            let sign = self.sign_tools(live, Sign::Text(channel.id));
-            let (slow, paces) = self.pace(channel);
-            let (mode, modes) = self.mode(live, channel);
-            let choices = modes.or(paces).or(choices);
-            let line = row![name].push(mode).push(sign).push(slow).push(gate).push(keep).push(drop);
-            let line = line.spacing(8).align_y(Center);
-            column![line].push(choices).spacing(8).into()
-        });
-        let head = text(t.channels).size(14).font(fonts::SEMIBOLD);
-        card(column![head].extend(rows).push(new).spacing(12)).width(Fill).into()
-    }
-
-    /// O modo lento de um canal: o botão que abre a escolha e, aberta, as opções.
-    fn pace(
-        self,
-        channel: &'a Channel,
-    ) -> (Option<Element<'a, Message>>, Option<Element<'a, Message>>) {
-        const PACES: [u32; 8] = [0, 5, 10, 30, 60, 300, 900, 3600];
-        let Some(now) = channel.slow else { return (None, None) };
-        let t = &self.t.hub;
-        let editing = Editing::Slow(channel.id);
-        let is_open = self.hubs.editing == Some(editing);
-        let kind = match (is_open, now) {
-            (true, _) => Kind::Selected,
-            (false, 0) => Kind::Quiet,
-            (false, _) => Kind::Secondary,
-        };
-        let next = (!is_open).then_some(editing);
-        let tool = tool(Icon::Clock, kind).on_press(send(HubMessage::Edit(next)));
-        let choices = is_open.then(|| {
-            let all = PACES.map(|pace| {
-                let label = if pace == 0 {
-                    t.slow_off.to_owned()
-                } else {
-                    super::staff::span(u64::from(pace))
-                };
-                let change = Channel { slow: Some(pace), ..channel.clone() };
-                (label, pace == now, HubMessage::Keep(change))
-            });
-            column![caption(t.slow), chips(all)].spacing(6).into()
-        });
-        (Some(hinted(tool, t.slow)), choices)
-    }
-
-    fn manage_voices(self, live: &'a HubLive) -> Element<'a, Message> {
-        let t = &self.t.hub;
-        let name = &self.hubs.new_voice;
-        let ready = (!name.trim().is_empty()).then(|| send(HubMessage::AddVoice));
-        let name = input(t.new_voice, name, |name| send(HubMessage::NewVoice(name)));
-        let add = action(self.t.friends.add, Kind::Secondary, theme::SMALL);
-        let new = row![name.on_submit_maybe(ready.clone()), add.on_press_maybe(ready)].spacing(8);
-        let rows = live.state.voices.iter().map(|voice| {
-            let name = text(shorten(&voice.name, 24)).size(14).font(fonts::SEMIBOLD);
-            let icon = super::icons::icon(Icon::Sound, 14.0, |c| c.secondary);
-            let line = row![icon, name.width(Fill)].spacing(8).align_y(Center);
-            if self.hubs.dropping_voice == Some(voice.id) {
-                let no = small(self.t.actions.cancel, Kind::Secondary, theme::SMALL);
-                let yes = small(t.drop_sure, Kind::Danger, theme::MEDIUM);
-                return line
-                    .push(no.on_press(send(HubMessage::AskDropVoice(None))))
-                    .push(yes.on_press(send(HubMessage::DropVoice(voice.id))))
-                    .into();
-            }
-            let drop = tool(Icon::Close, Kind::Quiet);
-            let drop = drop.on_press(send(HubMessage::AskDropVoice(Some(voice.id))));
-            let editing = Editing::Voice(voice.id);
-            let (gate, choices) = self.gate(live, editing, voice.access.as_ref(), move |access| {
-                HubMessage::ChangeVoice { id: voice.id, name: voice.name.clone(), access }
-            });
-            let door = (voice.circle.as_ref(), voice.locked);
-            let choices = self.with_doors(live, Sign::Voice(voice.id), door, choices);
-            let sign = self.sign_tools(live, Sign::Voice(voice.id));
-            let editing = Editing::Rest(voice.id);
-            let is_open = self.hubs.editing == Some(editing);
-            let edit = send(HubMessage::Edit((!is_open).then_some(editing)));
-            let (rest, times) = self.rest(live, voice, is_open, edit);
-            let line = line.push(sign).push(rest).push(gate).push(hinted(drop, t.drop_channel));
-            column![line].push(times.or(choices)).spacing(8).into()
-        });
-        let head = text(t.voices).size(14).font(fonts::SEMIBOLD);
-        card(column![head].extend(rows).push(new).spacing(12)).width(Fill).into()
-    }
-
-    fn manage_members(self, live: &'a HubLive) -> Element<'a, Message> {
-        let t = &self.t.hub;
-        let role = live.state.role;
-        let can_give = role == Role::Owner && version(&live.state.running) >= GIVES;
-        let mut all: Vec<_> = live.state.members.iter().enumerate().collect();
-        all.sort_by_cached_key(|(_, member)| flat(&member.name));
-        let rows = all.into_iter().map(|(index, member)| {
-            let key = member.key;
-            if self.hubs.giving == Some(key) {
-                let no = small(self.t.actions.cancel, Kind::Secondary, theme::SMALL);
-                let yes = small(t.give_sure, Kind::Danger, theme::MEDIUM);
-                let name = text((t.give_ask)(&shorten(&member.name, 22))).size(13).width(Fill);
-                return row![
-                    name,
-                    no.on_press(send(HubMessage::AskGive(None))),
-                    yes.on_press(send(HubMessage::Give(key))),
-                ]
-                .spacing(8)
-                .align_y(Center)
-                .into();
-            }
-            if self.hubs.editing == Some(Editing::Unguarding(key)) {
-                let no = small(self.t.actions.cancel, Kind::Secondary, theme::SMALL);
-                let yes = small(t.guard_off, Kind::Danger, theme::MEDIUM);
-                let name = text((t.unguard_ask)(&shorten(&member.name, 22))).size(13).width(Fill);
-                return row![
-                    name,
-                    no.on_press(send(HubMessage::Edit(None))),
-                    yes.on_press(send(HubMessage::Unguard(key))),
-                ]
-                .spacing(8)
-                .align_y(Center)
-                .into();
-            }
-            // Para quem perdeu o celular.
-            let can_free = member.guarded && role > member.role && role >= Role::Admin;
-            let unguard = can_free.then(|| {
-                let ask = HubMessage::Edit(Some(Editing::Unguarding(key)));
-                hinted(tool(Icon::Shield, Kind::Quiet).on_press(send(ask)), t.unguard)
-            });
-            // Um bot não manda no servidor.
-            let give = (can_give && member.role != Role::Owner && !member.made).then(|| {
-                let give = tool(Icon::Star, Kind::Quiet);
-                hinted(give.on_press(send(HubMessage::AskGive(Some(key)))), t.give)
-            });
-            let may_rule = role == Role::Owner && member.role != Role::Owner && !member.made;
-            let change = may_rule.then(|| {
-                let (label, next) = match member.role {
-                    Role::Admin => (t.demote, Role::Member),
-                    _ => (t.promote, Role::Admin),
-                };
-                small(label, Kind::Secondary, theme::MEDIUM)
-                    .on_press(send(HubMessage::SetRole(key, next)))
-            });
-            let ban = self.can_rule(live, member).then(|| {
-                let ban = tool(Icon::Forbidden, Kind::Quiet);
-                let (label, press) = if live.state.order.is_some() {
-                    let (label, dialog) = self.punishing(live, index, key);
-                    (label, HubMessage::Open(Some(dialog)))
-                } else {
-                    (t.ban, HubMessage::Ban(key))
-                };
-                hinted(ban.on_press(send(press)), label)
-            });
-            let editing = Editing::Member(key);
-            let is_open = self.hubs.editing == Some(editing);
-            let can_grant = role >= Role::Admin && !live.state.grades.is_empty();
-            let tag = can_grant.then(|| {
-                let kind = if is_open { Kind::Selected } else { Kind::Quiet };
-                let next = (!is_open).then_some(editing);
-                hinted(tool(Icon::Tag, kind).on_press(send(HubMessage::Edit(next))), t.grades)
-            });
-            let grades = (can_grant && is_open).then(|| {
-                chips(live.state.grades.iter().map(|grade| {
-                    let is_on = member.grades.contains(&grade.id);
-                    let next = toggled(&member.grades, grade.id);
-                    (grade.name.as_str(), is_on, HubMessage::Grant(key, next))
-                }))
-            });
-            let is_new = Some(key) != self.me && !self.home.friends.has(key) && !member.bot;
-            let befriend = (is_new && self.home.friends.is_on).then(|| {
-                let add = tool(Icon::Plus, Kind::Quiet);
-                let add = add.on_press(Message::Friends(FriendsMessage::AddKey(key)));
-                hinted(add, self.t.friends.befriend)
-            });
-            let line = row![self.member(index, live, member)]
-                .push(befriend)
-                .push(change)
-                .push(tag)
-                .push(unguard)
-                .push(give)
-                .push(ban)
-                .spacing(8)
-                .align_y(Center);
-            column![line].push(grades).spacing(8).into()
-        });
-        let head = text(t.members).size(14).font(fonts::SEMIBOLD);
-        let door = live.state.approval.filter(|_| role >= Role::Admin).map(|approval| {
-            let change = |on: bool| send(HubMessage::Approval(!on));
-            option(t.open_door, t.open_door_hint, !approval, change)
-        });
-        let term = (role >= Role::Admin).then(|| self.approval_time(live)).flatten();
-        let content =
-            column![].push(door).push(term).push(self.knocking(live)).push(head).extend(rows);
-        content.push(self.banned(live)).spacing(12).into()
-    }
-
-    /// Quem está bloqueado. Só aparece para quem pode desbloquear.
-    fn banned(self, live: &'a HubLive) -> Option<Element<'a, Message>> {
-        if live.state.banned.is_empty() {
-            return None;
-        }
-        let t = &self.t.hub;
-        let rows = live.state.banned.iter().map(|member| {
-            let name = text(shorten(&member.name, 24)).size(13).font(fonts::SEMIBOLD);
-            let words = column![name, caption(code(member.key))].spacing(2).width(Fill);
-            let free = small(t.unban, Kind::Secondary, theme::MEDIUM);
-            let free = free.on_press(send(HubMessage::Unban(member.key)));
-            row![words, free].spacing(8).align_y(Center).into()
-        });
-        let head = text(t.banned_people).size(14).font(fonts::SEMIBOLD);
-        Some(column![line(), head].extend(rows).spacing(12).into())
-    }
-
-    /// Quem vê um canal: o botão que abre a escolha e, aberta, as opções.
-    fn gate(
-        self,
-        live: &'a HubLive,
-        editing: Editing,
-        access: Option<&Access>,
-        change: impl Fn(Access) -> HubMessage + 'a,
-    ) -> (Option<Element<'a, Message>>, Option<Element<'a, Message>>) {
-        if !has_grades(&live.state.running) {
-            return (None, None);
-        }
-        let t = &self.t.hub;
-        let access = access.cloned().unwrap_or_default();
-        let is_open = self.hubs.editing == Some(editing);
-        let kind = match (is_open, &access) {
-            (true, _) => Kind::Selected,
-            (false, Access::Everyone) => Kind::Quiet,
-            (false, Access::Only(_)) => Kind::Secondary,
-        };
-        let next = (!is_open).then_some(editing);
-        let gate = tool(Icon::Lock, kind).on_press(send(HubMessage::Edit(next)));
-        let choices = is_open.then(|| {
-            let some = match &access {
-                Access::Everyone => &[][..],
-                Access::Only(some) => some,
-            };
-            let first = [
-                (t.everyone, access == Access::Everyone, change(Access::Everyone)),
-                (
-                    t.only_admin,
-                    access == Access::Only(Vec::new()),
-                    change(Access::Only(Vec::new())),
-                ),
-            ];
-            let grades: Vec<_> = live
-                .state
-                .grades
-                .iter()
-                .map(|grade| {
-                    let next = Access::Only(toggled(some, grade.id));
-                    (grade.name.as_str(), some.contains(&grade.id), change(next))
-                })
-                .collect();
-            chips(first.into_iter().chain(grades))
-        });
-        (Some(hinted(gate, t.who_sees)), choices)
-    }
-
-    fn manage_grades(self, live: &'a HubLive) -> Element<'a, Message> {
-        let t = &self.t.hub;
-        let name = &self.hubs.new_grade;
-        let ready = (!name.trim().is_empty()).then(|| send(HubMessage::AddGrade));
-        let name = input(t.new_grade, name, |name| send(HubMessage::NewGrade(name)));
-        let add = action(self.t.friends.add, Kind::Secondary, theme::SMALL);
-        let new = row![name.on_submit_maybe(ready.clone()), add.on_press_maybe(ready)].spacing(8);
-        let rows = live.state.grades.iter().map(|grade| {
-            let name = text(shorten(&grade.name, 24)).size(14).font(fonts::SEMIBOLD);
-            let name = name.style(theme::grade(grade.color)).width(Fill);
-            if self.hubs.editing == Some(Editing::DroppingGrade(grade.id)) {
-                let no = small(self.t.actions.cancel, Kind::Secondary, theme::SMALL);
-                let yes = small(t.drop_sure, Kind::Danger, theme::MEDIUM);
-                return row![
-                    name,
-                    no.on_press(send(HubMessage::Edit(None))),
-                    yes.on_press(send(HubMessage::DropGrade(grade.id))),
-                ]
-                .spacing(8)
-                .align_y(Center)
-                .into();
-            }
-            let editing = Editing::Grade(grade.id);
-            let is_open = self.hubs.editing == Some(editing);
-            let kind = if is_open { Kind::Selected } else { Kind::Quiet };
-            let edit = tool(Icon::Pencil, kind);
-            let edit = edit.on_press(send(HubMessage::Edit((!is_open).then_some(editing))));
-            let ask = HubMessage::Edit(Some(Editing::DroppingGrade(grade.id)));
-            let drop = tool(Icon::Close, Kind::Quiet).on_press(send(ask));
-            let line = row![name, hinted(edit, t.edit_grade), hinted(drop, t.drop_grade)];
-            let line = line.spacing(8).align_y(Center);
-            column![line].push(is_open.then(|| self.edit_grade(grade))).spacing(10).into()
-        });
-        let head = text(t.grades).size(14).font(fonts::SEMIBOLD);
-        card(column![head].extend(rows).push(new).spacing(12)).width(Fill).into()
-    }
-
-    /// Nome, cor e o que o cargo deixa fazer.
-    fn edit_grade(self, grade: &'a Grade) -> Element<'a, Message> {
-        let t = &self.t.hub;
-        let name = self.hubs.grade_name.trim();
-        let is_new = !name.is_empty() && name != grade.name;
-        let renamed = Grade { name: name.to_owned(), ..grade.clone() };
-        let ready = is_new.then(|| send(HubMessage::ChangeGrade(renamed)));
-        let name =
-            input(&grade.name, &self.hubs.grade_name, |name| send(HubMessage::GradeName(name)));
-        let save = action(t.save, Kind::Primary, theme::SMALL).on_press_maybe(ready.clone());
-        let name = row![name.on_submit_maybe(ready), save].spacing(8);
-        let colors = (0..Grade::COLORS).map(|color| {
-            let swatch = container(space()).width(Fill).height(Fill);
-            let swatch = swatch.style(theme::swatch(color, color == grade.color));
-            button(swatch)
-                .kind(Kind::Quiet)
-                .padding(3)
-                .width(theme::CONTROL_SMALL)
-                .height(theme::CONTROL_SMALL)
-                .on_press(send(HubMessage::ChangeGrade(Grade { color, ..grade.clone() })))
-                .into()
-        });
-        let powers = Power::ALL.map(|power| {
-            let label = match power {
-                Power::Messages => t.power_messages,
-                Power::People => t.power_people,
-                Power::Channels => t.power_channels,
-            };
-            super::widgets::option(label, "", grade.powers.contains(&power), move |on| {
-                let mut powers = grade.powers.clone();
-                powers.retain(|it| *it != power);
-                powers.extend(on.then_some(power));
-                send(HubMessage::ChangeGrade(Grade { powers, ..grade.clone() }))
-            })
-        });
-        // Um servidor antigo não sabe disto.
-        let apart = grade.apart.map(|apart| {
-            super::widgets::option(t.grade_apart, "", apart, move |on| {
-                send(HubMessage::ChangeGrade(Grade { apart: Some(on), ..grade.clone() }))
-            })
-        });
-        let content = column![name, row(colors).spacing(4)].extend(powers).push(apart);
-        let content = content.spacing(12);
-        container(content).padding(12).width(Fill).style(theme::inset).into()
-    }
-
-    fn leave(self, saved: &'a SavedServer, live: &'a HubLive) -> Element<'a, Message> {
-        let t = &self.t.hub;
-        let is_inside = live.state.phase == Phase::Open && live.state.role != Role::Owner;
-        let button = |label, kind, message| {
-            action(label, kind, 0.0).width(Fill).on_press(send(message)).into()
-        };
-        let buttons = if is_inside {
-            vec![
-                button(t.erase, Kind::Danger, HubMessage::Leave { erase: true }),
-                button(t.leave, Kind::Secondary, HubMessage::Leave { erase: false }),
-            ]
-        } else if saved.here {
-            // Primeiro para de hospedar: a chave dele sai junto da lista.
-            Vec::new()
-        } else {
-            vec![button(t.remove, Kind::Secondary, HubMessage::Remove)]
-        };
-        column(buttons).spacing(8).into()
     }
 }

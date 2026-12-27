@@ -467,7 +467,8 @@ impl<'a> CallView<'a> {
             | Target::Servers
             | Target::Channels(_)
             | Target::Channel(..)
-            | Target::Banner(..)
+            | Target::Staff(..)
+            | Target::Grades(..)
             | Target::Post(_)
             | Target::Line(..)
             | Target::Remind(_)

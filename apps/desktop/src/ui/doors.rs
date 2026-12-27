@@ -11,6 +11,7 @@ use super::call::hinted;
 use super::extra::{check, up_to};
 use super::hubs::{HubView, send, tool};
 use super::icons::{self, Icon};
+use super::sheet::{head, ruled, sheet};
 use super::theme::{self, Kind};
 use super::widgets::{action, caption, card, footer, input, shorten, small, title};
 use super::{dialog, fonts};
@@ -108,7 +109,13 @@ impl<'a> HubView<'a> {
         self.pin_form((index, live), of, Some(self.cancel().into()))
     }
 
-    /// Junto de quem vê um canal: o PIN, e deixá-lo só para algumas pessoas.
+    /// Posso pedir que só algumas pessoas vejam este canal, e ninguém pediu ainda.
+    pub fn can_choose(self, live: &HubLive, of: Sign) -> bool {
+        let has_wish = live.state.circles.proposals.iter().any(|it| it.of == of);
+        live.state.keeps && live.state.role >= Role::Admin && !has_wish
+    }
+
+    /// Junto de quem vê um canal: as pessoas, quando são só algumas, e o PIN.
     pub fn doors(
         self,
         live: &'a HubLive,
@@ -135,36 +142,20 @@ impl<'a> HubView<'a> {
             let line = row![words].push(is_staff.then_some(open)).push(is_staff.then_some(change));
             Some(line.spacing(8).align_y(Center).into())
         } else {
-            is_staff.then(|| {
-                small(t.some_only, Kind::Secondary, theme::LARGE).on_press(choose()).into()
-            })
+            None
         };
         let has_pin = locked.is_some();
         let label = if has_pin { p.pin_change } else { p.pin_put };
         let ready = is_pin(&self.hubs.pin).then(|| door(DoorMessage::Lock(of)));
         let field = input(p.pin_new, &self.hubs.pin, |pin| door(DoorMessage::Pin(pin)));
         let field = field.secure(true).on_submit_maybe(ready.clone());
-        let put = action(label, Kind::Secondary, theme::LARGE).on_press_maybe(ready);
+        let put = action(label, Kind::Secondary, theme::MEDIUM + 8.0).on_press_maybe(ready);
         let drop = has_pin.then(|| {
-            let drop = action(p.pin_drop, Kind::Quiet, theme::MEDIUM);
-            drop.on_press(door(DoorMessage::Unlocked(of)))
+            let drop = tool(Icon::Trash, Kind::Quiet).height(theme::CONTROL);
+            hinted(drop.on_press(door(DoorMessage::Unlocked(of))), p.pin_drop)
         });
         let pin = row![field].push(drop).push(put).spacing(8).align_y(Center);
         Some(column![].push(some).push(pin).spacing(8).into())
-    }
-
-    /// As opções de quem vê o canal, com as da porta embaixo. Se ele é só de alguns, os cargos não
-    /// dizem nada.
-    pub fn with_doors(
-        self,
-        live: &'a HubLive,
-        of: Sign,
-        door: (Option<&'a Vec<PublicKey>>, Option<bool>),
-        choices: Option<Element<'a, Message>>,
-    ) -> Option<Element<'a, Message>> {
-        let choices = choices?;
-        let choices = door.0.is_none().then_some(choices);
-        Some(column![].push(choices).push(self.doors(live, of, door)).spacing(10).into())
     }
 
     fn names_of(self, live: &HubLive, keys: &[PublicKey]) -> String {
@@ -255,7 +246,7 @@ impl<'a> HubView<'a> {
             let drop = tool(Icon::Close, Kind::Quiet).on_press(send(asks));
             line.push(hinted(drop, t.drop_channel)).into()
         });
-        let head = text(t.some_apart).size(14).font(fonts::SEMIBOLD);
-        Some(card(column![head].extend(rows).spacing(12)).width(Fill).into())
+        let head = head(Icon::Lock, t.some_apart);
+        Some(sheet(column![head, ruled(rows, 10.0)].spacing(14)).into())
     }
 }

@@ -3,7 +3,7 @@
 
 use iced::widget::{column, container, row, space, text};
 use iced::{Center, Element, Fill, Padding};
-use nekoyobu_hub::{Channel, Mode, Phase, Poll, Power, Report, Role, Said, Sound, Tally};
+use nekoyobu_hub::{Mode, Phase, Poll, Power, Report, Said, Sound, Tally};
 use nekoyobu_network::PublicKey;
 
 use super::button::{button, mark};
@@ -14,10 +14,10 @@ use super::menu::{self, Item, Target, Wish};
 use super::picker;
 use super::shell::line;
 use super::theme::{self, Kind};
-use super::widgets::{action, caption, card, footer, input, quiet, scroll, shorten, small, title};
+use super::widgets::{action, caption, footer, input, quiet, scroll, shorten, small, title};
 use super::{call::Side, fonts};
 use crate::app::extra::ExtraMessage;
-use crate::app::{Editing, HubDialog, HubLive, HubMessage, Message, Which};
+use crate::app::{HubDialog, HubLive, HubMessage, Message, Which};
 
 /// A partir desta, o servidor aceita respostas, fixadas, enquetes, sons e denúncias.
 const TALKS: [u32; 3] = [0, 18, 0];
@@ -261,50 +261,6 @@ impl<'a> HubView<'a> {
         Some(column![chips].push(words).spacing(6).into())
     }
 
-    /// Em Gerenciar, o tipo de um canal: o botão que abre a escolha e, aberta, as opções.
-    pub fn mode(
-        self,
-        live: &HubLive,
-        channel: &'a Channel,
-    ) -> (Option<Element<'a, Message>>, Option<Element<'a, Message>>) {
-        let Some(now) = channel.mode.filter(|_| talks(&live.state.running)) else {
-            return (None, None);
-        };
-        let t = &self.t.hub;
-        let editing = Editing::Mode(channel.id);
-        let is_open = self.hubs.editing == Some(editing);
-        let kind = match (is_open, now) {
-            (true, _) => Kind::Selected,
-            (false, Mode::Open) => Kind::Quiet,
-            (false, _) => Kind::Secondary,
-        };
-        let icon = match now {
-            Mode::Tickets => Icon::Inbox,
-            Mode::Notices => Icon::Megaphone,
-            Mode::Open | Mode::Other => Icon::Chat,
-        };
-        let next = (!is_open).then_some(editing);
-        let tool = tool(icon, kind).on_press(send(HubMessage::Edit(next)));
-        let choices = is_open.then(|| {
-            let all = [
-                (t.mode_open, Mode::Open),
-                (t.mode_tickets, Mode::Tickets),
-                (t.mode_notices, Mode::Notices),
-            ];
-            let all = all.map(|(label, mode)| {
-                let change = Channel { mode: Some(mode), ..channel.clone() };
-                (label, mode == now, HubMessage::Keep(change))
-            });
-            let words = match now {
-                Mode::Open => t.mode_open_hint,
-                Mode::Tickets => t.mode_tickets_hint,
-                Mode::Notices | Mode::Other => t.mode_notices_hint,
-            };
-            column![super::hubs::chips(all), caption(words)].spacing(8).into()
-        });
-        (Some(hint::hint(tool, t.mode, hint::Side::Above)), choices)
-    }
-
     /// A mensagem a que esta responde, em cima dela.
     pub fn quoted(self, live: &'a HubLive, said: &'a Said) -> Option<Element<'a, Message>> {
         said.post.reply.as_ref()?;
@@ -500,10 +456,8 @@ impl<'a> HubView<'a> {
         if live.state.reports.is_empty() {
             return None;
         }
-        let t = &self.t.hub;
         let rows = live.state.reports.iter().map(|report| self.reported(live, report));
-        let head = text(t.reports).size(14).font(fonts::SEMIBOLD);
-        Some(card(column![head].extend(rows).spacing(12)).width(Fill).into())
+        Some(container(column(rows).spacing(12)).max_width(760).into())
     }
 
     fn reported(self, live: &'a HubLive, report: &'a Report) -> Element<'a, Message> {
@@ -535,12 +489,13 @@ impl<'a> HubView<'a> {
         container(content).padding(12).width(Fill).style(theme::panel).into()
     }
 
+    /// Mais um som, enquanto couber.
+    pub fn sound_add(self, live: &HubLive) -> Option<Message> {
+        (live.state.sounds.len() < Sound::MOST).then(|| extra(ExtraMessage::AddSound))
+    }
+
     /// Em Gerenciar, só para quem é dono.
-    pub fn manage_sounds(self, live: &'a HubLive) -> Option<Element<'a, Message>> {
-        let is_owner = live.state.phase == Phase::Open && live.state.role == Role::Owner;
-        if !is_owner || !talks(&live.state.running) {
-            return None;
-        }
+    pub fn manage_sounds(self, live: &'a HubLive) -> Element<'a, Message> {
         let t = &self.t.hub;
         let rows = live.state.sounds.iter().map(|sound| {
             let icon = icons::icon(Icon::Music, 14.0, |c| c.secondary);
@@ -556,12 +511,9 @@ impl<'a> HubView<'a> {
                 .align_y(Center)
                 .into()
         });
-        let has_room = live.state.sounds.len() < Sound::MOST;
-        let add = small(t.sound_add, Kind::Secondary, 0.0).width(Fill);
-        let add = add.on_press_maybe(has_room.then(|| extra(ExtraMessage::AddSound)));
-        let head = text(t.sounds).size(14).font(fonts::SEMIBOLD);
-        let content = column![head].extend(rows).push(add).push(caption(t.sound_kinds));
-        Some(card(content.spacing(10)).width(Fill).into())
+        let none = live.state.sounds.is_empty().then(|| quiet(t.sounds_empty));
+        let list = super::sheet::ruled(rows, 8.0);
+        column![].push(none).push(list).push(caption(t.sound_kinds)).spacing(14).into()
     }
 
     /// Se há o que tocar no canal de voz em que estou.

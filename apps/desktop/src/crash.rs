@@ -150,7 +150,7 @@ fn describe(what: &str, thread: &str) -> String {
         let _ = writeln!(all, "{memory}");
     }
     if let Some(why) = card() {
-        let _ = writeln!(all, "A placa sumiu: {why}");
+        let _ = writeln!(all, "O Windows desligou a placa para o programa: {why}");
     }
     all.push('\n');
     let _ = writeln!(all, "{what}\nParte: {thread}\n\nCaminho:\n{}", nekoyobu_window::frames());
@@ -171,16 +171,16 @@ fn describe(what: &str, thread: &str) -> String {
     without_private(&all)
 }
 
-/// Por que o Windows tirou a placa do programa. `None` com ela no lugar.
+/// Por que o Windows desfez a ligação do programa com a placa. `None` com ela inteira.
 fn card() -> Option<String> {
     #[cfg(windows)]
     let code = iced_wgpu::window::card::lost()?.cast_unsigned();
     #[cfg(not(windows))]
     let code = None::<u32>?;
     let why = match code {
-        0x887A_0005 => "retirada, ou driver trocado",
-        0x887A_0006 => "travou com um pedido deste programa",
-        0x887A_0007 => "reiniciou por causa de outro programa",
+        0x887A_0005 => "o driver falhou, reiniciou ou foi trocado",
+        0x887A_0006 => "ela travou com um pedido deste programa",
+        0x887A_0007 => "ela travou com um pedido de outro programa",
         0x887A_0020 => "erro do driver",
         _ => "outro motivo",
     };

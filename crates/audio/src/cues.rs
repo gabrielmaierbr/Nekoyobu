@@ -17,6 +17,11 @@ macro_rules! cues {
         impl Cue {
             pub const ALL: &[Self] = &[$(Self::$name),+];
 
+            /// O nome dele nos arquivos da pessoa. Não muda.
+            pub const fn name(self) -> &'static str {
+                match self { $(Self::$name => $file),+ }
+            }
+
             const fn file(self) -> &'static [u8] {
                 match self {
                     $(Self::$name => include_bytes!(concat!("../../../assets/sounds/", $file, ".wav"))),+
@@ -98,6 +103,10 @@ const VOICES: usize = 4;
 /// O que se pede para tocar.
 enum Request {
     Cue(Cue),
+    /// O som que a pessoa pôs no lugar de um aviso.
+    Own(Arc<[f32]>),
+    /// O toque de chamada dela, ou o de sempre.
+    Ring(Option<Arc<[f32]>>),
     /// Um som do grupo, que tem o volume dele. Quem pede fica com outra cópia: a última nunca acaba
     /// aqui, onde liberar memória atrasaria o som.
     Jingle(Arc<[f32]>),
@@ -106,6 +115,7 @@ enum Request {
 /// Algo tocando.
 enum Playing {
     Cue(&'static [f32]),
+    Own(Arc<[f32]>),
     Jingle(Arc<[f32]>),
 }
 
@@ -116,6 +126,7 @@ struct Mixer {
     /// O toque de chamada, que se repete até alguém responder.
     ringing: Arc<AtomicBool>,
     ring: Option<usize>,
+    own_ring: Option<Arc<[f32]>>,
     /// De 0 a 1: parar no meio do toque faria um estalo.
     ring_volume: f32,
 }
@@ -127,12 +138,12 @@ const FADE: f32 = 1.0 / 4_800.0;
 impl Mixer {
     fn new(requests: Consumer<Request>, ringing: Arc<AtomicBool>) -> Self {
         let playing = [const { None }; VOICES];
-        Self { requests, playing, next: 0, ringing, ring: None, ring_volume: 0.0 }
+        Self { requests, playing, next: 0, ringing, ring: None, own_ring: None, ring_volume: 0.0 }
     }
 
     fn ring(&mut self) -> f32 {
         let Some(at) = &mut self.ring else { return 0.0 };
-        let samples = Cue::FriendCall.samples();
+        let samples = self.own_ring.as_deref().unwrap_or_else(|| Cue::FriendCall.samples());
         let sample = samples.get(*at).copied().unwrap_or(0.0) * self.ring_volume;
         *at = if *at + 1 >= samples.len() + REST { 0 } else { *at + 1 };
         if !self.ringing.load(Ordering::Relaxed) {
@@ -152,6 +163,18 @@ impl Mixer {
         while let Ok(request) = self.requests.pop() {
             let new = match request {
                 Request::Cue(cue) => Playing::Cue(cue.samples()),
+                Request::Own(samples) => {
+                    // Podem ser compridos: ligar e desligar o microfone não os empilha.
+                    for slot in &mut self.playing {
+                        slot.take_if(|(it, _)| matches!(it, Playing::Own(_)));
+                    }
+                    Playing::Own(samples)
+                }
+                Request::Ring(samples) => {
+                    self.own_ring = samples;
+                    self.ring = self.ring.map(|_| 0);
+                    continue;
+                }
                 Request::Jingle(samples) => Playing::Jingle(samples),
             };
             self.playing[self.next] = Some((new, 0));
@@ -163,6 +186,7 @@ impl Mixer {
                 let Some((playing, position)) = slot else { continue };
                 let (samples, volume) = match playing {
                     Playing::Cue(samples) => (*samples, volume),
+                    Playing::Own(samples) => (&**samples, volume),
                     Playing::Jingle(samples) => (&**samples, jingles),
                 };
                 if let Some(sample) = samples.get(*position) {
@@ -184,7 +208,14 @@ pub struct Cues {
     jingles: Arc<AtomicU8>,
     ringing: Arc<AtomicBool>,
     output: Keeper,
+    /// Os que a pessoa trocou, no lugar de cada um.
+    own: Vec<Option<Arc<[f32]>>>,
+    /// Os que saíram. A última cópia nunca acaba na thread de áudio, onde soltar memória atrasaria o som.
+    gone: Vec<Arc<[f32]>>,
 }
+
+/// Um som da pessoa é nivelado como os dos servidores, que são mais fortes que os avisos.
+const OWN: f32 = 0.7;
 
 impl Cues {
     /// `volume` vai de 0 a 100.
@@ -211,12 +242,36 @@ impl Cues {
                 }),
             )
         });
-        Self { requests, volume, jingles, ringing, output }
+        let own = vec![None; Cue::ALL.len()];
+        Self { requests, volume, jingles, ringing, output, own, gone: Vec::new() }
     }
 
     pub fn play(&mut self, cue: Cue) {
         // Fila cheia: melhor perder um aviso que acumular.
-        let _ = self.requests.push(Request::Cue(cue));
+        let request = match &self.own[cue as usize] {
+            Some(own) => Request::Own(own.clone()),
+            None => Request::Cue(cue),
+        };
+        let _ = self.requests.push(request);
+    }
+
+    /// Põe o som da pessoa no lugar deste, ou volta ao de sempre.
+    pub fn replace(&mut self, cue: Cue, sound: Option<&[f32]>) {
+        let sound: Option<Arc<[f32]>> = sound.map(|all| all.iter().map(|it| it * OWN).collect());
+        self.gone.retain(|it| Arc::strong_count(it) > 1);
+        self.gone.extend(std::mem::replace(&mut self.own[cue as usize], sound.clone()));
+        if cue == Cue::FriendCall {
+            let _ = self.requests.push(Request::Ring(sound));
+        }
+    }
+
+    /// Todos voltam aos de sempre.
+    pub fn restore(&mut self) {
+        for cue in Cue::ALL {
+            if self.own[*cue as usize].is_some() {
+                self.replace(*cue, None);
+            }
+        }
     }
 
     /// Um som do grupo. Quem chama precisa guardar uma cópia enquanto ele toca.
@@ -311,6 +366,33 @@ mod tests {
         }
         assert_eq!(output, vec![0.0; 960]);
         assert!(mixer.playing.iter().all(Option::is_none));
+    }
+
+    /// O som da pessoa toca no volume dos avisos, sem se empilhar, e o toque também pode ser dela.
+    #[test]
+    fn a_sound_of_ones_own_takes_the_place() {
+        let (mut requests, received) = RingBuffer::new(16);
+        let ringing = Arc::new(AtomicBool::new(false));
+        let mut mixer = Mixer::new(received, ringing.clone());
+        let sound: Arc<[f32]> = vec![0.5; 100].into();
+        for _ in 0..3 {
+            requests.push(Request::Own(sound.clone())).unwrap();
+        }
+        let mut output = vec![0.0; 200];
+        mixer.fill(&mut output, 1, 0.5, 0.0);
+        assert!(output[..100].iter().all(|it| (it - 0.25).abs() < 1e-6), "um de cada vez");
+        assert!(output[100..].iter().all(|it| *it == 0.0));
+        requests.push(Request::Ring(Some(sound.clone()))).unwrap();
+        ringing.store(true, Ordering::Relaxed);
+        mixer.fill(&mut output, 1, 1.0, 0.0);
+        assert!(output[..100].iter().all(|it| (it - 0.5).abs() < 1e-6));
+        requests.push(Request::Ring(None)).unwrap();
+        mixer.fill(&mut output, 1, 1.0, 0.0);
+        assert_eq!(output[..200], Cue::FriendCall.samples()[..200], "e volta ao de sempre");
+        let mut names: Vec<_> = Cue::ALL.iter().map(|cue| cue.name()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), Cue::ALL.len());
     }
 
     #[test]

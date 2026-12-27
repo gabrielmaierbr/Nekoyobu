@@ -111,9 +111,11 @@ mod leaving;
 mod letters;
 mod lock;
 mod looks;
+mod managing;
 mod mood;
 mod more;
 mod overlay;
+mod own_sounds;
 pub mod picker;
 mod places;
 mod profile;
@@ -141,13 +143,15 @@ use faces::Faces;
 pub use hosting::{Broken, Hosted, read_place};
 #[cfg(test)]
 pub use hubs::Guarding;
-pub use hubs::{Editing, Going, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive, Sifting};
+pub use hubs::{Going, HubDialog, HubMessage, HubPage, Hubs, Live as HubLive, Sifting};
 pub use justice::{FRESH, JusticeMessage, TERMS as PENALTY_TERMS};
 pub use leaving::{Leaving, passing, slot};
 pub use lock::{LockMessage, Locked};
+pub use managing::{Duty, ManageMessage, Plan, Presence, Rooms, Section};
 pub use mood::{mood_name, my_menu};
 pub use more::{HOURS, MoreMessage, USES, Which, left as invite_left};
 pub use overlay::OverlayMessage;
+pub use own_sounds::OwnSound;
 use picker::{Making, Picker, PickerMessage};
 pub use profile::ProfileMessage;
 pub use reach::back_at;
@@ -379,6 +383,7 @@ pub enum Message {
     SoundsEnabled(bool),
     SoundsVolume(u8),
     TryCue(Cue),
+    OwnSound(OwnSound),
     Persist,
     /// Muda e já grava, sem esperar soltar nada.
     Settle(Box<Message>),
@@ -473,6 +478,8 @@ pub enum PhotoMessage {
     /// O sticker está na coleção, ou não deu.
     Stuck(Option<PathBuf>),
     Remove,
+    /// A minha foto animada só se mexe enquanto falo, ou sempre.
+    OnlyTalking(bool),
     RemoveBanner,
     /// Um efeito pronto em volta da foto, ou nenhum.
     Effect(Option<Ready>),
@@ -845,7 +852,8 @@ impl App {
         let back = self.resume();
         let past = self.recall();
         let name = self.focus_name();
-        Task::batch([back.chain(name), past])
+        let sounds = self.load_sounds();
+        Task::batch([back.chain(name), past, sounds])
     }
 
     fn new(settings: Settings, store: Option<Store>, cues: Option<Cues>) -> Self {
@@ -1687,6 +1695,7 @@ impl App {
                     cues.set_volume(volume);
                 }
             }
+            Message::OwnSound(message) => return self.own_sound(message),
             Message::TryCue(cue) => {
                 if let Some(cues) = &mut self.cues {
                     cues.play(cue);
@@ -3648,10 +3657,21 @@ impl App {
             PhotoMessage::Made(Some(made)) => match self.image_for {
                 ImageFor::Server(key) => return self.send_image(key, None, made),
                 ImageFor::Sign(key, of) => return self.send_image(key, Some(of), made),
-                ImageFor::Me | ImageFor::Sticker => self.change_photo(Some(made)),
+                ImageFor::Me | ImageFor::Sticker => {
+                    // Trocar de GIF não muda o jeito escolhido.
+                    let only = self.portraits.only_talking() == Some(true);
+                    let motion = made.motion.map(|it| portraits::when_talking(&it, only));
+                    self.change_photo(Some(Made { motion, ..made }));
+                }
                 ImageFor::Banner => self.change_banner(Some(made)),
             },
             PhotoMessage::Remove => self.change_photo(None),
+            PhotoMessage::OnlyTalking(only) => {
+                if let (Some(photo), Some(motion)) = self.portraits.mine() {
+                    let motion = Some(portraits::when_talking(&motion, only));
+                    self.change_photo(Some(Made { photo: photo.to_vec(), motion }));
+                }
+            }
             PhotoMessage::RemoveBanner => self.change_banner(None),
             PhotoMessage::Effect(ready) => self.change_effect(ready.and_then(Ready::made)),
             PhotoMessage::ChooseEffect => {
@@ -4238,6 +4258,12 @@ impl App {
             }
         }
         self.speaking.extend(people.iter().map(|p| p.id).filter(|id| call.is_speaking(*id)));
+        let me = self.identity.as_ref().map(|identity| identity.key());
+        let mine = call.am_speaking().then_some((None, me));
+        let others = people.iter().filter(|person| self.speaking.contains(&person.id));
+        let others = others.map(|person| (Some(person.id), person.identity));
+        let talking: Vec<_> = mine.into_iter().chain(others).collect();
+        self.portraits.listen(&talking);
         call.set_unheard(unheard);
         if has_new {
             let known = self.known();

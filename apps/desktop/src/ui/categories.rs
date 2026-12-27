@@ -1,6 +1,6 @@
 //! As categorias: grupos de canais na lista, cada um com quantas salas de texto e de voz se quiser.
 
-use iced::widget::{column, container, row, text};
+use iced::widget::{column, container, row, space, text};
 use iced::{Center, Element, Fill, Padding};
 use nekoyobu_hub::{Category, Channel, Phase, Power, Sign, VoiceChannel};
 use nekoyobu_storage::SavedServer;
@@ -14,9 +14,9 @@ use super::icons::{self, Icon};
 use super::menu::{Item, Target};
 use super::order::Order;
 use super::theme::{self, Kind};
-use super::widgets::{action, card, input, shorten, small};
+use super::widgets::{caption, field, footer, input, quiet, shorten, small, title};
 use super::{fonts, hubs};
-use crate::app::{Editing, HubLive, HubMessage, Message};
+use crate::app::{HubDialog, HubLive, HubMessage, Message};
 
 /// Uma parte da lista: o que está fora das categorias, ou uma delas.
 struct Section<'a> {
@@ -154,7 +154,7 @@ impl<'a> HubView<'a> {
     }
 
     /// Se dá para pôr este canal em uma categoria.
-    fn can_place(self, live: &HubLive) -> bool {
+    pub fn can_place(self, live: &HubLive) -> bool {
         live.state.phase == Phase::Open
             && talks(&live.state.running)
             && live.state.can(self.me, Power::Channels)
@@ -181,64 +181,58 @@ impl<'a> HubView<'a> {
         (!items.is_empty()).then(|| (self.t.hub.category_move.to_owned(), items))
     }
 
-    /// Em Gerenciar: criar, dar nome, escolher os canais, mudar a ordem e apagar.
-    pub fn manage_categories(self, live: &'a HubLive) -> Option<Element<'a, Message>> {
-        if !self.can_place(live) {
-            return None;
-        }
+    /// As categorias em Gerenciar, com o botão que sobe cada uma.
+    pub fn category_rows(
+        self,
+        live: &'a HubLive,
+        fits: &dyn Fn(&str) -> bool,
+    ) -> (Vec<(&'a str, u16)>, Vec<Element<'a, Message>>) {
         let t = &self.t.hub;
-        let index = self.hubs.lives.iter().position(|it| std::ptr::eq(it, live))?;
-        let name = &self.hubs.new_category;
-        let ready = (!name.trim().is_empty()).then(|| send(HubMessage::AddCategory));
-        let name = input(t.new_category, name, |name| send(HubMessage::NewCategory(name)));
-        let add = action(self.t.friends.add, Kind::Secondary, theme::SMALL);
-        let new = row![name.on_submit_maybe(ready.clone()), add.on_press_maybe(ready)].spacing(8);
         let all = &live.state.categories;
-        let rows = all.iter().enumerate().map(|(at, category)| {
-            let editing = Editing::Category(category.id);
-            let is_open = self.hubs.editing == Some(editing);
-            let kind = if is_open { Kind::Selected } else { Kind::Quiet };
-            let edit = tool(Icon::Pencil, kind);
-            let edit = edit.on_press(send(HubMessage::Edit((!is_open).then_some(editing))));
+        let rows = all.iter().enumerate().filter(|(_, it)| fits(&it.name)).map(|(at, category)| {
             let up = at.checked_sub(1).map(|above| {
                 let up = HubMessage::MoveCategory(category.id, Some(all[above].id));
-                hint(
-                    tool(Icon::ChevronUp, Kind::Quiet).on_press(send(up)),
-                    t.category_up,
-                    Side::Above,
-                )
+                let up = tool(Icon::ChevronUp, Kind::Quiet).on_press(send(up));
+                hint(up, t.category_up, Side::Above)
             });
-            // Nada se perde: os canais ficam, e por isso não pergunta antes.
-            let drop = tool(Icon::Close, Kind::Quiet);
-            let drop = drop.on_press(send(HubMessage::DropCategory(category.id)));
-            let name = text(shorten(&category.name, 24)).size(14).font(fonts::SEMIBOLD);
-            let line = row![name.width(Fill)]
-                .push(up)
-                .push(hint(edit, t.edit_category, Side::Above))
-                .push(hint(drop, t.drop_category, Side::Above));
-            let line = line.spacing(8).align_y(Center);
-            let rooms = is_open.then(|| self.edit_category(index, live, category));
-            column![line].push(rooms).spacing(10).into()
+            let up = up.unwrap_or_else(|| space().width(theme::CONTROL_SMALL).into());
+            let name = text(shorten(&category.name, 30)).size(14).font(fonts::SEMIBOLD);
+            let name = name.style(theme::tinted(|c| c.text));
+            let count = caption(category.rooms.len().to_string()).size(13);
+            let pencil = container(super::button::mark(Icon::Pencil, 15.0)).center_x(34);
+            let line = row![
+                container(name).width(iced::Length::FillPortion(3)),
+                container(count).width(iced::Length::FillPortion(2)),
+                pencil
+            ];
+            let line = container(line.spacing(10).align_y(Center)).center_y(Fill);
+            let open = send(HubMessage::Open(Some(HubDialog::Category(category.id))));
+            let line = super::button::button(line).kind(Kind::Quiet).padding([0, 8]);
+            let line = line.width(Fill).height(45).on_press(open);
+            row![line, up].align_y(Center).into()
         });
-        let head = text(t.categories).size(14).font(fonts::SEMIBOLD);
-        Some(card(column![head].extend(rows).push(new).spacing(12)).width(Fill).into())
+        (vec![(t.column_name, 3), (t.column_rooms, 2)], rows.collect())
     }
 
-    fn edit_category(
-        self,
-        index: usize,
-        live: &'a HubLive,
-        category: &'a Category,
-    ) -> Element<'a, Message> {
+    /// O nome, os canais e apagar. Tudo vale na hora.
+    pub fn category_dialog(self, id: i64) -> Element<'a, Message> {
         let t = &self.t.hub;
+        let live = self.shown();
+        let found = live.and_then(|live| {
+            let index = self.hubs.lives.iter().position(|it| std::ptr::eq(it, live))?;
+            let category = live.state.categories.iter().find(|it| it.id == id)?;
+            Some((index, live, category))
+        });
+        let Some((index, live, category)) = found else {
+            return column![quiet(t.gone), self.cancel()].spacing(16).into();
+        };
         let name = self.hubs.category_name.trim();
         let is_new = !name.is_empty() && name != category.name;
         let ready = is_new.then(|| send(HubMessage::RenameCategory(category.id)));
         let name = input(&category.name, &self.hubs.category_name, |name| {
             send(HubMessage::CategoryName(name))
         });
-        let save = small(t.save, Kind::Primary, theme::SMALL).height(theme::CONTROL);
-        let name = row![name.on_submit_maybe(ready.clone()), save.on_press_maybe(ready)].spacing(8);
+        let name = self.saving(t.category_name, name.on_submit_maybe(ready.clone()), ready);
         let choice = |of: Sign, label: String| {
             let is_in = category.rooms.contains(&of);
             (label, is_in, HubMessage::Place(index, of, (!is_in).then_some(category.id)))
@@ -251,8 +245,15 @@ impl<'a> HubView<'a> {
             let icon = icons::icon(icon, 14.0, |c| c.secondary);
             row![container(icon).padding(Padding::ZERO.top(9)), all].spacing(10)
         };
-        let content = column![name, kind(Icon::Chat, chips(texts))]
+        let rooms = column![kind(Icon::Hash, chips(texts))]
             .push((!live.state.voices.is_empty()).then(|| kind(Icon::Sound, chips(voices))));
-        container(content.spacing(12)).padding(12).width(Fill).style(theme::inset).into()
+        let is_long = live.state.channels.len() + live.state.voices.len() > 12;
+        let rooms = field(t.edit_category, super::extra::up_to(150.0, rooms.spacing(12), is_long));
+        // Nada se perde: os canais ficam, e por isso não pergunta antes.
+        let drop = small(t.category_drop, Kind::Quiet, 0.0).width(iced::Shrink);
+        let drop = drop.height(theme::CONTROL).on_press(send(HubMessage::DropCategory(id)));
+        let drop = hint(drop, t.drop_category, Side::Above);
+        let content = column![title(&category.name), name, rooms];
+        content.push(footer(drop, self.done())).spacing(16).into()
     }
 }

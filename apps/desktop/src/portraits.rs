@@ -82,6 +82,25 @@ const MOST_FRAMES: usize = 48;
 const MOST_READ: usize = 400;
 /// Começo dos quadros, para não confundir com outra coisa.
 const MARK: &[u8; 8] = b"BANDOGIF";
+/// O mesmo, de quem quer a foto parada até falar. Vai dentro do arquivo, e assim chega a todos sem o
+/// servidor precisar saber. Uma versão de antes da 0.26.0 não a conhece, e mostra a parada.
+const QUIET: &[u8; 8] = b"NEKOFALA";
+/// Quanto ela ainda se mexe depois da última palavra. Sem isto, pararia entre uma e outra.
+const LINGER: Duration = Duration::from_millis(900);
+
+/// Esta foto animada só se mexe enquanto a pessoa fala.
+fn is_quiet(motion: &[u8]) -> bool {
+    motion.starts_with(QUIET)
+}
+
+/// A mesma foto animada, que só se mexe ao falar, ou sempre.
+pub fn when_talking(motion: &[u8], only: bool) -> Vec<u8> {
+    let mut motion = motion.to_vec();
+    if motion.starts_with(MARK) || is_quiet(&motion) {
+        motion[..MARK.len()].copy_from_slice(if only { QUIET } else { MARK });
+    }
+    motion
+}
 
 /// O arquivo, e a imagem que há nele. O mesmo com os quadros, se ela for animada.
 #[derive(Debug, Default)]
@@ -117,6 +136,10 @@ pub struct Portraits {
     /// Desde quando estão paradas, e se os quadros já saíram da memória.
     still_since: Option<Instant>,
     is_resting: bool,
+    /// Quando cada um falou por último. Sem `PeerId`, eu.
+    heard: HashMap<Option<PeerId>, Instant>,
+    /// Os mesmos, para as fotos dos membros dos servidores e dos amigos.
+    heard_keys: HashMap<PublicKey, Instant>,
 }
 
 /// Até soltar os quadros. Quem só foi ver outra janela não espera nada ao voltar.
@@ -148,11 +171,45 @@ impl Portraits {
     }
 
     pub fn of(&self, id: Option<PeerId>) -> Option<&Handle> {
-        self.show(self.all.get(&id)?)
+        self.face(self.all.get(&id)?, self.heard.get(&id))
     }
 
     pub fn of_member(&self, key: PublicKey) -> Option<&Handle> {
-        self.show(self.members.get(&key)?)
+        self.face(self.members.get(&key)?, self.heard_keys.get(&key))
+    }
+
+    /// A foto de alguém. A de quem quis assim fica parada até a pessoa falar.
+    fn face<'a>(&self, portrait: &'a Portrait, heard: Option<&Instant>) -> Option<&'a Handle> {
+        if portrait.moves(heard) { self.show(portrait) } else { portrait.shown.as_ref() }
+    }
+
+    /// Quem está falando agora, na chamada em que estou. Vazio fora dela.
+    pub fn listen(&mut self, talking: &[(Option<PeerId>, Option<PublicKey>)]) {
+        let now = Instant::now();
+        self.heard.retain(|_, at| at.elapsed() < LINGER);
+        self.heard_keys.retain(|_, at| at.elapsed() < LINGER);
+        // A animação começa do começo, que é a foto parada.
+        let start = |portrait: Option<&mut Portrait>| {
+            let portrait = portrait.filter(|it| it.is_quiet());
+            if let Some(film) = portrait.and_then(|it| it.film.as_mut()) {
+                film.restart();
+            }
+        };
+        for (id, key) in talking {
+            if self.heard.insert(*id, now).is_none() {
+                start(self.all.get_mut(id));
+            }
+            if let Some(key) = key
+                && self.heard_keys.insert(*key, now).is_none()
+            {
+                start(self.members.get_mut(key));
+            }
+        }
+    }
+
+    /// A minha é animada, e só se mexe ao falar. `None` se for parada.
+    pub fn only_talking(&self) -> Option<bool> {
+        self.all.get(&None)?.motion.as_deref().map(is_quiet)
     }
 
     pub fn cover(&self, key: Option<PublicKey>) -> Option<&Handle> {
@@ -274,9 +331,12 @@ impl Portraits {
 
     /// Alguma se move agora. As dos membros só contam com um servidor à vista.
     pub fn is_moving(&self, has_members: bool) -> bool {
-        let members = self.members.values().chain(self.signs.values());
-        let members = members.filter(|_| has_members);
-        !self.is_still && self.all.values().chain(members).any(|it| it.film.is_some())
+        let is_rolling = |it: &Portrait, heard| it.film.is_some() && it.moves(heard);
+        let people = || self.all.iter().any(|(id, it)| is_rolling(it, self.heard.get(id)));
+        let members =
+            || self.members.iter().any(|(key, it)| is_rolling(it, self.heard_keys.get(key)));
+        let signs = || self.signs.values().any(|it| it.film.is_some());
+        !self.is_still && (people() || (has_members && (members() || signs())))
     }
 
     /// A minha, e a versão animada dela.
@@ -309,6 +369,15 @@ impl Portraits {
 }
 
 impl Portrait {
+    fn is_quiet(&self) -> bool {
+        self.motion.as_deref().is_some_and(is_quiet)
+    }
+
+    /// Se deve se mexer agora. `heard`: quando a pessoa falou por último.
+    fn moves(&self, heard: Option<&Instant>) -> bool {
+        !self.is_quiet() || heard.is_some_and(|at| at.elapsed() < LINGER)
+    }
+
     fn roll(&mut self, is_resting: bool) {
         let motion = self.motion.as_deref().filter(|_| !is_resting);
         self.film = motion.and_then(|motion| read_frames(motion, self.shape));
@@ -339,7 +408,8 @@ fn put<K: Copy + Eq + Hash>(
 
 /// A versão animada de uma foto de perfil, salva neste computador.
 pub fn film(motion: &[u8]) -> Option<Film> {
-    read_frames(motion, Shape::Square)
+    // Antes de entrar no perfil, ninguém fala.
+    if is_quiet(motion) { None } else { read_frames(motion, Shape::Square) }
 }
 
 /// Os quadros em um arquivo só: quantos são e, de cada um, a duração, o tamanho e o JPEG.
@@ -379,7 +449,8 @@ fn open_frames(file: &[u8], shape: Shape) -> Option<Film> {
     if shape == Shape::Effect {
         return crate::effect::open(file);
     }
-    let (count, mut rest) = file.strip_prefix(MARK)?.split_first()?;
+    let frames = file.strip_prefix(MARK).or_else(|| file.strip_prefix(QUIET))?;
+    let (count, mut rest) = frames.split_first()?;
     if usize::from(*count) > MOST_FRAMES || *count < 2 {
         return None;
     }
@@ -618,6 +689,7 @@ mod tests {
     #[test]
     fn words_inside_the_math_never_change() {
         assert_eq!(brand::print(&[MARK]), 0xc80d_a174_7c54_2603);
+        assert_eq!(QUIET, b"NEKOFALA");
     }
 
     /// A imagem tem quatro cores, uma em cada canto.
@@ -723,6 +795,34 @@ mod tests {
         portraits.is_still = false;
         portraits.follow_focus(now + REST);
         assert!(portraits.is_moving(false) && portraits.has_moving_banner(true));
+        // Quem quis a foto parada até falar: ela se mexe, e para um pouco depois da última palavra.
+        let quiet = when_talking(&motion, true);
+        assert!(quiet.len() == motion.len() && when_talking(&quiet, false) == motion);
+        let mut talker = Portraits::default();
+        assert_eq!(talker.only_talking(), None);
+        let photo = portraits.mine().0;
+        let key = PublicKey([4; 32]);
+        talker.set(None, photo.clone(), Some(quiet.clone().into()));
+        talker.set_member(key, photo, Some(quiet.clone().into()));
+        assert_eq!(talker.only_talking(), Some(true));
+        assert!(film(&quiet).is_none() && film(&motion).is_some());
+        let rests = |it: &Portraits| {
+            it.of(None).unwrap().id() == still(it)
+                && it.of_member(key).unwrap().id() == it.members[&key].shown.as_ref().unwrap().id()
+                && !it.is_moving(true)
+        };
+        assert!(rests(&talker));
+        talker.listen(&[(None, Some(key))]);
+        assert!(!rests(&talker) && talker.is_moving(false));
+        assert!(
+            talker.of_member(key).unwrap().id()
+                != talker.of(Some(PeerId(9))).map_or(still(&talker), Handle::id)
+        );
+        talker.listen(&[]);
+        assert!(talker.is_moving(false), "não para entre uma palavra e outra");
+        std::thread::sleep(LINGER + Duration::from_millis(50));
+        talker.listen(&[]);
+        assert!(rests(&talker));
         // Com outro programa na frente, fica parada.
         portraits.is_still = true;
         assert!(

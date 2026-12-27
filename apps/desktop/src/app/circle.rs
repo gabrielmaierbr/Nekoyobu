@@ -901,6 +901,10 @@ impl App {
             folders: &self.settings.folders,
             circle: &self.circle,
             elsewhere: self.computers.elsewhere,
+            here: match &self.stage {
+                Stage::Call(call) => &call.snapshot.people,
+                _ => &[],
+            },
             can_invite: self.voice.is_none()
                 && matches!(&self.stage, Stage::Call(call) if call.snapshot.invite.is_some()),
         }
@@ -920,7 +924,8 @@ impl App {
             | Target::Servers
             | Target::Channels(_)
             | Target::Channel(..)
-            | Target::Banner(..)
+            | Target::Staff(..)
+            | Target::Grades(..)
             | Target::Post(_)
             | Target::Line(..)
             | Target::Remind(_)
@@ -1046,7 +1051,15 @@ impl App {
             Target::Servers => Some(self.home().server_options()),
             Target::Channels(index) => self.home().hub().channel_options(index),
             Target::Channel(index, of) => self.home().hub().sign_options(index, of),
-            Target::Banner(index, of) => Some(self.home().hub().banner_options(index, of)),
+            Target::Staff(index, key) => {
+                let (name, mut items) = self.member_options(index, key)?;
+                // Banir fica por último.
+                let last = matches!(items.last(), Some(Item::Danger(..))).then(|| items.pop());
+                items.extend(self.home().hub().staff_options(index, key));
+                items.extend(last.flatten());
+                Some((name, items))
+            }
+            Target::Grades(index, key) => self.home().hub().grade_options(index, key),
             Target::Category(index, of) => self.home().hub().category_list(index, of),
             Target::Post(id) => self.home().hub().said_options(id),
             Target::Line(key, at) => {

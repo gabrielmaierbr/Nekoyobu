@@ -158,7 +158,9 @@ where
         };
         all.get(next).cloned().map(|option| on_select(option))
     };
-    let arrow = container(mark(Icon::ChevronDown, 14.0)).align_right(Fill).center_y(Fill);
+    let arrow = container(icons::icon(Icon::ChevronDown, 14.0, |c| c.text))
+        .align_right(Fill)
+        .center_y(Fill);
     iced::widget::stack![reach(list, choose), arrow.padding([0, 12])].into()
 }
 
@@ -320,19 +322,6 @@ pub fn segmented<'a, T: PartialEq + 'a, Message: Clone + 'a>(
     container(row(buttons).spacing(4)).padding(4).style(theme::inset).into()
 }
 
-/// Cartões em uma coluna ou, com espaço, em duas. Em cada par, o da esquerda vem antes.
-pub fn columns<'a, Message: 'a>(
-    is_wide: bool,
-    [left, right]: [Vec<Element<'a, Message>>; 2],
-) -> Element<'a, Message> {
-    if is_wide && !right.is_empty() {
-        let side = |cards| column(cards).spacing(16).width(Fill);
-        row![side(left), side(right)].spacing(16).into()
-    } else {
-        column(left.into_iter().chain(right)).spacing(16).into()
-    }
-}
-
 pub fn card<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
 ) -> iced::widget::Container<'a, Message, Theme> {
@@ -390,6 +379,19 @@ pub fn footer<'a, Message: 'a>(
 pub fn scroll<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     // A barra fica ao lado do conteúdo, e só quando há o que rolar.
     let bar = iced::widget::scrollable(content).spacing(4).style(theme::scroll);
+    super::motion::glide(bar.width(Fill).height(Fill))
+}
+
+/// Lugar da barra de rolagem ao lado de uma lista.
+pub const BAR: f32 = 14.0;
+
+/// O mesmo, com o lugar da barra guardado mesmo sem ela: o que fica parado em cima da lista não desalinha
+/// quando ela aparece.
+pub fn scroll_list<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let content = container(content).padding(iced::Padding::ZERO.right(BAR));
+    let bar = iced::widget::scrollable(content).style(theme::scroll);
     super::motion::glide(bar.width(Fill).height(Fill))
 }
 

@@ -10,6 +10,8 @@ use nekoyobu_network::{PublicKey, code};
 use super::extra::up_to;
 use super::fonts;
 use super::hubs::{HubView, chips, send, when};
+use super::icons::Icon;
+use super::sheet::{head, sheet};
 use super::staff::span;
 use super::theme::{self, Kind};
 use super::widgets::{action, caption, card, field, footer, input, shorten, small, title};
@@ -168,9 +170,8 @@ impl<'a> HubView<'a> {
                 .width(Fill)
                 .on_press(send(HubMessage::Open(Some(HubDialog::Order))))
         });
-        let head = text(t.order).size(14).font(fonts::SEMIBOLD);
-        let content = column![head, words].push(fresh).push(change).spacing(12);
-        Some(card(content).width(Fill).into())
+        let content = column![head(Icon::Book, t.order), words].push(fresh).push(change);
+        Some(container(sheet(content.spacing(14))).max_width(720).into())
     }
 
     pub fn order_dialog(self) -> Element<'a, Message> {

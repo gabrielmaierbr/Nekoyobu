@@ -53,7 +53,6 @@ impl App {
             DoorMessage::Lock(of) => {
                 let pin = Some(std::mem::take(&mut self.hubs.pin));
                 ask(self, Ask::Lock { of, pin });
-                self.hubs.editing = None;
                 self.news = Topic::Done.tell(self.t().profiles.pin_saved);
             }
             DoorMessage::Unlocked(of) => ask(self, Ask::Lock { of, pin: None }),

@@ -93,8 +93,10 @@ pub enum Target {
     Channels(usize),
     /// Um canal deste servidor da lista.
     Channel(usize, Sign),
-    /// A imagem que este canal já tem.
-    Banner(usize, Sign),
+    /// O mesmo que [`Target::Member`] e, em Gerenciar, o que muda o que a pessoa é ali.
+    Staff(usize, PublicKey),
+    /// Os cargos dela.
+    Grades(usize, PublicKey),
     /// Em que categoria pôr este canal.
     Category(usize, Sign),
     /// Alguém em um canal de voz deste servidor da lista.

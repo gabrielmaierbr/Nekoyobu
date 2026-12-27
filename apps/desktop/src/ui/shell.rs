@@ -96,22 +96,23 @@ pub fn block<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Messag
     container(content).width(Fill).height(Fill).clip(true).style(theme::block).into()
 }
 
-/// Microfone e áudio total, só com o ícone.
+/// Microfone e áudio total, só com o ícone. O nome não muda ao clicar: quem diz o estado são o ícone e
+/// a cor.
 pub fn voice_tools<'a>(t: &'a Texts, mute: MuteState) -> [(Button<'a, Message>, &'a str); 2] {
     let r = &t.room;
     let (icon, kind, label) = if mute.is_deafened() {
-        (Icon::MicOff, Kind::Locked, r.mic_locked)
+        (Icon::MicOff, Kind::Locked, r.mic)
     } else if mute.is_hushed() {
         (Icon::MicOff, Kind::Locked, r.hushed_hint)
     } else if mute.is_mic_muted() {
-        (Icon::MicOff, Kind::Muted, r.mic_muted)
+        (Icon::MicOff, Kind::Muted, r.mic)
     } else {
         (Icon::Mic, Kind::Quiet, r.mic)
     };
     let press = (!mute.is_deafened() && !mute.is_hushed()).then_some(Message::ToggleMic);
     let mic = (tool(icon, kind).on_press_maybe(press), label);
     let (icon, kind, label) = if mute.is_deafened() {
-        (Icon::HeadphonesOff, Kind::Deaf, r.all_muted)
+        (Icon::HeadphonesOff, Kind::Deaf, r.all)
     } else if mute.cut() > 0 {
         (Icon::Headphones, Kind::Reduced, r.all)
     } else {

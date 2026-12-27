@@ -628,6 +628,14 @@ pub fn dot(mood: Option<Mood>) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
+/// A mesma marca, longe da foto: sem o contorno que a separa dela.
+pub fn dot_alone(mood: Option<Mood>) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let color = mood_color(mood)(colors(theme));
+        container::Style { border: border::rounded(2), ..container::background(color) }
+    }
+}
+
 /// A cor de destaque, para quem não recebe o tema ao desenhar.
 pub const fn accent(dark: bool) -> Color {
     if dark { DARK.accent } else { LIGHT.accent }

@@ -7,6 +7,7 @@ use nekoyobu_network::{Phase, PublicKey, code};
 use nekoyobu_storage::Settings;
 use nekoyobu_window::Firewall;
 
+use super::managing::Section;
 use super::{App, CallPlace, HubMessage, HubPage, Message, MoreMessage, Stage, Strange};
 use crate::people::is_namesake;
 use crate::ui::call::Side;
@@ -57,7 +58,7 @@ pub enum Lead {
     /// Um servidor e, nele, um canal.
     Hub(PublicKey, Option<i64>),
     /// Onde se cuida dele.
-    Manage(PublicKey),
+    Manage(PublicKey, Section),
     /// A chamada em que estou.
     Call,
     /// Quem está nela.
@@ -251,8 +252,11 @@ impl App {
                 }
                 (None, _) => Task::none(),
             },
-            Lead::Manage(key) => match index(self, key) {
-                Some(index) => self.hub(HubMessage::Go(Some(HubPage::Manage(index)))),
+            Lead::Manage(key, section) => match index(self, key) {
+                Some(index) => {
+                    self.hubs.managing.open(&self.settings.servers[index].key, section);
+                    self.hub(HubMessage::Go(Some(HubPage::Manage(index))))
+                }
                 None => Task::none(),
             },
             Lead::Call | Lead::People => {

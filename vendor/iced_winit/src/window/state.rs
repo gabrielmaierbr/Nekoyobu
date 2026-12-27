@@ -104,12 +104,15 @@ where
     }
 
     pub fn cursor(&self) -> mouse::Cursor {
+        // Nekoyobu: quem está em um ponto da tela está dentro dele, e não na borda. O conteúdo começa
+        // um tiquinho depois do zero (`frame::settled`), e a primeira linha da tela não clicava em nada.
+        const INSIDE: f32 = 0.01;
         self.cursor_position
             .map(|cursor_position| {
                 conversion::cursor_position(
                     cursor_position,
                     self.viewport.scale_factor(),
-                )
+                ) + crate::core::Vector::new(INSIDE, INSIDE)
             })
             .map(mouse::Cursor::Available)
             .unwrap_or(mouse::Cursor::Unavailable)

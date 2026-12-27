@@ -171,6 +171,7 @@ fn friends<'a>(t: &'static Texts, circle: &'a Circle) -> FriendsView<'a> {
         folders: &[],
         circle,
         can_invite: false,
+        here: &[],
         elsewhere: false,
     }
 }
@@ -399,7 +400,6 @@ fn sorted_hub() -> (Vec<SavedServer>, Hubs) {
 fn categories_fold_and_channels_move_between_them() {
     use nekoyobu_hub::Sign;
     let (servers, mut hubs) = sorted_hub();
-    hubs.editing = Some(crate::app::Editing::Category(1));
     hubs.page = Some(HubPage::Talk(0));
     for language in Language::ALL {
         let t = language.texts();
@@ -419,7 +419,7 @@ fn categories_fold_and_channels_move_between_them() {
         assert_eq!(items.len(), 3, "as outras duas, e fora");
         assert_eq!(view().category_list(0, Sign::Text(1)).unwrap().1.len(), 3);
         let tall = Size::new(1264.0, 2200.0);
-        let sent = keyboard::sent_by(view().view(HubPage::Manage(0)), tall);
+        let sent = keyboard::sent_by(view().dialog(HubDialog::Category(1), None), tall);
         for (room, to) in [(Sign::Text(3), None), (Sign::Text(2), Some(1))] {
             let is_it = |it: &Message| {
                 matches!(it, Message::Hub(HubMessage::Place(0, of, into))
@@ -703,6 +703,23 @@ fn hub_with_pictures() -> (Vec<SavedServer>, Hubs) {
 
 fn hub_view<'a>(t: &'static Texts, servers: &'a [SavedServer], hubs: &'a Hubs) -> HubView<'a> {
     Home { servers, hubs, ..home(t) }.hub()
+}
+
+/// Uma foto qualquer, como arquivo.
+fn picture_file() -> Vec<u8> {
+    let picture = image::RgbImage::from_fn(224, 224, |x, y| {
+        image::Rgb([80 + (x / 2) as u8, 40, 100 + (y / 2) as u8])
+    });
+    let mut file = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut file, image::ImageFormat::Jpeg).unwrap();
+    file.into_inner()
+}
+
+/// Gerenciar, com esta parte aberta em todos os servidores.
+fn opened(hubs: &mut Hubs, servers: &[SavedServer], section: crate::app::Section) {
+    for saved in servers {
+        hubs.managing.open(&saved.key, section);
+    }
 }
 
 fn nobody() -> &'static HashSet<String> {
@@ -1398,25 +1415,41 @@ fn a_server_shows_what_each_one_may_do() {
         assert!(matches!(sent.next(), Some(HubMessage::Older)));
         let mut sent = press(HubPage::Talk(0), t.friends.accept);
         assert!(matches!(sent.next(), Some(HubMessage::Admit(key, true)) if key == duda));
-        let mut sent = press(HubPage::Manage(0), t.hub.demote);
-        assert!(matches!(sent.next(), Some(HubMessage::SetRole(_, Role::Member))));
-        let mut sent = press(HubPage::Manage(0), t.hub.promote);
-        assert!(matches!(sent.next(), Some(HubMessage::SetRole(_, Role::Admin))));
+        // Em Gerenciar, o que muda o que cada um é fica nas opções dele.
         let (servers, mut hubs) = hub(Role::Owner);
         hubs.lives[0].state.running = "0.12.1".into();
-        let leo = PublicKey([2; 32]);
-        let gives = |hubs: &Hubs| {
-            let view = hub_view(t, &servers, hubs).view(HubPage::Manage(0));
-            let sent = keyboard::sent_by(view, tall).into_iter();
-            sent.filter(|it| matches!(it, Message::Hub(HubMessage::AskGive(Some(_))))).count()
+        let [ana, leo, bia] = [1, 2, 3].map(|it| PublicKey([it; 32]));
+        let options = |key| hub_view(t, &servers, &hubs).staff_options(0, key);
+        let sends = |key, label: &str| {
+            options(key).into_iter().find_map(|item| match item {
+                Item::Action(name, Message::Hub(it)) | Item::Danger(name, Message::Hub(it)) => {
+                    (name == label).then_some(it)
+                }
+                _ => None,
+            })
         };
-        assert_eq!(gives(&hubs), 2, "a posse vai para qualquer um dos outros");
-        hubs.giving = Some(leo);
-        let view = hub_view(t, &servers, &hubs).view(HubPage::Manage(0));
-        let sent = click(view, tall, t.hub.give_sure);
+        let admin = hubs.lives[0].state.members.iter().find(|it| it.role == Role::Admin).unwrap();
+        let (admin, other) = (admin.key, if admin.key == leo { bia } else { leo });
+        assert!(matches!(sends(admin, t.hub.demote), Some(HubMessage::SetRole(_, Role::Member))));
+        assert!(matches!(sends(other, t.hub.promote), Some(HubMessage::SetRole(_, Role::Admin))));
+        for key in [leo, bia] {
+            let give = sends(key, t.hub.give);
+            assert!(
+                matches!(give, Some(HubMessage::Open(Some(HubDialog::Give(to)))) if to == key),
+                "a posse vai para qualquer um dos outros"
+            );
+        }
+        assert!(sends(ana, t.hub.give).is_none(), "menos para mim");
+        let sent = click(
+            hub_view(t, &servers, &hubs).dialog(HubDialog::Give(leo), None),
+            tall,
+            t.hub.give_sure,
+        );
         assert!(matches!(sent[..], [Message::Hub(HubMessage::Give(key))] if key == leo));
-        let mut sent = press(HubPage::Manage(0), t.hub.export);
-        assert!(matches!(sent.next(), Some(HubMessage::Export)));
+        opened(&mut hubs, &servers, crate::app::Section::Overview);
+        let view = hub_view(t, &servers, &hubs).view(HubPage::Manage(0));
+        let sent = click(view, tall, t.hub.export);
+        assert!(matches!(sent[..], [Message::Hub(HubMessage::Export)]));
         // Só com um endereço dá para entrar. Fora do quadro, um clique desiste.
         let (servers, hubs) = (Vec::new(), Hubs { address: "turma.com".into(), ..Hubs::default() });
         let view = |dialog| hub_view(t, &servers, &hubs).dialog(dialog, None);
@@ -1460,12 +1493,29 @@ fn a_server_shows_what_each_one_may_do() {
         servers[0].setup.clear();
         hubs.lives[0].state.members[0].role = Role::Member;
         let view = |page| hub_view(t, &servers, &hubs).view(page);
-        for hidden in [t.hub.promote, t.hub.demote, t.hub.export, t.hub.new_channel, t.hub.remove] {
+        for hidden in [t.hub.grades, t.hub.bots, t.hub.entry, t.hub.invite_new, t.hub.remove] {
             assert!(simulate(view(HubPage::Manage(0)), tall).find(hidden).is_err(), "{hidden}");
         }
+        assert!(
+            hub_view(t, &servers, &hubs)
+                .staff_options(0, leo)
+                .iter()
+                .all(|it| { matches!(it, Item::Action(label, _) if *label == t.friends.befriend) })
+        );
         assert!(simulate(view(HubPage::Talk(0)), tall).find(t.friends.accept).is_err());
         let sent = click(view(HubPage::Manage(0)), tall, t.hub.leave);
-        assert!(matches!(sent[..], [Message::Hub(HubMessage::Leave { erase: false })]), "{sent:?}");
+        let asks = [Message::Hub(HubMessage::Open(Some(HubDialog::Quit(false))))];
+        assert_eq!(format!("{sent:?}"), format!("{asks:?}"));
+        // Apagar o que escrevi pergunta outra vez.
+        for (again, label, wanted) in [
+            (false, t.hub.leave_keep, HubMessage::Leave { erase: false }),
+            (false, t.hub.erase, HubMessage::Open(Some(HubDialog::Quit(true)))),
+            (true, t.hub.erase, HubMessage::Leave { erase: true }),
+        ] {
+            let dialog = hub_view(t, &servers, &hubs).dialog(HubDialog::Quit(again), None);
+            let sent = click(dialog, SMALLEST, label);
+            assert_eq!(format!("{sent:?}"), format!("{:?}", [Message::Hub(wanted)]));
+        }
     }
 }
 
@@ -1787,6 +1837,23 @@ fn photo_of_the_call_with_the_mouse_over_it() {
         let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
         assert!(shot.matches_image(folder.join(name)).unwrap());
     }
+}
+
+/// Com a janela inteira na tela, o mouse encostado no canto fica no ponto zero, e a tela começa um
+/// tiquinho depois. O `iced_winit` daqui põe o mouse para dentro do ponto, e o canto fecha.
+#[test]
+fn the_very_corner_closes_the_window() {
+    use super::frame::{FrameMessage, around, settled};
+    let press = |y: f32| {
+        let below = iced::widget::space().width(iced::Fill).height(iced::Fill);
+        let view = settled(iced::widget::stack![below, around(true)]);
+        let mut screen = simulate(view, USUAL);
+        screen.point_at((USUAL.width - 0.8, y));
+        let _ = screen.simulate(iced_test::simulator::click());
+        screen.into_messages().collect::<Vec<_>>()
+    };
+    assert!(press(0.0).is_empty(), "sem o ajuste, a primeira linha não é de ninguém");
+    assert!(matches!(press(0.01)[..], [Message::Frame(FrameMessage::Close)]));
 }
 
 /// Mesmo quando tudo cai em meio ponto, o ícone fica no meio do botão, e o fundo o ocupa inteiro.
@@ -2219,6 +2286,7 @@ fn only_who_runs_the_server_opens_the_door() {
     for (role, shows) in [(nekoyobu_hub::Role::Owner, true), (nekoyobu_hub::Role::Member, false)] {
         let (servers, mut hubs) = hub(role);
         hubs.lives[0].state.approval = Some(true);
+        opened(&mut hubs, &servers, crate::app::Section::Entry);
         let view = || hub_view(t, &servers, &hubs).view(HubPage::Manage(0));
         let size = Size::new(1280.0, 1400.0);
         assert_eq!(simulate(view(), size).find(t.hub.open_door).is_ok(), shows);
@@ -2708,6 +2776,19 @@ fn open_rooms_and_friends_are_one_click_away() {
         keyboard.retain(|it| matches!(it, Message::Friends(FriendsMessage::Invite(_))));
         // Os dois que estão online, e só eles.
         assert_eq!(keyboard.len(), 2);
+        // Quem já está na sala comigo não precisa de convite, nem na lista nem na conversa aberta.
+        let leo = PublicKey([1; 32]);
+        let here = [Person { identity: Some(leo), ..person(PeerId(9), "Leo") }];
+        for is_open in [false, true] {
+            let mut all = circle();
+            all.open = is_open.then_some(leo);
+            let friends = FriendsView { can_invite: true, here: &here, ..self::friends(t, &all) };
+            let mut sent = keyboard::sent_by(Home { friends, ..home(t) }.view(), tall);
+            sent.retain(
+                |it| matches!(it, Message::Friends(FriendsMessage::Invite(key)) if *key == leo),
+            );
+            assert!(sent.is_empty(), "{sent:?}");
+        }
     }
 }
 
@@ -3952,9 +4033,9 @@ fn photos() {
     let view = hub_view(es, &deskers, &desk);
     photo("atendimento-min-es", false, SMALLEST, view.view(HubPage::Talk(0)));
     let mut kinds = desk_hub().1;
-    kinds.editing = Some(crate::app::Editing::Mode(1));
+    opened(&mut kinds, &deskers, crate::app::Section::Channels);
     let view = hub_view(pt, &deskers, &kinds).view(HubPage::Manage(0));
-    photo("atendimento-tipo", true, Size::new(1264.0, 1500.0), view);
+    photo("atendimento-tipo", true, USUAL, view);
     use crate::app::picker;
     let recent = ["🔥", "💀", "🫡"].map(str::to_owned);
     let all = stickers();
@@ -3980,10 +4061,20 @@ fn photos() {
     let (sorted, mut grouped) = sorted_hub();
     grouped.page = Some(HubPage::Talk(0));
     photo("categorias", true, USUAL, hub_view(pt, &sorted, &grouped).view(HubPage::Talk(0)));
-    grouped.editing = Some(crate::app::Editing::Category(1));
     grouped.category_name = "Counter-Strike".into();
-    let page = hub_view(pt, &sorted, &grouped).view(HubPage::Manage(0));
-    photo("categorias-gerenciar", true, Size::new(1264.0, 1500.0), page);
+    opened(&mut grouped, &sorted, crate::app::Section::Channels);
+    grouped.managing.rooms = crate::app::Rooms::Categories;
+    grouped.page = Some(HubPage::Manage(0));
+    let page = hub_view(pt, &sorted, &grouped);
+    photo("categorias-gerenciar", true, USUAL, page.view(HubPage::Manage(0)));
+    let dialog = page.dialog(HubDialog::Category(1), None);
+    let layers = iced::widget::stack![page.view(HubPage::Manage(0)), dialog];
+    photo("categorias-editar", true, USUAL, layers.into());
+    let page = hub_view(es, &sorted, &grouped);
+    let dialog = page.dialog(HubDialog::Category(1), None);
+    let layers = iced::widget::stack![page.view(HubPage::Manage(0)), dialog];
+    photo("categorias-editar-min-es", false, SMALLEST, layers.into());
+    grouped.page = Some(HubPage::Talk(0));
     grouped.arranging = Some(0);
     photo("categorias-ordem", true, USUAL, hub_view(pt, &sorted, &grouped).view(HubPage::Talk(0)));
     // Backup, já ligado, e trazer um de volta.
@@ -4211,19 +4302,22 @@ fn photos() {
     let beside = Home { servers: &servers, hubs: &graded, rooms: &saved, ..home(pt) };
     photo("inicio-faixa-min", false, SMALLEST, Home { dark: false, ..beside }.view());
     photo("servidor-cargos", true, USUAL, hub_view(pt, &servers, &graded).view(HubPage::Talk(0)));
-    graded.editing = Some(crate::app::Editing::Channel(2));
-    let tall = iced::Size::new(1264.0, 1400.0);
-    photo("servidor-quem-ve", true, tall, hub_view(pt, &servers, &graded).view(HubPage::Manage(0)));
-    graded.editing = Some(crate::app::Editing::Grade(2));
+    graded.page = Some(HubPage::Manage(0));
     graded.grade_name = "Moderação".into();
-    photo("servidor-cargo", true, tall, hub_view(pt, &servers, &graded).view(HubPage::Manage(0)));
-    graded.editing = Some(crate::app::Editing::Member(PublicKey([2; 32])));
-    photo(
-        "servidor-membro-en",
-        false,
-        tall,
-        hub_view(en, &servers, &graded).view(HubPage::Manage(0)),
-    );
+    for (name, section, dialog) in [
+        ("servidor-quem-ve", crate::app::Section::Channels, HubDialog::Room(Sign::Text(2))),
+        ("servidor-cargo", crate::app::Section::Grades, HubDialog::Grade(2)),
+    ] {
+        opened(&mut graded, &servers, section);
+        graded.managing.plan = graded.lives[0].plan(Sign::Text(2));
+        for (small, t, dark, size) in [("", pt, true, USUAL), ("-min-es", es, false, SMALLEST)] {
+            let view = || hub_view(t, &servers, &graded);
+            photo(&format!("{name}-lista{small}"), dark, size, view().view(HubPage::Manage(0)));
+            let layers =
+                iced::widget::stack![view().view(HubPage::Manage(0)), view().dialog(dialog, None)];
+            photo(&format!("{name}{small}"), dark, size, layers.into());
+        }
+    }
     let there = |t| Home { servers: &servers, hubs: &hubs, mini: Some(mini(false)), ..home(t) };
     let in_call = there(pt).hub();
     photo("servidor-chamada", true, USUAL, in_call.view(HubPage::Talk(0)));
@@ -4400,7 +4494,7 @@ fn photos() {
         deed,
     });
     state.log = Some((log.collect(), true));
-    staff.1.editing = Some(crate::app::Editing::Slow(2));
+    opened(&mut staff.1, &staff.0, crate::app::Section::Safety);
     photo(
         "seguranca-gerenciar",
         true,
@@ -4573,10 +4667,13 @@ fn photos() {
         let closed: &'static [SavedServer] = Box::leak(closed.clone().into_boxed_slice());
         hub_view(t, closed, doors)
     };
-    let fixed = |doors: &Hubs| -> &'static Hubs {
+    let fixed = |doors: &Hubs, room: Option<i64>| -> &'static Hubs {
         let (_, mut new) = door_hub();
         new.lives[0].channel = doors.lives[0].channel;
-        new.editing = doors.editing;
+        if let Some(id) = room {
+            new.managing.plan = new.lives[0].plan(Sign::Text(id));
+        }
+        opened(&mut new, &closed, crate::app::Section::Channels);
         new.some.clone_from(&doors.some);
         new.pin.clone_from(&doors.pin);
         new.page = doors.page;
@@ -4584,7 +4681,7 @@ fn photos() {
     };
     doors.lives[0].channel = Some(doors.lives[0].state.channels[1].id);
     doors.pin = "1234".into();
-    let now = fixed(&doors);
+    let now = fixed(&doors, None);
     photo("porta-pin", true, USUAL, door(pt, now).view(HubPage::Talk(0)));
     photo("porta-pin-min-es", false, SMALLEST, door(es, now).view(HubPage::Talk(0)));
     let dialog = HubDialog::Pin(0, Sign::Voice(now.lives[0].state.voices[1].id));
@@ -4601,13 +4698,14 @@ fn photos() {
     doors.some = vec![PublicKey([1; 32]), PublicKey([2; 32])];
     for (name, channel) in [("porta-gerenciar", 1), ("porta-gerenciar-alguns", 2)] {
         let id = doors.lives[0].state.channels[channel].id;
-        doors.editing = Some(crate::app::Editing::Channel(id));
-        let now = fixed(&doors);
-        photo(name, true, USUAL, door(pt, now).view(HubPage::Manage(0)));
-        let small = format!("{name}-min-es");
-        photo(&small, false, SMALLEST, door(es, now).view(HubPage::Manage(0)));
+        let now = fixed(&doors, Some(id));
+        for (small, t, dark, size) in [("", pt, true, USUAL), ("-min-es", es, false, SMALLEST)] {
+            let dialog = door(t, now).dialog(HubDialog::Room(Sign::Text(id)), None);
+            let layers = iced::widget::stack![door(t, now).view(HubPage::Manage(0)), dialog];
+            photo(&format!("{name}{small}"), dark, size, layers.into());
+        }
     }
-    let now = fixed(&doors);
+    let now = fixed(&doors, None);
     let below = door(pt, now).view(HubPage::Manage(0));
     let dialog = door(pt, now).dialog(HubDialog::Circle(Sign::Text(1)), None);
     photo("porta-escolher", true, USUAL, iced::widget::stack![below, dialog].into());
@@ -4694,15 +4792,6 @@ fn photos() {
     photo("servidor-banners-gerenciar-alta", true, tall, banners.view(HubPage::Manage(0)));
     let tall = Size::new(SMALLEST.width, 2200.0);
     photo("servidor-banners-gerenciar-min", false, tall, banners.view(HubPage::Manage(0)));
-    {
-        use crate::ui::menu::Item;
-        let (title, items) = banners.banner_options(0, Sign::Text(1));
-        let [Item::Action(..), Item::Danger(_, drop)] = &items[..] else { panic!() };
-        assert!(matches!(drop, Message::Hub(HubMessage::DropSign(0, Sign::Text(1)))));
-        let menu = crate::ui::menu::view(title, items, Some((900.0, 160.0).into()), USUAL);
-        let manage = banners.view(HubPage::Manage(0));
-        photo("servidor-banner-menu", true, USUAL, iced::widget::stack![manage, menu].into());
-    }
     photo("cache-pergunta", true, USUAL, crate::ui::preferences::clearing(es, None));
     signed.1.friends = true;
     let beside = hub_view(pt, &signed.0, &signed.1);
@@ -4737,8 +4826,78 @@ fn photos() {
     photo("servidor-imagens-min-en", false, SMALLEST, pictures(en));
     photo("servidor-gerenciar", true, USUAL, view(pt, HubPage::Manage(0)));
     let mut giving = hub(nekoyobu_hub::Role::Owner).1;
-    (giving.lives[0].state.running, giving.giving) = ("0.12.1".into(), Some(PublicKey([2; 32])));
-    photo("servidor-posse", true, USUAL, hub_view(pt, &servers, &giving).view(HubPage::Manage(0)));
+    giving.lives[0].state.running = "0.12.1".into();
+    giving.page = Some(HubPage::Manage(0));
+    let view_giving = hub_view(pt, &servers, &giving);
+    let dialog = view_giving.dialog(HubDialog::Give(PublicKey([2; 32])), None);
+    let layers = iced::widget::stack![view_giving.view(HubPage::Manage(0)), dialog];
+    photo("servidor-posse", true, USUAL, layers.into());
+    // Cada parte de Gerenciar, na janela de sempre, na menor e na de um monitor grande.
+    {
+        use crate::app::Section::*;
+        let (theirs, mut all) = sorted_hub();
+        let state = &mut all.lives[0].state;
+        (state.is_newest, state.approval) = (true, Some(false));
+        state.order = Some(nekoyobu_hub::Order {
+            text: "Respeite todo mundo.\nSem spam nem links suspeitos.".into(),
+            ..nekoyobu_hub::Order::default()
+        });
+        state.rules = Some(nekoyobu_hub::Rules::default());
+        state.banned = vec![state.members[1].clone()];
+        state.waiting = vec![state.members[2].clone()];
+        (state.members[1].mood, state.members[1].online) = (Mood::Away, true);
+        let bot = nekoyobu_hub::Member {
+            key: PublicKey([90; 32]),
+            name: "Bando DJ".into(),
+            role: nekoyobu_hub::Role::Member,
+            bot: true,
+            made: true,
+            online: true,
+            ..state.members[1].clone()
+        };
+        state.members.push(bot);
+        for at in 0..9_u8 {
+            let mut more = state.members[2].clone();
+            (more.key, more.name) = (PublicKey([100 + at; 32]), format!("Convidado {at}"));
+            (more.online, more.role) = (at % 3 == 0, nekoyobu_hub::Role::Member);
+            state.members.push(more);
+        }
+        all.page = Some(HubPage::Manage(0));
+        for (name, section) in [
+            ("geral", Overview),
+            ("canais", Channels),
+            ("bots", Bots),
+            ("sons", Sounds),
+            ("membros", Members),
+            ("cargos", Grades),
+            ("entrada", Entry),
+            ("regras", Rules),
+            ("denuncias", Reports),
+            ("bloqueados", Banned),
+            ("seguranca", Safety),
+        ] {
+            opened(&mut all, &theirs, section);
+            for (kind, t, dark, size) in [
+                ("", pt, true, USUAL),
+                ("-min-es", es, false, SMALLEST),
+                ("-grande", pt, true, Size::new(2048.0, 1104.0)),
+                ("-enorme", en, true, Size::new(3440.0, 1400.0)),
+            ] {
+                let view = hub_view(t, &theirs, &all).view(HubPage::Manage(0));
+                photo(&format!("gerenciar-{name}{kind}"), dark, size, view);
+            }
+        }
+        let view = hub_view(pt, &theirs, &all);
+        for (name, dialog) in [
+            ("novo", HubDialog::NewRoom),
+            ("sair", HubDialog::Quit(false)),
+            ("sair-apagar", HubDialog::Quit(true)),
+        ] {
+            let layers =
+                iced::widget::stack![view.view(HubPage::Manage(0)), view.dialog(dialog, None)];
+            photo(&format!("gerenciar-quadro-{name}"), true, USUAL, layers.into());
+        }
+    }
     let (_, mut guest) = hub(nekoyobu_hub::Role::Member);
     guest.address = "turma.exemplo.com".into();
     let state = &mut guest.lives[0].state;
@@ -4908,6 +5067,33 @@ fn photos() {
     photo("grande-inicio", true, grand, with_servers.view());
     photo("grande-pref", true, grand, preferences(pt, Tab::Profile, &sounds, &devices).view());
     photo("pref-perfil", true, USUAL, preferences(pt, Tab::Profile, &sounds, &devices).view());
+    let own = [("mic_on", "gato miando.mp3"), ("deafen_off", "porta.wav")];
+    let own = own.map(|(cue, file)| (cue.to_owned(), file.to_owned())).into();
+    let changed = Sounds { own, ..Sounds::default() };
+    let audio = super::preferences::Seeking {
+        cues: super::preferences::CueGroup::Audio,
+        ..Default::default()
+    };
+    for (name, t, dark, size) in [
+        ("pref-sons-meus", pt, true, USUAL),
+        ("pref-sons-meus-min-es", es, false, Size::new(SMALLEST.width, 1000.0)),
+        ("pref-sons-meus-grande", pt, true, grand),
+    ] {
+        let page =
+            Preferences { seeking: &audio, ..preferences(t, Tab::Sounds, &changed, &devices) };
+        photo(name, dark, size, page.view());
+    }
+    let mut animated = Portraits::default();
+    let still = picture_file();
+    animated.set(None, Some(still.into()), Some(b"NEKOFALA".to_vec().into()));
+    for (name, t, dark, size) in [
+        ("pref-perfil-gif", pt, true, USUAL),
+        ("pref-perfil-gif-min-es", es, false, Size::new(SMALLEST.width, 900.0)),
+    ] {
+        let page =
+            Preferences { portraits: &animated, ..preferences(t, Tab::Profile, &sounds, &devices) };
+        photo(name, dark, size, page.view());
+    }
     let mine = Preferences {
         in_call: true,
         bad_photo: true,
@@ -5669,6 +5855,75 @@ fn nobody_befriends_a_bot() {
     }
 }
 
+/// A opção do GIF só aparece em quem tem um, e manda o contrário do que está.
+#[test]
+fn only_a_moving_photo_waits_for_the_voice() {
+    let (sounds, devices) = (Sounds::default(), choices());
+    for language in Language::ALL {
+        let t = language.texts();
+        for (motion, is_on) in
+            [(None, None), (Some(b"BANDOGIF"), Some(false)), (Some(b"NEKOFALA"), Some(true))]
+        {
+            let mut portraits = Portraits::default();
+            portraits.set(None, Some(picture_file().into()), motion.map(|it| it.to_vec().into()));
+            let view = || {
+                Preferences {
+                    portraits: &portraits,
+                    ..preferences(t, Tab::Profile, &sounds, &devices)
+                }
+                .view()
+            };
+            let has =
+                simulate(view(), Size::new(1264.0, 1500.0)).find(t.prefs.photo_talking).is_ok();
+            assert_eq!(has, is_on.is_some());
+            if let Some(is_on) = is_on {
+                let sent = keyboard::sent_by(view(), Size::new(1264.0, 1500.0));
+                let is_it = |it: &Message| matches!(it, Message::Photo(crate::app::PhotoMessage::OnlyTalking(on)) if *on != is_on);
+                assert!(sent.iter().any(is_it), "{sent:?}");
+            }
+        }
+    }
+}
+
+/// Cada aviso aceita um som da pessoa, e só os trocados têm como voltar.
+#[test]
+fn every_sound_can_be_changed_and_restored() {
+    use crate::app::OwnSound;
+    use nekoyobu_audio::Cue;
+    let devices = choices();
+    let own = std::collections::BTreeMap::from([("mic_on".to_owned(), "gato.mp3".to_owned())]);
+    let (usual, changed) = (Sounds::default(), Sounds { own, ..Sounds::default() });
+    for language in Language::ALL {
+        let t = language.texts();
+        for size in [Size::new(1264.0, 1500.0), Size::new(SMALLEST.width, 1500.0)] {
+            let page = |sounds| {
+                let seeking = Box::leak(Box::new(super::preferences::Seeking {
+                    cues: super::preferences::CueGroup::Audio,
+                    ..Default::default()
+                }));
+                Preferences { seeking, ..preferences(t, Tab::Sounds, sounds, &devices) }.view()
+            };
+            assert!(simulate(page(&usual), size).find(t.prefs.sounds_back).is_err());
+            assert!(simulate(page(&changed), size).find("gato.mp3").is_ok());
+            let sent = click(page(&changed), size, t.prefs.sounds_back);
+            assert!(matches!(sent[..], [Message::OwnSound(OwnSound::RestoreAll)]), "{sent:?}");
+            if language == Language::PortugueseBrazil {
+                let sent = keyboard::sent_by(page(&changed), size);
+                let count = |is_it: fn(&OwnSound) -> bool| {
+                    let all = sent.iter().filter_map(|it| match it {
+                        Message::OwnSound(it) => Some(it),
+                        _ => None,
+                    });
+                    all.filter(|it| is_it(it)).count()
+                };
+                assert!(count(|it| matches!(it, OwnSound::Choose(Cue::MicOff))) > 0);
+                assert!(count(|it| matches!(it, OwnSound::Restore(Cue::MicOn))) > 0);
+                assert_eq!(count(|it| matches!(it, OwnSound::Restore(Cue::MicOff))), 0);
+            }
+        }
+    }
+}
+
 /// Convites, bots, apelido, música, quem escreve e o canal de quem está ausente: o que se clica manda
 /// o que se espera, nos três idiomas e na menor janela.
 #[test]
@@ -5682,8 +5937,10 @@ fn what_is_new_in_a_server_works_with_a_click() {
     hubs.page = Some(page);
     for language in Language::ALL {
         let t = language.texts();
+        opened(&mut hubs, &servers, crate::app::Section::Members);
         let sent = send(t, &hubs, page, t.hub.invite_new);
         assert!(matches!(sent[..], [Message::Hub(HubMessage::Open(Some(HubDialog::Invite)))]));
+        opened(&mut hubs, &servers, crate::app::Section::Bots);
         let sent = send(t, &hubs, page, t.hub.bot_new);
         assert!(matches!(sent[..], [Message::Hub(HubMessage::Open(Some(HubDialog::Bot)))]));
         for (dialog, words) in [

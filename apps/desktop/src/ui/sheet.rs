@@ -62,6 +62,18 @@ pub fn find<'a, Message: Clone + 'a>(
     within(Icon::Search, input(hint, value, on_input).size(13), None)
 }
 
+/// O mesmo, na altura das listas e dos botões ao lado.
+pub fn seek<'a, Message: Clone + 'a>(
+    hint: &str,
+    value: &str,
+    on_input: impl Fn(String) -> Message + 'a,
+) -> Element<'a, Message> {
+    let field = input(hint, value, on_input);
+    let field = field.padding(Padding::from([super::widgets::FIELD[0], 12.0]).left(38));
+    let icon = container(icons::icon(Icon::Search, 16.0, |c| c.secondary));
+    stack![field, icon.center_y(Fill).padding(Padding::ZERO.left(13))].into()
+}
+
 /// Um campo com um ícone dentro, no começo, e talvez um botão no fim.
 pub fn within<'a, Message: Clone + 'a>(
     icon: Icon,

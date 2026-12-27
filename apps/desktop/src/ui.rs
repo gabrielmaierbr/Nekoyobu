@@ -28,6 +28,7 @@ pub mod icons;
 pub mod justice;
 pub mod loader;
 pub mod lobby;
+pub mod manage;
 pub mod menu;
 pub mod more;
 pub mod mosaic;
