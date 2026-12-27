@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, CreateIconIndirect, DestroyIcon, GetSystemMetrics, HICON,
     ICONINFO, MSGFLT_ALLOW, RegisterWindowMessageW, SM_CXSMICON, WM_COMMAND, WM_NCDESTROY,
 };
-use windows::core::w;
+use windows::core::{HSTRING, w};
 
 /// Quantos são.
 pub const BUTTONS: usize = 3;
@@ -42,6 +42,8 @@ enum Ask {
     /// O lugar da janela na barra acaba de nascer.
     Born,
     Show(Shown),
+    /// O desenho no canto do ícone, ou nenhum, e o que ele diz.
+    Mark(Option<(Vec<u8>, String)>),
 }
 
 struct Watch {
@@ -114,6 +116,11 @@ impl ThumbButtons {
 
     pub fn show(&self, buttons: Shown) {
         let _ = self.asks.send(Ask::Show(buttons));
+    }
+
+    /// Põe um desenho pequeno no canto do ícone da barra, com o que ele quer dizer, ou o tira.
+    pub fn mark(&self, mark: Option<(Vec<u8>, String)>) {
+        let _ = self.asks.send(Ask::Mark(mark));
     }
 }
 
@@ -193,6 +200,17 @@ impl Drop for Icon {
     }
 }
 
+fn put_mark(bar: &ITaskbarList3, window: HWND, mark: Option<&(Vec<u8>, String)>) {
+    let icon = mark.and_then(|(points, _)| Icon::new(points, icon_side()));
+    let words = HSTRING::from(mark.map_or("", |(_, words)| words.as_str()));
+    let handle = icon.as_ref().map(|it| it.0).unwrap_or_default();
+    // SAFETY: o ícone e o texto vivem durante a chamada, e o Windows os copia.
+    let done = unsafe { bar.SetOverlayIcon(window, handle, &words) };
+    #[cfg(test)]
+    tests::MARKS.lock().unwrap().push(done.is_ok());
+    let _ = done;
+}
+
 fn run(handle: isize, asks: &Receiver<Ask>) {
     // SAFETY: esta thread é só para isto, e a barra é usada nela até o fim.
     let bar: ITaskbarList3 = unsafe {
@@ -207,10 +225,20 @@ fn run(handle: isize, asks: &Receiver<Ask>) {
     let window = HWND(handle as *mut _);
     // O lugar pode ter nascido antes de alguém escutar: na primeira vez, tenta pôr assim mesmo.
     let (mut shown, mut are_there): (Shown, bool) = (None, false);
+    let mut mark = None;
     while let Ok(ask) = asks.recv() {
         match ask {
-            Ask::Born => are_there = false,
+            // Um lugar novo na barra vem sem nada.
+            Ask::Born => {
+                are_there = false;
+                put_mark(&bar, window, mark.as_ref());
+            }
             Ask::Show(new) => shown = new,
+            Ask::Mark(new) => {
+                mark = new;
+                put_mark(&bar, window, mark.as_ref());
+                continue;
+            }
         }
         // Sem chamada nem botões, não há o que pôr nem o que esconder.
         if shown.is_none() && !are_there {
@@ -251,6 +279,7 @@ mod tests {
     use super::*;
 
     /// Se o Windows aceitou cada pedido, e se era para mostrar.
+    pub static MARKS: std::sync::Mutex<Vec<bool>> = std::sync::Mutex::new(Vec::new());
     pub static ANSWERS: std::sync::Mutex<Vec<(bool, bool)>> = std::sync::Mutex::new(Vec::new());
 
     /// Uma janela de verdade, fora da tela, que não toma a vez de nenhuma.
@@ -310,10 +339,13 @@ mod tests {
         buttons.show(Some([one("a"), one("b"), one("c")]));
         pump(500);
         buttons.show(None);
+        buttons.mark(Some((one("").icon, "3".into())));
+        buttons.mark(None);
         pump(500);
         let click = WPARAM(((THBN_CLICKED as usize) << 16) | 2);
         unsafe { SendMessageW(window, WM_COMMAND, Some(click), Some(LPARAM(0))) };
         assert_eq!(*clicked.lock().unwrap(), [2]);
+        assert!(MARKS.lock().unwrap().ends_with(&[true, true]));
         assert_eq!(*ANSWERS.lock().unwrap(), [(true, true), (true, false)]);
         unsafe { DestroyWindow(window) }.unwrap();
     }

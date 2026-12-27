@@ -295,7 +295,7 @@ async fn read_setting(proxy: &Proxy<'_>, namespace: &str, key: &str) -> Option<V
 // In theory there's `ReadOne` which fixes this but I
 // haven't checked how ubiquitously it is available.
 fn flatten_value(value: Value<'_>) -> Value<'_> {
-    if let Value::Value(inner) = value {
+    if let Value::Variant(inner) = value {
         *inner
     } else {
         value

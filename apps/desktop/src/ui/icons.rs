@@ -147,6 +147,41 @@ pub fn points(icon: Icon, side: u32, color: iced::Color) -> Vec<u8> {
     points
 }
 
+/// Quantas coisas há por ler, em uma bolha, em pontos RGBA. Só cabe um algarismo: acima de 9, `9+`.
+#[cfg(windows)]
+pub fn bubble(count: usize, side: u32) -> Vec<u8> {
+    /// Cada algarismo em um traço só: o desenho não depende de fonte nenhuma.
+    const DIGITS: [&str; 9] = [
+        "M9.6 9.4 12.8 7V17",
+        "M9 9.8A3 2.9 0 0 1 15 9.8C15 12.4 9 13.6 9 17H15.2",
+        "M9 7H14.6L11.6 11C13.8 11 15.2 12.2 15.2 14A3.1 3 0 0 1 9 14.8",
+        "M13.6 17V7L8.4 14.2H15.8",
+        "M14.6 7H9.9L9.5 11.6C12.4 10.2 15.2 11.4 15.2 13.9A3.1 3.1 0 0 1 9 14.8",
+        "M14.2 7.2C10.6 7.8 9 10.6 9 13.8A3 3.2 0 1 0 15 13.8A3 3 0 0 0 9 13.8",
+        "M8.8 7H15.2L11.2 17",
+        "M12 7A2.4 2.3 0 1 1 11.9 7M12 11.6A2.9 2.7 0 1 1 11.9 11.6",
+        "M9.8 16.8C13.4 16.2 15 13.4 15 10.2A3 3.2 0 1 0 9 10.2A3 3 0 0 0 15 10.2",
+    ];
+    let c = theme::colors_of(theme::Tone::Dark);
+    let hex = |color: iced::Color| {
+        let [red, green, blue, _] = color.into_rgba8();
+        format!("#{red:02x}{green:02x}{blue:02x}")
+    };
+    let digit = DIGITS[count.clamp(1, 9) - 1];
+    let ink = if count > 9 {
+        format!(
+            r#"<path transform="translate(-4 0)" d="{digit}"/><path d="M14 12H20.4M17.2 8.8V15.2"/>"#
+        )
+    } else {
+        format!(r#"<path transform="matrix(1.22 0 0 1.22 -2.64 -2.64)" d="{digit}"/>"#)
+    };
+    let (fill, pen) = (hex(c.notice), hex(c.on_notice));
+    let drawing = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11.5" fill="{fill}"/><g fill="none" stroke="{pen}" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">{ink}</g></svg>"#
+    );
+    super::loader::paint(drawing.as_bytes(), side).unwrap_or_default()
+}
+
 pub fn icon<'a>(icon: Icon, size: f32, color: Pick) -> Svg<'a, Theme> {
     svg(icon.handle()).width(size).height(size).style(theme::icon(color))
 }
@@ -188,4 +223,29 @@ pub fn symbol<'a>(dark: bool, size: f32) -> Svg<'a, Theme> {
     );
     let file: &[u8] = if dark { on_dark } else { on_light };
     svg(svg::Handle::from_memory(file)).height(size).width(size)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// Cada número tem um desenho seu, e acima de 9 é sempre o mesmo. A folha fica em `target/telas`.
+    #[test]
+    fn every_count_has_its_bubble() {
+        const SIDE: u32 = 32;
+        let all: Vec<_> = (1..=10).map(|count| bubble(count, SIDE)).collect();
+        for (index, one) in all.iter().enumerate() {
+            assert_eq!(one.len(), (SIDE * SIDE * 4) as usize);
+            assert!(all[..index].iter().all(|other| other != one), "{}", index + 1);
+        }
+        assert_eq!(bubble(10, SIDE), bubble(480, SIDE));
+        let mut sheet = image::RgbaImage::new(SIDE * 10, SIDE);
+        for (at, one) in (0..).zip(all) {
+            let one = image::RgbaImage::from_raw(SIDE, SIDE, one).unwrap();
+            image::imageops::replace(&mut sheet, &one, i64::from(at * SIDE), 0);
+        }
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+        std::fs::create_dir_all(&folder).unwrap();
+        sheet.save(folder.join("bolhas.png")).unwrap();
+    }
 }

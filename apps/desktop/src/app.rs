@@ -666,6 +666,9 @@ pub struct App {
     thumbs: Option<nekoyobu_window::ThumbButtons>,
     #[cfg(windows)]
     thumbs_show: Option<MuteState>,
+    /// O número na bolha do ícone da barra, e quando foi contado.
+    #[cfg(windows)]
+    bubble: (usize, Instant),
     /// Abre junto com o computador.
     starts: bool,
     /// O menu dele, em uma janela própria.
@@ -879,6 +882,10 @@ impl App {
     }
 
     fn new(settings: Settings, store: Option<Store>, cues: Option<Cues>) -> Self {
+        #[cfg(test)]
+        if std::env::var_os("NEKO_SOM").is_none() {
+            nekoyobu_audio::silence();
+        }
         let (identity, seed) = identity(store.as_ref()).unzip();
         let identity = identity.map(Arc::new);
         let account = identity.as_ref().map(|it| it.key());
@@ -1003,6 +1010,8 @@ impl App {
             thumbs: None,
             #[cfg(windows)]
             thumbs_show: None,
+            #[cfg(windows)]
+            bubble: (0, Instant::now()),
             starts: false,
             tray_window: None,
             tray_menu: TrayMenu::new(),
@@ -1114,6 +1123,8 @@ impl App {
         if is_step {
             self.track(place, was_in_call);
         }
+        #[cfg(windows)]
+        self.follow_bubble();
         self.follow_tray();
         // A flutuante só existe durante a chamada.
         if !matches!(self.stage, Stage::Call(_))
@@ -1806,6 +1817,8 @@ impl App {
             Message::Tray(event) => return self.choose_in_tray(event),
             #[cfg(windows)]
             Message::HasWindow(handle) => {
+                // O que já esperava aparece assim que há onde.
+                self.bubble.0 = 0;
                 self.thumbs = tray::thumbs::attach(handle.cast_signed() as isize);
             }
             Message::Picture => {}
@@ -1885,6 +1898,35 @@ impl App {
             if let Some(tray) = &self.tray {
                 tray.set_menu(menu);
             }
+        }
+    }
+
+    /// O que há por ler e é para mim: mensagens de amigos, pedidos de amizade e marcas nos servidores.
+    pub(crate) fn waiting(&self) -> usize {
+        let me = self.identity.as_ref().map(|it| it.key());
+        let hubs = self.hubs.lives.iter().zip(&self.settings.servers);
+        let marks = hubs.flat_map(|(live, saved)| {
+            let channels = live.state.channels.iter();
+            channels.map(move |it| live.marks(saved, it.id, me, &self.circle.quiet))
+        });
+        let requests = crate::ui::friends::wants(&self.settings.friends);
+        self.circle.unread() + requests + marks.sum::<usize>()
+    }
+
+    /// A bolha com esse número no ícone da barra de tarefas do Windows.
+    #[cfg(windows)]
+    fn follow_bubble(&mut self) {
+        let (shown, at) = self.bubble;
+        if at.elapsed() < Duration::from_millis(500) {
+            return;
+        }
+        let count = self.waiting();
+        self.bubble = (count, Instant::now());
+        if let Some(thumbs) = self.thumbs.as_ref().filter(|_| shown.min(10) != count.min(10)) {
+            let side = nekoyobu_window::icon_side();
+            thumbs.mark(
+                (count > 0).then(|| (crate::ui::icons::bubble(count, side), count.to_string())),
+            );
         }
     }
 
@@ -5487,6 +5529,7 @@ pub mod tests {
         let _ = ana.update(Message::Friends(Said::Close));
         write(&mut leo, a, "tá em sala?");
         until([&mut ana, &mut leo], "por ler", |ana, _| ana.circle.unread() == 1);
+        assert_eq!(ana.waiting(), 1, "a bolha conta o mesmo");
         // Tirado da lista, some dos dois lados.
         let _ = ana.update(Message::Friends(Said::Remove(id)));
         until([&mut ana, &mut leo], "removido", |_, leo| !online(leo, a));

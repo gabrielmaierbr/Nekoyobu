@@ -1,5 +1,9 @@
 //! Aparelhos de som do sistema.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::Result;
+
 #[cfg(windows)]
 mod loopback;
 #[cfg(windows)]
@@ -7,17 +11,42 @@ mod windows;
 #[cfg(windows)]
 pub use loopback::listen;
 #[cfg(windows)]
-pub use windows::{Stream, default_device, devices, exists, play, record};
+use windows::play as sound;
+#[cfg(windows)]
+pub use windows::{Stream, default_device, devices, exists, record};
 
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
-pub use mac::{Stream, default_device, devices, exists, listen, play, playing, record};
+use mac::play as sound;
+#[cfg(target_os = "macos")]
+pub use mac::{Stream, default_device, devices, exists, listen, playing, record};
 
 #[cfg(target_os = "linux")]
 mod pulse;
 #[cfg(target_os = "linux")]
-pub use pulse::{Stream, default_device, devices, exists, listen, play, playing, record};
+use pulse::play as sound;
+#[cfg(target_os = "linux")]
+pub use pulse::{Stream, default_device, devices, exists, listen, playing, record};
+
+static IS_SILENT: AtomicBool = AtomicBool::new(false);
+
+/// Daqui em diante, nada deste programa sai no fone. Tudo o mais segue igual. É para os testes, que montam
+/// chamadas com o microfone de verdade: quem está no computador ouviria o próprio quarto.
+pub fn silence() {
+    IS_SILENT.store(true, Ordering::Relaxed);
+}
+
+/// Toca o que `on_output` preencher, neste aparelho.
+pub fn play(device: Option<&str>, periods: u32, mut on_output: OnOutput) -> Result<Stream> {
+    let quiet = move |data: &mut [f32], channels, at| {
+        on_output(data, channels, at);
+        if IS_SILENT.load(Ordering::Relaxed) {
+            data.fill(0.0);
+        }
+    };
+    sound(device, periods, Box::new(quiet))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flow {

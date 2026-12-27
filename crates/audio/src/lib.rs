@@ -26,7 +26,7 @@ pub use clip::{Clip, ClipFeed};
 pub use cues::{Cue, Cues};
 pub use engine::{Engine, Music, Speakers, Stats, Stream, kept};
 pub use level::Level;
-pub use platform::{Device, Flow, Heard, Playing, devices, playing};
+pub use platform::{Device, Flow, Heard, Playing, devices, playing, silence};
 pub use player::{MAX_VOLUME, Volume};
 pub use sound::ScreenSound;
 pub use speaker::Speaker;
