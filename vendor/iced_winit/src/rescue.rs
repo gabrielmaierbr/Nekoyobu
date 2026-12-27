@@ -2,6 +2,8 @@
 //!
 //! O wgpu entra em pânico quando não consegue memória, ou quando o Windows reinicia a placa. Aqui o
 //! pânico é contido, tudo o que a janela tem na placa é solto e, um pouco depois, criado de novo.
+use crate::graphics::compositor::Information;
+
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +14,15 @@ pub const PAUSE: Duration = Duration::from_secs(2);
 /// Mais que isto em [`WINDOW`], e não é passageiro.
 const MOST: usize = 8;
 const WINDOW: Duration = Duration::from_secs(120);
+/// Tentativas até aceitar o que houver. Dá um minuto para um driver que está sendo trocado.
+pub(crate) const PATIENCE: u32 = 30;
+
+/// Se o que desenha agora serve no lugar do de antes. Enquanto o driver não volta, o Windows oferece
+/// uma placa de mentira, que é o processador.
+pub(crate) fn is_same(usual: &Information, now: &Information) -> bool {
+    let is_fake = |it: &Information| it.adapter.starts_with("Microsoft Basic");
+    now.backend == usual.backend && (is_fake(usual) || !is_fake(now))
+}
 
 thread_local! {
     static DRAWING: Cell<bool> = const { Cell::new(false) };

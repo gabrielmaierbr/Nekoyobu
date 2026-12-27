@@ -17,6 +17,8 @@ Voltam sozinhas ao aparecer.
 `iced_wgpu` é a 0.14.0 do mesmo Iced, com a mesma licença, e duas mudanças em `src/image`: as imagens
 que ninguém desenha há uns segundos saem da placa mesmo sem chegar outra, e o espaço delas encolhe
 depois. Sem isto, as fotos de uma conversa já fechada ficavam na placa até o programa fechar.
+`src/window/card.rs` é novo: diz por que o Windows tirou a placa do programa, e a tira de propósito
+nos testes. Para provar: `NEKO_FALHA=placa-some`.
 
 `windows-capture` é a 2.0.1 de [NiiightmareXD](https://github.com/NiiightmareXD/windows-capture), com
 licença MIT, e uma mudança só: a captura guarda duas imagens em vez de uma. Com um jogo ocupando a

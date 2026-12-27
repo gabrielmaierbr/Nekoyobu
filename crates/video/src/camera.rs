@@ -32,6 +32,8 @@ const STREAM: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0.cast_unsigned();
 const TEXTURES: usize = 5;
 /// Tempo para a janela dizer em qual placa desenha.
 const ADAPTER_LIMIT: Duration = Duration::from_secs(2);
+/// Depois de uma falha da prévia, quanto esperar para tentar de novo.
+const AGAIN: Duration = Duration::from_secs(2);
 /// Nos testes, um vídeo faz o papel da câmera.
 const FILE: &str = "file:";
 
@@ -326,6 +328,7 @@ fn run(id: &str, quality: Quality, shared: &Shared, screen: &Screen) -> Result<(
     *lock(&shared.size) = Some(size);
     let started = Instant::now();
     let mut mirror: Option<Mirror> = None;
+    let mut next = started;
     let mut pixels = Vec::new();
     while !shared.closed.load(Ordering::Relaxed) {
         let Some(sample) = source.read()? else { continue };
@@ -336,13 +339,16 @@ fn run(id: &str, quality: Quality, shared: &Shared, screen: &Screen) -> Result<(
             *lock(&shared.size) = Some(size);
         }
         copy_pixels(&sample, size, stride, &mut pixels)?;
-        if mirror.is_none()
-            && (Screen::window_adapter().is_some() || started.elapsed() > ADAPTER_LIMIT)
-        {
-            mirror = Some(Mirror::new()?);
+        let is_ready = Screen::window_adapter().is_some() || started.elapsed() > ADAPTER_LIMIT;
+        if mirror.is_none() && is_ready && arrived >= next {
+            // O driver pode estar reiniciando. A câmera continua, e a prévia volta depois.
+            mirror = Mirror::new().inspect_err(|error| screen.fail(error.to_string())).ok();
+            next = arrived + AGAIN;
         }
-        if let Some(mirror) = &mut mirror {
-            mirror.show(&pixels, size, arrived, screen)?;
+        let shown = mirror.as_mut().map(|it| it.show(&pixels, size, arrived, screen));
+        if let Some(Err(error)) = shown {
+            screen.fail(error.to_string());
+            (mirror, next) = (None, arrived + AGAIN);
         }
         let mut outlet = lock(&shared.outlet);
         if let Some(Err(error)) = outlet.as_mut().map(|it| it.push(&pixels, size, arrived)) {

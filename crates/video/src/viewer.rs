@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext};
 
 use crate::decoder::{Decoded, Decoder};
 use crate::frame::Screen;
-use crate::gpu::{Converter, create_device};
+use crate::gpu::{Converter, create_device, is_gone};
 use crate::outlet::Outlet;
 use crate::texture::TextureRing;
 use crate::{Codec, Packet, Result};
@@ -100,6 +100,10 @@ impl Player {
             if let Some((_, decoder)) = &mut self.decoder {
                 let show = &mut |frame: Decoded| self.painter.show(&frame);
                 if let Err(error) = decoder.decode(&packet.data, packet.captured_at, show) {
+                    // Outro decodificador na mesma placa falharia sempre.
+                    if is_gone(&self.painter.device) {
+                        return Err(error);
+                    }
                     screen.fail(error.to_string());
                     self.decoder = None;
                     self.is_lost = true;

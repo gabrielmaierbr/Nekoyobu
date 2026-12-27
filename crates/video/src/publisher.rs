@@ -88,6 +88,10 @@ impl Way {
 /// Quem falha depois disto funcionava: vale repetir o mesmo caminho, algumas vezes.
 const HEALTHY: Duration = Duration::from_secs(10);
 const REPEATS: u32 = 3;
+/// Quando o driver reinicia, tudo falha até ele voltar. Trocar de caminho antes disso acabaria com a
+/// transmissão, ou a deixaria pior até o programa fechar.
+const RETURNING: Duration = Duration::from_secs(5);
+const BREATH: Duration = Duration::from_millis(500);
 /// Quando o processador assume sem a pessoa ter pedido, sobra mais dele para o resto.
 const SPARING_FPS: u32 = 30;
 
@@ -278,6 +282,7 @@ impl Job {
         let _timer = PreciseTimer::start();
         let mut way = Way::first(&self.format.device);
         let (mut repeats, mut first) = (0, None);
+        let mut fell: Option<Instant> = None;
         loop {
             let started = Instant::now();
             let Err(error) = self.attempt(way, &mut on_frame) else { return Ok(()) };
@@ -286,6 +291,11 @@ impl Job {
             }
             if started.elapsed() > HEALTHY && repeats < REPEATS {
                 repeats += 1;
+                fell = Some(Instant::now());
+                continue;
+            }
+            if fell.is_some_and(|at| at.elapsed() < RETURNING) {
+                thread::sleep(BREATH);
                 continue;
             }
             // A primeira falha costuma ser a que explica o problema.
@@ -430,5 +440,47 @@ impl Job {
             return self.by_processor(Some(device), Way::Card);
         }
         Err(failure)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(unsafe_code)]
+
+    use super::*;
+
+    /// O driver reinicia no meio da transmissão e volta um segundo e meio depois. Só um por processo:
+    /// o programa se lembra do caminho que funcionou.
+    #[test]
+    #[ignore = "captura a tela por uns segundos, com a placa"]
+    fn the_card_that_comes_back_is_used_again() {
+        // SAFETY: antes de existir outra thread que leia o ambiente.
+        let fault =
+            |on| unsafe { std::env::set_var("NEKO_FAULT", if on { "codificar" } else { "" }) };
+        let wanted = Broadcast {
+            source: crate::list().into_iter().next().unwrap(),
+            region: None,
+            quality: crate::Quality { height: Some(720), fps: 60 },
+            codecs: vec![Codec::H264],
+            bitrate: 4_000_000,
+            device: Device::Automatic,
+            mirror: None,
+        };
+        let count = Arc::new(AtomicU32::new(0));
+        let counter = count.clone();
+        let publisher = Publisher::start(wanted, move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
+        thread::sleep(HEALTHY + Duration::from_secs(1));
+        assert!(count.load(Ordering::Relaxed) > 0, "{:?}", publisher.ended());
+        fault(true);
+        thread::sleep(Duration::from_millis(1500));
+        let before = count.load(Ordering::Relaxed);
+        fault(false);
+        thread::sleep(Duration::from_secs(4));
+        let after = count.load(Ordering::Relaxed);
+        println!("{before} antes, {after} depois, {:?}", publisher.stats());
+        assert_eq!((publisher.ended(), PROVEN.load(Ordering::Relaxed)), (None, 0));
+        assert!(after > before);
     }
 }

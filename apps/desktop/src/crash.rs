@@ -149,6 +149,9 @@ fn describe(what: &str, thread: &str) -> String {
     if let Some(memory) = nekoyobu_window::memory() {
         let _ = writeln!(all, "{memory}");
     }
+    if let Some(why) = card() {
+        let _ = writeln!(all, "A placa sumiu: {why}");
+    }
     all.push('\n');
     let _ = writeln!(all, "{what}\nParte: {thread}\n\nCaminho:\n{}", nekoyobu_window::frames());
     if let Ok(steps) = STEPS.try_lock() {
@@ -166,6 +169,22 @@ fn describe(what: &str, thread: &str) -> String {
         }
     }
     without_private(&all)
+}
+
+/// Por que o Windows tirou a placa do programa. `None` com ela no lugar.
+fn card() -> Option<String> {
+    #[cfg(windows)]
+    let code = iced_wgpu::window::card::lost()?.cast_unsigned();
+    #[cfg(not(windows))]
+    let code = None::<u32>?;
+    let why = match code {
+        0x887A_0005 => "retirada, ou driver trocado",
+        0x887A_0006 => "travou com um pedido deste programa",
+        0x887A_0007 => "reiniciou por causa de outro programa",
+        0x887A_0020 => "erro do driver",
+        _ => "outro motivo",
+    };
+    Some(format!("{why} (0x{code:08X})"))
 }
 
 fn system() -> String {
@@ -211,9 +230,11 @@ pub fn arm() {
         let what = format!("{words}\nLugar: {place}");
         let thread = current.name().unwrap_or("outra");
         // Quando não dá para desfazer o caminho, o programa inteiro fecha em seguida.
-        // Sem memória para desenhar, a janela recomeça sozinha e a chamada segue.
-        let is_contained = words.starts_with("wgpu error") && iced_winit::rescue::is_contained();
-        if (current.id() == main && !is_contained) || words.contains("cannot unwind") {
+        let is_final = words.contains("cannot unwind") || words.contains("during cleanup");
+        // Se foi ao desenhar, a janela recomeça sozinha e a chamada segue. As palavras não importam:
+        // o wgpu diz a mesma falha de vários jeitos.
+        let is_contained = iced_winit::rescue::is_contained();
+        if (current.id() == main && !is_contained) || is_final {
             fell(&what, thread);
             // A janela já perdeu quem a desenha. Sair é melhor que ficar parada.
             std::process::exit(101);
@@ -239,6 +260,15 @@ pub fn arm() {
                 for pause in [5, 1] {
                     std::thread::sleep(Duration::from_secs(pause));
                     iced_winit::rescue::pretend();
+                }
+                return;
+            }
+            // A placa some de verdade, e outra vez depois de voltar.
+            #[cfg(windows)]
+            if kind == "placa-some" {
+                for pause in [8, 8] {
+                    std::thread::sleep(Duration::from_secs(pause));
+                    iced_wgpu::window::card::lose();
                 }
                 return;
             }

@@ -612,6 +612,12 @@ pub fn adapters() -> Result<Vec<(i64, String)>> {
 }
 
 /// Dispositivo de vídeo na placa pedida, ou na principal.
+/// O driver reiniciou ou a placa saiu. Nada mais funciona neste dispositivo: só em outro.
+pub fn is_gone(device: &ID3D11Device) -> bool {
+    // SAFETY: consulta, permitida de qualquer thread.
+    unsafe { device.GetDeviceRemovedReason() }.is_err()
+}
+
 pub fn create_device(adapter: Option<i64>) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
     let (mut device, mut context) = (None, None);
     // SAFETY: os resultados são conferidos. Com uma placa escolhida, o tipo deve ser desconhecido.

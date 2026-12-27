@@ -177,6 +177,9 @@ impl Compositor {
 
             match result {
                 Ok((device, queue)) => {
+                    #[cfg(windows)]
+                    super::card::keep(&device);
+
                     let engine = Engine::new(
                         &adapter,
                         device,
@@ -202,6 +205,13 @@ impl Compositor {
         }
 
         Err(Error::RequestDeviceFailed(errors))
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Compositor {
+    fn drop(&mut self) {
+        super::card::forget();
     }
 }
 
