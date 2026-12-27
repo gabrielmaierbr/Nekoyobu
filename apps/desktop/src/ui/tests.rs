@@ -2449,6 +2449,65 @@ fn medals_are_told_in_the_profile() {
     }
 }
 
+/// No meu cartão, o status se abre por cima e leva a outro, ou a por quanto tempo. Mesmo sem nada embaixo.
+#[test]
+fn my_status_opens_over_the_card() {
+    use super::profile::Mine;
+    for language in Language::ALL {
+        let t = language.texts();
+        let card = |is_open| {
+            let me = Profile { is_me: true, mood: Some(Mood::Busy), ..stranger(t, false) };
+            me.small(Some(Mine { chosen: Mood::Busy, is_open, at: None }))
+        };
+        let name = |mood| crate::app::mood_name(t, mood);
+        let sent = click(card(false), USUAL, name(Mood::Busy));
+        assert!(matches!(sent[..], [Message::ShowMoods(true)]), "{sent:?}");
+        assert!(simulate(card(false), USUAL).find(name(Mood::Away)).is_err());
+        let sent = click(card(true), USUAL, name(Mood::Away));
+        assert!(matches!(sent[..], [Message::Mood(Mood::Away)]), "{sent:?}");
+        let sent = click(card(true), USUAL, t.moods.how_long);
+        assert!(matches!(sent[..], [Message::Menu(Some(_))]), "{sent:?}");
+    }
+}
+
+/// O que toca aparece com o artista na coluna, e some com a música.
+#[test]
+fn the_song_is_told_beside_the_servers() {
+    let t = Language::PortugueseBrazil.texts();
+    let song = tune();
+    let told = format!("{} - {}", song.artist, song.title);
+    let mut screen = simulate(Home { tune: Some(&song), ..home(t) }.view(), USUAL);
+    assert!(screen.find(told.as_str()).is_ok());
+    assert!(simulate(home(t).view(), USUAL).find(told.as_str()).is_err());
+}
+
+/// Cada estado das atualizações tem um botão só, no mesmo lugar.
+#[test]
+fn the_update_button_never_moves() {
+    let sounds = Sounds::default();
+    for size in [SMALLEST, USUAL, WIDE] {
+        let t = Language::PortugueseBrazil.texts();
+        let place = |update: Status, label: &str| {
+            let page =
+                Preferences { update: &update, ..preferences(t, Tab::Updates, &sounds, &[]) };
+            let mut screen = simulate(page.view(), size);
+            let at = screen.find(label).unwrap().visible_bounds().unwrap();
+            // O nome fica no meio do botão, com um ícone ou sem ele.
+            at.center_y()
+        };
+        let usual = place(Status::Latest, t.update.check);
+        for (update, label) in [
+            (Status::Checking, t.update.checking),
+            (Status::Downloading("9.9.9".into(), 50), t.update.getting),
+            (Status::Ready("9.9.9".into()), t.update.install),
+            (Status::Failed, t.update.check),
+        ] {
+            let at = place(update.clone(), label);
+            assert!((at - usual).abs() < 1.5, "{update:?} {size:?}: {at} em vez de {usual}");
+        }
+    }
+}
+
 /// Na página delas, escolhe-se a insígnia e a pessoa, pelo nome ou por um ID que nunca se viu. E ela só
 /// aparece para quem tem a chave.
 #[test]

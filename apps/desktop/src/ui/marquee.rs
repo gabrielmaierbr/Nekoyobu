@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use iced::advanced::layout::{self, Layout};
-use iced::advanced::widget::{Tree, Widget, tree};
+use iced::advanced::widget::{Operation, Tree, Widget, tree};
 use iced::advanced::{Clipboard, Renderer as _, Shell, renderer};
 use iced::mouse::Cursor;
 use iced::widget::{Text, text};
@@ -98,6 +98,17 @@ impl<Message> Widget<Message, Theme, Renderer> for Marquee<'_, Message> {
         let child = child.layout(&mut tree.children[0], renderer, &whole);
         let size = Size::new(limits.max().width, child.size().height);
         layout::Node::with_children(size, vec![child])
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let Some(content) = layout.children().next() else { return };
+        self.content.as_widget_mut().operate(&mut tree.children[0], content, renderer, operation);
     }
 
     fn update(

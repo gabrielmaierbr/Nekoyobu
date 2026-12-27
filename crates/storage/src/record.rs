@@ -119,7 +119,7 @@ fn replace(path: &Path, content: &str) -> io::Result<()> {
     file.write_all(content.as_bytes())?;
     file.sync_all()?;
     drop(file);
-    fs::rename(draft, path)
+    crate::swap(&draft, path)
 }
 
 /// O dia como nome de arquivo, que em ordem alfabética também está na ordem do tempo.

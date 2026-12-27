@@ -1258,13 +1258,51 @@ impl Store {
         }
         let temporary = self.path(name, "tmp");
         fs::write(&temporary, text)?;
-        fs::rename(temporary, path)
+        swap(&temporary, &path)
     }
+}
+
+/// Põe um arquivo pronto no lugar do outro. No Windows, um antivírus que olha o arquivo novo o segura por
+/// um instante, e a troca é recusada: vale insistir um pouco antes de dizer que não deu.
+fn swap(from: &Path, to: &Path) -> io::Result<()> {
+    const TRIES: u32 = 10;
+    for _ in 0..TRIES {
+        match fs::rename(from, to) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied && cfg!(windows) => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            done => return done,
+        }
+    }
+    fs::rename(from, to)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Quem segura o arquivo por um instante não faz perder o que se gravou.
+    #[test]
+    #[cfg(windows)]
+    fn a_file_held_for_a_moment_is_still_replaced() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = folder("segurado");
+        fs::create_dir_all(&folder).unwrap();
+        let (new, old) = (folder.join("novo"), folder.join("velho"));
+        fs::write(&new, "novo").unwrap();
+        fs::write(&old, "velho").unwrap();
+        // Sem dividir com ninguém, como um antivírus olhando.
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(&old).unwrap();
+        assert!(fs::rename(&new, &old).is_err());
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(70));
+            drop(held);
+        });
+        swap(&new, &old).unwrap();
+        release.join().unwrap();
+        assert_eq!(fs::read_to_string(&old).unwrap(), "novo");
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     fn folder(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("nekoyobu-{name}-{}", std::process::id()));

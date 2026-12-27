@@ -166,9 +166,13 @@ fn loose_packets_cross_beside_a_file() {
     let (address, side) = twins
         .find_map(|address| Some((address, UdpSocket::bind(address).ok()?)))
         .expect("nenhuma porta livre");
+    // Quantos chegaram ao servidor: diz em que metade do caminho os outros se perderam.
+    let arrived = Arc::<AtomicUsize>::default();
+    let there = arrived.clone();
     thread::spawn(move || {
         let mut buffer = [0; 2048];
         while let Ok((len, from)) = side.recv_from(&mut buffer) {
+            there.fetch_add(usize::from(len == 170), Ordering::Relaxed);
             let _ = side.send_to(&buffer[..len], from);
         }
     });
@@ -213,9 +217,15 @@ fn loose_packets_cross_beside_a_file() {
     late.sort();
     let (back, slowest) = (late.len(), late.last().copied().unwrap_or_default());
     let usual = late.get(back / 2).copied().unwrap_or_default();
-    println!("voltaram {back} de 400: metade em {usual:?}, o mais lento em {slowest:?}");
+    let there = arrived.load(Ordering::Relaxed);
+    println!(
+        "chegaram {there} e voltaram {back} de 400: metade em {usual:?}, o mais lento em {slowest:?}"
+    );
     // Um pedaço do arquivo que se perde só é repetido depois de 1 s, e tudo o que vem atrás espera. Em um
     // computador só nenhum se perde, menos nos Macs lentos do GitHub.
     let worst = if cfg!(target_os = "macos") { usual } else { slowest };
-    assert!(back >= 390 && worst < Duration::from_millis(150), "{back} {usual:?} {slowest:?}");
+    assert!(
+        back >= 390 && worst < Duration::from_millis(150),
+        "chegaram {there}, voltaram {back}, {usual:?} {slowest:?}"
+    );
 }

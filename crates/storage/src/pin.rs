@@ -104,7 +104,7 @@ fn replace(path: &Path, text: &str) -> io::Result<()> {
     file.write_all(text.as_bytes())?;
     file.sync_all()?;
     drop(file);
-    fs::rename(draft, path)
+    crate::swap(&draft, path)
 }
 
 fn key_of(pin: &str, salt: &[u8]) -> Option<RandomizedNonceKey> {

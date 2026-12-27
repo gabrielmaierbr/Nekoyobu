@@ -72,7 +72,7 @@ pub mod thumbs {
             [TrayEvent::ToggleMic, TrayEvent::ToggleAll, TrayEvent::Leave];
         ThumbButtons::attach(window, |index| {
             if let Some(event) = PRESSED.get(index) {
-                send(event.clone());
+                send(*event);
             }
         })
     }
