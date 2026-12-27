@@ -177,8 +177,8 @@ fn camera_shows_to_me_and_to_the_others() {
         let count = count.load(Ordering::Relaxed);
         println!("{device:?} {codec:?}: {count} quadros, envio {:?}", publisher.stats());
         println!("  eu {:?}, os outros {:?}", mine.stats(), theirs.stats());
-        // Para os outros, no tamanho pedido. Para mim, como a câmera entrega.
-        assert_eq!(theirs.latest().expect("os outros não viram").size, (848, 480));
+        // Este vídeo só tem 720 linhas: pedir 480 não inventa um tamanho que a câmera não tem.
+        assert_eq!(theirs.latest().expect("os outros não viram").size, (1280, 720));
         assert_eq!(mine.latest().unwrap().size, (1280, 720));
         assert!(count > 45, "{count}");
         // Parar de enviar não desliga a prévia.
