@@ -97,6 +97,8 @@ pub struct Home<'a> {
     pub music: Option<&'a nekoyobu_hub::Music>,
     /// O jogo aberto agora.
     pub game: Option<&'a nekoyobu_video::Game>,
+    /// O que os amigos sabem que jogo.
+    pub playing: Option<&'a nekoyobu_network::Playing>,
     /// O que toca neste computador.
     pub tune: Option<&'a nekoyobu_network::Listening>,
     /// Nos canais de voz, só quem é amigo aparece.

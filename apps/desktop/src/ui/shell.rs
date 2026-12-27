@@ -242,8 +242,10 @@ impl<'a> Shell<'a> {
 
     /// O jogo aberto, discreto, em cima da chamada ou do meu perfil.
     fn game(self, name: &str) -> Element<'a, Message> {
-        let name = text(shorten(name, 26)).size(13).font(fonts::SEMIBOLD);
-        let name = name.wrapping(text::Wrapping::None).style(theme::tinted(|c| c.secondary));
+        let style = |words: Text<'a, Theme>| {
+            words.size(13).font(fonts::SEMIBOLD).style(theme::tinted(|c| c.secondary))
+        };
+        let name = marquee(name.to_owned(), style, self.home.portraits.is_still);
         let share = self.can_share_game().then(|| {
             let share = super::button::mark(Icon::Screen, 15.0);
             let share = button(iced::widget::center(share)).kind(Kind::Quiet).padding(0);
@@ -252,7 +254,7 @@ impl<'a> Shell<'a> {
         });
         let line = row![
             super::friends::game_mark(self.home.portraits.icon(None), 18.0, |c| c.secondary),
-            container(name).width(Fill).clip(true)
+            container(name).width(Fill)
         ];
         let line = line.push(share).spacing(10).align_y(Center);
         let line = container(line).padding(Padding::from([0, 9]).left(15)).center_y(GAME);

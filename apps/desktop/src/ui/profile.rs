@@ -11,6 +11,7 @@ use super::button::button;
 use super::fonts;
 use super::friends::{FriendsMessage, game_mark, mood_line, played, player_mark};
 use super::icons::{self, Icon};
+use super::marquee::marquee;
 use super::menu::{Menu, Target};
 use super::theme::{self, Kind, Voice};
 use super::widgets::{action, avatar, caption, rolling, shorten};
@@ -72,6 +73,8 @@ pub struct Profile<'a> {
     pub has_friends: bool,
     pub is_blocked: bool,
     pub copied: Option<std::time::Instant>,
+    /// Com outro programa na frente, nada anda.
+    pub is_still: bool,
 }
 
 const fn send(message: ProfileMessage) -> Message {
@@ -107,10 +110,14 @@ fn clock(time: std::time::Duration) -> String {
     }
 }
 
-/// O que alguém ouve: a capa, a faixa e em que ponto dela está.
-fn tune<'a>(t: &'a Texts, tune: &'a Listening, cover: Option<&'a Handle>) -> Element<'a, Message> {
+/// O que alguém ouve: a capa, a faixa e em que ponto dela está. O que não cabe anda até o fim.
+fn tune<'a>(
+    t: &'a Texts,
+    tune: &'a Listening,
+    cover: Option<&'a Handle>,
+    is_still: bool,
+) -> Element<'a, Message> {
     const COVER: f32 = 52.0;
-    let line = |words: &str| text(shorten(words, 60)).size(12).wrapping(text::Wrapping::None);
     let cover: Element<'a, Message> = match cover {
         Some(cover) => Image::new(cover.clone())
             .width(COVER)
@@ -124,10 +131,20 @@ fn tune<'a>(t: &'a Texts, tune: &'a Listening, cover: Option<&'a Handle>) -> Ele
         }
     };
     let by = [tune.artist.as_str(), tune.album.as_str()];
-    let by = by.map(|it| (!it.is_empty()).then(|| line(it).style(theme::tinted(|c| c.secondary))));
+    let by = by.map(|it| {
+        let line = || {
+            let style = |it: iced::widget::Text<'a, iced::Theme>| {
+                it.size(12).style(theme::tinted(|c| c.secondary))
+            };
+            marquee(it.to_owned(), style, is_still)
+        };
+        (!it.is_empty()).then(line)
+    });
     let [artist, album] = by;
-    let words = column![line(&tune.title).size(13).font(fonts::BOLD)].push(artist).push(album);
-    let head = row![cover, container(words.spacing(1)).width(Fill).clip(true)];
+    let title = |it: iced::widget::Text<'a, iced::Theme>| it.size(13).font(fonts::BOLD);
+    let title = marquee(tune.title.clone(), title, is_still);
+    let words = column![title].push(artist).push(album);
+    let head = row![cover, container(words.spacing(1)).width(Fill)];
     let at = tune.at();
     // Sem saber quanto dura, a barra não diria nada.
     let bar = (!tune.length.is_zero()).then(|| {
@@ -148,9 +165,9 @@ fn tune<'a>(t: &'a Texts, tune: &'a Listening, cover: Option<&'a Handle>) -> Ele
 }
 
 /// O jogo aberto, em uma linha: qual é, à esquerda, e há quanto tempo, à direita.
-fn game<'a>(playing: &Playing, icon: Option<&Handle>) -> Element<'a, Message> {
-    let name = text(playing.name.clone()).size(13).font(fonts::BOLD);
-    let name = container(name.wrapping(text::Wrapping::None)).width(Fill).clip(true);
+fn game<'a>(playing: &Playing, icon: Option<&Handle>, is_still: bool) -> Element<'a, Message> {
+    let style = |it: iced::widget::Text<'a, iced::Theme>| it.size(13).font(fonts::BOLD);
+    let name = container(marquee(playing.name.clone(), style, is_still)).width(Fill);
     let time = caption(played(playing)).wrapping(text::Wrapping::None);
     let clock = icons::icon(Icon::Clock, 12.0, |c| c.secondary);
     let time = row![clock, time].spacing(5).align_y(Center);
@@ -237,9 +254,9 @@ impl<'a> Profile<'a> {
         let head = stack![wide, face, container(who).padding(beside)];
 
         let phrase = self.phrase.map(|phrase| text(phrase).size(12).line_height(1.2));
-        let game = self.playing.map(|(playing, icon)| game(playing, icon));
+        let game = self.playing.map(|(playing, icon)| game(playing, icon, self.is_still));
         let medal = super::medal::chips(self.t, &self.medals);
-        let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover));
+        let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover, self.is_still));
         let glimpse = self.glimpse.map(|it| glimpse(it, SMALL - 30.0));
         let has_first = medal.is_some() || phrase.is_some();
         let does = game.is_some() || tune.is_some() || glimpse.is_some() || watch.is_some();
@@ -329,8 +346,8 @@ impl<'a> Profile<'a> {
         let name =
             row![name.width(Fill)].push(self.is_me.then(|| pencil(self.t, Message::OpenProfile)));
         let status = mood_line(self.t, self.mood, f.offline);
-        let game = self.playing.map(|(playing, icon)| game(playing, icon));
-        let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover));
+        let game = self.playing.map(|(playing, icon)| game(playing, icon, self.is_still));
+        let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover, self.is_still));
         let copy = send(ProfileMessage::Copy);
         let copy = super::done::done(Icon::Copy, self.copied, f.copy, theme::CONTROL_SMALL, copy);
         let code = text(shown_id(self.key)).size(14).font(fonts::BOLD);

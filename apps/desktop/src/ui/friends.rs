@@ -14,6 +14,7 @@ use super::call::hinted;
 use super::chat::{ChatView, Pair};
 use super::fonts;
 use super::icons::Icon;
+use super::marquee::marquee;
 use super::menu::{Item, Target, spot, with_menu};
 use super::peek::{Whom, peek};
 use super::theme::{self, Kind, Pick, Voice};
@@ -473,9 +474,9 @@ impl<'a> FriendsView<'a> {
         let mood = live.and_then(|(_, live)| live.mood()).filter(|mood| mood.is_visible());
         let icon = live.and_then(|(key, _)| self.portraits.icon(Some(key)));
         let status = match live.and_then(|(_, live)| live.playing()) {
-            Some(playing) => Some(playing_line(playing, icon, 118.0)),
+            Some(playing) => Some(playing_line(playing, icon, 118.0, self.portraits.is_still)),
             None => match live.and_then(|(_, live)| live.listening()) {
-                Some(tune) => Some(tune_line(tune)),
+                Some(tune) => Some(tune_line(tune, self.portraits.is_still)),
                 None => {
                     let phrase = live.and_then(|(_, live)| live.phrase());
                     // Estar online ou fora já diz o nome do grupo, e a cor ao lado da foto.
@@ -588,7 +589,12 @@ impl<'a> FriendsView<'a> {
         let status = match live.playing() {
             Some(playing) => {
                 let width = if is_large { 240.0 } else { 95.0 };
-                playing_line(playing, self.portraits.icon(Some(key)), width)
+                playing_line(
+                    playing,
+                    self.portraits.icon(Some(key)),
+                    width,
+                    self.portraits.is_still,
+                )
             }
             None => {
                 let phrase = live.phrase().map(|it| phrase_line(it, 28));
@@ -664,9 +670,8 @@ pub fn phrase_line<'a>(phrase: &str, letters: usize) -> Element<'a, Message> {
 }
 
 /// A faixa que ele ouve, em uma linha.
-pub fn tune_line<'a>(tune: &Listening) -> Element<'a, Message> {
-    let name = caption(tune.title.clone()).wrapping(text::Wrapping::None);
-    let name = container(name.style(theme::tinted(|c| c.success))).clip(true).width(Fill);
+pub fn tune_line<'a>(tune: &Listening, is_still: bool) -> Element<'a, Message> {
+    let name = marquee(tune.title.clone(), active, is_still);
     row![player_mark(tune.player, 12.0), name].spacing(6).align_y(Center).into()
 }
 
@@ -697,14 +702,19 @@ pub fn game_mark<'a>(icon: Option<&Handle>, size: f32, usual: Pick) -> Element<'
     }
 }
 
-/// O jogo aberto e o tempo. O nome cede lugar antes do tempo, a partir de `width`.
+/// O nome do que se joga ou se ouve, em uma linha pequena.
+fn active<'a>(words: iced::widget::Text<'a, iced::Theme>) -> iced::widget::Text<'a, iced::Theme> {
+    words.size(12).font(fonts::MEDIUM).style(theme::tinted(|c| c.success))
+}
+
+/// O jogo aberto e o tempo. O nome cede lugar antes do tempo, a partir de `width`, e anda até o fim.
 pub fn playing_line<'a>(
     playing: &Playing,
     icon: Option<&Handle>,
     width: f32,
+    is_still: bool,
 ) -> Element<'a, Message> {
-    let name = caption(playing.name.clone()).wrapping(text::Wrapping::None);
-    let name = container(name.style(theme::tinted(|c| c.success))).clip(true);
+    let name = container(marquee(playing.name.clone(), active, is_still));
     let time = caption(played(playing)).wrapping(text::Wrapping::None);
     let size = if icon.is_some() { 16.0 } else { 13.0 };
     row![game_mark(icon, size, |c| c.success), name.max_width(width), time]

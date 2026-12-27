@@ -77,6 +77,17 @@ fn real_shot(
     tone: Tone,
     scale: f32,
 ) -> image::RgbaImage {
+    later_shot(element, size, tone, scale, std::time::Duration::ZERO)
+}
+
+/// O mesmo, depois deste tempo na tela.
+fn later_shot(
+    element: Element<'_, Message>,
+    size: Size,
+    tone: Tone,
+    scale: f32,
+    after: std::time::Duration,
+) -> image::RgbaImage {
     use iced::advanced::renderer::{Headless, Style};
     use iced::theme::Base;
     use iced_test::runtime::{UserInterface, user_interface::Cache};
@@ -87,7 +98,7 @@ fn real_shot(
     let mut renderer = iced_test::futures::futures::executor::block_on(new).unwrap();
     let mut screen = UserInterface::build(element, size, Cache::default(), &mut renderer);
     let (theme, away) = (theme::new(tone), iced::mouse::Cursor::Unavailable);
-    let redraw = iced::window::Event::RedrawRequested(std::time::Instant::now());
+    let redraw = iced::window::Event::RedrawRequested(std::time::Instant::now() + after);
     let clipboard = &mut iced::advanced::clipboard::Null;
     let events = [iced::Event::Window(redraw)];
     let _ = screen.update(&events, away, &mut renderer, clipboard, &mut Vec::new());
@@ -129,6 +140,97 @@ fn drawings_have_no_steps_at_any_scale() {
             }
         }
     }
+}
+
+/// A chamada dos membros com Leo, que é meu amigo, em um jogo de nome comprido, e eu em um curto.
+fn playing_circle(name: &str) -> (Circle, Portraits) {
+    let (leo, mut circle, mut icons) = (PublicKey([2; 32]), circle(), Portraits::default());
+    icons.set_icon(Some(leo), Some(game_points().into()));
+    let who = &mut circle.lives.get_mut(&leo).unwrap().snapshot.people[0];
+    who.playing = Some(Playing { name: name.into(), ..playing().clone() });
+    (circle, icons)
+}
+
+/// Nos membros, a frase não aparece mais, e quem joga tem o ícone do jogo à direita, com o nome ao parar o
+/// mouse. Só se sabe de mim e dos meus amigos.
+#[test]
+fn members_show_their_game_and_no_phrase() {
+    let t = Language::PortugueseBrazil.texts();
+    let (servers, mut hubs) = hub(nekoyobu_hub::Role::Member);
+    for member in &mut hubs.lives[0].state.members {
+        (member.online, member.phrase) = (true, "Só mais uma partida".into());
+    }
+    let (circle, icons) = playing_circle("Hades");
+    let (none, mine) = (Circle::default(), playing());
+    let page = |circle, mine| {
+        let mut view = hub_view(t, &servers, &hubs);
+        view.home.friends = friends(t, circle);
+        (view.home.playing, view.portraits) = (mine, &icons);
+        view.view(HubPage::Talk(0))
+    };
+    assert!(simulate(page(&circle, Some(mine)), USUAL).find("Só mais uma partida").is_err());
+    let shot = |circle, mine| real_shot(page(circle, mine), USUAL, Tone::Oled, 1.25);
+    let (all, only_me, nobody) =
+        (shot(&circle, Some(mine)), shot(&none, Some(mine)), shot(&none, None));
+    assert!(all != only_me && only_me != nobody);
+    if std::env::var_os("FOTOS").is_some() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+        all.save(folder.join("jogo-membros.png")).unwrap();
+    }
+}
+
+/// O nome do jogo e os da música que não cabem andam até o fim. O que cabe fica parado.
+#[test]
+#[ignore = "liga a animação no programa inteiro: rodar sozinho"]
+fn long_names_roll_to_the_end() {
+    super::motion::enable(true);
+    let t = Language::PortugueseBrazil.texts();
+    let game = |name: &str| Playing { name: name.into(), ..playing().clone() };
+    let long = game("Shovel Knight: Treasure Trove, Specter of Torment");
+    let short = game("Hades");
+    // Sem duração, não há a barra, que anda de verdade.
+    let length = std::time::Duration::ZERO;
+    let heard = nekoyobu_network::Listening { length, ..tune() };
+    let endless = nekoyobu_network::Listening {
+        title: "Uma faixa com um nome comprido demais para caber aqui".into(),
+        artist: "Os Gatos do Beco e a Orquestra da Meia-Noite de Santa Catarina".into(),
+        ..heard.clone()
+    };
+    let second = std::time::Duration::from_secs(1);
+    // O que há no cartão logo que ele abre, e depois de uns segundos.
+    let card = |playing, listening, is_still, time| {
+        let profile = Profile {
+            playing: Some((playing, None)),
+            listening: Some((listening, None)),
+            is_still,
+            ..stranger(t, false)
+        };
+        later_shot(profile.small(None), Size::new(320.0, 320.0), Tone::Oled, 1.25, second * time)
+    };
+    assert!(card(&long, &heard, false, 0) != card(&long, &heard, false, 4), "o jogo anda");
+    assert!(card(&short, &endless, false, 0) != card(&short, &endless, false, 4), "a faixa anda");
+    assert!(card(&short, &heard, false, 0) == card(&short, &heard, false, 4), "o que cabe, não");
+    // Com outro programa na frente, nada anda.
+    assert!(card(&long, &endless, true, 0) == card(&long, &endless, true, 4));
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+    let list = |name: &str, time| {
+        let (circle, icons) = playing_circle(name);
+        let home = Home { portraits: &icons, ..home(t) };
+        let friends = FriendsView { portraits: &icons, ..friends(t, &circle) };
+        later_shot(Home { friends, ..home }.view(), USUAL, Tone::Oled, 1.25, second * time)
+    };
+    let treasure = "Shovel Knight: Treasure Trove";
+    assert!(list(treasure, 0) != list(treasure, 4), "na lista de amigos também");
+    if std::env::var_os("FOTOS").is_some() {
+        for time in [0, 4] {
+            let save = |picture: image::RgbaImage, name: &str| {
+                picture.save(folder.join(format!("{name}-{time}.png"))).unwrap();
+            };
+            save(card(&long, &endless, false, time), "jogo-perfil");
+            save(list(treasure, time), "jogo-amigos");
+        }
+    }
+    super::motion::enable(false);
 }
 
 /// `ESCALA=antes cargo test -p nekoyobu real_size -- --ignored` deixa as fotos em `target/escala`.
@@ -179,6 +281,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         open: nobody(),
         here: None,
         game: None,
+        playing: None,
         tune: None,
         mood: Mood::Online,
         phrase: "",
@@ -212,7 +315,7 @@ fn playing() -> &'static Playing {
 }
 
 /// O ícone de um jogo, com as pontas transparentes.
-fn game_icon() -> Handle {
+fn game_points() -> Vec<u8> {
     let side = nekoyobu_network::GAME_ICON;
     let dot = |at: u32| {
         let (x, y) = (f64::from(at % side) - 19.5, f64::from(at / side) - 19.5);
@@ -220,7 +323,12 @@ fn game_icon() -> Handle {
         let is_eye = x.hypot(y) < 7.0;
         if is_eye { [255, 240, 120, alpha] } else { [40, 110, 235, alpha] }
     };
-    Handle::from_rgba(side, side, (0..side * side).flat_map(dot).collect::<Vec<_>>())
+    (0..side * side).flat_map(dot).collect()
+}
+
+fn game_icon() -> Handle {
+    let side = nekoyobu_network::GAME_ICON;
+    Handle::from_rgba(side, side, game_points())
 }
 
 /// A tela inicial, com a pergunta sobre uma sala por cima.
@@ -2535,6 +2643,7 @@ fn stranger(t: &'static Texts, is_bot: bool) -> Profile<'static> {
         has_friends: true,
         is_blocked: false,
         copied: None,
+        is_still: false,
     }
 }
 
@@ -5373,6 +5482,7 @@ fn photos() {
         has_friends: true,
         is_blocked: false,
         copied: None,
+        is_still: false,
     };
     for (name, t, dark, size, profile) in [
         ("perfil-amigo", pt, true, USUAL, shown(pt, Some(&wide), Some(Bond::Friends))),

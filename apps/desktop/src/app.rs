@@ -3543,6 +3543,7 @@ impl App {
             here: self.saved_as.as_deref().filter(|_| matches!(self.stage, Stage::Call(_))),
             friends: self.friends_view(),
             game: self.suggested_game().filter(|_| self.settings.video.suggest_games),
+            playing: self.my_playing(),
             tune: self.my_tune(),
             mood: self.mood(),
             phrase: self.phrase(),

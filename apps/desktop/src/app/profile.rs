@@ -348,6 +348,7 @@ impl App {
             has_friends: self.settings.interface.friends,
             is_blocked,
             copied: self.circle.copied,
+            is_still: self.portraits.is_still,
         }
     }
 }
