@@ -306,7 +306,7 @@ impl Job {
         }
         let output = self.format.output;
         let (intake, encoder, codec) = self.open(way, &messages)?;
-        let mut meter = (Instant::now(), 0_u32, Duration::ZERO);
+        let (mut meter, mut newest) = ((Instant::now(), 0_u32, Duration::ZERO), 0);
         let result = encoder.run(&received, messages, intake.returns(), &mut |ready| {
             // Escolhido pela pessoa, o processador não diz nada sobre a placa.
             if self.format.device != Device::Processor {
@@ -323,8 +323,9 @@ impl Job {
                 meter = (Instant::now(), 0, Duration::ZERO);
             }
             let age = clock::nanos(ready.arrived.elapsed());
-            let captured_at = clock::now().saturating_sub(age);
-            on_frame(Encoded { codec, data: ready.data.into(), captured_at });
+            // Uma repetição leva a hora de agora, e a imagem que esperava a vez chegou antes.
+            newest = newest.max(clock::now().saturating_sub(age));
+            on_frame(Encoded { codec, data: ready.data.into(), captured_at: newest });
             Ok(())
         });
         // O motivo da falha vale mais que o de não conseguir parar.

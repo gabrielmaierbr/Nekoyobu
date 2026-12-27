@@ -5,7 +5,7 @@
 #![allow(unsafe_code)]
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -20,7 +20,8 @@ use crate::capture::Device;
 use crate::codec::reduced;
 use crate::encoder::{Picture, fault};
 use crate::gpu::{Converter, card_of, create_device, create_picture, create_readable};
-use crate::texture::{End, Marks, SharedTexture, TextureRing};
+use crate::outlet::Outlet;
+use crate::texture::{End, Marks, TextureRing};
 use crate::{Frame, Result, Screen};
 
 /// Basta para reconhecer o que os outros veem, sem pesar na placa.
@@ -35,44 +36,6 @@ const INTERVAL_BY_MEMORY: Duration = Duration::from_millis(60);
 const AT_ONCE: usize = 2;
 /// Depois de uma falha, quanto esperar para tentar de novo.
 const AGAIN: Duration = Duration::from_secs(2);
-
-/// Entrega à janela cada imagem que a placa terminou.
-struct Outlet {
-    /// Quem espera a placa é outra thread: a captura não pode parar.
-    ready: Sender<(Arc<SharedTexture>, End)>,
-    /// Quantas a placa ainda não terminou.
-    waiting: Arc<AtomicUsize>,
-}
-
-impl Outlet {
-    fn new(size: (u32, u32), screen: Arc<Screen>) -> Self {
-        let (ready, pictures) = channel::<(Arc<SharedTexture>, End)>();
-        let waiting = Arc::new(AtomicUsize::new(0));
-        let left = waiting.clone();
-        thread::spawn(move || {
-            for (texture, end) in pictures {
-                if end.wait().is_ok() {
-                    let frame = Frame { size, texture, captured_at: clock::now() };
-                    screen.publish(frame, Duration::ZERO);
-                }
-                left.fetch_sub(1, Ordering::Relaxed);
-            }
-        });
-        Self { ready, waiting }
-    }
-
-    fn is_full(&self) -> bool {
-        self.waiting.load(Ordering::Relaxed) >= AT_ONCE
-    }
-
-    /// Sem textura livre, a janela ainda desenha as anteriores.
-    fn send(&self, written: Option<(Arc<SharedTexture>, End)>) {
-        if let Some(picture) = written {
-            self.waiting.fetch_add(1, Ordering::Relaxed);
-            let _ = self.ready.send(picture);
-        }
-    }
-}
 
 /// Dentro da placa que desenha a janela.
 struct Direct {
@@ -90,7 +53,7 @@ impl Direct {
         }
         let size = reduced(sent, LARGEST);
         Ok(Self {
-            outlet: Outlet::new(size, screen),
+            outlet: Outlet::new(screen, AT_ONCE),
             ring: TextureRing::long(device, context)?,
             converter: Converter::to_smaller_rgb(device, context, sent, size)?,
             size,
@@ -100,8 +63,8 @@ impl Direct {
     fn show(&mut self, sent: &ID3D11Texture2D) -> Result<()> {
         if !self.outlet.is_full() {
             let converter = &self.converter;
-            self.outlet
-                .send(self.ring.write_later(self.size, |to| converter.convert(sent, 0, to))?);
+            let written = self.ring.write_later(self.size, |to| converter.convert(sent, 0, to))?;
+            self.outlet.send(self.size, written, None);
         }
         Ok(())
     }

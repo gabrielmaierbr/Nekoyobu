@@ -24,6 +24,8 @@ mod ink;
 mod mirror;
 #[cfg(windows)]
 mod nvenc;
+#[cfg(windows)]
+mod outlet;
 mod pace;
 #[cfg(windows)]
 mod plain;

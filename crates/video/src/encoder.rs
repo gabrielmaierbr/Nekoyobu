@@ -390,7 +390,8 @@ impl Transform {
         }
 
         let mut waiting: VecDeque<Frame> = VecDeque::new();
-        let mut encoding: VecDeque<Frame> = VecDeque::new();
+        // Cada um com a marca que foi com ele.
+        let mut encoding: VecDeque<(i64, Frame)> = VecDeque::new();
         let mut last: Option<Picture> = None;
         let (mut requests, mut sent, mut ending) = (0, 0_i64, false);
         // Desde quando a placa deve a primeira imagem. Algumas aceitam tudo e não entregam nada.
@@ -428,9 +429,13 @@ impl Transform {
                     if fault("calar").is_err() {
                         continue;
                     }
-                    let Some(data) = self.take_output()? else { continue };
+                    let Some((data, mark)) = self.take_output()? else { continue };
                     has_worked = true;
-                    let frame = encoding.pop_front().ok_or("saída sem quadro correspondente")?;
+                    for skipped in encoding.drain(..skipped(&encoding, mark)) {
+                        inbox.give_back(skipped.1.picture);
+                    }
+                    let (_, frame) =
+                        encoding.pop_front().ok_or("saída sem quadro correspondente")?;
                     if let Some(previous) = last.replace(frame.picture) {
                         inbox.give_back(previous);
                     }
@@ -442,8 +447,8 @@ impl Transform {
             while requests > 0
                 && let Some(frame) = waiting.pop_front()
             {
-                self.send(frame.picture.on_card()?, sent)?;
-                encoding.push_back(frame);
+                let mark = self.send(frame.picture.on_card()?, sent)?;
+                encoding.push_back((mark, frame));
                 sent += 1;
                 requests -= 1;
             }
@@ -467,25 +472,27 @@ impl Transform {
         }
     }
 
-    fn send(&self, texture: &ID3D11Texture2D, index: i64) -> Result<()> {
+    /// Devolve a marca que vai com a imagem e volta com o vídeo dela.
+    fn send(&self, texture: &ID3D11Texture2D, index: i64) -> Result<i64> {
         let fps = i64::from(self.settings.fps);
+        let mark = index * TICKS_PER_SECOND / fps;
         // SAFETY: a textura fica reservada em `encoding` até a saída correspondente.
         unsafe {
             let buffer = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, texture, 0, false)?;
             buffer.SetCurrentLength(buffer.GetMaxLength()?)?;
             let sample = MFCreateSample()?;
             sample.AddBuffer(&buffer)?;
-            sample.SetSampleTime(index * TICKS_PER_SECOND / fps)?;
+            sample.SetSampleTime(mark)?;
             sample.SetSampleDuration(TICKS_PER_SECOND / fps)?;
             fault("codificar")
                 .and_then(|()| self.transform.ProcessInput(0, &sample, 0))
                 .map_err(at("entregar a imagem à placa"))?;
         }
-        Ok(())
+        Ok(mark)
     }
 
     /// `None` quando o codificador só avisou que mudou o formato de saída.
-    fn take_output(&self) -> Result<Option<Vec<u8>>> {
+    fn take_output(&self) -> Result<Option<(Vec<u8>, i64)>> {
         // SAFETY: o codificador de placa fornece a amostra. Ela sai de `ManuallyDrop` uma vez,
         // e a memória do pacote só é lida entre `Lock` e `Unlock`.
         unsafe {
@@ -509,9 +516,15 @@ impl Transform {
             packet.Lock(&raw mut data, None, Some(&raw mut len))?;
             let bytes = std::slice::from_raw_parts(data, len as usize).to_vec();
             packet.Unlock()?;
-            Ok(Some(bytes))
+            Ok(Some((bytes, sample.GetSampleTime().unwrap_or(-1))))
         }
     }
+}
+
+/// Quantos quadros a placa pulou antes deste. Sem descontá-los, cada um deixava os seguintes com a
+/// hora do anterior, e a imagem dele nunca voltava para a captura.
+fn skipped<T>(encoding: &VecDeque<(i64, T)>, mark: i64) -> usize {
+    encoding.iter().position(|(sent, _)| *sent == mark).unwrap_or(0)
 }
 
 /// Quadro codificado, pronto para enviar.
@@ -653,7 +666,16 @@ fn configure(transform: &IMFTransform, encoder: &str, settings: &Settings) {
 
 #[cfg(test)]
 mod tests {
-    use super::wants_low_latency_flag;
+    use super::{skipped, wants_low_latency_flag};
+
+    #[test]
+    fn a_skipped_picture_does_not_delay_the_next_ones() {
+        let encoding = [(0, 'a'), (166_666, 'b'), (333_333, 'c')].into();
+        assert_eq!(skipped(&encoding, 0), 0);
+        assert_eq!(skipped(&encoding, 333_333), 2);
+        // Uma placa que muda as marcas: vale a ordem.
+        assert_eq!(skipped(&encoding, 7), 0);
+    }
 
     #[test]
     fn low_latency_flag_is_off_only_on_amd() {

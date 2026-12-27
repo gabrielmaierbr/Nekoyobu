@@ -1,6 +1,7 @@
 //! Decodificação na placa de vídeo pelo Media Foundation.
 #![allow(unsafe_code)]
 
+use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
 
 use windows::Win32::Graphics::Direct3D11::{
@@ -24,7 +25,41 @@ pub struct Decoded {
     pub coded: (u32, u32),
     pub visible: (u32, u32),
     /// O mesmo valor entregue em [`Decoder::decode`].
-    pub time: i64,
+    pub captured_at: u64,
+}
+
+/// Quando foi captado cada quadro que ainda está no decodificador.
+///
+/// O do Windows recebe só a ordem deles, e não a hora: se ela volta um pouco para trás, o de AV1
+/// passa a inventar as seguintes, e o atraso mostrado deixa de valer.
+#[derive(Debug, Default)]
+struct Inside {
+    order: i64,
+    frames: VecDeque<(i64, u64)>,
+}
+
+impl Inside {
+    /// Um trigésimo de segundo por quadro, em unidades do Media Foundation.
+    const STEP: i64 = 333_333;
+    /// Quadros que nunca saem não se acumulam.
+    const MOST: usize = 64;
+
+    /// A marca a entregar com o quadro.
+    fn enter(&mut self, captured_at: u64) -> i64 {
+        self.order += Self::STEP;
+        if self.frames.len() == Self::MOST {
+            self.frames.pop_front();
+        }
+        self.frames.push_back((self.order, captured_at));
+        self.order
+    }
+
+    /// Os anteriores ao que saiu não saem mais. Com uma marca estranha, vale o mais novo.
+    fn leave(&mut self, mark: i64) -> u64 {
+        let found = self.frames.iter().position(|(order, _)| *order == mark);
+        let index = found.unwrap_or(self.frames.len().saturating_sub(1));
+        self.frames.drain(..(index + 1).min(self.frames.len())).next_back().map_or(0, |it| it.1)
+    }
 }
 
 pub struct Decoder {
@@ -32,6 +67,7 @@ pub struct Decoder {
     /// O decodificador usa o gerente enquanto existir.
     _manager: IMFDXGIDeviceManager,
     visible: (u32, u32),
+    inside: Inside,
 }
 
 /// Se esta placa e este Windows decodificam o formato.
@@ -92,7 +128,8 @@ impl Decoder {
             // Valor provisório. O tamanho real vem no próprio vídeo.
             kind.SetUINT64(&MF_MT_FRAME_SIZE, (1920 << 32) | 1080)?;
             transform.SetInputType(0, &kind, 0)?;
-            let mut decoder = Self { transform, _manager: manager, visible: (0, 0) };
+            let mut decoder =
+                Self { transform, _manager: manager, visible: (0, 0), inside: Inside::default() };
             decoder.choose_output()?;
             decoder.transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             decoder.transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
@@ -130,10 +167,11 @@ impl Decoder {
     pub fn decode(
         &mut self,
         data: &[u8],
-        time: i64,
+        captured_at: u64,
         on_frame: &mut dyn FnMut(Decoded) -> Result<()>,
     ) -> Result<()> {
         let len = u32::try_from(data.len())?;
+        let time = self.inside.enter(captured_at);
         // SAFETY: `data` é copiado para um buffer do tamanho dele, entre `Lock` e `Unlock`.
         unsafe {
             let buffer = MFCreateMemoryBuffer(len)?;
@@ -182,14 +220,35 @@ impl Decoder {
                 let texture = ID3D11Texture2D::from_raw(raw);
                 let mut description = D3D11_TEXTURE2D_DESC::default();
                 texture.GetDesc(&raw mut description);
+                let captured_at = self.inside.leave(sample.GetSampleTime()?);
                 return Ok(Some(Decoded {
                     slice: buffer.GetSubresourceIndex()?,
                     coded: (description.Width, description.Height),
                     visible: self.visible,
-                    time: sample.GetSampleTime()?,
+                    captured_at,
                     texture,
                 }));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Inside;
+
+    #[test]
+    fn each_picture_keeps_its_own_time() {
+        let mut inside = Inside::default();
+        // A hora pode voltar: a marca nunca volta.
+        let marks = [500, 900, 700, 1000].map(|at| inside.enter(at));
+        assert!(marks.is_sorted_by(|a, b| a < b));
+        assert_eq!(inside.leave(marks[0]), 500);
+        // Um quadro que não saiu não empurra os seguintes.
+        assert_eq!(inside.leave(marks[2]), 700);
+        assert_eq!(inside.leave(marks[3]), 1000);
+        let _ = inside.enter(1200);
+        assert_eq!(inside.leave(-1), 1200);
+        assert_eq!(inside.leave(-1), 0);
     }
 }

@@ -5,12 +5,12 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nekoyobu_clock as clock;
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext};
 
 use crate::decoder::{Decoded, Decoder};
-use crate::frame::{Frame, Screen};
+use crate::frame::Screen;
 use crate::gpu::{Converter, create_device};
+use crate::outlet::Outlet;
 use crate::texture::TextureRing;
 use crate::{Codec, Packet, Result};
 
@@ -20,6 +20,9 @@ const ADAPTER_LIMIT: Duration = Duration::from_secs(5);
 const REPAIR_EVERY: Duration = Duration::from_millis(300);
 /// Fila maior que isto quer dizer que a placa não acompanha.
 const MAX_QUEUE: usize = 30;
+/// Quantas imagens a placa desenha ao mesmo tempo. Esperar cada uma antes de abrir a seguinte
+/// acumulava meio segundo de atraso em quem assistia com um jogo pesado aberto.
+const AT_ONCE: usize = 5;
 
 /// Recebe os quadros de uma tela. Descartar encerra.
 #[derive(Clone)]
@@ -45,14 +48,20 @@ impl Viewer {
     }
 }
 
-fn run(first: Packet, packets: &Receiver<Packet>, screen: &Screen, ask: &impl Fn()) -> Result<()> {
+fn run(
+    first: Packet,
+    packets: &Receiver<Packet>,
+    screen: &Arc<Screen>,
+    ask: &impl Fn(),
+) -> Result<()> {
     let limit = Instant::now() + ADAPTER_LIMIT;
     while Screen::window_adapter().is_none() && Instant::now() < limit {
         thread::sleep(Duration::from_millis(5));
     }
     let (device, context) = create_device(Screen::window_adapter())?;
-    let ring = TextureRing::new(&device, &context)?;
-    let painter = Painter { ring, device, context, converter: None };
+    let ring = TextureRing::long(&device, &context)?;
+    let outlet = Outlet::new(screen.clone(), AT_ONCE);
+    let painter = Painter { ring, outlet, device, context, converter: None };
     let mut player = Player { painter, decoder: None, is_lost: true, asked: None };
     player.play(&first, screen, ask)?;
     while let Ok(packet) = packets.recv() {
@@ -89,9 +98,8 @@ impl Player {
                 self.decoder = Some((packet.codec, decoder));
             }
             if let Some((_, decoder)) = &mut self.decoder {
-                let time = i64::try_from(packet.captured_at / 100)?;
-                let show = &mut |frame: Decoded| self.painter.show(&frame, screen);
-                if let Err(error) = decoder.decode(&packet.data, time, show) {
+                let show = &mut |frame: Decoded| self.painter.show(&frame);
+                if let Err(error) = decoder.decode(&packet.data, packet.captured_at, show) {
                     screen.fail(error.to_string());
                     self.decoder = None;
                     self.is_lost = true;
@@ -113,11 +121,16 @@ struct Painter {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     ring: TextureRing,
+    outlet: Outlet,
     converter: Option<(Sizes, Converter)>,
 }
 
 impl Painter {
-    fn show(&mut self, frame: &Decoded, screen: &Screen) -> Result<()> {
+    fn show(&mut self, frame: &Decoded) -> Result<()> {
+        // A placa não dá conta de mostrar todas: esta só serve para abrir as próximas.
+        if self.outlet.is_full() {
+            return Ok(());
+        }
         let sizes = (frame.coded, frame.visible);
         if self.converter.as_ref().is_none_or(|(old, _)| *old != sizes) {
             let converter =
@@ -125,14 +138,10 @@ impl Painter {
             self.converter = Some((sizes, converter));
         }
         let Some((_, converter)) = &self.converter else { return Ok(()) };
-        let texture = self.ring.write(frame.visible, |target| {
+        let written = self.ring.write_later(frame.visible, |target| {
             converter.convert(&frame.texture, frame.slice, target)
         })?;
-        // A janela ainda usa todas as texturas: este quadro fica para trás.
-        let Some(texture) = texture else { return Ok(()) };
-        let captured_at = u64::try_from(frame.time).unwrap_or(0) * 100;
-        let delay = Duration::from_nanos(clock::now().saturating_sub(captured_at));
-        screen.publish(Frame { size: frame.visible, texture, captured_at }, delay);
+        self.outlet.send(frame.visible, written, Some(frame.captured_at));
         Ok(())
     }
 }
