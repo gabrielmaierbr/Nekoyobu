@@ -125,7 +125,7 @@ jobs:
           retention-days: 7
       - name: Lançamento de mentira
         run: |
-          mkdir -p prova/lancamento; echo nada | tee prova/Nekoyobu.exe prova/nekoyobu-servidor > prova/nekoyobu-servidor.exe; key=$RUNNER_TEMP/teste.key
+          mkdir -p prova/lancamento dist/aeri/Aeri; echo nada > dist/aeri/Aeri/ytm-rs.exe; echo nada | tee prova/Nekoyobu.exe prova/nekoyobu-servidor > prova/nekoyobu-servidor.exe; key=$RUNNER_TEMP/teste.key
           cargo run -q --release --locked -p nekoyobu-updater --example release -- key "$key" > prova/publica
           export NEKO_TEST_KEY=$(cat prova/publica)
           export NEKO_TEST_RELEASES=http://127.0.0.1:8799 NEKO_TEST_VERSION=0.20.0

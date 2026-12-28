@@ -251,6 +251,7 @@ mod tests {
 
     /// O que sai para os outros é igual, com ele quase mudo aqui ou não.
     #[test]
+    #[cfg(windows)]
     #[ignore = "toca um apito baixo e precisa do ffplay"]
     fn a_hushed_program_goes_out_whole() {
         let mut play = std::process::Command::new("ffplay")
@@ -293,6 +294,7 @@ mod tests {
 
     /// Quase mudo aqui, um programa ainda chega à captura, só que baixo.
     #[test]
+    #[cfg(windows)]
     #[ignore = "toca um apito baixo e precisa do ffplay"]
     fn a_hushed_program_is_still_heard() {
         let mut play = std::process::Command::new("ffplay")

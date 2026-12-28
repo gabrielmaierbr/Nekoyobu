@@ -78,7 +78,7 @@ jobs:
           pkill -x Nekoyobu; sleep 2
       - name: Troca a si mesmo
         run: |
-          mkdir -p prova/lancamento velho/Data/Settings; key=$RUNNER_TEMP/teste.key
+          mkdir -p prova/lancamento velho/Data/Settings dist/aeri/Aeri; echo nada > dist/aeri/Aeri/ytm-rs.exe; key=$RUNNER_TEMP/teste.key
           echo nada | tee prova/Nekoyobu.exe prova/Nekoyobu.AppImage prova/nekoyobu-servidor > prova/nekoyobu-servidor.exe
           export NEKO_TEST_KEY=$(cargo run -q --release --locked -p nekoyobu-updater --example release -- key "$key")
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' apps/desktop/Cargo.toml | head -1)
