@@ -159,9 +159,10 @@ pub enum HubMessage {
     MoveCategory(i64, Option<i64>),
     /// Em um servidor da lista, põe este canal em uma categoria, ou fora de todas.
     Place(usize, Sign, Option<i64>),
-    /// Recolhe ou abre este canal de voz do servidor da lista. `None`: todos.
-    Shut(usize, Option<i64>),
-    /// Abre ou fecha uma categoria na lista de canais.
+    /// Esconde ou mostra as pessoas deste canal de voz do servidor da lista.
+    Shut(usize, i64),
+    /// Abre ou fecha uma categoria na lista de canais, ou os que não estão em nenhuma:
+    /// [`SavedServer::TEXTS`] e [`SavedServer::VOICES`].
     Fold(usize, i64),
     NewGrade(String),
     AddGrade,
@@ -1503,15 +1504,11 @@ impl App {
                 }
             }
             HubMessage::Shut(index, id) => {
-                let Some(live) = self.hubs.lives.get(index) else { return Task::none() };
-                let all: Vec<_> = live.state.voices.iter().map(|voice| voice.id).collect();
                 let shut = &mut self.settings.servers[index].shut;
-                match id {
-                    Some(id) if shut.contains(&id) => shut.retain(|it| *it != id),
-                    Some(id) => shut.push(id),
-                    // Todos de uma vez: se já estão recolhidos, abre todos.
-                    None if all.iter().all(|id| shut.contains(id)) => shut.clear(),
-                    None => *shut = all,
+                if shut.contains(&id) {
+                    shut.retain(|it| *it != id);
+                } else {
+                    shut.push(id);
                 }
                 self.persist();
             }

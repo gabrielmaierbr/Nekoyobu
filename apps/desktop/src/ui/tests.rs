@@ -768,6 +768,31 @@ fn sorted_hub() -> (Vec<SavedServer>, Hubs) {
     (servers, hubs)
 }
 
+/// Voz recolhe os canais de voz como uma categoria, com imagem de fundo ou não: só sobra onde há gente. O
+/// título continua ali, com quantos são, para abrir de novo.
+#[test]
+fn voice_channels_fold_under_their_title() {
+    let t = Language::PortugueseBrazil.texts();
+    let (mut servers, mut hubs) = hub(nekoyobu_hub::Role::Member);
+    hubs.page = Some(HubPage::Talk(0));
+    let title = format!("{} · 2", t.hub.voices.to_uppercase());
+    let has = |servers: &[SavedServer], hubs: &Hubs, name: &str| {
+        let page = hub_view(t, servers, hubs).view(HubPage::Talk(0));
+        simulate(page, USUAL).find(name).is_ok()
+    };
+    assert!(has(&servers, &hubs, "voz") && has(&servers, &hubs, "jogos"));
+    servers[0].folded = vec![SavedServer::VOICES];
+    assert!(has(&servers, &hubs, "voz") && !has(&servers, &hubs, "jogos"), "só onde há gente");
+    assert!(has(&servers, &hubs, "# memes"), "os de texto não mudam");
+    for voice in &mut hubs.lives[0].state.voices {
+        voice.people.clear();
+    }
+    assert!(!has(&servers, &hubs, "voz") && has(&servers, &hubs, &title));
+    let page = hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
+    let sent = click(page, USUAL, &title);
+    assert!(matches!(sent[..], [Message::Hub(HubMessage::Fold(0, SavedServer::VOICES))]));
+}
+
 /// O título abre e fecha, uma fechada ainda mostra onde há gente, e cada canal muda pelo menu.
 #[test]
 fn categories_fold_and_channels_move_between_them() {
@@ -882,9 +907,13 @@ fn a_voice_channel_hides_who_is_in_it() {
                 matches!(sent[..], [Message::Hub(HubMessage::JoinVoice(0, id))] if id == voice)
             );
             let sent = click(list(), USUAL, &format!("{} · 2", t.hub.voices.to_uppercase()));
-            assert!(matches!(sent[..], [Message::Hub(HubMessage::Shut(0, None))]), "{sent:?}");
+            assert!(
+                matches!(sent[..], [Message::Hub(HubMessage::Fold(0, SavedServer::VOICES))]),
+                "{sent:?}"
+            );
             let by_key = keyboard::sent_by(list(), USUAL);
-            let is_arrow = |it: &Message| matches!(it, Message::Hub(HubMessage::Shut(0, Some(id))) if *id == voice);
+            let is_arrow =
+                |it: &Message| matches!(it, Message::Hub(HubMessage::Shut(0, id)) if *id == voice);
             assert!(by_key.iter().any(is_arrow));
             let label = if is_shut { t.hub.voice_open } else { t.hub.voice_shut };
             let view = hub_view(t, &servers, &hubs);
@@ -2772,14 +2801,15 @@ fn friends_channels_and_members_can_be_found() {
     circle.seek = "ninguém assim".into();
     assert!(has(&circle, t.friends.nobody));
 
-    let (servers, mut hubs) = hub(nekoyobu_hub::Role::Member);
+    let (mut servers, mut hubs) = hub(nekoyobu_hub::Role::Member);
     hubs.page = Some(HubPage::Talk(0));
-    let has = |hubs: &Hubs, name: &str| {
-        let page = hub_view(t, &servers, hubs).view(HubPage::Talk(0));
+    let open = |servers: &[SavedServer], hubs: &Hubs, name: &str| {
+        let page = hub_view(t, servers, hubs).view(HubPage::Talk(0));
         simulate(page, USUAL).find(name).is_ok()
     };
-    assert!(has(&hubs, "# geral") && has(&hubs, "# memes"));
-    hubs.shut_parts.insert("textos 0".into());
+    assert!(open(&servers, &hubs, "# geral") && open(&servers, &hubs, "# memes"));
+    servers[0].folded = vec![SavedServer::TEXTS];
+    let has = |hubs: &Hubs, name: &str| open(&servers, hubs, name);
     assert!(!has(&hubs, "# memes"), "recolhido, sem nada por ler");
     hubs.seek_room = Some("MÊM".into());
     assert!(has(&hubs, "# memes") && !has(&hubs, "# geral"));

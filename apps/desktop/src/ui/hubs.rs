@@ -887,7 +887,7 @@ impl<'a> HubView<'a> {
         let shut = match of {
             Sign::Voice(id) => {
                 let label = if self.is_shut(index, id) { t.voice_open } else { t.voice_shut };
-                Some(Item::Action(label, send(HubMessage::Shut(index, Some(id)))))
+                Some(Item::Action(label, send(HubMessage::Shut(index, id))))
             }
             _ => None,
         };
@@ -1117,7 +1117,7 @@ impl<'a> HubView<'a> {
                 .padding(0)
                 .width(24)
                 .height(24)
-                .on_press(send(HubMessage::Shut(index, Some(voice.id))));
+                .on_press(send(HubMessage::Shut(index, voice.id)));
             let t = &self.t.hub;
             let arrow = hinted(arrow, if is_shut { t.voice_open } else { t.voice_shut });
             container(arrow).align_right(Fill).center_y(Fill).padding(Padding::ZERO.right(3))

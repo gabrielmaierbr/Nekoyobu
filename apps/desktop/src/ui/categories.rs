@@ -63,12 +63,12 @@ impl<'a> HubView<'a> {
             if is_seeking && texts.is_empty() && voices.is_empty() {
                 continue;
             }
-            let loose = format!("textos {index}");
-            let is_shut = match category {
-                Some(category) => saved.folded.contains(&category.id),
-                None => self.hubs.shut_parts.contains(&loose),
+            let is_folded = |id: i64| saved.folded.contains(&id) && !is_free && !is_seeking;
+            // Sem categoria, os de texto e os de voz se recolhem cada um por si.
+            let (folded, folds_voices) = match category {
+                Some(category) => (is_folded(category.id), is_folded(category.id)),
+                None => (is_folded(SavedServer::TEXTS), is_folded(SavedServer::VOICES)),
             };
-            let folded = is_shut && !is_free && !is_seeking;
             match category {
                 Some(category) => {
                     let count = texts.len() + voices.len();
@@ -76,25 +76,24 @@ impl<'a> HubView<'a> {
                 }
                 None if !texts.is_empty() => {
                     let head = format!("{} · {}", t.texts, texts.len());
-                    let press = send(HubMessage::ShutPart(loose));
+                    let press = send(HubMessage::Fold(index, SavedServer::TEXTS));
                     rows.push(Row::Other(super::sheet::folding(head, folded, press).into()));
                 }
                 None => {}
             }
             let voice_count = voices.len();
-            let has_people = |it: &VoiceChannel| !it.people.is_empty() || category.is_none();
             // Fechada, só o que pede atenção: o que há por ler, onde estou e onde há gente.
             let texts: Vec<_> = texts
                 .into_iter()
                 .filter(|it| !folded || self.stands_out(saved, live, it))
                 .collect();
             let voices: Vec<_> =
-                voices.into_iter().filter(|it| !folded || has_people(it)).collect();
+                voices.into_iter().filter(|it| !folds_voices || !it.people.is_empty()).collect();
             let text_rows =
                 texts.iter().map(|it| hubs::text_room(self, (index, saved, live), it, is_free));
-            let has_voice_head = category.is_none() && !voices.is_empty();
-            let voice_head =
-                has_voice_head.then(|| Row::Other(self.voices_head(index, live, voice_count)));
+            let has_voice_head = category.is_none() && voice_count > 0;
+            let voice_head = has_voice_head
+                .then(|| Row::Other(self.voices_head(index, voice_count, folds_voices)));
             if is_free {
                 let ids: Vec<_> = texts.iter().map(|it| it.id).collect();
                 rows.push(Row::Other(
@@ -127,11 +126,11 @@ impl<'a> HubView<'a> {
         carry.into()
     }
 
-    /// O título dos canais de voz, que recolhe e abre todos de uma vez.
-    fn voices_head(self, index: usize, live: &HubLive, count: usize) -> Element<'a, Message> {
-        let is_shut = live.state.voices.iter().all(|it| self.is_shut(index, it.id));
+    /// O título dos canais de voz sem categoria, que os recolhe como uma.
+    fn voices_head(self, index: usize, count: usize, is_folded: bool) -> Element<'a, Message> {
         let head = format!("{} · {count}", self.t.hub.voices);
-        let head = super::sheet::folding(head, is_shut, send(HubMessage::Shut(index, None)));
+        let press = send(HubMessage::Fold(index, SavedServer::VOICES));
+        let head = super::sheet::folding(head, is_folded, press);
         container(head).padding(Padding::ZERO.top(8)).into()
     }
 
