@@ -13,7 +13,7 @@ Um programa gratuito e de código aberto para conversar por voz, tela, câmera e
 ## O que o autor não tem
 
 - Mensagens, imagens, arquivos, voz, telas ou câmeras.
-- Lista de usuários, de salas ou de amigos.
+- Lista de quem usa o programa, de salas ou de amigos. **A exceção são as insígnias:** o computador do autor guarda o ID de quem recebeu uma e o número dela, sem nome nem IP.
 - Nome, e-mail, telefone ou documento de quem usa.
 - Histórico de acessos ou de IPs.
 
