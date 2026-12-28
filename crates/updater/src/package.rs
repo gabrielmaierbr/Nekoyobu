@@ -10,7 +10,8 @@ use zip::{DateTime, ZipArchive, ZipWriter};
 
 use crate::{MAX_PACKAGE, Result};
 
-/// Junta o programa e os outros arquivos em `package`, todos direto na pasta `folder`.
+/// Junta o programa e os outros arquivos em `package`, todos direto na pasta `folder`. Dos outros, uma
+/// pasta vai inteira, com o nome dela.
 ///
 /// # Errors
 /// Quando um arquivo não pode ser lido, ou o pacote não pode ser gravado.
@@ -22,6 +23,10 @@ pub fn pack(folder: &str, program: &Path, others: &[&Path], package: &Path) -> R
     if program.is_dir() {
         let name = program.file_name().and_then(|name| name.to_str()).ok_or("pasta sem nome")?;
         add_folder(&mut zip, program, &format!("{folder}/{name}"))?;
+    }
+    for other in others.iter().filter(|other| other.is_dir()) {
+        let name = other.file_name().and_then(|name| name.to_str()).ok_or("pasta sem nome")?;
+        add_folder(&mut zip, other, &format!("{folder}/{name}"))?;
     }
     for file in std::iter::once(&program).chain(others).filter(|file| !file.is_dir()) {
         // No Linux só abre o que tiver permissão, e ela vai no pacote.

@@ -51,6 +51,9 @@ pub struct Now {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     Missing,
+    /// Falta no Windows o componente da Microsoft sem o qual o Aeri não abre. A GPL não deixa levá-lo
+    /// junto com ele.
+    NoRuntime,
     /// O Aeri da pessoa já usa o único endereço do controle remoto.
     Busy,
     NoAnswer,
@@ -66,6 +69,7 @@ impl Fault {
     pub const fn words(self, t: &RadioTexts) -> &'static str {
         match self {
             Self::Missing => t.missing,
+            Self::NoRuntime => t.no_runtime,
             Self::Busy => t.busy,
             Self::NoAnswer => t.no_answer,
             Self::Closed => t.closed,
@@ -176,6 +180,9 @@ impl Radio {
             return Err(Fault::Busy);
         }
         let program = program().ok_or(Fault::Missing)?;
+        if !has_runtime() {
+            return Err(Fault::NoRuntime);
+        }
         let profile = data.join("Aeri");
         prepare(&profile).map_err(|_| Fault::Closed)?;
         let mut open = Command::new(program);
@@ -262,6 +269,18 @@ fn program() -> Option<PathBuf> {
     [Some(beside), installed].into_iter().flatten().find(|it| it.is_file())
 }
 
+/// Sem isto, o Windows mostraria um erro por cima de tudo ao abrir o Aeri.
+fn has_runtime() -> bool {
+    let Some(system) = std::env::var_os("SystemRoot").filter(|_| cfg!(windows)) else {
+        return true;
+    };
+    has_runtime_in(&Path::new(&system).join("System32"))
+}
+
+fn has_runtime_in(system: &Path) -> bool {
+    ["vcruntime140.dll", "vcruntime140_1.dll"].iter().all(|name| system.join(name).is_file())
+}
+
 /// As preferências dele: o controle remoto ligado, e nada tocando além do que se pediu.
 fn prepare(profile: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(profile)?;
@@ -271,6 +290,9 @@ fn prepare(profile: &Path) -> std::io::Result<()> {
         ("volume", "0.6"),
         ("log_volume", "1"),
         ("autostart", "off"),
+        // Quem escolhe a versão dele é o Nekoyobu, que a prova antes.
+        ("auto_update", "0"),
+        ("listening_history", "0"),
         ("discord_enabled", "0"),
         // O Windows não o mostra, e o meu perfil também não: só conta o Aeri que a pessoa abriu.
         ("media_controls", "0"),
@@ -497,6 +519,17 @@ mod tests {
         assert_eq!(nudge(&stopped), Some(Order::Pause));
         assert_eq!(nudge(&Now { up_next: vec![song], ..stopped.clone() }), Some(Order::Next));
         assert_eq!(nudge(&Now { playing: true, ..stopped }), None);
+    }
+
+    #[test]
+    fn a_missing_piece_of_windows_is_noticed() {
+        let system = std::env::temp_dir().join(format!("nekoyobu-sistema-{}", std::process::id()));
+        std::fs::create_dir_all(&system).unwrap();
+        std::fs::write(system.join("vcruntime140.dll"), "").unwrap();
+        assert!(!has_runtime_in(&system));
+        std::fs::write(system.join("vcruntime140_1.dll"), "").unwrap();
+        assert!(has_runtime_in(&system));
+        std::fs::remove_dir_all(system).unwrap();
     }
 
     /// O Aeri de verdade: abre escondido, toca, passa para a seguinte e fecha.

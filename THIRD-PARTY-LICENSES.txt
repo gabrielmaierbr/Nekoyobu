@@ -546,6 +546,7 @@ zune-core 0.4.12, de None — MIT OR Apache-2.0 OR Zlib — texto padrão desta 
 zune-core 0.5.5 — MIT OR Apache-2.0 OR Zlib — [5], [303], [304]
 zune-jpeg 0.4.21, de caleb <etemesicaleb@gmail.com> — MIT OR Apache-2.0 OR Zlib — texto padrão desta licença
 zune-jpeg 0.5.17 — MIT OR Apache-2.0 OR Zlib — [5], [303], [304]
+Aeri 0.5.1, de grapedjuice, sem mudanças, na pasta Aeri do programa para Windows (código em https://github.com/grapedjuice/aeri/tree/v0.5.1) — GPL-3.0-only — texto padrão desta licença
 Figtree (fonte) — OFL-1.1 — [305]
 Fluent Emoji (Microsoft) — MIT — [280]
 Nomes dos emojis (Unicode CLDR) — Unicode-3.0 — [306]

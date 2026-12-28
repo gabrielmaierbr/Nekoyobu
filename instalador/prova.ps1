@@ -17,6 +17,7 @@ foreach ($way in 'CURRENTUSER', 'ALLUSERS') {
     Assert-True ((Invoke-Wait $Setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /$way /TASKS=desktopicon /LOG=$env:RUNNER_TEMP\$way.txt") -eq 0) 'instala'
     Assert-True (Test-Path "$folder\Nekoyobu.exe") 'programa no lugar'
     Assert-True (Test-Path "$folder\LICENSE") 'licença no lugar'
+    Assert-True ((Test-Path "$folder\Aeri\ytm-rs.exe") -and (Test-Path "$folder\Aeri\LICENSE")) 'Aeri no lugar, com a licença'
     Assert-True (Test-Path "$menu\Nekoyobu.lnk") 'menu Iniciar'
     Assert-True (Test-Path "$desk\Nekoyobu.lnk") 'área de trabalho'
     $note = Get-ItemProperty $key
@@ -28,9 +29,12 @@ foreach ($way in 'CURRENTUSER', 'ALLUSERS') {
     Assert-True (-not $app.HasExited) 'abre e fica aberto'
     if ($all) {
         $before = (Get-FileHash "$folder\Nekoyobu.exe").Hash
+        # Como em quem instalou antes de o Aeri vir junto.
+        Remove-Item "$folder\Aeri" -Recurse
         Assert-True ((Invoke-Wait "$folder\Nekoyobu.exe" "--trocar-para-todos `"$env:RUNNER_TEMP\nada`"") -ne 0) 'sem versão assinada, não troca'
         Assert-True ((Invoke-Wait "$folder\Nekoyobu.exe" "--trocar-para-todos `"$News`"") -eq 0) 'troca com ele aberto'
         Assert-True ((Get-FileHash "$folder\Nekoyobu.exe").Hash -ne $before) 'o programa é outro'
+        Assert-True (Test-Path "$folder\Aeri\ytm-rs.exe") 'o Aeri veio com a versão nova'
         Assert-True ((Get-ItemProperty $key).DisplayVersion -eq '9.9.9') 'Aplicativos instalados acompanha'
     }
     Assert-True ((Invoke-Wait $Setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /$way") -ne 0) 'com ele aberto, não instala por cima'
@@ -39,6 +43,7 @@ foreach ($way in 'CURRENTUSER', 'ALLUSERS') {
     Assert-True ((Invoke-Wait "$folder\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART') -eq 0) 'desinstala'
     Start-Sleep 3
     Assert-True (-not (Test-Path "$folder\Nekoyobu.exe")) 'programa saiu'
+    Assert-True (-not (Test-Path "$folder\Aeri")) 'Aeri saiu'
     Assert-True (-not (Test-Path $key)) 'saiu de Aplicativos instalados'
     Assert-True (-not (Test-Path "$menu\Nekoyobu.lnk")) 'atalho saiu'
     Assert-True (-not (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').Nekoyobu) 'não abre mais com o computador'

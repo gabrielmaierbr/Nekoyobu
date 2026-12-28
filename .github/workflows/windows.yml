@@ -5,7 +5,7 @@ name: Windows
 on:
   push:
     branches: [linux]
-    paths: ['instalador/**', 'crates/updater/**', 'crates/window/**', 'apps/desktop/src/update.rs', 'apps/desktop/src/main.rs', '.github/workflows/windows.yml']
+    paths: ['instalador/**', 'tools/aeri.py', 'crates/updater/**', 'crates/window/**', 'apps/desktop/src/update.rs', 'apps/desktop/src/main.rs', '.github/workflows/windows.yml']
   workflow_dispatch:
     inputs:
       version:
@@ -52,7 +52,9 @@ jobs:
           $version = [regex]::Match((Get-Content apps\desktop\Cargo.toml -Raw), '(?m)^version = "([\d.]+)"').Groups[1].Value
           "VERSAO=$version" >> $env:GITHUB_ENV
           New-Item -ItemType Directory pronto | Out-Null
+          python tools\aeri.py; if ($LASTEXITCODE) { exit 1 }
           Copy-Item target\release\Nekoyobu.exe, LICENSE, THIRD-PARTY-LICENSES.txt pronto
+          Copy-Item dist\aeri\Aeri pronto -Recurse
           $inno = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $inno)) { choco install innosetup --no-progress -y }
           & $inno /Qp "/DVersion=$version" "/DSource=$PWD\pronto" /Osaida instalador\nekoyobu.iss; if ($LASTEXITCODE) { exit 1 }
@@ -69,6 +71,20 @@ jobs:
           Copy-Item lancamento\neko.json "$env:RUNNER_TEMP\baixado\update.json"
           Copy-Item lancamento\neko.json.sig "$env:RUNNER_TEMP\baixado\update.json.sig"
           Copy-Item lancamento\Nekoyobu-9.9.9-windows-x64.zip "$env:RUNNER_TEMP\baixado\package.zip"
+      - name: O componente da Microsoft é o esperado
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $text = Get-Content instalador\nekoyobu.iss -Raw
+          $address = [regex]::Match($text, '#define Runtime "([^"]+)"').Groups[1].Value
+          $sum = [regex]::Match($text, '#define RuntimeSum "([^"]+)"').Groups[1].Value
+          $file = "$env:RUNNER_TEMP\vc_redist.x64.exe"
+          Invoke-WebRequest $address -OutFile $file
+          if ((Get-FileHash $file).Hash -ne $sum) { throw 'o resumo é outro' }
+          $sign = Get-AuthenticodeSignature $file
+          if ($sign.Status -ne 'Valid' -or $sign.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw 'não é da Microsoft' }
+          $p = Start-Process $file -ArgumentList '/install /quiet /norestart' -PassThru -Wait
+          # 1638: já há uma mais nova. 3010: falta reiniciar.
+          if ($p.ExitCode -notin 0, 1638, 3010) { throw "não instalou: $($p.ExitCode)" }
       - name: Prova
         run: instalador\prova.ps1 saida\Nekoyobu_Setup.exe $env:VERSAO "$env:RUNNER_TEMP\baixado"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -98,7 +114,9 @@ jobs:
             cargo build --release --locked -p nekoyobu; if ($LASTEXITCODE) { exit 1 }
             $env:VERSAO = [regex]::Match((Get-Content apps\desktop\Cargo.toml -Raw), '(?m)^version = "([\d.]+)"').Groups[1].Value
             New-Item -ItemType Directory pronto\Nekoyobu | Out-Null
+            python tools\aeri.py; if ($LASTEXITCODE) { exit 1 }
             Copy-Item target\release\Nekoyobu.exe, LICENSE, THIRD-PARTY-LICENSES.txt pronto\Nekoyobu
+            Copy-Item dist\aeri\Aeri pronto\Nekoyobu -Recurse
           } else {
           if ($env:VERSAO -notmatch '^\d+\.\d+\.\d+$') { throw 'versão estranha' }
           $name = "Nekoyobu-$env:VERSAO-windows-x64.zip"

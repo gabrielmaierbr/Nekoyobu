@@ -1278,6 +1278,7 @@ pub(crate) static TEXTS: Texts = Texts {
         vote: |a0, a1| format!("Skip this song? {a0} of {a1} votes. Write **!skip** to vote."),
         skipped: "Song skipped.",
         missing: "Aeri is not on this computer.",
+        no_runtime: "this computer is missing a Microsoft component. Install it and turn the radio on again: https://aka.ms/vc14/vc_redist.x64.exe",
         busy: "your Aeri has its remote control on. Close it first.",
         no_answer: "Aeri did not answer.",
         closed: "Aeri closed.",

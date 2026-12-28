@@ -689,15 +689,22 @@ impl Updater {
             fs::rename(&previous, &self.program)?;
             return Err(error.into());
         }
-        // As licenças acompanham o programa. Sem elas ele funciona, então uma falha não desfaz nada.
+        // As licenças e o Aeri acompanham o programa. Sem eles ele funciona, então uma falha não desfaz nada.
         let home = self.program.parent().unwrap_or(&self.folder);
         let swapped = self.system.swapped(brand);
-        for name in others.iter().filter(|other| !other.starts_with(&swapped)) {
+        for (count, name) in others.iter().filter(|it| !it.starts_with(&swapped)).enumerate() {
             let target = home.join(name);
             if let Some(folder) = target.parent() {
                 let _ = fs::create_dir_all(folder);
             }
-            let _ = fs::rename(unpacked.join(name), target);
+            let new = unpacked.join(name);
+            if fs::rename(&new, &target).is_err() {
+                // Um programa aberto não é substituído, mas sai do lugar.
+                let aside = unpacked.join(format!("{count}.old"));
+                if fs::rename(&target, &aside).is_ok() && fs::rename(&new, &target).is_err() {
+                    let _ = fs::rename(&aside, &target);
+                }
+            }
         }
         let _ = fs::remove_file(self.folder.join(MANIFEST));
         Ok(())
@@ -865,7 +872,12 @@ mod tests {
         fs::write(&new, program).unwrap();
         fs::write(source.join("LICENSE"), "licença nova").unwrap();
         let package = folder.join(system.package(&brand::NOW, "novo"));
-        pack(&system.folder(&brand::NOW), &new, &[&source.join("LICENSE")], &package).unwrap();
+        let radio = source.join("Aeri");
+        fs::create_dir_all(&radio).unwrap();
+        fs::write(radio.join("ytm-rs.exe"), "rádio nova").unwrap();
+        let others = [&*source.join("LICENSE"), &radio];
+        let others = if system == System::Windows { &others[..] } else { &others[..1] };
+        pack(&system.folder(&brand::NOW), &new, others, &package).unwrap();
         (new, package)
     }
 
@@ -958,7 +970,34 @@ mod tests {
         assert_eq!(fs::read(updater.folder.join(PREVIOUS)).unwrap(), b"programa velho");
         assert_eq!(fs::read_to_string(home.join("LICENSE")).unwrap(), "licença nova");
         assert_eq!(fs::read_to_string(home.join("Data/Settings/audio.toml")).unwrap(), "meu");
+        // Quem não tinha o Aeri passa a ter.
+        assert_eq!(fs::read_to_string(home.join("Aeri/ytm-rs.exe")).unwrap(), "rádio nova");
         assert!(updater.ready().is_none() && updater.swap().is_err());
+    }
+
+    /// A rádio pode estar tocando na hora da troca.
+    #[test]
+    #[cfg(windows)]
+    fn an_open_radio_is_changed_too() {
+        let Scene { updater, .. } = &scene("radio", "0.10.0", true, GOOD);
+        let radio = updater.program.with_file_name("Aeri").join("ytm-rs.exe");
+        fs::create_dir_all(radio.parent().unwrap()).unwrap();
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        fs::copy(system.join("PING.EXE"), &radio).unwrap();
+        let mut open = std::process::Command::new(&radio)
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        updater.fetch(&|_, _| ()).unwrap();
+        let done = updater.swap();
+        let now = fs::read(&radio);
+        let is_open = open.try_wait().unwrap().is_none();
+        open.kill().unwrap();
+        open.wait().unwrap();
+        done.unwrap();
+        assert!(is_open);
+        assert_eq!(now.unwrap(), "rádio nova".as_bytes());
     }
 
     /// A pessoa pode ter dado outro nome ao AppImage: é aquele arquivo que é trocado.

@@ -18,6 +18,8 @@ use nekoyobu_updater::{KEY, Manifest, Release, System, hex, pack};
 const KIT: &str = "apps/server/docker";
 /// E com o programa do Mac.
 const MAC_KIT: &str = "apps/desktop/mac";
+/// E com o do Windows: quem toca a rádio. Vem de `tools/aeri.py`.
+const AERI: &str = "dist/aeri/Aeri";
 
 /// A primeira que sabe instalar um pacote com o nome de hoje.
 const FROM: &str = "0.20.0";
@@ -83,7 +85,13 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
                     System::Windows | System::Linux => &[],
                 };
                 let from = if system == System::Mac { MAC_KIT } else { KIT };
-                let kit: Vec<_> = kit.iter().map(|name| Path::new(from).join(name)).collect();
+                let mut kit: Vec<_> = kit.iter().map(|name| Path::new(from).join(name)).collect();
+                if system == System::Windows {
+                    if !Path::new(AERI).join("ytm-rs.exe").is_file() {
+                        return Err("falta o Aeri: rode python tools/aeri.py".into());
+                    }
+                    kit.push(AERI.into());
+                }
                 let mut others = others.clone();
                 others.extend(kit.iter().map(std::path::PathBuf::as_path));
                 // O que já saiu antes continua o mesmo arquivo: refeito, teria outra data dentro.

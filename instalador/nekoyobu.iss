@@ -12,6 +12,10 @@
 #endif
 #define Name "Nekoyobu"
 #define Program "Nekoyobu.exe"
+; O componente da Microsoft que o Aeri usa. Vem dela, e só se faltar: a GPL não deixa levá-lo junto.
+; O endereço é o de uma versão só, e o resumo dela é conferido aqui e em .github/workflows/windows.yml.
+#define Runtime "https://download.visualstudio.microsoft.com/download/pr/c5d455ba-0384-409f-a5c4-c8faba4b0205/7ACA0477C32519E54D888102ECF02495C8C05F83D61858A73BF75958DDC29835/VC_redist.x64.exe"
+#define RuntimeSum "7aca0477c32519e54d888102ecf02495c8c05f83d61858a73bf75958ddc29835"
 
 [Setup]
 ; Nunca muda: é por ele que o Windows sabe que é o mesmo programa. O programa também o lê, em
@@ -61,6 +65,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 Source: "{#Source}\{#Program}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\THIRD-PARTY-LICENSES.txt"; DestDir: "{app}"; Flags: ignoreversion
+; Quem toca a rádio, com a licença dele.
+Source: "{#Source}\Aeri\*"; DestDir: "{app}\Aeri"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#Name}"; Filename: "{app}\{#Program}"
@@ -78,9 +84,57 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 [UninstallDelete]
 ; O que o programa baixa para se atualizar.
 Type: filesandordirs; Name: "{app}\Nekoyobu-atualizacao"
+; Uma atualização pode ter posto aqui o que o instalador não anotou.
+Type: filesandordirs; Name: "{app}\Aeri"
 Type: dirifempty; Name: "{app}"
 
 [Code]
+var
+  Page: TDownloadWizardPage;
+
+function HasRuntime: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{sys}\vcruntime140.dll'))
+    and FileExists(ExpandConstant('{sys}\vcruntime140_1.dll'));
+end;
+
+procedure InitializeWizard;
+begin
+  Page := CreateDownloadPage(SetupMessage(msgWizardPreparing), 'Microsoft Visual C++', nil);
+end;
+
+{ Sem internet, ou se a pessoa parar: só a rádio fica sem funcionar, e ela mesma avisa. }
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if (CurPageID <> wpReady) or HasRuntime then
+    Exit;
+  Page.Clear;
+  Page.Add('{#Runtime}', 'vc_redist.x64.exe', '{#RuntimeSum}');
+  Page.Show;
+  try
+    try
+      Page.Download;
+    except
+      Log(GetExceptionMessage);
+    end;
+  finally
+    Page.Hide;
+  end;
+end;
+
+{ É para o computador todo: o Windows pede a permissão, com o nome da Microsoft. }
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Code: Integer;
+  Installer: String;
+begin
+  Installer := ExpandConstant('{tmp}\vc_redist.x64.exe');
+  if (CurStep = ssPostInstall) and FileExists(Installer) then
+    if not ShellExec('runas', Installer, '/install /quiet /norestart', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+      Log(SysErrorMessage(Code));
+end;
+
 function InitializeSetup: Boolean;
 begin
   Result := True;

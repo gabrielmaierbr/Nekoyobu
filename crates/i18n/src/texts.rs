@@ -1355,6 +1355,7 @@ pub struct RadioTexts {
     pub vote: fn(&str, &str) -> String,
     pub skipped: &'static str,
     pub missing: &'static str,
+    pub no_runtime: &'static str,
     pub busy: &'static str,
     pub no_answer: &'static str,
     pub closed: &'static str,

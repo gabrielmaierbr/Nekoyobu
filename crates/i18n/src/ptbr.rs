@@ -1288,6 +1288,7 @@ pub(crate) static TEXTS: Texts = Texts {
         },
         skipped: "Música pulada.",
         missing: "o Aeri não está neste computador.",
+        no_runtime: "falta um componente da Microsoft neste computador. Instale-o e ligue a rádio de novo: https://aka.ms/vc14/vc_redist.x64.exe",
         busy: "o seu Aeri está com o controle remoto ligado. Feche-o antes.",
         no_answer: "o Aeri não respondeu.",
         closed: "o Aeri fechou.",
