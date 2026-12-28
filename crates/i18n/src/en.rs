@@ -247,7 +247,7 @@ pub(crate) static TEXTS: Texts = Texts {
         asleep: "The room is closed. Only its creator can open it again.",
         stranger: |a0| format!("The room was opened by {a0}, who did not prove who they are."),
         unreachable: "No one answered at the invite's address. Check that the room is open. A local-only invite does not work from outside that network.",
-        no_path: "The room answered, but the direct connection did not form. An antivirus, a VPN or a game booster may be in the way.",
+        no_path: "The room answered, but the connection did not form. An antivirus, a VPN or a game booster may be in the way.",
         path_mine_blocked: "The room answered, but your network does not let calls through.",
         path_theirs_blocked: "The room answered, but the host's network does not let calls through.",
         path_both_strict: "The room answered, but both networks have a strict NAT.",
@@ -418,7 +418,7 @@ pub(crate) static TEXTS: Texts = Texts {
     },
     about: AboutTexts {
         tab: "About",
-        what: "Voice, screen and webcam among friends, straight between computers. Free and with no account.",
+        what: "Voice, screen and webcam among friends. Free and with no account.",
         source: "Open source",
         site: "Official website",
         see_site: "Open the website",
@@ -698,7 +698,7 @@ pub(crate) static TEXTS: Texts = Texts {
         yes_erase: "Delete",
         erased: "Conversation deleted.",
         erase_failed: "Could not delete everything. Try again.",
-        talk_empty: "No messages yet. What you write goes directly from one computer to the other.",
+        talk_empty: "No messages yet.",
         talk_offline: |a0| {
             format!("{a0} is offline. The message arrives when you are both online.")
         },

@@ -7,7 +7,7 @@
 
 <br>
 
-**Voz, tela e webcam entre amigos, direto entre os computadores.**
+**Voz, tela e webcam entre amigos.**
 
 Grátis, sem cadastro e de código aberto.
 
@@ -67,7 +67,7 @@ Está tudo na [página da versão mais nova](https://github.com/gabrielmaierbr/N
 ## Privacidade
 
 - **Sem cadastro.** A sua conta é uma chave que fica no seu computador.
-- **Cifrado de ponta a ponta.** A conversa vai direto de um computador ao outro.
+- **Cifrado de ponta a ponta.** Só quem está na conversa a lê.
 - **Conversas só com quem participou,** por até 6 meses, no computador de cada um.
 
 [Política de privacidade](PRIVACY.md) · [Termos de uso](TERMS.md) · [Para autoridades](AUTHORITIES.md)
@@ -94,7 +94,7 @@ Achou um problema ou tem uma ideia? [Conte aqui](https://github.com/gabrielmaier
 
 <img src="assets/brand/simbolo-fundo-claro.svg" alt="" width="56">
 
-<sub><b>English:</b> voice, screen and webcam among friends, straight between computers. Free, open source, no sign-up.<br>
+<sub><b>English:</b> voice, screen and webcam among friends. Free, open source, no sign-up.<br>
 <a href="https://github.com/gabrielmaierbr/Nekoyobu/releases/latest">Download for Windows, Linux and Mac</a></sub>
 
 </div>

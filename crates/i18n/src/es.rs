@@ -249,7 +249,7 @@ pub(crate) static TEXTS: Texts = Texts {
         asleep: "La sala está cerrada. Solo quien la creó puede abrirla de nuevo.",
         stranger: |a0| format!("La sala la abrió {a0}, que no demostró quién es."),
         unreachable: "Nadie respondió en la dirección de la invitación. Comprueba que la sala esté abierta. Una invitación solo de la red local no funciona desde fuera.",
-        no_path: "La sala respondió, pero la conexión directa no se formó. Un antivirus, una VPN o un acelerador de juegos puede estar en el camino.",
+        no_path: "La sala respondió, pero la conexión no se formó. Un antivirus, una VPN o un acelerador de juegos puede estar en el camino.",
         path_mine_blocked: "La sala respondió, pero tu red no deja pasar llamadas.",
         path_theirs_blocked: "La sala respondió, pero la red de quien abrió la sala no deja pasar llamadas.",
         path_both_strict: "La sala respondió, pero las dos redes tienen NAT estricto.",
@@ -420,7 +420,7 @@ pub(crate) static TEXTS: Texts = Texts {
     },
     about: AboutTexts {
         tab: "Acerca de",
-        what: "Voz, pantalla y cámara entre amigos, directo entre los equipos. Gratis y sin cuenta.",
+        what: "Voz, pantalla y cámara entre amigos. Gratis y sin cuenta.",
         source: "Código abierto",
         site: "Sitio oficial",
         see_site: "Abrir el sitio",
@@ -702,7 +702,7 @@ pub(crate) static TEXTS: Texts = Texts {
         yes_erase: "Borrar",
         erased: "Conversación borrada.",
         erase_failed: "No se pudo borrar todo. Inténtalo de nuevo.",
-        talk_empty: "Ningún mensaje todavía. Lo que escriban va directo de un equipo al otro.",
+        talk_empty: "Ningún mensaje todavía.",
         talk_offline: |a0| {
             format!("{a0} no está en línea. El mensaje llegará cuando los dos estén en línea.")
         },
