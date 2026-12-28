@@ -35,7 +35,7 @@ Cada linha é um objeto JSON. O programa **lê** o que acontece na entrada padr�
 
 | `event` | Quando | O que traz |
 |---|---|---|
-| `ready` | Entrou | `server`, `me`, `channels`, `voices`, `members` |
+| `ready` | Entrou | `server`, `me`, `channels`, `voices`, `members`. Desde a 0.31.0, também `radio`, o canal de texto escolhido para a rádio, ou nulo, e `chat`, a conversa de cada canal de voz. Se `radio` mudar, chega um `state` |
 | `message` | Alguém escreveu | `id`, `channel`, `channel_name`, `text`, `author`, `mentions_me`, `reply_to`, `files` |
 | `joined`, `left` | Alguém virou membro, ou saiu | `member` |
 | `waiting` | Alguém espera ser aceito | `member` |

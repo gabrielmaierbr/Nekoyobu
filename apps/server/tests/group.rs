@@ -2803,6 +2803,20 @@ fn a_nickname_who_is_writing_and_where_to_rest() {
     ana.ask(Ask::NewVoice { name: "outra".into() });
     ana.ask(Ask::DropVoice { id: voice });
     until(&leo, "sem ele", |it| it.rest.is_none());
+    // O da rádio. Apagado, ela volta a atender em qualquer um.
+    let radio = |it: &nekoyobu_hub::State| it.rules.and_then(|it| it.radio);
+    until(&leo, "qualquer um", |it| radio(it) == Some(0));
+    leo.ask(Ask::RadioRoom(Some(1)));
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    ana.ask(Ask::RadioRoom(Some(999)));
+    assert_eq!(trouble(&ana), Trouble::Gone);
+    ana.ask(Ask::NewChannel { name: "musica".into() });
+    until(&leo, "criar", |it| it.channels.len() == 2);
+    let music = leo.with(|it| it.channels[1].id);
+    ana.ask(Ask::RadioRoom(Some(music)));
+    until(&leo, "o da rádio", |it| radio(it) == Some(music));
+    ana.ask(Ask::DropChannel { id: music });
+    until(&leo, "de novo qualquer um", |it| radio(it) == Some(0));
 }
 
 /// O último computador em que a conta entra fica com ela. O outro sabe por quê, e não volta sozinho.

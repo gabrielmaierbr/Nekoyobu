@@ -786,6 +786,16 @@ impl App {
         let Some(client) = &live.client else { return false };
         client.refresh(&mut live.state);
         let events: Vec<_> = std::iter::from_fn(|| client.poll()).collect();
+        // Um canal que não abri não está em `pages`: os comandos dele só passam por aqui.
+        if let Some(key) = live.state.key.filter(|_| self.voice.is_some()) {
+            let orders = events.iter().filter_map(|it| match it {
+                Event::Said(said) if said.post.text.starts_with('!') => {
+                    Some((key, (&**said).into()))
+                }
+                _ => None,
+            });
+            self.radio_inbox.extend(orders);
+        }
         let saved = &mut self.settings.servers[index];
         let before = saved.clone();
         if !live.state.server.is_empty() {
@@ -2663,7 +2673,79 @@ mod tests {
             music(leo).is_some_and(|it| it.title.starts_with("Tempo Perdido"))
         });
         pass(&mut ana, &mut leo, 1.0);
+        // De um canal de texto, que Ana nunca abriu: a resposta vai para lá, e a música, para a chamada.
+        press(&mut ana, HubMessage::NewChannel("musica".into()));
+        press(&mut ana, HubMessage::AddChannel);
+        until([&mut ana, &mut leo], "criar o canal", |ana, leo| {
+            [ana, leo].iter().all(|it| it.hubs.lives[0].state.channels.len() == 2)
+        });
+        let text = ana.hubs.lives[0].state.channels[1].id;
+        press(&mut leo, HubMessage::OpenChannel(0, text));
+        until([&mut ana, &mut leo], "o canal", |_, leo| {
+            leo.hubs.lives[0].state.pages.get(&text).is_some_and(|it| it.ready)
+        });
+        assert!(!ana.hubs.lives[0].state.pages.contains_key(&text));
+        let there = |app: &App, at: i64, words: &str| {
+            let pages = app.hubs.lives[0].state.pages.get(&at);
+            pages.map_or(0, |it| it.all.iter().filter(|it| it.post.text.contains(words)).count())
+        };
+        write(&mut leo, "!play californication red hot chili peppers");
+        until([&mut ana, &mut leo], "de outro canal", |_, leo| {
+            there(leo, text, "Na fila, em ") == 1
+                && music(leo)
+                    .is_some_and(|it| it.next.iter().any(|it| it.contains("Californication")))
+        });
+        assert_eq!(there(&ana, talk, "**Californication"), 0, "a resposta é só de quem pediu");
+        // Um voto de lá aparece nos dois lugares.
+        let before = there(&ana, talk, "1 de 2 votos");
+        write(&mut leo, "!skip");
+        until([&mut ana, &mut leo], "votar de lá", |ana, leo| {
+            there(leo, text, "1 de 2 votos") == 1 && there(ana, talk, "1 de 2 votos") == before + 1
+        });
+        write(&mut leo, "!stop");
+        until([&mut ana, &mut leo], "não desliga", |_, leo| {
+            there(leo, text, "Só quem ligou") == 1
+        });
+        // Com um canal só para ela, os outros não valem, e tudo o que ela conta fica nele.
+        press(&mut ana, HubMessage::More(MoreMessage::RadioRoom(Some(text))));
+        until([&mut ana, &mut leo], "escolher", |ana, leo| {
+            [ana, leo]
+                .iter()
+                .all(|it| it.hubs.lives[0].state.rules.and_then(|it| it.radio_room()) == Some(text))
+        });
+        let (songs, lines) = (music(&ana).unwrap().next.len(), there(&ana, talk, ""));
+        write(&mut ana, "!tocar https://music.youtube.com/watch?v=jNQXAC9IVRw");
         write(&mut ana, "!aeri");
+        until([&mut ana, &mut leo], "apontar", |ana, _| {
+            there(ana, talk, "atende em **#musica**") == 1
+        });
+        pass(&mut ana, &mut leo, 1.5);
+        assert!(ana.station.is_some() && music(&ana).unwrap().next.len() == songs);
+        write(&mut leo, "!queue");
+        until([&mut ana, &mut leo], "a fila de lá", |_, leo| there(leo, text, "1. ") == 1);
+        press(&mut leo, HubMessage::More(MoreMessage::SkipMusic));
+        pass(&mut ana, &mut leo, 1.0);
+        assert_eq!(there(&ana, talk, ""), lines + 3, "só o que Ana escreveu e a resposta");
+        press(&mut ana, HubMessage::More(MoreMessage::RadioRoom(None)));
+        until([&mut ana, &mut leo], "soltar", |ana, _| {
+            ana.hubs.lives[0].state.rules.is_some_and(|it| it.radio == Some(0))
+        });
+        // Fora da chamada, ninguém manda nela.
+        let _ = leo.update(Message::Leave);
+        until([&mut ana, &mut leo], "sair", |ana, _| {
+            ana.hubs.lives[0].state.voices[0].people.len() == 1
+        });
+        write(&mut leo, "!fila");
+        write(&mut leo, "!skip");
+        pass(&mut ana, &mut leo, 1.5);
+        assert_eq!(there(&leo, text, "1. "), 1, "só a de antes");
+        assert!(music(&ana).is_some_and(|it| it.title.starts_with("Tempo Perdido")));
+        press(&mut leo, HubMessage::JoinVoice(0, voice));
+        until([&mut ana, &mut leo], "voltar", |ana, _| {
+            ana.hubs.lives[0].state.voices[0].people.len() == 2
+        });
+        press(&mut leo, HubMessage::OpenVoiceChat(0, voice));
+        write(&mut ana, "!stop");
         until([&mut ana, &mut leo], "desligar", |ana, leo| {
             ana.station.is_none() && music(leo).is_none()
         });

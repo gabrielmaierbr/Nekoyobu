@@ -15,6 +15,7 @@ No chat:
   !tocar whistle        todos, pelo nome ou com um link do YouTube Music
   !buscar  !fila        todos
   !pular                um voto: pula com mais da metade do canal
+Um canal de texto so para ela: Gerenciar, Bots, Canal da radio.
 Desligar: docker rm -f radio
 
 Uma musica diferente em cada canal: um robo para cada um.

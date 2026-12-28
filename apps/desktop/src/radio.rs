@@ -406,11 +406,13 @@ fn follow(
     }
 }
 
-/// O que alguém escreveu no chat da chamada.
+/// O que alguém pediu à rádio.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Wish {
     /// Ligar ou desligar. Só de quem é o computador, como o volume.
     Turn,
+    /// Só desligar.
+    Stop,
     Volume(u8),
     /// Ouvir, só quem pediu.
     Join,
@@ -436,6 +438,7 @@ pub fn wish(text: &str) -> Option<Wish> {
     let (command, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
     Some(match command.to_lowercase().as_str() {
         "aeri" => Wish::Turn,
+        "parar" | "stop" | "detener" => Wish::Stop,
         "volume" => Wish::Volume(rest.trim().trim_end_matches('%').parse().ok()?).capped(),
         "join" => Wish::Join,
         "joingroup" => Wish::JoinGroup,

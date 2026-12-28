@@ -5265,6 +5265,105 @@ fn photos() {
         let view = CallView { home, server: Some(0), music: Some(music), ..call(t, &people, &[]) };
         photo(name, size != SMALLEST, size, view.view());
     }
+    // A rádio com várias pessoas: a barra embaixo, e a conversa da chamada ao lado.
+    {
+        let (mut mine, mut full) = hub(nekoyobu_hub::Role::Owner);
+        mine[0].seen.insert("50".into(), 99);
+        let live = &mut full.lives[0];
+        live.state.running = env!("CARGO_PKG_VERSION").into();
+        let keys = [2, 3, 4, 5].map(|it| PublicKey([it; 32]));
+        let bot = PublicKey([90; 32]);
+        let one = live.state.members[1].clone();
+        live.state.members.retain(|it| it.key == PublicKey([1; 32]));
+        for (key, name) in keys.into_iter().zip(["Leo", "Bia", "Ana Clara", "Mateus"]) {
+            let member =
+                nekoyobu_hub::Member { key, name: name.into(), online: true, ..one.clone() };
+            live.state.members.push(member);
+        }
+        live.state.members.push(nekoyobu_hub::Member {
+            key: bot,
+            name: "Aeri".into(),
+            role: nekoyobu_hub::Role::Member,
+            bot: true,
+            made: true,
+            online: true,
+            ..one
+        });
+        let voice = &mut live.state.voices[0];
+        voice.people = std::iter::once(PublicKey([1; 32])).chain(keys).collect();
+        voice.doing.clear();
+        voice.talk = Some(nekoyobu_hub::Channel {
+            id: 50,
+            name: "voz".into(),
+            last: 40,
+            ..live.state.channels[0].clone()
+        });
+        let mut page = live.state.pages.remove(&1).unwrap();
+        let first = page.all[0].clone();
+        page.all.clear();
+        for (id, (key, text)) in (30..).zip([
+            (PublicKey([1; 32]), "!aeri"),
+            (bot, pt.radio.on),
+            (PublicKey([1; 32]), "!joingroup"),
+            (PublicKey([1; 32]), "!tocar whistle"),
+            (bot, "♪ **Whistle** · Flo Rida"),
+            (keys[0], "!tocar californication"),
+            (bot, "Na fila, em 1º: **Californication · Red Hot Chili Peppers**"),
+            (keys[1], "boa"),
+        ]) {
+            let mut next = first.clone();
+            (next.id, next.author, next.pinned) = (id, key, false);
+            (next.post.channel, next.post.text) = (50, text.into());
+            next.post.files.clear();
+            next.post.at += id.unsigned_abs() * 1000;
+            page.all.push(next);
+        }
+        live.state.pages.insert(50, page);
+        live.channel = Some(50);
+        live.arrange(Some(PublicKey([1; 32])));
+        let people = Snapshot {
+            people: room(4)
+                .people
+                .into_iter()
+                .zip(keys)
+                .map(|(person, key)| Person {
+                    identity: Some(key),
+                    connected: true,
+                    returning: false,
+                    mic_muted: false,
+                    deafened: false,
+                    ..person
+                })
+                .collect(),
+            ..room(4)
+        };
+        let next = vec!["Californication · Red Hot Chili Peppers".into()];
+        let radio = nekoyobu_hub::Music { by: bot, next, ..radio.clone() };
+        for (name, dark, side) in [
+            ("radio-na-chamada", true, Some(Side::Chat)),
+            ("radio-na-chamada-clara", false, Some(Side::Chat)),
+            ("radio-na-chamada-sem-chat", true, None),
+        ] {
+            let mini =
+                Mini { place: Some((0, 1)), others: &people.people, people: 5, ..mini(true) };
+            let home = Home {
+                servers: &mine,
+                hubs: &full,
+                mini: Some(mini),
+                music_volume: (35, false),
+                ..home(pt)
+            };
+            let view = CallView {
+                home,
+                dark,
+                server: Some(0),
+                side,
+                music: Some((&radio, 0, true)),
+                ..call(pt, &people, &[PeerId(0)])
+            };
+            photo(name, dark, Size::new(1440.0, 900.0), view.view());
+        }
+    }
     voiced.1.page = Some(HubPage::Talk(0));
     let members = hub_view(pt, &voiced.0, &voiced.1);
     let items = members.member_options(0, PublicKey([2; 32]));
@@ -5297,7 +5396,13 @@ fn photos() {
     let mut staff = hub(nekoyobu_hub::Role::Owner);
     staff.1.page = Some(HubPage::Manage(0));
     let state = &mut staff.1.lives[0].state;
-    let rules = nekoyobu_hub::Rules { relay: true, hidden: true, strict: false, guarded: false };
+    let rules = nekoyobu_hub::Rules {
+        relay: true,
+        hidden: true,
+        strict: false,
+        guarded: false,
+        radio: Some(0),
+    };
     (state.running, state.rules) = (env!("CARGO_PKG_VERSION").into(), Some(rules));
     state.members[1].guarded = true;
     state.members[2].bot = true;
@@ -5503,8 +5608,13 @@ fn photos() {
     let usual = || preferences(pt, Tab::Profile, &quiet, &[]);
     let (listed, guards) = lively_hub();
     let mut guards = guards;
-    guards.lives[0].state.rules =
-        Some(nekoyobu_hub::Rules { relay: true, hidden: true, strict: false, guarded: true });
+    guards.lives[0].state.rules = Some(nekoyobu_hub::Rules {
+        relay: true,
+        hidden: true,
+        strict: false,
+        guarded: true,
+        radio: None,
+    });
     let safe = |t| {
         let base = preferences(t, Tab::Security, &quiet, &[]);
         Preferences { servers: &listed, hubs: &guards, ..base }
@@ -5704,7 +5814,8 @@ fn photos() {
             text: "Respeite todo mundo.\nSem spam nem links suspeitos.".into(),
             ..nekoyobu_hub::Order::default()
         });
-        state.rules = Some(nekoyobu_hub::Rules::default());
+        let radio = Some(state.channels[0].id);
+        state.rules = Some(nekoyobu_hub::Rules { radio, ..nekoyobu_hub::Rules::default() });
         state.banned = vec![state.members[1].clone()];
         state.waiting = vec![state.members[2].clone()];
         (state.members[1].mood, state.members[1].online) = (Mood::Away, true);
@@ -6829,6 +6940,16 @@ fn what_is_new_in_a_server_works_with_a_click() {
         opened(&mut hubs, &servers, crate::app::Section::Bots);
         let sent = send(t, &hubs, page, t.hub.bot_new);
         assert!(matches!(sent[..], [Message::Hub(HubMessage::Open(Some(HubDialog::Bot)))]));
+        // O canal da rádio só se escolhe em um servidor que o guarda.
+        for radio in [None, Some(0)] {
+            let mut hubs = newest_hub().1;
+            hubs.page = Some(page);
+            opened(&mut hubs, &servers, crate::app::Section::Bots);
+            hubs.lives[0].state.rules =
+                Some(nekoyobu_hub::Rules { radio, ..nekoyobu_hub::Rules::default() });
+            let mut screen = simulate(hub_view(t, &servers, &hubs).view(page), USUAL);
+            assert_eq!(screen.find(t.hub.radio_room).is_ok(), radio.is_some());
+        }
         for (dialog, words) in [
             (HubDialog::Invite, t.hub.invite_new),
             (HubDialog::Nick(0, PublicKey([2; 32])), t.hub.save),

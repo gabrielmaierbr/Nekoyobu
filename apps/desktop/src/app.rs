@@ -785,8 +785,10 @@ pub struct App {
     games: games::Games,
     tunes: tunes::Tunes,
     station: Option<station::Station>,
-    /// Até que mensagem do chat da chamada a rádio já leu.
-    radio_read: Option<((PublicKey, i64), i64)>,
+    /// O que a rádio já leu, na chamada em que estou.
+    radio_read: Option<station::Read>,
+    /// Os comandos dos outros, em qualquer canal, com o servidor de cada um.
+    radio_inbox: Vec<(PublicKey, station::Line)>,
     /// A miniatura de alguém, ao lado de onde o mouse parou.
     peek: Option<crate::ui::peek::Peek>,
     /// De quem abrir a transmissão ao entrar, e em que canal de voz.
@@ -922,6 +924,7 @@ impl App {
             tunes: tunes::Tunes::default(),
             station: None,
             radio_read: None,
+            radio_inbox: Vec::new(),
             peek: None,
             watching: None,
             moods: mood::Moods::default(),

@@ -49,6 +49,8 @@ pub enum MoreMessage {
     DropBot(PublicKey),
     /// Para onde vai quem fica parado, no servidor à vista.
     Rest(Option<Rest>),
+    /// Em que canal de texto a rádio atende.
+    RadioRoom(Option<i64>),
     StopMusic,
     SkipMusic,
     MusicVolume(u8),
@@ -190,6 +192,7 @@ impl App {
             }
             MoreMessage::DropBot(key) => ask(self, Ask::DropBot { key }),
             MoreMessage::Rest(rest) => ask(self, Ask::Rest(rest)),
+            MoreMessage::RadioRoom(room) => ask(self, Ask::RadioRoom(room)),
             MoreMessage::SkipMusic => {
                 if let Some((index, voice)) = self.voice_place() {
                     self.hubs.lives[index].ask(Ask::Skip { voice });

@@ -148,6 +148,8 @@ struct Bridge<'a> {
     recent: VecDeque<(i64, String)>,
     /// Quem está dentro, online, e em que canal de voz.
     known: HashMap<PublicKey, (bool, Option<i64>)>,
+    /// O canal de texto da rádio, se há um só.
+    radio: Option<i64>,
     waiting: HashSet<PublicKey>,
     /// Quando acaba o que pus para tocar em cada canal.
     playing: HashMap<i64, Instant>,
@@ -243,6 +245,7 @@ impl Bridge<'_> {
             json!({
                 "event": event,
                 "server": state.server,
+                "radio": state.rules.and_then(|it| it.radio_room()),
                 "me": mine.map(|it| person(state, it)),
                 "channels": state.channels.iter()
                     .map(|it| json!({ "id": it.id, "name": it.name }))
@@ -251,6 +254,7 @@ impl Bridge<'_> {
                     .map(|it| json!({
                         "id": it.id,
                         "name": it.name,
+                        "chat": it.talk.as_ref().map(|it| it.id),
                         "people": it.people.iter().map(ToString::to_string).collect::<Vec<_>>(),
                     }))
                     .collect::<Vec<_>>(),
@@ -599,6 +603,7 @@ pub fn serve(
         tickets: 0,
         recent: VecDeque::new(),
         known: HashMap::new(),
+        radio: None,
         waiting: HashSet::new(),
         playing: HashMap::new(),
         lives: HashMap::new(),
@@ -621,6 +626,7 @@ pub fn serve(
                     let of = |member: &Member| (member.online, voice_of(it, member.key));
                     it.members.iter().map(|member| (member.key, of(member))).collect()
                 });
+                bridge.radio = bridge.client.with(|it| it.rules.and_then(|it| it.radio_room()));
                 bridge.tell_state("ready")?;
             } else {
                 if start.elapsed() > PATIENCE && !warned {
@@ -640,6 +646,12 @@ pub fn serve(
             }
         }
         if phase == Phase::Open {
+            // Quem administra mudou o canal da rádio.
+            let radio = bridge.client.with(|it| it.rules.and_then(|it| it.radio_room()));
+            if radio != bridge.radio {
+                bridge.radio = radio;
+                bridge.tell_state("state")?;
+            }
             bridge.follow_people()?;
         }
         bridge.follow_done()?;

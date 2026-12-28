@@ -630,6 +630,16 @@ pub struct Rules {
     pub strict: bool,
     /// Eu uso a segunda verificação.
     pub guarded: bool,
+    /// O único canal de texto em que a rádio atende. Zero: qualquer um. `None` em um servidor de antes
+    /// da 0.31.0, que não deixa escolher.
+    pub radio: Option<i64>,
+}
+
+impl Rules {
+    /// O canal da rádio, se alguém escolheu um.
+    pub fn radio_room(&self) -> Option<i64> {
+        self.radio.filter(|id| *id != 0)
+    }
 }
 
 /// Alguém, com o nome que tinha na hora.
@@ -813,6 +823,10 @@ pub enum Deed {
     /// Voltou a poder falar.
     Pardoned {
         who: Named,
+    },
+    /// O canal em que a rádio atende. `None`: qualquer um.
+    RadioRoom {
+        place: Option<String>,
     },
     /// Mudou as regras do servidor.
     Ordered,
@@ -1029,6 +1043,8 @@ pub enum Ask {
     Lend(String),
     /// Desde a 0.16.0, como os de baixo. Exige a segunda verificação de quem tem algum poder.
     Strict(bool),
+    /// Em que canal de texto a rádio atende. `None`: em qualquer um. Desde a 0.31.0.
+    RadioRoom(Option<i64>),
     /// Liga a minha segunda verificação: o segredo, e um código que prova que o autenticador o tem.
     Guard {
         secret: String,

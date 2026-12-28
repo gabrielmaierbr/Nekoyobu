@@ -852,7 +852,27 @@ impl<'a> HubView<'a> {
         let t = &self.t.hub;
         let add = create(t.bot_new, Some(open(HubDialog::Bot)));
         let list = rows(self.bot_rows(live), t.no_bots);
-        self.page(room, Section::Bots, Some(add), vec![], Some(list).into())
+        let radio = self.radio_card(live).into_iter().collect();
+        self.page(room, Section::Bots, Some(add), radio, Some(list).into())
+    }
+
+    /// Em que canal de texto a rádio atende.
+    fn radio_card(self, live: &'a HubLive) -> Option<Element<'a, Message>> {
+        let t = &self.t.hub;
+        // Um servidor de antes não deixa escolher.
+        let now = live.state.rules.filter(|it| it.radio.is_some())?.radio_room();
+        let all = live.state.channels.iter().map(|it| Some(it.id));
+        let name = |it: &Option<i64>| {
+            let channel = it.and_then(|id| live.state.channel(id));
+            channel.map_or_else(|| t.radio_any.to_owned(), |it| format!("# {}", it.name))
+        };
+        let pick = |room| send(HubMessage::More(crate::app::MoreMessage::RadioRoom(room)));
+        let list = choose(std::iter::once(None).chain(all), now, name, pick);
+        let label =
+            row![icons::icon(Icon::Music, 16.0, |c| c.secondary), text(t.radio_room).size(14)];
+        let label = label.spacing(10).align_y(Center).width(Fill);
+        let line = row![label, container(list).max_width(260)].spacing(16).align_y(Center);
+        Some(sheet(line).padding(16).max_width(ONE_COLUMN).into())
     }
 
     fn grade_page(self, live: &'a HubLive, room: Room) -> Element<'a, Message> {

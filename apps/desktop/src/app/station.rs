@@ -1,10 +1,11 @@
-//! A rádio no chat da chamada. Quem a liga é o computador que toca. Para todos, o som vai pelo robô Aeri e aparece na barra de música. Para quem pediu sozinho, vai
+//! A rádio da chamada, pedida em qualquer canal de texto do servidor. Quem a liga é o computador que toca. Para todos, o som vai pelo robô Aeri e aparece na barra de música. Para quem pediu sozinho, vai
 //! como o de uma tela compartilhada.
 
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use nekoyobu_hub::{BotKey, Key, Role};
+use nekoyobu_hub::{Access, BotKey, Key, Mode, Role, Said};
 use nekoyobu_network::PublicKey;
 use nekoyobu_video::{Device, Quality};
 
@@ -22,6 +23,28 @@ const LOOKS: Duration = Duration::from_millis(500);
 /// Quanto se espera o servidor aceitar o robô novo.
 const ACCEPTS: Duration = Duration::from_secs(8);
 const NAME: &str = "Aeri";
+
+/// Um comando que alguém escreveu, e em que canal.
+pub struct Line {
+    id: i64,
+    channel: i64,
+    author: PublicKey,
+    text: String,
+}
+
+impl From<&Said> for Line {
+    fn from(said: &Said) -> Self {
+        let (channel, text) = (said.post.channel, said.post.text.clone());
+        Self { id: said.id, channel, author: said.author, text }
+    }
+}
+
+/// Os comandos já lidos desde que entrei neste canal de voz deste servidor.
+pub struct Read {
+    place: (PublicKey, i64),
+    since: i64,
+    done: HashSet<i64>,
+}
 
 pub struct Station {
     radio: Radio,
@@ -42,6 +65,8 @@ pub struct Station {
     is_public: bool,
     /// A última música de que se contou no chat, pelo código.
     told: String,
+    /// Em que canal se fez cada pedido que ainda não teve resposta, na ordem.
+    asked: VecDeque<i64>,
     /// As que a última busca mostrou.
     shown: Vec<String>,
     /// Quem quer pular, e que música.
@@ -57,6 +82,12 @@ impl Station {
     pub const fn is_shared(&self) -> bool {
         self.is_shared
     }
+
+    /// `at`: o canal em que se pediu, onde vai a resposta.
+    fn ask(&mut self, ask: Ask, at: i64) {
+        self.radio.ask(ask);
+        self.asked.push_back(at);
+    }
 }
 
 impl App {
@@ -68,62 +99,116 @@ impl App {
         Some((index, state.key?, voice, talk))
     }
 
-    /// Pelo robô, se ele já está no servidor.
+    /// O único canal de texto em que ela atende, se quem administra escolheu um.
+    fn radio_room(&self) -> Option<i64> {
+        let (index, ..) = self.call_talk()?;
+        self.hubs.lives[index].state.rules?.radio_room()
+    }
+
+    /// Onde se conta o que é de todos da chamada: no canal da rádio ou, sem ele, na conversa dela.
+    fn radio_place(&self) -> Option<i64> {
+        self.radio_room().or_else(|| self.call_talk().map(|it| it.3))
+    }
+
     fn radio_says(&mut self, text: String) {
-        let booth = self.station.as_ref().and_then(|it| Some((it.booth.as_ref()?, it.talk)));
-        if let Some((booth, talk)) = booth {
-            booth.say(talk, text);
-        } else if let Some((_, server, _, talk)) = self.call_talk() {
-            self.post_in_hub(server, talk, text, Vec::new(), None);
+        if let Some(place) = self.radio_place() {
+            self.radio_answers(place, text);
         }
     }
 
-    /// O que se escreveu no chat da minha chamada desde a última olhada, meu ou dos outros, na ordem em
-    /// que aparece nele: é a ordem dos pedidos.
+    /// Onde a pessoa escreveu. Pelo robô, se ele já está no servidor. Em um canal em que nem todos
+    /// escrevem ele não entra: no da rádio, responde quem a ligou, e nos outros, a conversa da chamada.
+    fn radio_answers(&mut self, at: i64, text: String) {
+        let Some((index, server, _, talk)) = self.call_talk() else { return };
+        let channels = &self.hubs.lives[index].state.channels;
+        let is_open = channels.iter().find(|it| it.id == at).is_some_and(|it| {
+            matches!(it.access, None | Some(Access::Everyone))
+                && matches!(it.mode, None | Some(Mode::Open))
+                && it.circle.is_none()
+                && it.locked.is_none()
+                && it.slow.unwrap_or(0) == 0
+        });
+        let is_radio = self.radio_room() == Some(at);
+        let at = if is_open || is_radio { at } else { talk };
+        let booth = self.station.as_ref().and_then(|it| it.booth.as_ref());
+        if let Some(booth) = booth.filter(|_| is_open || !is_radio) {
+            booth.say(at, text);
+        } else {
+            self.post_in_hub(server, at, text, Vec::new(), None);
+        }
+    }
+
+    /// Os comandos escritos desde a última olhada, meus ou dos outros, na ordem em que chegaram ao
+    /// servidor: é a ordem dos pedidos. Vale qualquer canal de texto dele, para quem está na minha chamada.
     fn read_talk(&mut self) {
-        let Some((index, server, _, talk)) = self.call_talk() else {
+        let inbox = std::mem::take(&mut self.radio_inbox);
+        let Some((index, server, voice, talk)) = self.call_talk() else {
             self.radio_read = None;
             return;
         };
-        let Some(pages) = self.hubs.lives[index].state.pages.get(&talk).filter(|it| it.ready)
-        else {
-            return;
-        };
-        let last = pages.all.iter().map(|it| it.id).max().unwrap_or(0);
-        let place = (server, talk);
+        let state = &self.hubs.lives[index].state;
+        let place = (server, voice);
         // O que já estava escrito ao entrar não conta.
-        let seen = self.radio_read.filter(|(it, _)| *it == place).map_or(last, |(_, seen)| seen);
-        self.radio_read = Some((place, last.max(seen)));
-        let new = pages.all.iter().filter(|it| it.id > seen);
-        let mut new: Vec<_> = new.map(|it| (it.id, it.author, it.post.text.clone())).collect();
-        new.sort_by_key(|it| it.0);
-        for (_, who, text) in new {
-            self.radio_hears(who, &text);
+        let mut read = self.radio_read.take().filter(|it| it.place == place).unwrap_or_else(|| {
+            let talks = state.voices.iter().filter_map(|it| it.talk.as_ref());
+            let last = state.channels.iter().chain(talks).map(|it| it.last).max();
+            Read { place, since: last.unwrap_or(0), done: HashSet::new() }
+        });
+        let shown = state.pages.values().flat_map(|it| &it.all);
+        let shown = shown.filter(|it| it.id > read.since && it.post.text.starts_with('!'));
+        let others = inbox.into_iter().filter(|it| it.0 == server).map(|it| it.1);
+        let mut new: Vec<Line> = shown.map(Line::from).chain(others).collect();
+        new.retain(|it| it.id > read.since && read.done.insert(it.id));
+        new.sort_by_key(|it| it.id);
+        let people = state.voices.iter().find(|it| it.id == voice).map(|it| &it.people);
+        new.retain(|it| it.channel == talk || people.is_some_and(|all| all.contains(&it.author)));
+        self.radio_read = Some(read);
+        let room = self.radio_room();
+        for line in new {
+            if room.is_none_or(|room| room == line.channel) {
+                self.radio_hears(&line);
+            } else if wish(&line.text) == Some(Wish::Turn) && self.is_me(line.author) {
+                self.radio_points(room, line.channel);
+            }
         }
     }
 
-    fn radio_hears(&mut self, who: PublicKey, text: &str) {
-        let Some(wish) = wish(text) else { return };
+    fn is_me(&self, who: PublicKey) -> bool {
+        self.identity.as_ref().is_some_and(|it| it.key() == who)
+    }
+
+    /// Diz a quem tentou ligá-la em outro lugar onde é.
+    fn radio_points(&mut self, room: Option<i64>, at: i64) {
+        let Some((index, ..)) = self.call_talk() else { return };
+        let channel = room.and_then(|id| self.hubs.lives[index].state.channel(id));
+        if let Some(name) = channel.map(|it| it.name.clone()) {
+            self.radio_answers(at, (self.t().radio.elsewhere)(&name));
+        }
+    }
+
+    fn radio_hears(&mut self, line: &Line) {
+        let (who, at) = (line.author, line.channel);
+        let Some(wish) = wish(&line.text) else { return };
         if self.blocked.iter().any(|(key, _)| *key == who) {
             return;
         }
-        let is_mine = self.identity.as_ref().is_some_and(|it| it.key() == who);
+        let is_mine = self.is_me(who);
         match wish {
-            Wish::Turn if is_mine && self.station.is_some() => {
+            Wish::Turn | Wish::Stop if is_mine && self.station.is_some() => {
                 self.close_radio();
-                self.radio_says(self.t().radio.off.to_owned());
+                self.radio_answers(at, self.t().radio.off.to_owned());
             }
-            Wish::Turn if is_mine => self.open_radio(),
-            wish => self.radio_does(wish, who, is_mine),
+            Wish::Turn if is_mine => self.open_radio(at),
+            wish => self.radio_does(wish, who, is_mine, at),
         }
     }
 
-    fn open_radio(&mut self) {
+    fn open_radio(&mut self, at: i64) {
         let Some((index, server, voice, talk)) = self.call_talk() else { return };
         // A de outra pessoa: uma por chamada.
         let state = &self.hubs.lives[index].state;
         if state.music(voice).is_some_and(|(it, _)| state.is_bot(it.by)) {
-            self.radio_says(self.t().radio.already.to_owned());
+            self.radio_answers(at, self.t().radio.already.to_owned());
             return;
         }
         let folder = self.store.as_ref().and_then(nekoyobu_storage::Store::folder);
@@ -132,7 +217,7 @@ impl App {
             Ok(radio) => radio,
             Err(fault) => {
                 let t = &self.t().radio;
-                self.radio_says((t.stopped)(fault.words(t)));
+                self.radio_answers(at, (t.stopped)(fault.words(t)));
                 return;
             }
         };
@@ -149,12 +234,13 @@ impl App {
             fresh: None,
             is_public: false,
             told: String::new(),
+            asked: VecDeque::new(),
             shown: Vec::new(),
             votes: (String::new(), Vec::new()),
             folder,
         });
         self.find_booth(index);
-        self.radio_says(self.t().radio.on.to_owned());
+        self.radio_answers(at, self.t().radio.on.to_owned());
     }
 
     /// O robô deste servidor. Quem o administra cria um na primeira vez.
@@ -201,12 +287,18 @@ impl App {
         self.refresh_tiles();
     }
 
-    fn radio_does(&mut self, wish: Wish, who: PublicKey, is_mine: bool) {
+    fn radio_does(&mut self, wish: Wish, who: PublicKey, is_mine: bool, at: i64) {
         let Some(station) = &self.station else { return };
         let is_public = station.is_public || station.listeners.is_none();
         let is_order = matches!(
             wish,
-            Wish::Turn | Wish::Join | Wish::JoinGroup | Wish::Leave | Wish::Volume(_) | Wish::Pause
+            Wish::Turn
+                | Wish::Stop
+                | Wish::Join
+                | Wish::JoinGroup
+                | Wish::Leave
+                | Wish::Volume(_)
+                | Wish::Pause
         );
         // Quem ligou a rádio é quem manda nela. Os outros pedem músicas, quando ela toca para todos.
         if !is_mine && (is_order || !is_public) {
@@ -214,11 +306,11 @@ impl App {
             let name = name.unwrap_or_else(|| self.settings.interface.nickname.clone());
             let t = &self.t().radio;
             let words = if is_order { (t.only_owner)(&name) } else { t.not_yet.to_owned() };
-            self.radio_says(words);
+            self.radio_answers(at, words);
             return;
         }
         if wish == Wish::Next {
-            self.vote(who);
+            self.vote(who, Some(at));
             return;
         }
         let t = &self.t().radio;
@@ -231,7 +323,7 @@ impl App {
         let is_full = now.up_next.len() >= MOST;
         let mut reply = String::new();
         match wish {
-            Wish::Turn | Wish::Next => return,
+            Wish::Turn | Wish::Stop | Wish::Next => return,
             Wish::Volume(percent) => station.radio.order(Order::Volume(percent)),
             Wish::Join if station.is_public => reply = t.is_public.to_owned(),
             Wish::Join => station.radio.set_aloud(true),
@@ -249,11 +341,11 @@ impl App {
             Wish::Play(_) | Wish::Find(_) | Wish::Pick(_) if is_full => {
                 reply = t.full.to_owned();
             }
-            Wish::Play(id) => station.radio.ask(Ask::Song(id)),
-            Wish::Find(words) => station.radio.ask(Ask::Find(words)),
-            Wish::Look(words) => station.radio.ask(Ask::Look(words)),
-            Wish::Pick(at) => match station.shown.get(at - 1) {
-                Some(id) => station.radio.ask(Ask::Song(id.clone())),
+            Wish::Play(id) => station.ask(Ask::Song(id), at),
+            Wish::Find(words) => station.ask(Ask::Find(words), at),
+            Wish::Look(words) => station.ask(Ask::Look(words), at),
+            Wish::Pick(number) => match station.shown.get(number - 1).cloned() {
+                Some(id) => station.ask(Ask::Song(id), at),
                 None => reply = t.no_choice.to_owned(),
             },
             Wish::BadLink => {
@@ -276,7 +368,7 @@ impl App {
             self.with_room(|room| room.set_audience(listeners));
         }
         if !reply.is_empty() {
-            self.radio_says(reply);
+            self.radio_answers(at, reply);
         }
     }
 
@@ -312,12 +404,9 @@ impl App {
         }
         if now.playing && !now.song.title.is_empty() && station.told != id {
             station.told = id;
-            self.radio_says(match now.song.artist.as_str() {
-                "" => format!("♪ **{}**", now.song.title),
-                artist => format!("♪ **{}** · {artist}", now.song.title),
-            });
+            self.radio_says(announced(&now.song));
         }
-        self.count_votes(false);
+        self.count_votes(None);
     }
 
     fn follow_booth(&mut self, now: &Now) {
@@ -342,7 +431,7 @@ impl App {
         let title = if now.song.title.is_empty() { NAME.into() } else { named(&now.song) };
         booth.play(Bill { title, next: now.up_next.iter().map(named).collect() });
         match booth.news() {
-            Some(News::Skip(who)) => self.vote(who),
+            Some(News::Skip(who)) => self.vote(who, None),
             Some(News::Over(why)) => {
                 station.booth = None;
                 self.close_radio();
@@ -354,19 +443,21 @@ impl App {
         }
     }
 
-    /// Alguém da chamada quer pular a música de agora.
-    fn vote(&mut self, who: PublicKey) {
+    /// Alguém da chamada quer pular a música de agora. `at`: onde escreveu, se não foi pela barra.
+    fn vote(&mut self, who: PublicKey, at: Option<i64>) {
         let Some(station) = &mut self.station else { return };
         let is_playing = matches!(station.radio.state(), State::On(now) if now.song.id.is_some());
         if is_playing && !station.votes.1.contains(&who) {
             station.votes.1.push(who);
-            self.count_votes(true);
+            self.count_votes(Some(at));
         }
     }
 
-    /// Só contam os que estão na chamada agora. Se alguém sai, a conta muda. `tells`: houve um voto.
-    fn count_votes(&mut self, tells: bool) {
+    /// Só contam os que estão na chamada agora. Se alguém sai, a conta muda. `voted`: houve
+    /// um voto, e onde. A conta aparece para todos, e também para quem votou de outro canal.
+    fn count_votes(&mut self, voted: Option<Option<i64>>) {
         let Some((index, _, voice, _)) = self.call_talk() else { return };
+        let place = self.radio_place();
         let state = &self.hubs.lives[index].state;
         let people = state.voices.iter().find(|it| it.id == voice).map(|it| &it.people);
         let people: Vec<_> =
@@ -374,37 +465,45 @@ impl App {
         let Some(station) = &mut self.station else { return };
         let count = station.votes.1.iter().filter(|it| people.contains(it)).count();
         let needed = majority(people.len());
-        if count >= needed {
+        let words = if count >= needed {
             station.votes.1.clear();
             station.radio.order(Order::Next);
-            self.radio_says(self.t().radio.skipped.to_owned());
-        } else if tells {
-            let vote = self.t().radio.vote;
-            self.radio_says(vote(&count.to_string(), &needed.to_string()));
+            self.t().radio.skipped.to_owned()
+        } else if voted.is_some() {
+            (self.t().radio.vote)(&count.to_string(), &needed.to_string())
+        } else {
+            return;
+        };
+        if let Some(at) = voted.flatten().filter(|at| Some(*at) != place) {
+            self.radio_answers(at, words.clone());
         }
+        self.radio_says(words);
     }
 
     fn follow_search(&mut self) {
+        let place = self.radio_place();
         let t = &self.t().radio;
         let Some(station) = &mut self.station else { return };
         let Some(found) = station.radio.found() else { return };
+        let at = station.asked.pop_front().unwrap_or(station.talk);
         let reply = match found {
             Found::Silent => t.silent.to_owned(),
             Found::Nothing => t.nothing.to_owned(),
-            // A que já toca é contada quando começa.
-            Found::Queued(0, _) => return,
-            Found::Queued(at, song) => (t.queued)(&at.to_string(), &named(&song)),
+            // A que já toca é contada na chamada quando começa.
+            Found::Queued(0, _) if Some(at) == place => return,
+            Found::Queued(0, song) => announced(&song),
+            Found::Queued(place, song) => (t.queued)(&place.to_string(), &named(&song)),
             Found::Listed(songs) => {
                 let songs: Vec<_> = songs.into_iter().take(5).collect();
-                let line = |(at, it): (usize, &nekoyobu_links::Song)| {
-                    format!("{}. {} · {}", at + 1, it.title, it.about)
+                let line = |(place, it): (usize, &nekoyobu_links::Song)| {
+                    format!("{}. {} · {}", place + 1, it.title, it.about)
                 };
                 let lines: Vec<_> = songs.iter().enumerate().map(line).collect();
                 station.shown = songs.into_iter().map(|it| it.id).collect();
                 format!("{}\n{}", lines.join("\n"), t.choose)
             }
         };
-        self.radio_says(reply);
+        self.radio_answers(at, reply);
     }
 
     /// Põe a janela dele no ar, uma vez. Se a pessoa trocar por outra tela, só a rádio por ela sai.
@@ -459,6 +558,13 @@ impl App {
             veil: None,
         });
         self.refresh_tiles();
+    }
+}
+
+fn announced(song: &crate::radio::Song) -> String {
+    match song.artist.as_str() {
+        "" => format!("♪ **{}**", song.title),
+        artist => format!("♪ **{}** · {artist}", song.title),
     }
 }
 

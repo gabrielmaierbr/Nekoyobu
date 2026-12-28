@@ -41,6 +41,7 @@ const NAME: &str = "nome";
 const CODE: &str = "codigo";
 /// "1" quando os poderes só valem com a segunda verificação.
 const STRICT: &str = "exigir-verificacao";
+const RADIO: &str = "radio";
 /// "1" quando é preciso aceitar quem chega. Sem isto, vale o que está em `servidor.toml`.
 const APPROVAL: &str = "aprovacao";
 
@@ -326,6 +327,14 @@ impl Hub {
     fn is_strict(&self) -> bool {
         // Na dúvida, exige.
         lock(&self.store).fact(STRICT).map_or(true, |it| it.is_some_and(|it| it == "1"))
+    }
+
+    /// O canal em que a rádio atende. Zero: qualquer um, também se o escolhido foi apagado.
+    fn radio_room(&self) -> i64 {
+        let store = lock(&self.store);
+        let chosen = store.fact(RADIO).ok().flatten().and_then(|it| it.parse().ok());
+        let exists = |id: &i64| store.channels().is_ok_and(|all| all.iter().any(|it| it.id == *id));
+        chosen.filter(exists).unwrap_or(0)
     }
 
     pub fn is_guarded(&self, key: PublicKey) -> bool {
@@ -797,6 +806,7 @@ impl Hub {
         let _turn = lock(&self.turn);
         let (relay, strict) = (self.switch.is_some(), self.is_strict());
         let guarded = lock(&self.store).guarded().unwrap_or_default();
+        let radio = Some(self.radio_room());
         for (key, _) in self.inside().into_iter().filter(|(key, _)| wants(*key)) {
             for knows in [true, false] {
                 // Com o repasse, ninguém vê o IP de ninguém. Não é uma escolha: quem pudesse desligar
@@ -804,7 +814,7 @@ impl Hub {
                 // reserva. Um programa de antes da 0.21.0 não prometeu isso a quem o usa: continua
                 // escondido.
                 let hidden = relay && !(self.is_home && knows);
-                let rules = Rules { relay, hidden, strict, guarded: guarded.contains(&key) };
+                let rules = Rules { relay, hidden, strict, guarded: guarded.contains(&key), radio };
                 self.tell_seats(&Tell::Rules(rules), |seat| {
                     seat.key == key && (seat.level > 5) == knows
                 });
@@ -1927,6 +1937,7 @@ impl Hub {
                 self.note(key, &Deed::ChannelGone { place });
                 self.show_signs(|_| true);
                 self.show_channels()?;
+                self.show_rules(|_| true);
                 self.drop_loose();
             }
             Ask::MoveChannel { id, before } => {
@@ -2133,6 +2144,16 @@ impl Hub {
                 }
                 lock(&self.store).set_fact(STRICT, if on { "1" } else { "0" }).map_err(broken)?;
                 self.note(key, &Deed::Strict { on });
+                self.show_rules(|_| true);
+            }
+            Ask::RadioRoom(room) => {
+                needs(Role::Admin)?;
+                let all = lock(&self.store).channels().map_err(broken)?;
+                let found = room.map(|id| all.iter().find(|it| it.id == id).ok_or(Trouble::Gone));
+                let place = found.transpose()?.map(|it| format!("# {}", it.name));
+                let chosen = room.unwrap_or(0).to_string();
+                lock(&self.store).set_fact(RADIO, &chosen).map_err(broken)?;
+                self.note(key, &Deed::RadioRoom { place });
                 self.show_rules(|_| true);
             }
             Ask::Guard { secret, code } => {

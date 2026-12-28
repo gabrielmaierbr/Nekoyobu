@@ -1,4 +1,6 @@
-"""Rádio do canal de voz, com o Aeri.
+"""Rádio do canal de voz, com o Aeri. Os comandos valem em qualquer canal de texto, para quem está em um
+de voz: a resposta vai para onde se escreveu, e as músicas aparecem na conversa da chamada. Quem administra o
+servidor pode deixar um canal só para ela, em Gerenciar, Bots: aí tudo fica nele.
 
     !aeri             liga a rádio para quem escreveu, que passa a mandar nela. De novo, desliga
     !joingroup        só quem ligou: toca no canal de voz dele, para todos
@@ -37,6 +39,11 @@ COPIES = (
     "instrumental", "playback", "lullaby", "nightcore", "slowed", "sped up", "speed up", "reverb",
     "8 bit", "8bit", "mashup", "remix", "made popular", "backing", "ringtone", "as made",
 )
+# Os mesmos comandos, em inglês e em espanhol.
+OTHERS = {
+    "!play": "!tocar", "!search": "!buscar", "!skip": "!pular", "!saltar": "!pular", "!queue": "!fila",
+    "!cola": "!fila", "!pause": "!pausar", "!stop": "!parar", "!detener": "!parar",
+}
 # Com mais de uma rádio, cada uma cuida só do seu canal de voz, pelo nome.
 ONLY = os.environ.get("RADIO_CANAL", "")
 
@@ -262,6 +269,7 @@ def main():
     told, listed = "", []
     shown, votes = [], set()
     mine, places = None, {}  # o canal que é só meu, e em qual cada pessoa está
+    chats, only_here = {}, None  # a conversa de cada canal de voz, e o canal da rádio, se há um só
 
     def stop():
         nonlocal voice, owner
@@ -272,17 +280,20 @@ def main():
         voice = owner = None
         votes.clear()
 
-    def count(tells):
-        """Só contam os que estão no canal agora."""
+    def count(tells, at=None):
+        """Só contam os que estão no canal agora. `at`: de onde veio o voto, se foi escrito."""
         people = {key for key, place in places.items() if place == voice}
         yes, needed = len(votes & people), len(people) // 2 + 1
         if people and yes >= needed:
             votes.clear()
             aeri.send(cmd="next")
-            do("say", channel=channel, text="Música pulada.")
+            words = "Música pulada."
         elif tells:
             words = f"Pular esta música? {yes} de {needed} votos. Escreva **!pular** para votar."
-            do("say", channel=channel, text=words)
+        else:
+            return
+        for place in {channel, at or channel}:
+            do("say", channel=place, text=words)
 
     while True:
         try:
@@ -293,8 +304,11 @@ def main():
             event = {}
         kind, text = event.get("event"), event.get("text", "")
         who = event.get("member") or {}
+        if kind in ("ready", "state"):
+            only_here = event.get("radio")
         if kind == "ready":
             places = {it["key"]: it.get("voice") for it in event.get("members", []) if not it.get("bot")}
+            chats = {it["id"]: it.get("chat") for it in event.get("voices", [])}
             if ONLY:
                 mine = next((it["id"] for it in event.get("voices", []) if it["name"] == ONLY), None)
                 if mine is None:
@@ -312,6 +326,7 @@ def main():
             count(True)
         elif kind == "message" and text.startswith("!"):
             command, _, rest = text.partition(" ")
+            command = OTHERS.get(command.lower(), command.lower())
             author, rest = event.get("author") or {}, rest.strip()
             key, theirs = author.get("key"), author.get("voice")
             say = lambda words: do("say", channel=event["channel"], text=words, reply_to=event["id"])
@@ -319,6 +334,9 @@ def main():
             asks = ("!tocar", "!buscar", "!pular", "!fila")
             # Outra rádio cuida do canal desta pessoa.
             if command not in orders + asks or (ONLY and theirs != mine):
+                continue
+            # Quem administra o servidor escolheu um canal só para ela.
+            if only_here is not None and event["channel"] != only_here:
                 continue
             # Quem ligou e saiu do canal não manda mais. A música segue, e outra pessoa pode assumir.
             if owner and voice is not None and places.get(owner[0]) != voice:
@@ -346,7 +364,7 @@ def main():
                 else:
                     if voice not in (None, theirs):
                         do("stop", voice=voice)
-                    voice, channel, told, listed = theirs, event["channel"], "", []
+                    voice, channel, told, listed = theirs, only_here or chats.get(theirs) or event["channel"], "", []
                     do("play", voice=voice, live=SOUND, title="Rádio")
             elif command == "!parar":
                 stop()
@@ -383,7 +401,7 @@ def main():
                 say("\n".join([*lines, "Escolha com **!tocar** e o número."]) if lines else "Não achei nenhuma.")
             elif command == "!pular" and key not in votes and aeri.now.get("id"):
                 votes.add(key)
-                count(True)
+                count(True, event["channel"])
             elif command == "!fila":
                 songs = [named(it) for it in aeri.now.get("up_next", [])[:10]]
                 say("\n".join(f"{at}. {it}" for at, it in enumerate(songs, 1)) or "A fila está vazia.")
