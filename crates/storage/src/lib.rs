@@ -125,6 +125,9 @@ pub struct Resume {
     pub room: usize,
     pub muted: bool,
     pub deafened: bool,
+    /// Quanto o áudio total estava reduzido, em porcentagem.
+    #[serde(default)]
+    pub cut: u8,
 }
 
 impl Default for Interface {
@@ -1399,7 +1402,7 @@ mod tests {
                     maximized: true,
                 }),
                 terms: 1,
-                resume: Some(Resume { room: 2, muted: true, deafened: false }),
+                resume: Some(Resume { room: 2, muted: true, deafened: false, cut: 50 }),
             },
             audio: Audio {
                 input: Some("{0.0.1}".into()),

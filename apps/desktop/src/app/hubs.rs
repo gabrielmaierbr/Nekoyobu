@@ -2798,6 +2798,88 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// Trocar de chamada não abre o microfone de ninguém: tudo continua como estava. Sair e entrar depois
+    /// segue as preferências.
+    #[test]
+    fn changing_calls_never_opens_the_microphone() {
+        use crate::app::{Goal, Stage};
+        let (mut ana, leo, server, folder) = toca("mudo-ao-trocar");
+        press(&mut ana, HubMessage::NewVoice("outra".into()));
+        press(&mut ana, HubMessage::AddVoice);
+        let mut leo = leo;
+        until([&mut ana, &mut leo], "criar", |ana, _| ana.hubs.lives[0].state.voices.len() == 2);
+        let [one, two] = [0, 1].map(|at| ana.hubs.lives[0].state.voices[at].id);
+        let mute = |app: &App| match &app.stage {
+            Stage::Call(call) => call.mute(),
+            _ => panic!("fora da chamada"),
+        };
+        let go = |app: &mut App, to| {
+            press(app, HubMessage::JoinVoice(0, to));
+            press(app, HubMessage::Switch);
+            assert_eq!(app.voice_place(), Some((0, to)));
+        };
+        assert!(!ana.settings.audio.join_muted);
+        press(&mut ana, HubMessage::JoinVoice(0, one));
+        assert!(!mute(&ana).chose_silence());
+        let _ = ana.update(Message::ToggleMic);
+        assert!(mute(&ana).chose_silence());
+        go(&mut ana, two);
+        assert!(mute(&ana).chose_silence() && !mute(&ana).is_deafened());
+        // Aberto, também continua aberto, mesmo com a preferência de entrar mudo.
+        let _ = ana.update(Message::ToggleMic);
+        ana.settings.audio.join_muted = true;
+        go(&mut ana, one);
+        assert!(!mute(&ana).chose_silence());
+        ana.settings.audio.join_muted = false;
+        // O áudio total desligado e o reduzido.
+        let _ = ana.update(Message::ToggleDeafen);
+        go(&mut ana, two);
+        assert!(mute(&ana).is_deafened());
+        let _ = ana.update(Message::ToggleDeafen);
+        let _ = ana.update(Message::Reduce(50));
+        let _ = ana.update(Message::ToggleMic);
+        go(&mut ana, one);
+        assert_eq!((mute(&ana).cut(), mute(&ana).chose_silence()), (50, true));
+        // Levada por outra pessoa, e com tudo desligado e reduzido ao mesmo tempo.
+        let _ = ana.update(Message::ToggleDeafen);
+        assert!(ana.move_to(0, two, false).is_some());
+        let now = mute(&ana);
+        assert_eq!((now.cut(), now.chose_silence(), now.is_deafened()), (50, true, true));
+        let _ = ana.update(Message::ToggleDeafen);
+        go(&mut ana, one);
+        assert_eq!((mute(&ana).cut(), mute(&ana).chose_silence()), (50, true));
+        // De um canal para uma sala.
+        ana.settings.interface.skip_lobby = true;
+        ana.go_to(Goal::Create);
+        assert!(ana.voice_place().is_none() && mute(&ana).chose_silence());
+        assert_eq!(mute(&ana).cut(), 50);
+        // Saindo, a próxima segue as preferências.
+        let _ = ana.update(Message::Leave);
+        press(&mut ana, HubMessage::JoinVoice(0, one));
+        assert!(!mute(&ana).chose_silence() && mute(&ana).cut() == 0);
+        // Quem recebia os outros encerrou, e a conversa recomeça sozinha: tudo continua como estava.
+        until(
+            [&mut ana, &mut leo],
+            "ana recebe",
+            |ana, _| matches!(&ana.stage, Stage::Call(call) if call.snapshot.is_host),
+        );
+        press(&mut leo, HubMessage::JoinVoice(0, one));
+        let _ = leo.update(Message::ToggleMic);
+        let _ = leo.update(Message::Reduce(25));
+        let met = |app: &App| matches!(&app.stage, Stage::Call(call) if call.snapshot.people.iter().any(|it| it.connected));
+        until([&mut ana, &mut leo], "juntos", |ana, leo| met(ana) && met(leo));
+        ana.close_call(true);
+        until(
+            [&mut ana, &mut leo],
+            "leo sozinho",
+            |_, leo| matches!(&leo.stage, Stage::Call(call) if call.snapshot.people.is_empty()),
+        );
+        assert!(leo.voice_place() == Some((0, one)) && mute(&leo).chose_silence());
+        assert_eq!(mute(&leo).cut(), 25);
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// Os dois no canal de voz: a conversa dele abre ao lado da chamada, fica no servidor, e abrir um
     /// canal de texto minimiza a chamada.
     #[test]

@@ -125,6 +125,7 @@ impl App {
         });
         let VoiceChannel { name, secret, pass, .. } = voice;
         if matches!(self.stage, Stage::Call(_)) {
+            self.keep_mute();
             self.close_call(false);
         }
         // Antes de ligar: o servidor precisa conhecer o bilhete.
@@ -224,7 +225,7 @@ impl App {
         }
     }
 
-    /// Passa para outro canal do servidor em que já estou. Quem estava mudo continua mudo, e com
+    /// Passa para outro canal do servidor em que já estou. O som continua como estava, e com
     /// `keep` a tela e a câmera continuam no ar. Devolve se havia o que continuar, ou `None` se nada
     /// mudou.
     pub(super) fn move_to(&mut self, index: usize, channel: i64, keep: bool) -> Option<bool> {
@@ -243,16 +244,9 @@ impl App {
 
     /// Devolve se havia imagem no ar.
     fn restore_call(&mut self, kept: Kept) -> Option<bool> {
-        let Kept { images, mute: before, place, page } = kept;
+        let Kept { images, place, page, .. } = kept;
         let has_images = images.0.is_some() || images.1.is_some();
         let Stage::Call(call) = &mut self.stage else { return None };
-        if before.chose_silence() != call.mute().chose_silence() {
-            call.toggle_mic();
-        }
-        if before.is_deafened() != call.mute().is_deafened() {
-            call.toggle_deafen();
-        }
-        call.reduce(before.cut());
         call.put_images(images);
         (self.call_place, self.hubs.page) = (place, page);
         Some(has_images)
@@ -359,7 +353,9 @@ impl App {
         }
         if let (Some(index), Some(Returning { channel, kept, .. })) = (index, self.returning.take())
         {
+            self.kept_mute = Some(kept.mute);
             self.enter_voice(index, channel);
+            self.kept_mute = None;
             let _ = self.restore_call(kept);
         }
     }

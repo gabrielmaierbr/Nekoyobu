@@ -527,6 +527,8 @@ struct Strange {
     goal: Goal,
     name: String,
     key: PublicKey,
+    /// Como eu estava ao tentar entrar.
+    mute: Option<MuteState>,
 }
 
 /// Antes de entrar. Sair daqui solta o microfone e a câmera.
@@ -538,6 +540,8 @@ struct Waiting {
     /// Vai entrar com a câmera. Nunca fica lembrado: ela só liga a pedido.
     wants_camera: bool,
     camera: Option<MyCamera>,
+    /// Como eu estava na chamada de que saí para vir a esta.
+    mute: Option<MuteState>,
 }
 
 enum Stage {
@@ -770,6 +774,8 @@ pub struct App {
     invited: bool,
     /// Fui eu que criei a sala agora, e pedi para guardá-la.
     created: bool,
+    /// Trocando de chamada: o microfone e o áudio total continuam como estavam, e nunca se abrem sozinhos.
+    kept_mute: Option<MuteState>,
     /// Saindo da sala só para trocar de versão.
     updating: bool,
     update: Status,
@@ -1078,6 +1084,7 @@ impl App {
             vouched: Vec::new(),
             invited: false,
             created: false,
+            kept_mute: None,
             updating: false,
             update: Status::default(),
             downloads: true,
@@ -1338,6 +1345,10 @@ impl App {
             }
             Message::JoinMuted(muted) => {
                 self.settings.audio.join_muted = muted;
+                // A escolha feita nesta tela vale mais que a da chamada de antes.
+                if let Stage::Lobby(waiting) = &mut self.stage {
+                    waiting.mute = None;
+                }
                 self.persist();
             }
             Message::Enter => self.enter(),
@@ -1594,7 +1605,9 @@ impl App {
             Message::Stranger(yes) => {
                 if let Some(strange) = self.strange.take().filter(|_| yes) {
                     self.vouched.push(strange.key);
+                    self.kept_mute = strange.mute;
                     self.begin(strange.goal);
+                    self.kept_mute = None;
                     self.enter();
                 }
             }
@@ -2015,8 +2028,9 @@ impl App {
         let room = self.settings.rooms.iter().position(|room| Some(&room.key) == key);
         self.settings.interface.resume = room.map(|room| Resume {
             room,
-            muted: mute.is_mic_muted(),
+            muted: mute.chose_silence(),
             deafened: mute.is_deafened(),
+            cut: mute.cut(),
         });
         self.persist();
         if let Stage::Call(call) = std::mem::replace(&mut self.stage, Stage::Home) {
@@ -2026,22 +2040,26 @@ impl App {
         self.updating = false;
     }
 
-    /// Volta à sala de antes da troca de versão, com o microfone como estava.
+    /// Volta à sala de antes da troca de versão, com o microfone e o áudio total como estavam.
     fn resume(&mut self) -> Task<Message> {
         let Some(resume) = self.settings.interface.resume.take() else { return Task::none() };
         // Uma vez só: se algo der errado, a próxima abertura é normal.
         self.persist();
         self.tab = None;
-        let usual = self.settings.audio.join_muted;
-        self.settings.audio.join_muted = resume.muted || resume.deafened;
-        let _ = self.update(Message::Reopen(resume.room));
-        self.settings.rooms.retain(|room| !room.passing);
-        self.enter();
-        self.settings.audio.join_muted = usual;
-        self.persist();
-        if let (true, Stage::Call(call)) = (resume.deafened, &mut self.stage) {
-            call.toggle_deafen();
+        let mut mute = MuteState::new(resume.muted);
+        if resume.deafened {
+            mute.toggle_deafen();
         }
+        mute.reduce(resume.cut);
+        self.kept_mute = Some(mute);
+        let _ = self.update(Message::Reopen(resume.room));
+        self.kept_mute = None;
+        self.settings.rooms.retain(|room| !room.passing);
+        // Quem pula a tela de antes de entrar já está na chamada.
+        if matches!(self.stage, Stage::Lobby(_)) {
+            self.enter();
+        }
+        self.persist();
         Task::none()
     }
 
@@ -3974,7 +3992,17 @@ impl App {
         }
     }
 
+    /// Antes de sair de uma chamada para entrar em outra.
+    fn keep_mute(&mut self) {
+        if let Stage::Call(call) = &self.stage {
+            self.kept_mute = Some(call.mute());
+        }
+    }
+
     fn prepare(&mut self, goal: Goal) {
+        self.keep_mute();
+        // Desistindo de entrar, não vale para a próxima: ela segue as preferências.
+        let mute = self.kept_mute.take();
         self.settings.interface.nickname = clean_name(&self.settings.interface.nickname);
         if self.settings.interface.nickname.is_empty() {
             return;
@@ -4002,6 +4030,7 @@ impl App {
                     has_looked: false,
                     wants_camera: false,
                     camera: None,
+                    mute,
                 }));
             }
             Err(error) => self.notice = Some((self.t().end.failed)(&error.to_string())),
@@ -4091,8 +4120,11 @@ impl App {
         let Stage::Lobby(waiting) = std::mem::replace(&mut self.stage, Stage::Home) else {
             return;
         };
-        let Waiting { goal, engine, camera, .. } = *waiting;
-        let muted = self.settings.audio.join_muted;
+        let Waiting { goal, engine, camera, mute, .. } = *waiting;
+        let audio = &self.settings.audio;
+        let (muted, deafened) = mute.map_or((audio.join_muted, audio.join_deafened), |it| {
+            (it.chose_silence(), it.is_deafened())
+        });
         (self.saved_as, self.invited, self.created) = (None, false, false);
         self.rings.is_between_two = false;
         self.talk.journal.begin();
@@ -4156,8 +4188,11 @@ impl App {
                 if let Some(camera) = camera {
                     call.bring_camera(camera);
                 }
-                if self.settings.audio.join_deafened {
+                if deafened {
                     call.toggle_deafen();
+                }
+                if let Some(cut) = mute.map(MuteState::cut).filter(|cut| *cut > 0) {
+                    call.reduce(cut);
                 }
                 self.stage = Stage::Call(Box::new(call));
                 self.call_place = CallPlace::Large;
@@ -4434,20 +4469,25 @@ impl App {
                 // Quem recebia os outros deixou o servidor. A conversa recomeça sem ele.
                 Event::Over(End::Closed) if self.voice_place().is_some() => {
                     let place = self.voice_place();
+                    self.keep_mute();
                     self.close_call(false);
                     if let Some((index, channel)) = place {
                         self.enter_voice(index, channel);
                     }
+                    self.kept_mute = None;
                     return;
                 }
                 Event::Over(End::Stranger { name, key: Some(key) }) => {
                     let goal = self.went.take();
                     self.play(Cue::JoinRequest);
+                    self.keep_mute();
                     self.close_call(false);
-                    self.strange = goal.map(|goal| Strange { goal, name, key });
+                    let mute = self.kept_mute.take();
+                    self.strange = goal.map(|goal| Strange { goal, name, key, mute });
                     return;
                 }
                 Event::Over(End::Refused(Refusal::Pin)) => {
+                    self.keep_mute();
                     self.close_call(false);
                     self.refused_pin();
                     return;
@@ -4774,7 +4814,12 @@ impl App {
             output: self.settings.audio.output.as_deref(),
             level: self.engine().map_or(0.0, |engine| engine.heard().fraction()),
             has_microphone: self.engine().is_none_or(Engine::has_microphone),
-            muted: self.settings.audio.join_muted,
+            muted: match &self.stage {
+                Stage::Lobby(it) => {
+                    it.mute.map_or(self.settings.audio.join_muted, |it| it.chose_silence())
+                }
+                _ => self.settings.audio.join_muted,
+            },
             mic_volume: self.settings.audio.input_volume,
             auto_gain: self.settings.audio.auto_gain,
             even_voices: self.settings.audio.even_voices,
@@ -6061,23 +6106,28 @@ pub mod tests {
         let _ = leo.update(Message::Enter);
         let met = |app: &App| call(app).snapshot.people.iter().any(|p| p.connected);
         until([&mut ana, &mut leo], "conexão", |ana, leo| met(ana) && met(leo));
+        let _ = leo.update(Message::Reduce(75));
         let _ = leo.update(Message::ToggleDeafen);
         let room = call(&leo).snapshot.room.clone();
         until([&mut ana, &mut leo], "sala guardada", |_, leo| leo.settings.rooms.len() == 1);
 
         leo.step_out();
         let saved = leo.settings.interface.resume;
-        assert_eq!(saved, Some(Resume { room: 0, muted: true, deafened: true }));
+        assert_eq!(saved, Some(Resume { room: 0, muted: false, deafened: true, cut: 75 }));
         assert!(matches!(leo.stage, Stage::Home));
         // O programa novo só tem o que foi gravado.
         let servers = leo.servers.clone();
         let mut leo = App::new(leo.settings.clone(), None, None);
         leo.servers = servers;
+        // As preferências de entrada não mudam como a pessoa volta.
+        leo.settings.audio.join_deafened = true;
+        leo.settings.interface.skip_lobby = true;
         let _ = leo.resume();
         assert!(leo.settings.interface.resume.is_none() && !leo.settings.audio.join_muted);
         until([&mut ana, &mut leo], "volta", |ana, leo| met(ana) && met(leo));
         assert_eq!(call(&leo).snapshot.room, room);
         assert!(call(&leo).mute().is_deafened() && !call(&leo).mute().sends_voice());
+        assert_eq!((call(&leo).mute().cut(), call(&leo).mute().chose_silence()), (75, false));
         // Sozinha em uma sala nova, também volta.
         let _ = leo.update(Message::Leave);
         ana.step_out();

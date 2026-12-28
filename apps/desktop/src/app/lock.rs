@@ -5,6 +5,7 @@ use iced::Task;
 use iced::widget::{Id, operation};
 use nekoyobu_hub::is_pin;
 use nekoyobu_network::{pin_fits, seal_pin};
+use nekoyobu_session::MuteState;
 
 use super::alerts::Topic;
 use super::{App, Goal, Message, Stage};
@@ -26,6 +27,8 @@ pub enum LockMessage {
 pub struct Locked {
     /// Para onde ir com ele. `None` é a sala da tela de antes de entrar.
     goal: Option<Goal>,
+    /// Como eu estava ao tentar entrar.
+    mute: Option<MuteState>,
     pub name: String,
     pub typed: String,
     pub is_wrong: bool,
@@ -41,7 +44,7 @@ impl Locked {
 
 impl Locked {
     pub(super) const fn new(goal: Option<Goal>, name: String, is_wrong: bool) -> Self {
-        Self { goal, name, typed: String::new(), is_wrong, is_focused: false }
+        Self { goal, mute: None, name, typed: String::new(), is_wrong, is_focused: false }
     }
 }
 
@@ -71,6 +74,7 @@ impl App {
                 let Some(locked) = self.locked.take() else { return Task::none() };
                 self.given_pin = locked.typed;
                 if let Some(goal) = locked.goal {
+                    self.kept_mute = locked.mute;
                     self.prepare(goal);
                 }
                 self.enter();
@@ -102,6 +106,7 @@ impl App {
 
     /// O anfitrião pediu o PIN, ou recusou o que mandei.
     pub(super) fn refused_pin(&mut self) {
+        let mute = self.kept_mute.take();
         let Some(goal) = self.tried.take() else { return };
         let name = match &goal {
             Goal::Reopen(_, about) => about.name.clone(),
@@ -113,7 +118,7 @@ impl App {
             goal => goal,
         };
         let is_wrong = self.sent_pin;
-        self.locked = Some(Locked::new(Some(goal), name, is_wrong));
+        self.locked = Some(Locked { mute, ..Locked::new(Some(goal), name, is_wrong) });
     }
 
     /// Com a pergunta na tela, dá para digitar sem clicar antes.
@@ -156,6 +161,9 @@ mod tests {
         let _ = leo.update(Message::Pasted(Some(invite)));
         let _ = leo.update(Message::PrepareJoin);
         let _ = leo.update(Message::Enter);
+        // Quem se calou enquanto entrava continua mudo depois de digitar o PIN.
+        let _ = leo.update(Message::ToggleMic);
+        assert!(call(&leo).mute().chose_silence());
         until([&mut ana, &mut leo], "o pedido do PIN", |_, leo| leo.locked.is_some());
         assert!(!leo.locked.as_ref().unwrap().is_wrong && leo.notice.is_none());
         type_pin(&mut leo, "1234");
@@ -165,6 +173,7 @@ mod tests {
         type_pin(&mut leo, "4321");
         let met = |app: &App| matches!(&app.stage, Stage::Call(call) if call.snapshot.people.iter().any(|it| it.connected));
         until([&mut ana, &mut leo], "juntos", |ana, leo| met(ana) && met(leo));
+        assert!(call(&leo).mute().chose_silence() && !call(&ana).mute().chose_silence());
         until([&mut ana, &mut leo], "salva com o PIN", |ana, leo| {
             [ana, leo].iter().all(|it| it.settings.rooms.first().is_some_and(|it| it.pin.is_some()))
         });
