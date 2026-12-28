@@ -94,6 +94,7 @@ pub enum Command {
     Closest(Vec<PublicKey>),
     /// Quem pode estar neste canal, e a senha dele.
     Only(Vec<PublicKey>, String),
+    Audience(Option<Vec<PublicKey>>),
     Reduce(u8),
     /// O que compartilho e a taxa desejada.
     Share(Feed, Option<Stream>, u32),
@@ -962,6 +963,7 @@ impl Node {
                 self.network.only = Some(all);
                 self.use_secret(secret);
             }
+            Command::Audience(all) => self.let_in(all),
             Command::Plays(codecs) => {
                 self.broadcast(&Control::Plays(codecs.clone()));
                 self.video.plays = codecs;

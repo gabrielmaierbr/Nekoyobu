@@ -127,7 +127,9 @@ impl App {
             return;
         };
         let glimpses = &mut self.hubs.glimpses;
-        if !self.settings.video.glimpse {
+        // A janela da rádio é escondida: a prévia sairia preta.
+        let is_radio = self.station.as_ref().is_some_and(super::station::Station::is_shared);
+        if !self.settings.video.glimpse || is_radio {
             if glimpses.mine.take().is_some() {
                 live.ask(Ask::Glimpse(String::new()));
             }

@@ -1,8 +1,8 @@
 use crate::{
     AboutTexts, ActionTexts, CameraTexts, ChatTexts, CrashTexts, CueTexts, DeedTexts, EndTexts,
     FileTexts, FriendTexts, GuideTexts, HomeTexts, HubTexts, JusticeTexts, KeyTexts, LobbyTexts,
-    MedalTexts, MoodTexts, OverlayTexts, PickerTexts, PrefsTexts, ProfileTexts, RoomTexts,
-    SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts, VaultTexts,
+    MedalTexts, MoodTexts, OverlayTexts, PickerTexts, PrefsTexts, ProfileTexts, RadioTexts,
+    RoomTexts, SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts, VaultTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -1263,6 +1263,37 @@ pub(crate) static TEXTS: Texts = Texts {
         kept: "Sticker salvo.",
         not_now: "Não dá para mandar agora.",
         failed: "Não deu para salvar este sticker.",
+    },
+    radio: RadioTexts {
+        on: "Rádio ligada. **!joingroup** toca para todos, e **!join**, só para você. Qualquer um pede com **!tocar** e o nome da música, ou um link do YouTube Music. **!pular** abre uma votação. Também: !buscar e !fila.",
+        off: "Rádio desligada.",
+        stopped: |a0| format!("A rádio parou: {a0}"),
+        already: "Já há uma música nesta chamada.",
+        only_owner: |a0| format!("Só quem ligou a rádio pode fazer isso: {a0}."),
+        not_yet: "A rádio ainda não toca para todos.",
+        is_public: "Já está tocando para todos.",
+        watch: "Todos podem ouvir: cliquem em Assistir na transmissão. Para aparecer na barra, quem administra o servidor precisa criar o robô.",
+        sharing: "Pare de compartilhar a tela antes.",
+        full: "A fila está cheia.",
+        empty: "A fila está vazia.",
+        no_choice: "Use **!buscar** e o nome antes de escolher um número.",
+        how: "Escreva o nome da música, ou um link do YouTube Music.",
+        nobody: "Ninguém está ouvindo ainda: use **!joingroup** ou **!join**.",
+        queued: |a0, a1| format!("Na fila, em {a0}º: **{a1}**"),
+        choose: "Escolha com **!tocar** e o número.",
+        silent: "O YouTube Music não respondeu.",
+        nothing: "Não achei nenhuma com esse nome.",
+        vote: |a0, a1| {
+            format!("Pular esta música? {a0} de {a1} votos. Escreva **!pular** para votar.")
+        },
+        skipped: "Música pulada.",
+        missing: "o Aeri não está neste computador.",
+        busy: "o seu Aeri está com o controle remoto ligado. Feche-o antes.",
+        no_answer: "o Aeri não respondeu.",
+        closed: "o Aeri fechou.",
+        refused: "o servidor não aceitou o robô Aeri.",
+        no_place: "o servidor não deixou tocar neste canal.",
+        no_sound: "o som não pôde ser captado.",
     },
     moods: MoodTexts {
         online: "Online",

@@ -1,0 +1,24 @@
+RADIO NA VPS
+Precisa de um Linux x86-64 com Docker.
+
+1. Copie esta pasta para a VPS, com o nekoyobu-servidor do pacote Linux do servidor de grupo
+   dentro, e entre nela.
+2. sh provar.sh
+   Diz DEU CERTO, ou que o YouTube barrou o endereco. Se barrou, pare aqui.
+3. No Nekoyobu: Gerenciar, Bots, Criar bot. Salve a chave em chave.txt, nesta pasta.
+4. sh ligar.sh
+
+No chat:
+  !aeri                 liga a radio para quem escreveu, que manda nela. De novo, desliga
+  !joingroup            so quem ligou: toca no canal de voz dele, para todos
+  !pausar  !parar       so quem ligou
+  !tocar whistle        todos, pelo nome ou com um link do YouTube Music
+  !buscar  !fila        todos
+  !pular                um voto: pula com mais da metade do canal
+Desligar: docker rm -f radio
+
+Uma musica diferente em cada canal: um robo para cada um.
+  chave1.txt e sh ligar.sh 1 "Nome do canal"
+  chave2.txt e sh ligar.sh 2 "Nome do outro canal"
+
+Aeri 0.5.1, GPL-3.0: https://github.com/grapedjuice/aeri

@@ -367,6 +367,11 @@ impl Room {
         self.command(Command::Block(blocked));
     }
 
+    /// Quem recebe a minha tela, entre os que pedirem. `None`: todos.
+    pub fn set_audience(&self, all: Option<Vec<PublicKey>>) {
+        self.command(Command::Audience(all));
+    }
+
     /// Quem é próximo, para se ligar direto onde os outros passam pelo servidor.
     pub fn set_close(&self, close: Vec<PublicKey>) {
         self.command(Command::Closest(close));

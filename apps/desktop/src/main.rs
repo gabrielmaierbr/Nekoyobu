@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod booth;
 mod bootstrap;
 mod cache;
 mod call;
@@ -23,6 +24,7 @@ mod pictures;
 mod ping;
 mod portraits;
 mod preview;
+mod radio;
 mod report;
 mod sharing;
 mod shortcuts;

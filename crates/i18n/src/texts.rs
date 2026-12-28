@@ -26,6 +26,7 @@ pub struct Texts {
     pub justice: JusticeTexts,
     pub deeds: DeedTexts,
     pub picker: PickerTexts,
+    pub radio: RadioTexts,
     pub moods: MoodTexts,
     pub crash: CrashTexts,
     pub safety: SafetyTexts,
@@ -1328,6 +1329,38 @@ pub struct PickerTexts {
     pub kept: &'static str,
     pub not_now: &'static str,
     pub failed: &'static str,
+}
+
+/// A rádio no chat da chamada.
+#[derive(Debug)]
+pub struct RadioTexts {
+    pub on: &'static str,
+    pub off: &'static str,
+    pub stopped: fn(&str) -> String,
+    pub already: &'static str,
+    pub only_owner: fn(&str) -> String,
+    pub not_yet: &'static str,
+    pub is_public: &'static str,
+    pub watch: &'static str,
+    pub sharing: &'static str,
+    pub full: &'static str,
+    pub empty: &'static str,
+    pub no_choice: &'static str,
+    pub how: &'static str,
+    pub nobody: &'static str,
+    pub queued: fn(&str, &str) -> String,
+    pub choose: &'static str,
+    pub silent: &'static str,
+    pub nothing: &'static str,
+    pub vote: fn(&str, &str) -> String,
+    pub skipped: &'static str,
+    pub missing: &'static str,
+    pub busy: &'static str,
+    pub no_answer: &'static str,
+    pub closed: &'static str,
+    pub refused: &'static str,
+    pub no_place: &'static str,
+    pub no_sound: &'static str,
 }
 
 /// Como a pessoa aparece para os outros.

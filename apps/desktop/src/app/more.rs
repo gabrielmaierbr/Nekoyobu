@@ -105,6 +105,14 @@ struct Jukebox {
     volume: Volume,
 }
 
+#[cfg(test)]
+impl More {
+    /// Um som ao vivo está saindo neste programa.
+    pub const fn plays_live(&self) -> bool {
+        self.jukebox.live.is_some()
+    }
+}
+
 impl App {
     pub(super) fn more(&mut self, message: MoreMessage) -> Task<Message> {
         let index = self.shown();

@@ -5,6 +5,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::Result;
 
 #[cfg(windows)]
+mod level;
+#[cfg(windows)]
+pub use level::set_level;
+#[cfg(windows)]
 mod loopback;
 #[cfg(windows)]
 mod windows;

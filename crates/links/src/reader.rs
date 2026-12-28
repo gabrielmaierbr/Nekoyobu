@@ -52,6 +52,10 @@ struct Film {
 }
 
 impl Reader {
+    pub(crate) const fn agent(&self) -> &Agent {
+        &self.agent
+    }
+
     /// `None` se a página não responder, ou não disser nada de si. Demora: chame fora da janela.
     pub fn look(&self, link: &str) -> Option<Page> {
         let site = host(link)?;

@@ -5,8 +5,10 @@
 
 mod page;
 mod reader;
+mod songs;
 
 pub use reader::Reader;
+pub use songs::Song;
 
 use std::ops::Range;
 

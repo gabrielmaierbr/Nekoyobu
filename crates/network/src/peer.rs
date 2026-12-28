@@ -162,6 +162,8 @@ pub struct Peer {
     pub stream: Each<Option<Stream>>,
     /// Ela quer receber o que eu envio.
     pub watches_me: Each<bool>,
+    /// Pediu a minha tela, mesmo que ainda não possa recebê-la.
+    pub asks_screen: bool,
     /// Assisto à tela dela. Sem isso, o som da tela não toca, mesmo que chegue.
     pub wants_sound: bool,
     /// Quem assiste à tela dela.
@@ -284,6 +286,7 @@ impl Peer {
             address: None,
             stream: Each::default(),
             watches_me: Each::default(),
+            asks_screen: false,
             wants_sound: false,
             watchers: Vec::new(),
             pens: Pens::default(),
@@ -666,6 +669,11 @@ impl Peer {
         self.send(&Control::Ways(ways));
         self.timeout = Instant::now();
         note(format_args!("{}: os dois se conhecem, tenta direto", self.tag()));
+    }
+
+    /// Se está entre os que podem receber a minha tela.
+    pub fn is_in(&self, audience: Option<&[PublicKey]>) -> bool {
+        audience.is_none_or(|all| self.identity.is_some_and(|key| all.contains(&key)))
     }
 
     /// Ela disse que por ela podemos.

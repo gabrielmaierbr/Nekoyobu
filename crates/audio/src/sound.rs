@@ -1,7 +1,7 @@
 //! Som que acompanha a tela: o que um ou mais programas estão tocando.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -17,6 +17,33 @@ const BITRATE: i32 = 128_000;
 const CHANNELS: usize = 2;
 /// Reserva entre programas somados, em amostras. Dá conta de um atraso de 40 ms.
 const RESERVE: usize = FRAME * CHANNELS * 4;
+
+/// O programa que fica quase mudo neste computador, e quanto a captura o aumenta de volta.
+static HUSHED: (AtomicU32, AtomicU32) = (AtomicU32::new(0), AtomicU32::new(0));
+
+fn lift() -> f32 {
+    f32::from_bits(HUSHED.1.load(Ordering::Relaxed)).max(1.0)
+}
+
+/// Quase cala um programa aqui, sem mudar o que a captura dele entrega. Devolve se ele já toca algo.
+/// Repetir de vez em quando: o Windows pode abrir outro som para ele.
+///
+/// # Errors
+/// Quando o Windows não deixa mudar o volume dele.
+#[cfg(windows)]
+pub fn hush(process: u32, on: bool) -> Result<bool> {
+    /// Ninguém ouve. O som é em ponto flutuante, e aumentado de volta é o mesmo.
+    const LEVEL: f32 = 0.001;
+    let raise = |by: f32| HUSHED.1.store(by.to_bits(), Ordering::Relaxed);
+    HUSHED.0.store(process, Ordering::Relaxed);
+    // Nesta ordem, um engano dá silêncio, e nunca um estouro.
+    if !on {
+        raise(1.0);
+    }
+    let count = platform::set_level(process, if on { LEVEL } else { 1.0 })?;
+    raise(if on && count > 0 { 1.0 / LEVEL } else { 1.0 });
+    Ok(count > 0)
+}
 
 /// Captura em andamento. Fecha ao ser descartada.
 pub struct ScreenSound {
@@ -42,10 +69,19 @@ impl ScreenSound {
         send: impl FnMut(u64, &[u8]) + Send + 'static,
     ) -> Result<Self> {
         let heard: Vec<_> = processes.iter().map(|process| Heard::Only(*process)).collect();
-        Self::start(&heard, send)
+        let is_hushed = processes == [HUSHED.0.load(Ordering::Relaxed)];
+        Self::start_with(&heard, is_hushed, send)
     }
 
     fn start(heard: &[Heard], send: impl FnMut(u64, &[u8]) + Send + 'static) -> Result<Self> {
+        Self::start_with(heard, false, send)
+    }
+
+    fn start_with(
+        heard: &[Heard],
+        is_hushed: bool,
+        send: impl FnMut(u64, &[u8]) + Send + 'static,
+    ) -> Result<Self> {
         let (first, others) = heard.split_first().ok_or("nenhum programa escolhido")?;
         let muted = Arc::new(AtomicBool::new(false));
         let (mut streams, mut waiting) = (Vec::new(), Vec::new());
@@ -57,6 +93,7 @@ impl ScreenSound {
         }
         // O primeiro dá o ritmo. Todos andam no mesmo relógio do Windows.
         let mut packer = Packer::new(VoiceEncoder::stereo(BITRATE)?, waiting, send);
+        packer.is_hushed = is_hushed;
         let silent = muted.clone();
         streams.push(platform::listen(
             *first,
@@ -96,26 +133,35 @@ struct Packer<F> {
     encoder: VoiceEncoder,
     others: Vec<Consumer<f32>>,
     block: Block,
+    /// Ver [`hush`].
+    is_hushed: bool,
+    /// O volume mudou no meio: este quadro não vale.
+    is_wild: bool,
     send: F,
 }
 
 impl<F: FnMut(u64, &[u8])> Packer<F> {
     fn new(encoder: VoiceEncoder, others: Vec<Consumer<f32>>, send: F) -> Self {
-        Self { encoder, others, block: Block::empty(), send }
+        Self { encoder, others, block: Block::empty(), is_hushed: false, is_wild: false, send }
     }
 
     fn push(&mut self, data: &[f32], at: u64, muted: bool) {
+        let lift = if self.is_hushed { lift() } else { 1.0 };
         for (index, pair) in data.as_chunks::<CHANNELS>().0.iter().enumerate() {
             if self.block.len == 0 {
                 self.block.captured_at = at + samples_to_nanos(index);
             }
             for side in pair {
                 let others = self.others.iter_mut().filter_map(|other| other.pop().ok());
-                let sum = side + others.sum::<f32>();
+                let sum = side * lift + others.sum::<f32>();
+                self.is_wild |= self.is_hushed && sum.abs() > 1.5;
                 self.block.samples[self.block.len] = sum.clamp(-1.0, 1.0);
                 self.block.len += 1;
             }
             if self.block.len == FRAME * CHANNELS {
+                if std::mem::take(&mut self.is_wild) {
+                    self.block.samples.fill(0.0);
+                }
                 if !muted && let Ok(packet) = self.encoder.encode(&self.block) {
                     (self.send)(self.block.captured_at, packet);
                 }
@@ -201,6 +247,83 @@ mod tests {
         let (own, others) = (hear(Heard::Only(me)), hear(Heard::AllBut(me)));
         println!("só este programa: {own}, todos menos ele: {others}");
         assert!(own > 0.005 && others < own / 20.0);
+    }
+
+    /// O que sai para os outros é igual, com ele quase mudo aqui ou não.
+    #[test]
+    #[ignore = "toca um apito baixo e precisa do ffplay"]
+    fn a_hushed_program_goes_out_whole() {
+        let mut play = std::process::Command::new("ffplay")
+            .args([
+                "-nodisp",
+                "-v",
+                "quiet",
+                "-volume",
+                "6",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=1000:r=48000",
+            ])
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_secs(2));
+        let hear = |on| {
+            assert!(hush(play.id(), on).unwrap());
+            let (sender, packets) = mpsc::channel();
+            let send = move |_, packet: &[u8]| sender.send(packet.to_vec()).unwrap();
+            let sound = ScreenSound::programs(&[play.id()], send).unwrap();
+            std::thread::sleep(Duration::from_secs(1));
+            drop(sound);
+            let mut decoder = VoiceDecoder::new(2).unwrap();
+            let blocks = packets.iter().skip(20).take(60);
+            let left = blocks.flat_map(|packet| {
+                let block = decoder.decode(&packet, 0).unwrap();
+                block.samples().iter().step_by(2).copied().collect::<Vec<_>>()
+            });
+            tone(&left.collect::<Vec<_>>())
+        };
+        let (aloud, hushed) = (hear(false), hear(true));
+        let _ = hush(play.id(), false);
+        play.kill().unwrap();
+        play.wait().unwrap();
+        println!("à vista {aloud}, quase mudo {hushed}");
+        assert!(aloud > 0.001 && (hushed / aloud - 1.0).abs() < 0.1);
+    }
+
+    /// Quase mudo aqui, um programa ainda chega à captura, só que baixo.
+    #[test]
+    #[ignore = "toca um apito baixo e precisa do ffplay"]
+    fn a_hushed_program_is_still_heard() {
+        let mut play = std::process::Command::new("ffplay")
+            .args([
+                "-nodisp",
+                "-v",
+                "quiet",
+                "-volume",
+                "4",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=1000:r=48000",
+            ])
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_secs(2));
+        for level in [1.0, 0.1, 0.01, 0.001, 0.0, 1.0] {
+            let count = crate::platform::set_level(play.id(), level).unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            let (sender, samples) = mpsc::channel();
+            let hear = move |data: &[f32], _: usize, _: u64| {
+                let _ = sender.send(data.iter().fold(0.0_f32, |most, it| most.max(it.abs())));
+            };
+            let stream = platform::listen(Heard::Only(play.id()), Box::new(hear)).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+            drop(stream);
+            println!("{count} sessões em {level}: pico {:e}", samples.iter().fold(0.0, f32::max));
+        }
+        play.kill().unwrap();
+        play.wait().unwrap();
     }
 
     #[test]

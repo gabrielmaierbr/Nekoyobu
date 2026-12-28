@@ -28,6 +28,8 @@ pub struct MyVideo {
     mine: Each<Mine>,
     /// Pessoas cuja imagem eu quero receber.
     pub watching: Each<HashSet<PeerId>>,
+    /// Só estes recebem a minha tela, se pedirem. `None`: todos.
+    pub audience: Option<Vec<nekoyobu_protocol::PublicKey>>,
     /// Quem assiste à minha tela, como os outros já sabem.
     watchers: Vec<PeerId>,
 }
@@ -92,6 +94,9 @@ impl Node {
         if stream.is_none() {
             for peer in &mut self.peers {
                 peer.watches_me[feed] = false;
+                if feed == Feed::Screen {
+                    peer.asks_screen = false;
+                }
             }
         }
         self.video.mine[feed] = Mine { stream, bitrate };
@@ -147,12 +152,33 @@ impl Node {
     pub(super) fn they_watch(&mut self, feed: Feed, from: PeerId, on: bool) {
         // Um pedido pode cruzar com o fim da transmissão, e não vale para a próxima.
         let on = on && self.video.mine[feed].stream.is_some();
+        let audience = self.video.audience.clone();
         let Some(peer) = self.peer(from) else { return };
+        if feed == Feed::Screen {
+            peer.asks_screen = on;
+        }
+        let on = on && (feed != Feed::Screen || peer.is_in(audience.as_deref()));
         peer.watches_me[feed] = on;
         self.tune_video(Instant::now());
         if on {
             self.board.tell(Event::KeyframeWanted(feed));
         }
+    }
+
+    /// Muda quem recebe a minha tela. Quem já tinha pedido começa a receber na hora.
+    pub(super) fn let_in(&mut self, audience: Option<Vec<nekoyobu_protocol::PublicKey>>) {
+        let mut is_new = false;
+        for peer in &mut self.peers {
+            let on = peer.asks_screen && peer.is_in(audience.as_deref());
+            is_new |= on && !peer.watches_me.screen;
+            peer.watches_me.screen = on;
+        }
+        self.video.audience = audience;
+        self.tune_video(Instant::now());
+        if is_new {
+            self.board.tell(Event::KeyframeWanted(Feed::Screen));
+        }
+        self.publish();
     }
 
     pub(super) fn send_picture(&mut self, feed: Feed, at: u64, codec: Codec, data: &Arc<[u8]>) {

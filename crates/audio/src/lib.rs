@@ -29,6 +29,8 @@ pub use level::Level;
 pub use platform::{Device, Flow, Heard, Playing, devices, playing, silence};
 pub use player::{MAX_VOLUME, Volume};
 pub use sound::ScreenSound;
+#[cfg(windows)]
+pub use sound::hush;
 pub use speaker::Speaker;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

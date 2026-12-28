@@ -2558,6 +2558,125 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// A rádio do teste local, com o Aeri de verdade: só quem pediu recebe, e desligar fecha tudo.
+    #[test]
+    #[ignore = "abre o Aeri e toca baixinho por alguns segundos"]
+    fn the_radio_reaches_only_who_asked() {
+        use crate::app::{Owner, Stage};
+        let (mut ana, mut leo, server, folder) = toca("radio");
+        let voice = ana.hubs.lives[0].state.voices[0].id;
+        let talk = ana.hubs.lives[0].state.voices[0].talk.clone().unwrap().id;
+        let key = ana.hubs.lives[0].state.key.unwrap();
+        for app in [&mut ana, &mut leo] {
+            press(app, HubMessage::JoinVoice(0, voice));
+        }
+        until([&mut ana, &mut leo], "a chamada", |ana, leo| {
+            [ana, leo].iter().all(|app| {
+                let Stage::Call(call) = &app.stage else { return false };
+                call.snapshot.people.iter().any(|person| person.identity.is_some())
+            })
+        });
+        for app in [&mut ana, &mut leo] {
+            press(app, HubMessage::OpenVoiceChat(0, voice));
+        }
+        until([&mut ana, &mut leo], "abrir", |ana, leo| {
+            [ana, leo]
+                .iter()
+                .all(|app| app.hubs.lives[0].state.pages.get(&talk).is_some_and(|it| it.ready))
+        });
+        let write = |app: &mut App, text: &str| {
+            for message in [ChatMessage::Draft(text.into()), ChatMessage::Send] {
+                let _ = app.handle(Message::Hub(HubMessage::Chat(key, message)));
+            }
+        };
+        let said = |app: &App, words: &str| {
+            app.hubs.lives[0].talk.chat.lines.iter().any(|line| line.text.contains(words))
+        };
+        let screen = |app: &App| {
+            app.tiles.iter().find_map(|it| match it.owner {
+                Owner::Peer(id) => {
+                    Some((id, it.screen.as_ref().is_some_and(|it| it.latest().is_some())))
+                }
+                _ => None,
+            })
+        };
+        write(&mut ana, "!aeri");
+        write(&mut ana, "!volume 4");
+        until([&mut ana, &mut leo], "ligar", |_, leo| said(leo, "Rádio ligada"));
+        assert!(leo.station.is_none());
+        write(&mut leo, "!tocar https://www.youtube.com/watch?v=jNQXAC9IVRw");
+        until([&mut ana, &mut leo], "recusar", |_, leo| said(leo, "ou um link do YouTube Music."));
+        let pass = |ana: &mut App, leo: &mut App, seconds| {
+            let start = Instant::now();
+            until([ana, leo], "um tempo", |_, _| start.elapsed().as_secs_f32() > seconds);
+        };
+        // Só quem ligou manda. Os outros esperam ela tocar para todos.
+        write(&mut leo, "!joingroup");
+        until([&mut ana, &mut leo], "não manda", |_, leo| said(leo, "Só quem ligou a rádio"));
+        write(&mut leo, "!tocar whistle");
+        until([&mut ana, &mut leo], "ainda não", |_, leo| said(leo, "ainda não toca para todos"));
+        let music = |app: &App| app.hubs.lives[0].state.musics.first().map(|it| it.0.clone());
+        write(&mut ana, "!join");
+        write(&mut ana, "!tocar never gonna give you up rick astley");
+        until([&mut ana, &mut leo], "tocar", |_, leo| said(leo, "♪ **Never Gonna Give You Up"));
+        assert!(music(&leo).is_none() && screen(&leo).is_none(), "só para quem ligou");
+        // Para todos, na barra, com o nome do robô.
+        write(&mut ana, "!joingroup");
+        until([&mut ana, &mut leo], "a barra", |ana, leo| {
+            [ana, leo].iter().all(|it| {
+                music(it).is_some_and(|it| it.live && it.title.starts_with("Never Gonna"))
+            })
+        });
+        let by = music(&leo).unwrap().by;
+        let bot = leo.hubs.lives[0].state.members.iter().find(|it| it.key == by).unwrap();
+        assert!(bot.made && bot.name == "Aeri");
+        assert_eq!(leo.home().voice_talk().map(|(.., it)| it), Some(0), "nada por ler");
+        // O som chega aos dois, e quem toca o ouve pela barra como os outros.
+        for app in [&ana, &leo] {
+            assert!(app.hubs.lives[0].state.streams.contains_key(&voice));
+        }
+        until([&mut ana, &mut leo], "tocar na barra", |ana, leo| {
+            [ana, leo].iter().all(|it| it.hubs.more.plays_live())
+        });
+        // Dois pedem quase juntos: entram na ordem em que pediram, mesmo que a busca de um demore mais.
+        write(&mut leo, "!tocar tempo perdido legião urbana");
+        write(&mut ana, "!tocar https://music.youtube.com/watch?v=jNQXAC9IVRw");
+        until([&mut ana, &mut leo], "os dois", |_, leo| {
+            said(leo, "Na fila, em 2º: **Me at the zoo")
+        });
+        assert!(said(&leo, "Na fila, em 1º: **Tempo Perdido"));
+        assert_eq!(music(&leo).unwrap().next.len(), 2);
+        write(&mut leo, "!buscar construção chico buarque");
+        until([&mut ana, &mut leo], "a lista", |_, leo| said(leo, "Escolha com"));
+        write(&mut leo, "!tocar 1");
+        until([&mut ana, &mut leo], "a fila", |_, leo| {
+            music(leo).is_some_and(|it| it.next.iter().any(|it| it.contains("Construção")))
+        });
+        // De dois, os dois precisam querer. O botão da barra também é um voto, e votar de novo não conta.
+        press(&mut leo, HubMessage::More(MoreMessage::SkipMusic));
+        until([&mut ana, &mut leo], "a votação", |_, leo| said(leo, "1 de 2 votos"));
+        write(&mut leo, "!pular");
+        pass(&mut ana, &mut leo, 1.0);
+        assert!(music(&leo).is_some_and(|it| it.title.starts_with("Never Gonna")));
+        write(&mut ana, "!pular");
+        until([&mut ana, &mut leo], "a seguinte", |_, leo| {
+            music(leo).is_some_and(|it| it.title.starts_with("Tempo Perdido"))
+        });
+        pass(&mut ana, &mut leo, 1.0);
+        write(&mut ana, "!aeri");
+        until([&mut ana, &mut leo], "desligar", |ana, leo| {
+            ana.station.is_none() && music(leo).is_none()
+        });
+        // De novo: o robô é o mesmo.
+        write(&mut ana, "!aeri");
+        write(&mut ana, "!joingroup");
+        until([&mut ana, &mut leo], "de novo", |_, leo| music(leo).is_some_and(|it| it.by == by));
+        let bots = leo.hubs.lives[0].state.members.iter().filter(|it| it.made).count();
+        assert_eq!(bots, 1);
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// Os dois no canal de voz: a conversa dele abre ao lado da chamada, fica no servidor, e abrir um
     /// canal de texto minimiza a chamada.
     #[test]
