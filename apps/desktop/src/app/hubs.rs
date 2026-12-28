@@ -2648,8 +2648,27 @@ mod tests {
         until([&mut ana, &mut leo], "tocar na barra", |ana, leo| {
             [ana, leo].iter().all(|it| it.hubs.more.plays_live())
         });
+        // A capa, a letra e o ponto da música chegam pelo servidor a quem só ouve, e o espectro se mexe.
+        until([&mut ana, &mut leo], "a capa e a letra", |_, leo| {
+            leo.my_music().is_some_and(|it| {
+                let sleeve = it.music.sleeve.as_ref();
+                let has_verses = sleeve.is_some_and(|it| it.verses.len() > 20);
+                // No começo, o som ainda não chegou ao fone.
+                it.art.is_some() && has_verses && it.at > 500
+            })
+        });
+        let (first, moved) = (leo.my_music().unwrap().at, Instant::now());
+        until([&mut ana, &mut leo], "o espectro", |_, leo| {
+            let bands = leo.my_music().and_then(|it| Some(it.bands?.now()));
+            moved.elapsed().as_secs() >= 2 && bands.is_some_and(|it| it.iter().any(|it| *it > 0.2))
+        });
+        let (passed, now) = (moved.elapsed().as_millis() as u64, leo.my_music().unwrap().at);
+        assert!((first + passed).abs_diff(now) < 900, "{first} {passed} {now}");
+        let there = ana.my_music().unwrap().at;
+        assert!(there.abs_diff(now) < 300, "os dois no mesmo ponto: {there} {now}");
         // Dois pedem quase juntos: entram na ordem em que pediram, mesmo que a busca de um demore mais.
         write(&mut leo, "!tocar tempo perdido legião urbana");
+        until([&mut ana, &mut leo], "o de Leo", |ana, _| said(ana, "!tocar tempo perdido"));
         write(&mut ana, "!tocar https://music.youtube.com/watch?v=jNQXAC9IVRw");
         until([&mut ana, &mut leo], "os dois", |_, leo| {
             said(leo, "Na fila, em 2º: **Me at the zoo")
@@ -2749,12 +2768,32 @@ mod tests {
         until([&mut ana, &mut leo], "desligar", |ana, leo| {
             ana.station.is_none() && music(leo).is_none()
         });
+        // Com um robô que cuida dela sozinho, o programa não abre a sua.
+        let place = ana.place_of(0).unwrap();
+        let made = nekoyobu_hub::Key::from_seed([77; 32]).unwrap();
+        let new = Ask::NewBot { key: made.public(), name: "VPS".into(), grades: Vec::new() };
+        ana.hubs.lives[0].ask(new);
+        until([&mut ana, &mut leo], "criar o robô", |ana, _| {
+            ana.hubs.lives[0].state.members.iter().any(|it| it.name == "VPS")
+        });
+        let keeper = nekoyobu_hub::Client::open(place, made, String::new(), Some(key), None);
+        keeper.set_phrase("!aeri");
+        until([&mut ana, &mut leo], "a frase dele", |ana, _| {
+            ana.hubs.lives[0].state.members.iter().any(|it| it.online && it.phrase == "!aeri")
+        });
+        write(&mut ana, "!aeri");
+        pass(&mut ana, &mut leo, 1.0);
+        assert!(ana.station.is_none());
+        drop(keeper);
+        until([&mut ana, &mut leo], "ele sair", |ana, _| {
+            ana.hubs.lives[0].state.members.iter().all(|it| it.phrase != "!aeri" || !it.online)
+        });
         // De novo: o robô é o mesmo.
         write(&mut ana, "!aeri");
         write(&mut ana, "!joingroup");
         until([&mut ana, &mut leo], "de novo", |_, leo| music(leo).is_some_and(|it| it.by == by));
-        let bots = leo.hubs.lives[0].state.members.iter().filter(|it| it.made).count();
-        assert_eq!(bots, 1);
+        let all = &leo.hubs.lives[0].state.members;
+        assert_eq!(all.iter().filter(|it| it.made && it.name == "Aeri").count(), 1);
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }
@@ -3867,9 +3906,11 @@ mod tests {
             live: false,
             next: Vec::new(),
             skips: false,
+            sleeve: None,
         }));
         until([&mut ana, &mut leo], "tocar", |_, leo| leo.is_music_playing());
-        let (title, can_stop) = leo.my_music().map(|(it, _, can)| (it.title.clone(), can)).unwrap();
+        let (title, can_stop) =
+            leo.my_music().map(|it| (it.music.title.clone(), it.can_stop)).unwrap();
         assert!(title == "Samba" && !can_stop && ana.my_music().is_none());
         // Ao vivo, sem arquivo: o som chega aos pedaços e o programa o vai gastando.
         let (title, sha256) = ("Rádio".into(), String::new());
@@ -3885,10 +3926,11 @@ mod tests {
             live: true,
             next: Vec::new(),
             skips: false,
+            sleeve: None,
         };
         bot.ask(Ask::Play(radio));
         until([&mut ana, &mut leo], "trocar", |_, leo| {
-            leo.my_music().is_some_and(|(it, ..)| it.live) && leo.is_music_playing()
+            leo.my_music().is_some_and(|it| it.music.live) && leo.is_music_playing()
         });
         let packets = nekoyobu_audio::note::packets(&file);
         for some in packets.chunks(nekoyobu_hub::Piece::PACKETS) {

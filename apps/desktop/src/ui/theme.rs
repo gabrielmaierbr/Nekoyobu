@@ -610,6 +610,33 @@ pub fn block(theme: &Theme) -> container::Style {
     container::Style { border, ..container::background(c.subtle) }
 }
 
+/// O mesmo, com a cor da capa do lado esquerdo, que some aos poucos.
+pub fn sleeve(tint: Option<Color>) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let c = colors(theme);
+        let strong = super::motion::mix(c.subtle, tint.unwrap_or(c.accent), 0.34);
+        let fall = iced::gradient::Linear::new(iced::Degrees(90.0))
+            .add_stop(0.0, strong)
+            .add_stop(0.25, c.subtle);
+        container::Style {
+            background: Some(iced::Background::Gradient(fall.into())),
+            ..block(theme)
+        }
+    }
+}
+
+/// Um número dentro de um botão.
+pub fn chip(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    let border = border::rounded(SMALL_RADIUS);
+    container::Style { border, text_color: Some(c.text), ..container::background(c.pressed) }
+}
+
+/// A linha entre dois grupos de botões.
+pub fn rule(theme: &Theme) -> container::Style {
+    container::background(colors(theme).strong_edge)
+}
+
 /// Texto para copiar e área funda.
 pub fn inset(theme: &Theme) -> container::Style {
     let c = colors(theme);

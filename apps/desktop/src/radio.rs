@@ -34,6 +34,10 @@ pub struct Song {
     pub title: String,
     #[serde(default)]
     pub artist: String,
+    #[serde(default)]
+    pub album: Option<String>,
+    #[serde(default)]
+    pub cover_url: Option<String>,
 }
 
 /// O que ele conta de si.
@@ -45,6 +49,14 @@ pub struct Now {
     pub playing: bool,
     #[serde(default)]
     pub up_next: Vec<Song>,
+    /// Em segundos inteiros, como a duração.
+    #[serde(default)]
+    pub position: u64,
+    #[serde(default)]
+    pub duration: u64,
+    /// Quando o segundo de agora começou.
+    #[serde(skip)]
+    pub beat: Option<Instant>,
 }
 
 /// Por que a rádio não ligou, ou parou.
@@ -130,6 +142,13 @@ pub enum Found {
 }
 
 impl Now {
+    /// Em que milésimo está.
+    pub fn at(&self) -> u64 {
+        let since = self.beat.filter(|_| self.playing).map_or(0, |it| it.elapsed().as_millis());
+        // Se ele demorar a contar o segundo seguinte, não passa muito dele.
+        self.position * 1000 + u64::try_from(since.min(1500)).unwrap_or(0)
+    }
+
     /// Quantas vezes esta música está nele, tocando ou na fila.
     fn count(&self, id: &str) -> usize {
         let next = self.up_next.iter().filter(|it| it.id.as_deref() == Some(id)).count();
@@ -385,7 +404,10 @@ fn follow(
         }
         match wire.read() {
             Ok(Message::Text(text)) => {
-                if let Ok(new) = serde_json::from_str::<Now>(&text) {
+                if let Ok(mut new) = serde_json::from_str::<Now>(&text) {
+                    let is_same = (new.position, new.playing) == (now.position, now.playing)
+                        && new.song.id == now.song.id;
+                    new.beat = if is_same { now.beat } else { Some(Instant::now()) };
                     *lock(state) = State::On(new.clone());
                     now = new;
                 }

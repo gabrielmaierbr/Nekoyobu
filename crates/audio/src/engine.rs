@@ -9,6 +9,7 @@ use std::time::Duration;
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::Result;
+use crate::bands::{Bands, Meter};
 use crate::block::{Block, Framer};
 use crate::cleaner::{Cleaner, Switches};
 use crate::codec::{VoiceDecoder, VoiceEncoder};
@@ -271,13 +272,20 @@ impl Speakers {
 }
 
 /// A música de um bot tocando na chamada, junto das vozes. Descartar a para.
+#[derive(Default)]
 pub struct Music {
     closed: Arc<AtomicBool>,
     /// Em milésimos.
     position: Arc<AtomicU64>,
+    /// Só do que toca ao vivo. Do resto, fica em zero.
+    bands: Arc<Bands>,
 }
 
 impl Music {
+    pub const fn bands(&self) -> &Arc<Bands> {
+        &self.bands
+    }
+
     pub fn position(&self) -> Duration {
         Duration::from_millis(self.position.load(Ordering::Relaxed))
     }
@@ -302,7 +310,7 @@ impl Speakers {
         player =
             if sound.0.channels == 2 { player.stereo(volume) } else { player.with_volume(volume) };
         lock(&self.0.mixer).add(player);
-        let music = Music { closed: Arc::default(), position: Arc::default() };
+        let music = Music::default();
         let (closed, position) = (music.closed.clone(), music.position.clone());
         thread::spawn(move || {
             let Ok(mut decoder) = VoiceDecoder::new(sound.0.channels) else { return };
@@ -334,6 +342,8 @@ pub type Stream = Arc<Mutex<VecDeque<Vec<u8>>>>;
 /// Pacotes de 10 ms juntados antes de começar ou recomeçar. Chegam de meio em meio segundo,
 /// e assim sobra um para a rede atrasar.
 const LIVE_START: usize = 150;
+/// Entre alguém tocar e o som sair aqui: o que se junta antes, a rede e o fone.
+pub const LIVE_DELAY: Duration = Duration::from_millis(1600);
 /// Com mais que isto à espera, o som ficou para trás dos outros: pula para perto do fim.
 const LIVE_LATE: usize = 400;
 
@@ -361,11 +371,12 @@ impl Speakers {
         let (mut ready, to_play) = RingBuffer::new(64);
         let player = Player::new(to_play, Arc::default(), SCREEN_MARGIN).patient().stereo(volume);
         lock(&self.0.mixer).add(player);
-        let music = Music { closed: Arc::default(), position: Arc::default() };
-        let closed = music.closed.clone();
+        let music = Music::default();
+        let (closed, bands) = (music.closed.clone(), music.bands.clone());
         thread::spawn(move || {
             let Ok(mut decoder) = VoiceDecoder::new(2) else { return };
             let mut is_playing = false;
+            let mut meter = Meter::new(AHEAD);
             while !closed.load(Ordering::Relaxed) {
                 let has_room = ready.buffer().capacity() - ready.slots() < AHEAD;
                 let packet =
@@ -376,6 +387,7 @@ impl Speakers {
                 };
                 // Um pacote estragado vira silêncio, e o resto toca.
                 if let Ok(block) = decoder.decode(&packet, 0) {
+                    meter.hear(&block, &bands);
                     let _ = ready.push(block);
                 }
             }

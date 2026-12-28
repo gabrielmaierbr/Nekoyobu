@@ -826,7 +826,9 @@ impl Worker {
                 if let Some(pages) = state.pages.get_mut(&channel).filter(|it| it.ready)
                     && pages.all.iter().all(|old| old.id != said.id)
                 {
-                    pages.all.push(said);
+                    // Duas quase juntas podem chegar trocadas. Vale a ordem do servidor.
+                    let place = pages.all.partition_point(|old| old.id < said.id);
+                    pages.all.insert(place, said);
                 }
             }
             Tell::Page { channel, all, more } => {

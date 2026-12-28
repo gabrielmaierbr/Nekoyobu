@@ -2,15 +2,19 @@
 //! como o de uma tela compartilhada.
 
 use std::collections::{HashSet, VecDeque};
+use std::io::Cursor;
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use nekoyobu_hub::{Access, BotKey, Key, Mode, Role, Said};
+use image::ImageReader;
+use nekoyobu_hub::{Access, BotKey, Key, Mode, Role, Said, Sleeve, Verse};
 use nekoyobu_network::PublicKey;
 use nekoyobu_video::{Device, Quality};
 
 use super::{App, Stage};
 use crate::booth::{Bill, Booth, News, keys};
+use crate::pictures;
 use crate::radio::{Ask, Found, Now, Order, Radio, State, Wish, wish};
 use crate::sharing::{Choice, Sound};
 
@@ -23,6 +27,19 @@ const LOOKS: Duration = Duration::from_millis(500);
 /// Quanto se espera o servidor aceitar o robô novo.
 const ACCEPTS: Duration = Duration::from_secs(8);
 const NAME: &str = "Aeri";
+/// Lado da capa, em pontos: basta para uma tela com escala.
+const COVER: u32 = 112;
+/// O ponto da música pode variar isto antes de se contar de novo onde ela está.
+const DRIFT: Duration = Duration::from_millis(700);
+
+/// Calada por este tempo, pausada ou sem mais nada na fila, ela se desliga.
+const IDLE: Duration = Duration::from_secs(30 * 60);
+/// A frase de um robô que cuida da rádio sozinho, como o de `bots/radio-vps`. Com o nome de um canal de voz
+/// depois, só a dele.
+const KEEPER: &str = "!aeri";
+
+/// O que se achou da música que toca, pelo código dela.
+type Dressed = (String, Sleeve);
 
 /// Um comando que alguém escreveu, e em que canal.
 pub struct Line {
@@ -65,6 +82,13 @@ pub struct Station {
     is_public: bool,
     /// A última música de que se contou no chat, pelo código.
     told: String,
+    /// A capa e a letra da música deste código, e de onde chegam.
+    sleeve: Dressed,
+    dressing: Option<Receiver<Dressed>>,
+    /// Quando a de agora teria começado.
+    began: Option<Instant>,
+    /// Desde quando nada toca.
+    quiet: Option<Instant>,
     /// Em que canal se fez cada pedido que ainda não teve resposta, na ordem.
     asked: VecDeque<i64>,
     /// As que a última busca mostrou.
@@ -205,8 +229,17 @@ impl App {
 
     fn open_radio(&mut self, at: i64) {
         let Some((index, server, voice, talk)) = self.call_talk() else { return };
-        // A de outra pessoa: uma por chamada.
         let state = &self.hubs.lives[index].state;
+        // Um robô ligado em outro computador, como uma VPS, cuida dela: é ele quem responde.
+        let name = state.voices.iter().find(|it| it.id == voice).map(|it| it.name.as_str());
+        let keeps = |phrase: &str| {
+            let place = phrase.trim().strip_prefix(KEEPER).map(str::trim);
+            place.is_some_and(|place| place.is_empty() || Some(place) == name)
+        };
+        if state.members.iter().any(|it| it.made && it.online && keeps(&it.phrase)) {
+            return;
+        }
+        // A de outra pessoa: uma por chamada.
         if state.music(voice).is_some_and(|(it, _)| state.is_bot(it.by)) {
             self.radio_answers(at, self.t().radio.already.to_owned());
             return;
@@ -234,6 +267,10 @@ impl App {
             fresh: None,
             is_public: false,
             told: String::new(),
+            sleeve: Dressed::default(),
+            dressing: None,
+            began: None,
+            quiet: None,
             asked: VecDeque::new(),
             shown: Vec::new(),
             votes: (String::new(), Vec::new()),
@@ -390,6 +427,16 @@ impl App {
             return;
         }
         let State::On(now) = state else { return };
+        let Some(station) = &mut self.station else { return };
+        let quiet = *station.quiet.get_or_insert_with(Instant::now);
+        if now.playing {
+            station.quiet = None;
+        } else if quiet.elapsed() > IDLE {
+            self.close_radio();
+            self.radio_says(self.t().radio.off.to_owned());
+            return;
+        }
+        self.dress(&now);
         self.follow_booth(&now);
         self.follow_search();
         let Some(station) = &self.station else { return };
@@ -407,6 +454,44 @@ impl App {
             self.radio_says(announced(&now.song));
         }
         self.count_votes(None);
+    }
+
+    /// Procura a capa e a letra de cada música nova, e acompanha em que ponto ela está.
+    fn dress(&mut self, now: &Now) {
+        let Some(station) = &mut self.station else { return };
+        if let Some(found) = station.dressing.as_ref().and_then(|it| it.try_recv().ok()) {
+            (station.sleeve, station.dressing) = (found, None);
+        }
+        let began = Instant::now().checked_sub(Duration::from_millis(now.at()));
+        let id = now.song.id.clone().unwrap_or_default();
+        let is_near = station.began.zip(began).is_some_and(|(old, new)| {
+            old.max(new).duration_since(old.min(new)) < DRIFT && station.sleeve.0 == id
+        });
+        if !now.playing {
+            station.began = None;
+        } else if !is_near {
+            station.began = began;
+        }
+        // A duração chega um instante depois do nome.
+        if id.is_empty() || station.sleeve.0 == id || now.duration == 0 {
+            return;
+        }
+        station.sleeve = (id.clone(), Sleeve::default());
+        let ((tell, found), song, lasts) = (channel(), now.song.clone(), now.duration);
+        station.dressing = Some(found);
+        std::thread::spawn(move || {
+            let reader = nekoyobu_links::Reader::default();
+            let mut sleeve = Sleeve::default();
+            let cover = song.cover_url.as_deref().and_then(|it| small(&reader.picture(it)?));
+            if let Some(cover) = cover {
+                sleeve.set_cover(&cover);
+            }
+            let album = song.album.as_deref().unwrap_or_default();
+            let verses = reader.verses((&song.title, &song.artist, album), lasts);
+            let verse = |it: nekoyobu_links::Verse| Verse(it.at, it.ends, it.pieces);
+            sleeve.verses = verses.unwrap_or_default().into_iter().map(verse).collect();
+            let _ = tell.send((id, sleeve.fitting()));
+        });
     }
 
     fn follow_booth(&mut self, now: &Now) {
@@ -429,7 +514,12 @@ impl App {
         }
         let Some(booth) = station.booth.as_ref().filter(|_| station.is_public) else { return };
         let title = if now.song.title.is_empty() { NAME.into() } else { named(&now.song) };
-        booth.play(Bill { title, next: now.up_next.iter().map(named).collect() });
+        let is_told = now.song.id.as_ref() == Some(&station.sleeve.0);
+        let sleeve = if is_told { station.sleeve.1.clone() } else { Sleeve::default() };
+        let sleeve =
+            Sleeve { at: if now.playing { 0 } else { now.at() }, paused: !now.playing, ..sleeve };
+        let next = now.up_next.iter().map(named).collect();
+        booth.play(Bill { title, next, sleeve, began: station.began });
         match booth.news() {
             Some(News::Skip(who)) => self.vote(who, None),
             Some(News::Over(why)) => {
@@ -559,6 +649,18 @@ impl App {
         });
         self.refresh_tiles();
     }
+}
+
+/// O meio da capa, pequeno, como vai a quem ouve.
+fn small(cover: &[u8]) -> Option<Vec<u8>> {
+    let mut reader = ImageReader::new(Cursor::new(cover)).with_guessed_format().ok()?;
+    reader.limits(pictures::limits());
+    let cover = reader.decode().ok()?;
+    let side = cover.width().min(cover.height());
+    let corner = ((cover.width() - side) / 2, (cover.height() - side) / 2);
+    let cover = cover.crop_imm(corner.0, corner.1, side, side).thumbnail_exact(COVER, COVER);
+    // Escrita em base64, ela cresce um terço.
+    pictures::jpeg(&cover.into_rgba8(), Sleeve::MOST_COVER / 4 * 3)
 }
 
 fn announced(song: &crate::radio::Song) -> String {

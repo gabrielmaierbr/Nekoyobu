@@ -5253,16 +5253,66 @@ fn photos() {
         live,
         next: vec!["Garota de Ipanema".into(), "Aquarela".into()],
         skips: true,
+        sleeve: None,
     };
-    let (radio, samba) = (song(true, 0), song(false, 214_000));
+    let (mut radio, samba) = (song(true, 0), song(false, 214_000));
+    let verse = |at: u64, words: &[&str]| {
+        let pieces = words.iter().zip((at..).step_by(500)).map(|(it, at)| (at, (*it).to_owned()));
+        nekoyobu_hub::Verse(at, at + 500 * words.len() as u64, pieces.collect())
+    };
+    let verses = vec![
+        verse(1000, &["Uma ", "linha ", "de ", "exemplo"]),
+        verse(4000, &["E ", "a ", "seguinte ", "logo ", "depois"]),
+        verse(
+            9000,
+            &[
+                "Uma ", "linha ", "que ", "não ", "caberia ", "de ", "jeito ", "nenhum ", "em ",
+                "uma ", "janela ", "deste ", "tamanho ", "sem ", "andar",
+            ],
+        ),
+    ];
+    radio.sleeve = Some(Box::new(nekoyobu_hub::Sleeve { verses, ..Default::default() }));
+    let cover = image::RgbaImage::from_fn(112, 112, |x, y| {
+        let near = (x as f32 - 60.0).hypot(y as f32 - 50.0) < 34.0;
+        if near { image::Rgba([225, 40, 90, 255]) } else { image::Rgba([235, 232, 228, 255]) }
+    });
+    let art = crate::app::Art {
+        picture: Handle::from_rgba(112, 112, cover.into_raw()),
+        tint: iced::Color::from_rgb8(225, 40, 90),
+    };
+    let bands = std::sync::Arc::new(nekoyobu_audio::Bands::of(std::array::from_fn(|at| {
+        let at = at as f32;
+        ((at * 0.9).sin().abs() * 0.8 + 0.15) * (1.0 - at / 40.0)
+    })));
+    let tuned = |music, at, has_verses| crate::app::Tuned {
+        music,
+        at,
+        can_stop: true,
+        art: None,
+        bands: None,
+        has_verses,
+    };
+    let on_air = |at, has_verses| crate::app::Tuned {
+        art: Some(&art),
+        bands: Some(&bands),
+        ..tuned(&radio, at, has_verses)
+    };
     for (name, t, size, music) in [
-        ("voz-radio", pt, USUAL, (&radio, 0, true)),
-        ("voz-musica", pt, USUAL, (&samba, 61_000, false)),
-        ("voz-radio-min-es", es, SMALLEST, (&radio, 0, true)),
+        ("voz-radio", pt, USUAL, on_air(5300, true)),
+        ("voz-radio-espectro", pt, USUAL, on_air(5300, false)),
+        ("voz-radio-comprida", pt, Size::new(1130.0, 700.0), on_air(14_800, true)),
+        ("voz-musica", pt, USUAL, tuned(&samba, 61_000, true)),
+        ("voz-radio-min-es", es, SMALLEST, on_air(5300, true)),
     ] {
         let music_volume = (35, size == SMALLEST);
         let home = Home { servers: &voiced.0, hubs: &voiced.1, music_volume, ..home(t) };
-        let view = CallView { home, server: Some(0), music: Some(music), ..call(t, &people, &[]) };
+        let view = CallView {
+            home,
+            server: Some(0),
+            music: Some(music),
+            dark: size != SMALLEST,
+            ..call(t, &people, &[])
+        };
         photo(name, size != SMALLEST, size, view.view());
     }
     // A rádio com várias pessoas: a barra embaixo, e a conversa da chamada ao lado.
@@ -5339,6 +5389,7 @@ fn photos() {
         };
         let next = vec!["Californication · Red Hot Chili Peppers".into()];
         let radio = nekoyobu_hub::Music { by: bot, next, ..radio.clone() };
+        let plain = nekoyobu_hub::Music { sleeve: None, ..radio.clone() };
         for (name, dark, side) in [
             ("radio-na-chamada", true, Some(Side::Chat)),
             ("radio-na-chamada-clara", false, Some(Side::Chat)),
@@ -5358,10 +5409,51 @@ fn photos() {
                 dark,
                 server: Some(0),
                 side,
-                music: Some((&radio, 0, true)),
+                music: Some(crate::app::Tuned {
+                    music: if side.is_some() { &radio } else { &plain },
+                    ..on_air(5300, true)
+                }),
                 ..call(pt, &people, &[PeerId(0)])
             };
             photo(name, dark, Size::new(1440.0, 900.0), view.view());
+        }
+    }
+    // O que cada um vê: dono, administração, quem tem um cargo que cuida de algo, e membro.
+    {
+        use nekoyobu_hub::{Grade, Power, Role};
+        for (name, role, has_grade) in [
+            ("papel-dono", Role::Owner, false),
+            ("papel-administracao", Role::Admin, false),
+            ("papel-cargo", Role::Member, true),
+            ("papel-membro", Role::Member, false),
+        ] {
+            let (mine, mut all) = hub(role);
+            let state = &mut all.lives[0].state;
+            (state.running, state.is_newest) = (env!("CARGO_PKG_VERSION").into(), true);
+            state.rules = Some(nekoyobu_hub::Rules { radio: Some(0), ..Default::default() });
+            if has_grade {
+                state.grades = vec![Grade {
+                    id: 1,
+                    name: "Moderação".into(),
+                    color: 3,
+                    powers: vec![Power::Messages, Power::Channels],
+                    apart: None,
+                }];
+                state.members.iter_mut().find(|it| it.key == PublicKey([1; 32])).unwrap().grades =
+                    vec![1];
+            }
+            all.page = Some(HubPage::Manage(0));
+            opened(&mut all, &mine, crate::app::Section::Overview);
+            photo(name, true, USUAL, hub_view(pt, &mine, &all).view(HubPage::Manage(0)));
+            photo(
+                &format!("{name}-conversa"),
+                true,
+                USUAL,
+                hub_view(pt, &mine, &all).view(HubPage::Talk(0)),
+            );
+            let home = Home { servers: &mine, hubs: &all, ..home(es) };
+            let view = CallView { home, server: Some(0), dark: false, ..call(es, &people, &[]) };
+            photo(&format!("{name}-chamada-min-es"), false, SMALLEST, view.view());
         }
     }
     voiced.1.page = Some(HubPage::Talk(0));

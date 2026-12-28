@@ -6,9 +6,11 @@
 mod page;
 mod reader;
 mod songs;
+mod verses;
 
 pub use reader::Reader;
 pub use songs::Song;
+pub use verses::Verse;
 
 use std::ops::Range;
 

@@ -45,6 +45,7 @@ pub mod pip;
 pub mod preferences;
 pub mod profile;
 pub mod reach;
+pub mod record;
 pub mod recovery;
 mod region;
 pub mod ring;

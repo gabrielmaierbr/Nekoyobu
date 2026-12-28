@@ -2345,6 +2345,7 @@ fn a_bot_plays_for_everyone_in_a_voice_channel() {
         live: false,
         next: Vec::new(),
         skips: false,
+        sleeve: None,
     };
     ana.ask(Ask::Play(music.clone()));
     assert_eq!(trouble(&ana), Trouble::NotAllowed);
@@ -2420,6 +2421,7 @@ fn live_sound_reaches_only_who_is_in_the_channel() {
         live: true,
         next: Vec::new(),
         skips: false,
+        sleeve: None,
     }));
     for it in [&ana, &leo] {
         until(it, "anunciar", |it| it.music(voice).is_some());

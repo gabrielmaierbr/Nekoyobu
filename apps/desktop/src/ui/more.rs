@@ -1,8 +1,8 @@
 //! Convites, apelidos, bots, a música deles e o canal de quem está ausente.
 
-use iced::widget::{column, container, row, space, text};
+use iced::widget::{column, container, responsive, row, space, stack, text};
 use iced::{Center, Element, Fill};
-use nekoyobu_hub::{Grade, Invitation, Member, Music, Phase, Power, Role};
+use nekoyobu_hub::{Grade, Invitation, Member, Phase, Power, Role};
 use nekoyobu_network::PublicKey;
 
 use super::button::button;
@@ -15,11 +15,18 @@ use super::shell::line;
 use super::staff::span;
 use super::theme::{self, Kind};
 use super::widgets::{action, caption, field, footer, input, quiet, shorten, title};
-use crate::app::{HOURS, HubDialog, HubLive, HubMessage, Message, MoreMessage, USES, invite_left};
+use crate::app::{
+    HOURS, HubDialog, HubLive, HubMessage, Message, MoreMessage, Tuned, USES, invite_left,
+};
 use crate::film::clock;
 
 /// Largura do volume da música.
 const VOLUME: f32 = 110.0;
+/// Altura da barra do que toca, e do nome da música nela.
+const BAR: f32 = 56.0;
+const NAME: f32 = 210.0;
+/// Mais estreita que isto, só fica o nome e os controles.
+const WIDE: f32 = 820.0;
 const SWATCH: f32 = 26.0;
 
 const fn more(message: MoreMessage) -> Message {
@@ -234,27 +241,87 @@ impl<'a> HubView<'a> {
         column![title(t.music_next), list, close].spacing(16).into()
     }
 
-    /// O que um bot toca no canal de voz, em cima dos controles.
+    /// O que um bot toca no canal de voz, em cima dos controles. `is_still`: há outro programa na frente.
     pub fn music(
         self,
-        (name, music, times): (&'a str, &'a Music, Option<(u64, u64)>),
-        can_stop: bool,
+        by: &'a str,
+        tuned: Tuned<'a>,
+        volume: (u8, bool),
+        is_still: bool,
+    ) -> Element<'a, Message> {
+        let tint = tuned.art.map(|it| it.tint);
+        let bar = responsive(move |size| self.music_line(by, tuned, volume, is_still, size.width));
+        container(bar).height(BAR).width(Fill).style(theme::sleeve(tint)).into()
+    }
+
+    fn music_line(
+        self,
+        by: &'a str,
+        Tuned { music, at, can_stop, art, bands, has_verses }: Tuned<'a>,
         (volume, is_off): (u8, bool),
+        is_still: bool,
+        width: f32,
     ) -> Element<'a, Message> {
         let t = &self.t.hub;
         // “Nome · Artista”: o artista vai na linha de baixo.
         let (title, artist) = music.title.split_once(" · ").unwrap_or((&music.title, ""));
-        let title = text(shorten(title, 60)).size(13).font(fonts::SEMIBOLD);
-        let title = title.wrapping(text::Wrapping::None);
+        let title = text(shorten(title, 60)).size(14).font(fonts::BOLD);
         let time = |millis| clock(std::time::Duration::from_millis(millis));
-        let by = (t.music_by)(&shorten(name, 20));
-        let when = match times {
-            Some((at, lasts)) => format!("{} / {}", time(at), time(lasts)),
-            None => t.music_live.to_owned(),
-        };
-        let artist = if artist.is_empty() { String::new() } else { shorten(artist, 40) + " · " };
-        let below = caption(format!("{artist}{by} · {when}"));
-        let words = column![title, below.wrapping(text::Wrapping::None)].spacing(1);
+        let when = (!music.live).then(|| format!("{} / {}", time(at), time(music.lasts)));
+        let artist = Some(shorten(artist, 40)).filter(|it| !it.is_empty());
+        let below = [artist, Some((t.music_by)(&shorten(by, 20))), when];
+        let below = below.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let words = column![
+            title.wrapping(text::Wrapping::None),
+            caption(below).wrapping(text::Wrapping::None)
+        ];
+        let sleeve = music.sleeve.as_deref();
+        let is_paused = sleeve.is_some_and(|it| it.paused);
+        let is_moving = !is_paused && !is_still;
+        let cover = art.map(|it| it.picture.clone());
+        let mark = cover.is_none().then(|| {
+            container(icons::icon(Icon::Music, 18.0, |c| c.text)).center(super::record::COVER)
+        });
+        let tint = art.map(|it| it.tint);
+        let disc = stack![super::record::disc(cover, tint, is_moving)].push(mark);
+
+        let is_wide = width >= WIDE;
+        let verses = sleeve.map_or(&[][..], |it| &it.verses);
+        let shows_verses = has_verses && !verses.is_empty();
+        let middle = is_wide.then(|| match bands {
+            Some(_) | None if shows_verses => {
+                super::record::lyrics(verses, at, is_paused, is_still)
+            }
+            Some(bands) => super::record::spectrum(Some(bands.clone()), is_moving),
+            None => space().into(),
+        });
+        let toggle = (is_wide && !verses.is_empty()).then(|| {
+            let kind = if has_verses { Kind::Primary } else { Kind::Secondary };
+            let label = text(t.music_verses).size(13).font(fonts::SEMIBOLD);
+            let label =
+                row![super::button::mark(Icon::Verses, 15.0), label.wrapping(text::Wrapping::None)];
+            button(label.spacing(7).align_y(Center))
+                .kind(kind)
+                .padding([6, 10])
+                .on_press(more(MoreMessage::Verses))
+        });
+        let next = (!music.next.is_empty()).then(|| {
+            let count = text(music.next.len()).size(11).font(fonts::BOLD);
+            let count = container(count).padding([2, 7]).style(theme::chip);
+            let label = is_wide.then(|| {
+                let label = text(t.music_next).size(13).font(fonts::SEMIBOLD);
+                label.wrapping(text::Wrapping::None)
+            });
+            let label = row![super::button::mark(Icon::Queue, 15.0)].push(label).push(count);
+            button(label.spacing(8).align_y(Center))
+                .kind(Kind::Secondary)
+                .padding([5, 10])
+                .on_press(send(HubMessage::Open(Some(HubDialog::Queue))))
+        });
+        let skip = music.skips.then(|| {
+            let skip = tool(Icon::Next, Kind::Quiet).on_press(more(MoreMessage::SkipMusic));
+            hinted(skip, t.music_skip)
+        });
         let mute = tool(
             if is_off { Icon::SoundOff } else { Icon::Sound },
             if is_off { Kind::Deaf } else { Kind::Quiet },
@@ -273,26 +340,26 @@ impl<'a> HubView<'a> {
         );
         let stop = can_stop.then(|| {
             let stop = tool(Icon::Close, Kind::Quiet).on_press(more(MoreMessage::StopMusic));
-            hinted(stop, t.music_stop)
+            row![rule(), hinted(stop, t.music_stop)].spacing(8).align_y(Center)
         });
-        let next = (!music.next.is_empty()).then(|| {
-            let label = format!("{} · {}", t.music_next, music.next.len());
-            let open = send(HubMessage::Open(Some(HubDialog::Queue)));
-            super::button::button(caption(label)).kind(Kind::Quiet).padding([6, 10]).on_press(open)
-        });
-        let skip = music.skips.then(|| {
-            let skip = tool(Icon::Next, Kind::Quiet).on_press(more(MoreMessage::SkipMusic));
-            hinted(skip, t.music_skip)
-        });
-        let line = row![icons::icon(Icon::Music, 16.0, |c| c.info)]
-            .push(container(words).width(Fill).clip(true))
+        // Com algo no meio, o nome tem uma largura certa, e o meio não anda quando a música muda.
+        let words = container(words).clip(true);
+        let words = if middle.is_some() { words.width(NAME) } else { words.width(Fill) };
+        let middle = middle.map(|it| container(it).width(Fill).center_x(Fill));
+        let line = row![disc, words]
+            .push(middle)
+            .push(toggle)
             .push(next)
             .push(skip)
-            .push(row![mute, slider].spacing(6).align_y(Center))
+            .push(row![rule(), mute, slider].spacing(8).align_y(Center))
             .push(stop);
-        let line = container(line.spacing(12).align_y(Center)).padding([8, 14]);
-        line.width(Fill).style(theme::block).into()
+        container(line.spacing(10).align_y(Center)).padding([0, 8]).center_y(Fill).into()
     }
+}
+
+/// Uma linha em pé entre os botões.
+fn rule<'a>() -> Element<'a, Message> {
+    container(space()).width(1).height(20).style(theme::rule).into()
 }
 
 /// O nome de alguém, com a cor que escolheu para ele.

@@ -1056,6 +1056,7 @@ pub struct HubTexts {
     pub gone: &'static str,
     pub broken: &'static str,
     pub manage: &'static str,
+    pub about_server: &'static str,
     pub owner: &'static str,
     pub admin: &'static str,
     pub promote: &'static str,
@@ -1191,10 +1192,10 @@ pub struct HubTexts {
     pub bot_off: &'static str,
     pub music_by: fn(&str) -> String,
     pub music_next: &'static str,
+    pub music_verses: &'static str,
     pub music_no_next: &'static str,
     pub music_skip: &'static str,
     pub music_stop: &'static str,
-    pub music_live: &'static str,
     pub music_volume: &'static str,
 }
 

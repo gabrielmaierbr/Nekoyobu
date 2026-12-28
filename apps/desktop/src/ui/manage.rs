@@ -209,6 +209,13 @@ fn drops<'a>(label: &'a str, press: Message) -> Element<'a, Message> {
         .into()
 }
 
+/// O papel de alguém, com o desenho e a cor dele.
+fn duty<'a>(icon: Icon, label: &'a str, color: Pick) -> Element<'a, Message> {
+    let label = text(label).size(12).font(fonts::SEMIBOLD).style(theme::tinted(color));
+    let label = level(label.wrapping(text::Wrapping::None));
+    row![icons::icon(icon, 14.0, color), label].spacing(6).align_y(Center).into()
+}
+
 impl<'a> HubView<'a> {
     /// As partes que cabem a mim neste servidor, agora.
     fn sections(self, live: &HubLive) -> Vec<Section> {
@@ -307,9 +314,9 @@ impl<'a> HubView<'a> {
         let who = (!is_low).then(|| {
             let photo = live.state.key.and_then(|key| self.portraits.of_member(key));
             let face = avatar(&saved.name, index + 1, 42.0, Voice::Quiet, photo);
-            let below = match status(self.t, saved, Some(live)) {
-                Some((words, color)) => caption(words).style(theme::tinted(color)),
-                None => caption((t.online)(&live.state.online().to_string())),
+            let below: Element<'a, Message> = match status(self.t, saved, Some(live)) {
+                Some((words, color)) => caption(words).style(theme::tinted(color)).into(),
+                None => self.my_duty(live),
             };
             let name = text(shorten(&saved.name, 34)).size(14).font(fonts::BOLD);
             let who = row![face, column![name, below].spacing(2).width(Fill)].spacing(12);
@@ -332,6 +339,29 @@ impl<'a> HubView<'a> {
             .way_out(index, saved, live)
             .map(|out| column![line(), container(out.height(each.max(36.0))).padding([8, 10])]);
         block(column![].push(who).push(container(list).height(Fill)).push(out))
+    }
+
+    /// O que sou aqui: é o que decide as partes que aparecem.
+    fn my_duty(self, live: &'a HubLive) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let mine = live.state.members.iter().find(|it| Some(it.key) == self.me);
+        let has =
+            |grade: &&nekoyobu_hub::Grade| mine.is_some_and(|it| it.grades.contains(&grade.id));
+        match live.state.role {
+            Role::Owner => duty(Icon::Crown, t.one_owner, |c| c.warning),
+            Role::Admin => duty(Icon::Shield, t.one_admin, |c| c.accent),
+            // Um cargo que cuida de algo também diz o que a pessoa é.
+            Role::Member => {
+                match live.state.grades.iter().filter(|it| !it.powers.is_empty()).find(has) {
+                    Some(grade) => {
+                        let name = text(shorten(&grade.name, 24)).size(12).font(fonts::SEMIBOLD);
+                        let name = name.wrapping(text::Wrapping::None);
+                        name.style(theme::grade(grade.color)).into()
+                    }
+                    None => caption(t.one_member).into(),
+                }
+            }
+        }
     }
 
     fn part(
@@ -714,11 +744,6 @@ impl<'a> HubView<'a> {
         let who = button(container(who).center_y(Fill)).kind(Kind::Quiet).padding([0, 6]);
         let who = peek(who.width(Fill).height(height - 5.0).on_press(keep(key)), Whom::Key(key));
 
-        let duty = |icon, label, color: Pick| -> Element<'a, Message> {
-            let label = text(label).size(12).font(fonts::SEMIBOLD).style(theme::tinted(color));
-            let label = level(label.wrapping(text::Wrapping::None));
-            row![icons::icon(icon, 14.0, color), label].spacing(6).align_y(Center).into()
-        };
         let duty = match member.role {
             _ if member.bot => duty(Icon::Bot, t.one_bot, |c| c.info),
             Role::Owner => duty(Icon::Crown, t.one_owner, |c| c.warning),

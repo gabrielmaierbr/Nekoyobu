@@ -1,10 +1,13 @@
 //! O que a 0.20.0 trouxe aos servidores: convites, apelidos, bots e a música deles, o canal de quem
 //! está ausente e quem está escrevendo. E os lembretes, que são só meus.
 
+use std::io::Cursor;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use iced::Task;
+use iced::widget::image::Handle;
+use iced::{Color, Task};
+use image::ImageReader;
 use nekoyobu_audio::{Music as Playing, Volume, note};
 use nekoyobu_hub::{Ask, BotKey, Invitation, Key, Music, Phase, Rest, Stream, fetch};
 use nekoyobu_network::{Mood, PublicKey, clean_name};
@@ -56,6 +59,8 @@ pub enum MoreMessage {
     MusicVolume(u8),
     /// Cala a música para mim, ou volta ao volume de antes.
     MuteMusic,
+    /// Mostra ou esconde a letra na barra da rádio.
+    Verses,
     /// Lembra de uma mensagem daqui a tantos segundos.
     Remind(Which, u64),
     /// Vai aonde está a mensagem de um lembrete.
@@ -105,6 +110,77 @@ struct Jukebox {
     /// O que toca ao vivo, e de onde vem o som.
     live: Option<(Stream, Playing)>,
     volume: Volume,
+    /// A capa como veio, e pronta para a tela.
+    art: Option<(String, Option<Art>)>,
+}
+
+/// A capa do que toca, e a cor dela.
+#[derive(Debug, Clone)]
+pub struct Art {
+    pub picture: Handle,
+    pub tint: Color,
+}
+
+impl Art {
+    /// De um JPEG que veio de fora.
+    fn read(cover: &[u8]) -> Option<Self> {
+        /// O bastante para uma tela com escala.
+        const MOST: u32 = 256;
+        let mut reader = ImageReader::new(Cursor::new(cover)).with_guessed_format().ok()?;
+        reader.limits(crate::pictures::limits());
+        let cover = reader.decode().ok()?.thumbnail(MOST, MOST).into_rgba8();
+        let tint = tint(&cover);
+        let (width, height) = cover.dimensions();
+        Some(Self { picture: Handle::from_rgba(width, height, cover.into_raw()), tint })
+    }
+}
+
+/// A cor que mais aparece na capa, contando mais as fortes. Uma capa cinza dá um cinza.
+fn tint(cover: &image::RgbaImage) -> Color {
+    /// Cores parecidas contam juntas, em 12 fatias da roda.
+    const SLICES: usize = 12;
+    let mut slices = [([0.0_f32; 3], 0.0_f32); SLICES + 1];
+    for pixel in cover.pixels() {
+        let [r, g, b] = [0, 1, 2].map(|at| f32::from(pixel.0[at]) / 255.0);
+        let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+        let strong = most - least;
+        let slice = if strong < 0.12 {
+            SLICES
+        } else {
+            let turn = if most <= r {
+                ((g - b) / strong).rem_euclid(6.0)
+            } else if most <= g {
+                (b - r) / strong + 2.0
+            } else {
+                (r - g) / strong + 4.0
+            };
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let slice = (turn * 2.0) as usize;
+            slice.min(SLICES - 1)
+        };
+        let weight = if slice == SLICES { 0.02 } else { strong * most };
+        let (sum, count) = &mut slices[slice];
+        for (sum, part) in sum.iter_mut().zip([r, g, b]) {
+            *sum += part * weight;
+        }
+        *count += weight;
+    }
+    let best = slices.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or_default();
+    let [r, g, b] = best.0.map(|it| it / best.1.max(f32::EPSILON));
+    Color::from_rgb(r, g, b)
+}
+
+/// O que a barra mostra além do nome.
+#[derive(Debug, Clone, Copy)]
+pub struct Tuned<'a> {
+    pub music: &'a Music,
+    /// Em que milésimo está.
+    pub at: u64,
+    pub can_stop: bool,
+    pub art: Option<&'a Art>,
+    /// O espectro do que sai no fone. Só ao vivo.
+    pub bands: Option<&'a Arc<nekoyobu_audio::Bands>>,
+    pub has_verses: bool,
 }
 
 #[cfg(test)]
@@ -214,6 +290,10 @@ impl App {
                 self.hubs.more.jukebox.volume.set_percent(sounds.music_now().into());
                 self.persist();
             }
+            MoreMessage::Verses => {
+                self.settings.sounds.verses = !self.settings.sounds.verses;
+                self.persist();
+            }
             MoreMessage::Remind(about, seconds) => self.remind(about, seconds),
             MoreMessage::Remember(at) => return self.remember(at),
             MoreMessage::Forget(at) => {
@@ -289,6 +369,12 @@ impl App {
             (box_.playing, box_.live) = (None, None);
             return;
         };
+        let cover = music.sleeve.as_ref().and_then(|it| it.cover.as_ref());
+        if box_.art.as_ref().map(|it| &it.0) != cover {
+            let picture = music.sleeve.as_ref().and_then(|it| it.picture());
+            let art = picture.and_then(|it| Art::read(&it));
+            box_.art = cover.map(|it| (it.clone(), art));
+        }
         if music.live {
             box_.playing = None;
             let is_same = |stream: &Stream| {
@@ -342,12 +428,24 @@ impl App {
     }
 
     /// O que toca onde estou, para a tela, e se posso pará-la.
-    pub fn my_music(&self) -> Option<(&Music, u64, bool)> {
+    pub fn my_music(&self) -> Option<Tuned<'_>> {
         let (index, voice) = self.voice_place()?;
         let state = &self.hubs.lives[index].state;
         let (music, at) = state.music(voice)?;
         let me = self.identity.as_ref().map(|identity| identity.key());
-        Some((music, at, state.can(me, nekoyobu_hub::Power::People)))
+        let can_stop = state.can(me, nekoyobu_hub::Power::People);
+        // O som ao vivo sai aqui um pouco depois de tocado lá.
+        let late = u64::try_from(nekoyobu_audio::LIVE_DELAY.as_millis()).unwrap_or(0);
+        let at = match &music.sleeve {
+            Some(sleeve) if sleeve.paused => sleeve.at,
+            Some(sleeve) => sleeve.now(at).saturating_sub(late),
+            None => at,
+        };
+        let box_ = &self.hubs.more.jukebox;
+        let art = box_.art.as_ref().and_then(|it| it.1.as_ref());
+        let bands = box_.live.as_ref().map(|it| it.1.bands());
+        let has_verses = self.settings.sounds.verses;
+        Some(Tuned { music, at, can_stop, art, bands, has_verses })
     }
 
     /// Parado há tempo na voz, vou para o canal de quem está ausente, com o microfone fechado.

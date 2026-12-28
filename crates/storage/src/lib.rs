@@ -280,6 +280,8 @@ pub struct Sounds {
     pub music: u8,
     /// Muda, sem perder o volume escolhido.
     pub music_off: bool,
+    /// A letra na barra da rádio, no lugar do espectro.
+    pub verses: bool,
     /// Os avisos com o som trocado, pelo nome deles, e como se chamava o arquivo. O som fica à parte.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub own: BTreeMap<String, String>,
@@ -300,6 +302,7 @@ impl Default for Sounds {
             group: 60,
             music: 50,
             music_off: false,
+            verses: true,
             own: BTreeMap::new(),
         }
     }
@@ -1419,6 +1422,7 @@ mod tests {
                 group: 45,
                 music: 35,
                 music_off: true,
+                verses: false,
                 own: BTreeMap::from([("mic_on".into(), "gato.mp3".into())]),
             },
             video: Video {

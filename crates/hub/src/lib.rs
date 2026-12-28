@@ -34,7 +34,7 @@ pub use message::{
     Refusal, Role, Rules, Said, Sign, Tell, Trouble, VERSION, VoiceChannel, clean_title,
 };
 
-pub use more::{BotKey, Invitation, Music, Piece, Rest, Stream};
+pub use more::{BotKey, Invitation, Music, Piece, Rest, Sleeve, Stream, Verse};
 pub use nekoyobu_protocol::Mood;
 pub use setup::Setup;
 pub use switch::Switch;

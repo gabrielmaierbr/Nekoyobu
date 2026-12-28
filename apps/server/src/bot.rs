@@ -66,6 +66,10 @@ enum Order {
     Typing {
         channel: Place,
     },
+    /// A frase do perfil dele, embaixo do nome.
+    Phrase {
+        text: String,
+    },
     React {
         message: i64,
         emoji: String,
@@ -402,6 +406,7 @@ impl Bridge<'_> {
                     live: true,
                     next,
                     skips,
+                    sleeve: None,
                 };
                 let live = Live::start(&source, music)?;
                 self.playing.remove(&voice);
@@ -437,6 +442,7 @@ impl Bridge<'_> {
                             live: false,
                             next: Vec::new(),
                             skips: false,
+                            sleeve: None,
                         })
                     })();
                     let _ = done.send(made.map_or_else(Done::Failed, Done::Play));
@@ -466,6 +472,10 @@ impl Bridge<'_> {
             }
             Order::Typing { channel } => {
                 Ask::Typing { channel: self.channel(&channel).ok_or_else(no_channel)? }
+            }
+            Order::Phrase { text } => {
+                self.client.set_phrase(&text);
+                return Ok(());
             }
             Order::React { message: id, emoji, on } => Ask::React { id, emoji, on },
             Order::Pin { message: id, on } => Ask::Pin { id, on },

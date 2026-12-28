@@ -715,13 +715,10 @@ impl<'a> HubView<'a> {
             None => caption((t.online)(&members.to_string())),
         };
         let name = text(shorten(&saved.name, 30)).size(14).font(fonts::BOLD);
-        let size = (theme::MEDIUM, theme::CONTROL_SMALL + 2.0);
-        let manage =
-            super::widgets::with_icon(Icon::Gear, t.manage, (13.0, 8.0), Kind::Secondary, size);
         let photo = live.state.key.and_then(|key| self.portraits.of_member(key));
         let face = avatar(&saved.name, index + 1, 32.0, Voice::Quiet, photo);
         let edge = container(space()).width(1).height(30).style(theme::plain(|c| c.strong_edge));
-        row![edge, face, column![name, below], space::horizontal()]
+        row![edge, face, column![name, below], self.way_in(index, has_people), space::horizontal()]
             .push(super::friends::toggle(
                 self.t,
                 self.home.friends.waiting(),
@@ -729,10 +726,31 @@ impl<'a> HubView<'a> {
                 has_people,
                 send(HubMessage::Friends),
             ))
-            .push(manage.on_press(send(HubMessage::Go(Some(HubPage::Manage(index))))))
             .spacing(12)
             .align_y(Center)
             .into()
+    }
+
+    /// Ao lado do nome do servidor, em qualquer lugar dele e também na chamada: leva à tela de gerenciar. Para
+    /// quem não cuida de nada, ela só conta como o servidor é, e o botão diz isso.
+    pub fn way_in(self, index: usize, is_roomy: bool) -> Option<Element<'a, Message>> {
+        let t = &self.t.hub;
+        let live = self.hubs.lives.get(index)?;
+        let (icon, label) =
+            if self.runs(live) { (Icon::Gear, t.manage) } else { (Icon::Info, t.about_server) };
+        let open = send(HubMessage::Go(Some(HubPage::Manage(index))));
+        if !is_roomy {
+            let small = tool(icon, Kind::Secondary).on_press(open);
+            return Some(super::hint::hint(small, label, super::hint::Side::Below));
+        }
+        let size = (theme::SMALL + 14.0, theme::CONTROL_SMALL);
+        let gate = super::widgets::with_icon(icon, label, (13.0, 8.0), Kind::Secondary, size);
+        Some(gate.on_press(open).into())
+    }
+
+    /// Cuida de algo neste servidor.
+    pub fn runs(self, live: &HubLive) -> bool {
+        Power::ALL.into_iter().any(|power| live.state.can(self.me, power))
     }
 
     /// O nome do canal à vista, e o que há para ver dele.

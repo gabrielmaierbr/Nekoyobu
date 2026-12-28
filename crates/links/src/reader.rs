@@ -86,6 +86,11 @@ impl Reader {
         Some(Page { title, picture })
     }
 
+    /// Uma imagem deste endereço, como veio.
+    pub fn picture(&self, link: &str) -> Option<Vec<u8>> {
+        Some(self.fetch(link, MOST_PICTURE)?.1)
+    }
+
     /// O começo do que houver neste endereço, e qual ele é depois dos desvios.
     fn fetch(&self, link: &str, most: u64) -> Option<(String, Vec<u8>)> {
         let mut address = link.to_owned();
@@ -127,7 +132,7 @@ fn absolute(page: &str, link: &str) -> Option<String> {
     (!whole.contains(char::is_whitespace)).then_some(whole)
 }
 
-fn escaped(text: &str) -> String {
+pub(crate) fn escaped(text: &str) -> String {
     use std::fmt::Write as _;
     text.bytes().fold(String::new(), |mut all, byte| {
         if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {

@@ -153,7 +153,9 @@ pub use lock::{LockMessage, Locked};
 pub use managing::{Duty, ManageMessage, Plan, Presence, Rooms, Section};
 pub use medals::MedalMessage;
 pub use mood::{mood_name, my_menu};
-pub use more::{HOURS, MoreMessage, USES, Which, left as invite_left};
+#[cfg(test)]
+pub use more::Art;
+pub use more::{HOURS, MoreMessage, Tuned, USES, Which, left as invite_left};
 pub use overlay::OverlayMessage;
 pub use own_sounds::OwnSound;
 use picker::{Making, Picker, PickerMessage};
@@ -3581,7 +3583,7 @@ impl App {
             mute: self.my_mute(),
             group_volume: self.settings.sounds.group,
             music_volume: (self.settings.sounds.music, self.settings.sounds.music_off),
-            music: self.my_music().map(|(music, ..)| music),
+            music: self.my_music().map(|it| it.music),
             only_friends: self.settings.interface.only_friends,
             blurs: self.settings.interface.blur_talks,
             hides_channels: self.settings.interface.hide_channels,

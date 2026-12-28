@@ -5,7 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use nekoyobu_audio::ScreenSound;
-use nekoyobu_hub::{Address, Ask, BotKey, Client, Event, Music, Phase, Piece, Post};
+use nekoyobu_hub::{Address, Ask, BotKey, Client, Event, Music, Phase, Piece, Post, Sleeve};
 use nekoyobu_network::PublicKey;
 
 use crate::radio::Fault;
@@ -20,6 +20,17 @@ const ACCEPTS: Duration = Duration::from_secs(5);
 pub struct Bill {
     pub title: String,
     pub next: Vec<String>,
+    /// A capa e a letra. Parada, também o ponto.
+    pub sleeve: Sleeve,
+    /// Quando ela teria começado, para estar no ponto em que está.
+    pub began: Option<Instant>,
+}
+
+impl Bill {
+    fn sleeve(&self) -> Box<Sleeve> {
+        let at = self.began.map(|it| u64::try_from(it.elapsed().as_millis()).unwrap_or(0));
+        Box::new(Sleeve { at: at.unwrap_or(self.sleeve.at), ..self.sleeve.clone() })
+    }
 }
 
 enum Order {
@@ -93,6 +104,7 @@ fn serve(
         live: true,
         next: bill.next.clone(),
         skips: true,
+        sleeve: Some(bill.sleeve()),
     };
     let start = Instant::now();
     let mut bill: Option<Bill> = None;

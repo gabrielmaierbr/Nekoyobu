@@ -214,7 +214,7 @@ pub struct CallView<'a> {
     /// Amigos online que já estiveram nesta sala e não estão nela.
     pub absent: usize,
     /// O que um bot toca aqui: a música, em que ponto está, e se posso pará-la.
-    pub music: Option<(&'a nekoyobu_hub::Music, u64, bool)>,
+    pub music: Option<crate::app::Tuned<'a>>,
     /// O vídeo que todos veem juntos.
     pub cinema: Option<super::cinema::CinemaView<'a>>,
     pub drawing: &'a crate::app::Drawing,
@@ -318,13 +318,12 @@ impl<'a> CallView<'a> {
 
     /// A música de um bot, em cima dos controles.
     fn music(self) -> Option<Element<'a, Message>> {
-        let (music, at, can_stop) = self.music?;
+        let tuned = self.music?;
         let live = self.server.and_then(|index| self.home.hubs.lives.get(index))?;
-        let by = live.state.members.iter().find(|it| it.key == music.by);
+        let by = live.state.members.iter().find(|it| it.key == tuned.music.by);
         let by = by.map_or("", |it| it.name.as_str());
-        let times = (!music.live).then_some((at, music.lasts));
-        let shown = (by, music, times);
-        Some(self.home.hub().music(shown, can_stop, self.home.music_volume))
+        let is_still = self.portraits.is_still;
+        Some(self.home.hub().music(by, tuned, self.home.music_volume, is_still))
     }
 
     /// O nome da sala, com quem está nela e há quanto tempo.
@@ -729,6 +728,10 @@ impl<'a> CallView<'a> {
         row![]
             .push(channels)
             .push(self.name())
+            .push(
+                self.server
+                    .and_then(|index| self.home.hub().way_in(index, size.width >= WHOLE_SIDE)),
+            )
             .push(space::horizontal())
             .push(films)
             .push(side(Icon::Chat, self.t.chat.button, unread, Side::Chat))

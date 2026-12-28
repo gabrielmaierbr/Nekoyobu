@@ -3,6 +3,7 @@
 //! Não decide quem está mudo: obedece ao que [`Engine::set_sending`] e
 //! [`Engine::set_hearing`] mandarem.
 
+mod bands;
 pub mod block;
 mod cleaner;
 mod clip;
@@ -22,9 +23,10 @@ mod player;
 mod sound;
 mod speaker;
 
+pub use bands::{BANDS, Bands};
 pub use clip::{Clip, ClipFeed};
 pub use cues::{Cue, Cues};
-pub use engine::{Engine, Music, Speakers, Stats, Stream, kept};
+pub use engine::{Engine, LIVE_DELAY, Music, Speakers, Stats, Stream, kept};
 pub use level::Level;
 pub use platform::{Device, Flow, Heard, Playing, devices, playing, silence};
 pub use player::{MAX_VOLUME, Volume};

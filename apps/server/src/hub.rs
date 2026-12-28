@@ -2360,9 +2360,10 @@ impl Hub {
         }
         let music = if music.live {
             // Sem arquivo e sem duração.
-            Music { sha256: String::new(), size: 0, lasts: 0, at: 0, ..music }
+            let sleeve = music.sleeve.map(|it| Box::new(it.fitting()));
+            Music { sha256: String::new(), size: 0, lasts: 0, at: 0, sleeve, ..music }
         } else {
-            music
+            Music { sleeve: None, ..music }
         };
         if !music.live
             && (!is_hash(&music.sha256)

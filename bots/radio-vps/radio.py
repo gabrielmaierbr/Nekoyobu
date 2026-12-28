@@ -46,6 +46,8 @@ OTHERS = {
 }
 # Com mais de uma rádio, cada uma cuida só do seu canal de voz, pelo nome.
 ONLY = os.environ.get("RADIO_CANAL", "")
+# Sem ninguém no canal por este tempo, ou calada por este, pausada ou sem fila, ela se desliga. Em segundos.
+EMPTY, IDLE = 5 * 60, 30 * 60
 
 
 def plain(text):
@@ -269,6 +271,7 @@ def main():
     told, listed = "", []
     shown, votes = [], set()
     mine, places = None, {}  # o canal que é só meu, e em qual cada pessoa está
+    empty = idle = time.monotonic()  # a última vez em que havia alguém, e em que tocava
     chats, only_here = {}, None  # a conversa de cada canal de voz, e o canal da rádio, se há um só
 
     def stop():
@@ -307,6 +310,8 @@ def main():
         if kind in ("ready", "state"):
             only_here = event.get("radio")
         if kind == "ready":
+            # O programa de quem escreve !aeri vê esta frase e deixa a rádio com este robô.
+            do("phrase", text=f"!aeri {ONLY}".strip())
             places = {it["key"]: it.get("voice") for it in event.get("members", []) if not it.get("bot")}
             chats = {it["id"]: it.get("chat") for it in event.get("voices", [])}
             if ONLY:
@@ -405,6 +410,17 @@ def main():
             elif command == "!fila":
                 songs = [named(it) for it in aeri.now.get("up_next", [])[:10]]
                 say("\n".join(f"{at}. {it}" for at, it in enumerate(songs, 1)) or "A fila está vazia.")
+        # Quem ligou e saiu da voz não a prende.
+        if voice is None and owner and places.get(owner[0]) is None:
+            owner = None
+        now = time.monotonic()
+        if voice is None or voice in places.values():
+            empty = now
+        if voice is None or aeri.now.get("playing"):
+            idle = now
+        if now - empty > EMPTY or now - idle > IDLE:
+            stop()
+            do("say", channel=channel, text="Rádio desligada.")
         if voice is None:
             continue
         song = aeri.now.get("id") or ""

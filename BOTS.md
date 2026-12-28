@@ -53,6 +53,7 @@ Uma pessoa tem `key`, `name`, `role` (`member`, `admin` ou `owner`), `grades`, `
 |---|---|
 | `say` | `channel`, `text` e, se quiser, `reply_to` e `files`, com caminhos deste computador |
 | `typing` | `channel` |
+| `phrase` | `text`: a frase do perfil dele. Desde a 0.31.0. Com `!aeri`, quem ligar a rádio usa a deste bot, e não a do próprio computador |
 | `react` | `message`, `emoji` e, para tirar, `on: false` |
 | `pin` | `message` e, para soltar, `on: false` |
 | `delete` | `message` |

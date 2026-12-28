@@ -80,6 +80,72 @@ pub struct Music {
     /// O bot atende a quem pede para pular esta.
     #[serde(default)]
     pub skips: bool,
+    /// Do som ao vivo, a capa e a letra. Desde a 0.31.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleeve: Option<Box<Sleeve>>,
+}
+
+/// O encarte de uma música. Vem de quem a toca: quem ouve não procura nada em lugar nenhum.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sleeve {
+    /// Um JPEG pequeno, em base64.
+    pub cover: Option<String>,
+    pub verses: Vec<Verse>,
+    /// Em que milésimo ela estava quando [`Music::at`] era zero.
+    pub at: u64,
+    pub paused: bool,
+}
+
+/// Uma linha da letra, em milésimos desde o começo da música: quando começa, quando acaba, e os pedaços dela
+/// com a hora de cada um.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Verse(pub u64, pub u64, pub Vec<(u64, String)>);
+
+impl Verse {
+    pub fn text(&self) -> String {
+        self.2.iter().map(|it| it.1.as_str()).collect()
+    }
+}
+
+impl Sleeve {
+    /// Da capa escrita.
+    pub const MOST_COVER: usize = 24 * 1024;
+    /// Da letra toda, em bytes de texto.
+    pub const MOST_WORDS: usize = 16 * 1024;
+    pub const MOST_PIECES: usize = 2000;
+
+    /// Só o que cabe, e na ordem. Uma capa ou uma letra grande demais não vai.
+    #[must_use]
+    pub fn fitting(mut self) -> Self {
+        let is_picture = |it: &String| it.len() <= Self::MOST_COVER && STANDARD.decode(it).is_ok();
+        self.cover = self.cover.filter(is_picture);
+        let pieces = || self.verses.iter().flat_map(|it| &it.2);
+        let is_long = pieces().map(|it| it.1.len()).sum::<usize>() > Self::MOST_WORDS;
+        if is_long || pieces().count().max(self.verses.len()) > Self::MOST_PIECES {
+            self.verses.clear();
+        }
+        for Verse(at, ends, pieces) in &mut self.verses {
+            *ends = (*ends).max(*at);
+            pieces.iter_mut().for_each(|it| it.1.retain(|it| !it.is_control()));
+            pieces.sort_by_key(|it| it.0);
+        }
+        self.verses.sort_by_key(|it| it.0);
+        self
+    }
+
+    pub fn set_cover(&mut self, jpeg: &[u8]) {
+        self.cover = Some(STANDARD.encode(jpeg));
+    }
+
+    pub fn picture(&self) -> Option<Vec<u8>> {
+        STANDARD.decode(self.cover.as_ref()?).ok()
+    }
+
+    /// Em que ponto está, `after` milésimos depois de contado.
+    pub const fn now(&self, after: u64) -> u64 {
+        if self.paused { self.at } else { self.at.saturating_add(after) }
+    }
 }
 
 /// Os pacotes de som que chegaram e ainda não tocaram.
