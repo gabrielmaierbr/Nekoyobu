@@ -173,10 +173,13 @@ impl<Message> Widget<Message, Theme, Renderer> for Hint<'_, Message> {
         let note = (shown > 0.0).then(|| {
             let (tree, side) = (words, self.side);
             let target = layout.bounds() + translation;
+            // Em uma lista rolada, o resto está escondido.
+            let seen = target.intersection(viewport).unwrap_or(target);
             overlay::Element::new(Box::new(Note {
                 words: &mut self.words,
                 tree,
                 target,
+                seen,
                 side,
                 shown,
             }))
@@ -192,6 +195,8 @@ struct Note<'a, 'b, Message> {
     tree: &'b mut Tree,
     /// Do que ela fala.
     target: Rectangle,
+    /// O que dela está à vista.
+    seen: Rectangle,
     side: Side,
     shown: f32,
 }
@@ -202,7 +207,7 @@ impl<Message> overlay::Overlay<Message, Theme, Renderer> for Note<'_, '_, Messag
         let limits = layout::Limits::new(Size::ZERO, most);
         let words = self.words.as_widget_mut().layout(self.tree, renderer, &limits);
         let size = words.size().expand(Size::new(2.0 * PADDING, 2.0 * PADDING));
-        let at = place(size, self.target, self.side, window);
+        let at = place(size, (self.target, self.seen), self.side, window);
         layout::Node::with_children(size, vec![words.move_to(Point::new(PADDING, PADDING))])
             .move_to(at)
     }
@@ -232,14 +237,22 @@ impl<Message> overlay::Overlay<Message, Theme, Renderer> for Note<'_, '_, Messag
     }
 }
 
-/// No meio do que ela explica, sem sair da janela.
-fn place(size: Size, target: Rectangle, side: Side, window: Size) -> Point {
+/// No meio do que ela explica, sem sair da janela. Cortado pela rolagem, a dica fica dentro do que se vê:
+/// fora dele, ela cobriria os botões que vêm depois da lista.
+fn place(size: Size, (target, seen): (Rectangle, Rectangle), side: Side, window: Size) -> Point {
     let x = (target.center_x() - size.width / 2.0).min(window.width - size.width - GAP).max(GAP);
     let (above, below) = (target.y - GAP - size.height, target.y + target.height + GAP);
     let fits_below = below + size.height <= window.height;
+    let has_room = seen.height >= size.height + 2.0 * GAP;
+    let is_cut = match side {
+        Side::Above => seen.y > target.y + 1.0,
+        Side::Below => seen.y + seen.height < target.y + target.height - 1.0,
+    };
     let y = match side {
+        Side::Above if is_cut && has_room => seen.y + GAP,
+        Side::Below if is_cut && has_room => seen.y + seen.height - GAP - size.height,
         Side::Above if above < 0.0 && fits_below => below,
-        Side::Below if !fits_below && above >= 0.0 => above,
+        Side::Below if (is_cut || !fits_below) && above >= 0.0 => above,
         Side::Above => above,
         Side::Below => below,
     };
@@ -254,16 +267,25 @@ mod tests {
     fn hints_stay_inside_the_window_and_off_the_target() {
         let (window, size) = (Size::new(800.0, 600.0), Size::new(200.0, 40.0));
         let target = |x, y| Rectangle { x, y, width: 32.0, height: 32.0 };
-        assert_eq!(
-            place(size, target(384.0, 300.0), Side::Above, window),
-            Point::new(300.0, 252.0)
-        );
-        assert_eq!(
-            place(size, target(384.0, 300.0), Side::Below, window),
-            Point::new(300.0, 340.0)
-        );
+        let whole = |x, y| (target(x, y), target(x, y));
+        assert_eq!(place(size, whole(384.0, 300.0), Side::Above, window), Point::new(300.0, 252.0));
+        assert_eq!(place(size, whole(384.0, 300.0), Side::Below, window), Point::new(300.0, 340.0));
         // Nos cantos, encosta na borda. Sem lugar em cima, vai para baixo.
-        assert_eq!(place(size, target(760.0, 4.0), Side::Above, window), Point::new(592.0, 44.0));
-        assert_eq!(place(size, target(0.0, 564.0), Side::Below, window), Point::new(8.0, 516.0));
+        assert_eq!(place(size, whole(760.0, 4.0), Side::Above, window), Point::new(592.0, 44.0));
+        assert_eq!(place(size, whole(0.0, 564.0), Side::Below, window), Point::new(8.0, 516.0));
+    }
+
+    /// A imagem de um link, com a metade de baixo atrás do campo de mensagem.
+    #[test]
+    fn a_hint_never_covers_what_comes_after_a_list() {
+        let (window, size) = (Size::new(800.0, 600.0), Size::new(200.0, 40.0));
+        let target = Rectangle { x: 400.0, y: 250.0, width: 350.0, height: 300.0 };
+        let seen = Rectangle { height: 200.0, ..target };
+        assert_eq!(place(size, (target, seen), Side::Below, window).y, 450.0 - GAP - 40.0);
+        let seen = Rectangle { y: 300.0, height: 250.0, ..target };
+        assert_eq!(place(size, (target, seen), Side::Above, window).y, 300.0 + GAP);
+        // Quase todo escondido, não cabe dentro: vai para cima.
+        let seen = Rectangle { height: 30.0, ..target };
+        assert_eq!(place(size, (target, seen), Side::Below, window).y, 250.0 - GAP - 40.0);
     }
 }
