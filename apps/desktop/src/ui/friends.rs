@@ -474,7 +474,7 @@ impl<'a> FriendsView<'a> {
         let mood = live.and_then(|(_, live)| live.mood()).filter(|mood| mood.is_visible());
         let icon = live.and_then(|(key, _)| self.portraits.icon(Some(key)));
         let status = match live.and_then(|(_, live)| live.playing()) {
-            Some(playing) => Some(playing_line(playing, icon, self.portraits.is_still)),
+            Some(playing) => Some(playing_line(playing, icon, self.portraits.is_still, true)),
             None => match live.and_then(|(_, live)| live.listening()) {
                 Some(tune) => Some(tune_line(tune, self.portraits.is_still)),
                 None => {
@@ -496,11 +496,13 @@ impl<'a> FriendsView<'a> {
             _ => |c| c.secondary,
         };
         let name = name.wrapping(text::Wrapping::None).style(theme::tinted(color));
-        let words = column![name].push(status).spacing(1).width(Fill);
-        let face = self.face(&friend.name, index + 1, key, live.map(|(_, live)| live), mood);
         let quiet = key.filter(|key| self.circle.quiet.contains(key));
         let quiet = quiet.map(|_| super::icons::icon(Icon::BellOff, 14.0, |c| c.secondary));
-        let content = row![face, words].push(quiet).push(unread).spacing(10).align_y(Center);
+        // O que há por ler fica na linha do nome: ao lado das duas, empurraria o tempo de jogo só de alguns.
+        let head = row![container(name).width(Fill).clip(true)].push(quiet).push(unread);
+        let words = column![head.spacing(6).align_y(Center)].push(status).spacing(1).width(Fill);
+        let face = self.face(&friend.name, index + 1, key, live.map(|(_, live)| live), mood);
+        let content = row![face, words].spacing(10).align_y(Center);
         // O perfil fica no botão direito. De quem ainda não há conversa, só há o perfil.
         let open = key.map(|key| match live {
             Some(_) => send(FriendsMessage::Expand(key)),
@@ -515,6 +517,11 @@ impl<'a> FriendsView<'a> {
             .on_press_maybe(open);
         let invite = live.filter(|(key, _)| is_online && self.is_missing(*key));
         let invite = invite.map(|(key, _)| self.invite(key));
+        // De quem já está na sala não há o que chamar, mas o lugar do botão continua: as linhas terminam juntas.
+        let invite = invite.or_else(|| {
+            let is_kept = self.can_invite && is_online;
+            is_kept.then(|| space().width(theme::CONTROL_SMALL).into())
+        });
         let entry = match live {
             Some((key, _)) => spot(entry, Target::Friend(key)),
             None => entry.into(),
@@ -587,9 +594,12 @@ impl<'a> FriendsView<'a> {
         };
         let mood = live.mood().filter(|mood| mood.is_visible());
         let status = match live.playing() {
-            Some(playing) => {
-                playing_line(playing, self.portraits.icon(Some(key)), self.portraits.is_still)
-            }
+            Some(playing) => playing_line(
+                playing,
+                self.portraits.icon(Some(key)),
+                self.portraits.is_still,
+                false,
+            ),
             None => {
                 let phrase = live.phrase().map(|it| phrase_line(it, 28));
                 phrase.unwrap_or_else(|| mood_line(self.t, mood, away))
@@ -702,13 +712,15 @@ fn active<'a>(words: iced::widget::Text<'a, iced::Theme>) -> iced::widget::Text<
 }
 
 /// O jogo aberto e o tempo, que aparece sempre inteiro. O nome fica com o resto da linha, e anda até o fim
-/// se não couber nele.
+/// se não couber nele. `is_listed`: em uma lista, os tempos ficam um embaixo do outro, encostados na direita.
 pub fn playing_line<'a>(
     playing: &Playing,
     icon: Option<&Handle>,
     is_still: bool,
+    is_listed: bool,
 ) -> Element<'a, Message> {
     let name = marquee(playing.name.clone(), active, is_still);
+    let name = if is_listed { container(name).width(Fill).into() } else { name };
     let time = caption(played(playing)).wrapping(text::Wrapping::None);
     let size = if icon.is_some() { 16.0 } else { 13.0 };
     row![game_mark(icon, size, |c| c.success), name, time].spacing(6).align_y(Center).into()

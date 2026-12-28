@@ -260,6 +260,47 @@ fn sounds_are_played_and_added_from_the_call() {
     assert!(widths.all(|width| (width - first).abs() < 0.5));
 }
 
+/// Na lista de amigos, os tempos de jogo terminam todos no mesmo lugar, com nome curto ou comprido, com ou
+/// sem algo por ler. Em uma chamada, também com quem já está nela.
+#[test]
+fn times_played_line_up_on_the_right() {
+    let t = Language::PortugueseBrazil.texts();
+    let ago = |minutes: u64| {
+        let ago = std::time::Duration::from_secs(minutes * 60 + 5);
+        std::time::Instant::now().checked_sub(ago).unwrap()
+    };
+    let (mut circle, _) = playing_circle("League of Legends (TM) Client");
+    let mut play = |key: u8, name: &str, minutes| {
+        let live = circle.lives.get_mut(&PublicKey([key; 32])).unwrap();
+        let game = Playing { name: name.into(), since: ago(minutes), icon: None };
+        live.snapshot.people[0].playing = Some(game);
+        live.talk.chat.unread
+    };
+    let unread = [play(1, "Hades", 9), play(2, "League of Legends (TM) Client", 113)];
+    assert!(unread[0] == 0 && unread[1] > 0, "só um tem o que ler: {unread:?}");
+    let person = |key: u8| nekoyobu_network::Person {
+        identity: Some(PublicKey([key; 32])),
+        ..person(PeerId(9), "Leo")
+    };
+    let (alone, together) = (Vec::new(), vec![person(1)]);
+    for (can_invite, here) in [(false, &alone), (true, &alone), (true, &together)] {
+        let friends = FriendsView { can_invite, here, ..friends(t, &circle) };
+        let mut screen = simulate(Home { friends, ..home(t) }.view(), USUAL);
+        let mut end = |time: &str| {
+            let bounds = screen.find(time).unwrap().visible_bounds().unwrap();
+            bounds.x + bounds.width
+        };
+        let ends = [end("9 min"), end("1 h 53 min")];
+        assert!((ends[0] - ends[1]).abs() < 0.5, "{ends:?} {can_invite}");
+        if std::env::var_os("FOTOS").is_some() && !can_invite {
+            let folder =
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+            let shot = screen.snapshot(&theme::new(Tone::Oled)).unwrap();
+            assert!(shot.matches_image(folder.join("jogo-alinhado")).unwrap());
+        }
+    }
+}
+
 /// O volume dos sons do servidor é só dele, no painel da chamada e nas Preferências.
 #[test]
 fn server_sounds_have_their_own_volume() {
@@ -287,7 +328,7 @@ fn the_time_played_stays_inside_the_line() {
     let since = std::time::Instant::now().checked_sub(hours).unwrap_or_else(|| playing().since);
     let bounds = |name: &str, width: f32| {
         let game = Playing { name: name.into(), since, ..playing().clone() };
-        let line = super::friends::playing_line(&game, Some(&game_icon()), true);
+        let line = super::friends::playing_line(&game, Some(&game_icon()), true, false);
         let line = iced::widget::container(line).width(width);
         let mut screen = simulate(line.into(), USUAL);
         let time = super::friends::played(&game);
