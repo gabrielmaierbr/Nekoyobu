@@ -242,7 +242,6 @@ pub struct RoomTexts {
     pub copy: &'static str,
     pub copied: &'static str,
     pub renew: &'static str,
-    pub empty_title: &'static str,
     pub mic: &'static str,
     pub mic_missing: &'static str,
     pub all: &'static str,

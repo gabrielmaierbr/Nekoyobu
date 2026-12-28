@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use iced::widget::image::Handle;
 use iced::widget::{column, container, mouse_area, opaque, responsive, row, space, stack, text};
-use iced::{Bottom, Center, Element, Fill, Padding, Shrink, Size};
+use iced::{Bottom, Center, Element, Fill, Padding, Size};
 use nekoyobu_i18n::Texts;
 use nekoyobu_network::{
     Action, Feed, Path, PeerId, Person, Phase, Reach, Role, Snapshot, clean_name, shown_id,
@@ -23,7 +23,7 @@ use super::friends::{self, FriendsView};
 use super::friends::{check_item, quiet_item};
 use super::hint::{self, hint};
 use super::home::Home;
-use super::hubs::tool;
+use super::hubs::{WAY_IN_ROOMY, WHO_GAP, tool, who_block};
 use super::icons::{self, Icon};
 use super::loader::loader;
 use super::menu::{self, Item, Menu, Target, spot, with_menu};
@@ -46,7 +46,6 @@ use crate::shortcuts::{Action as Shortcut, name};
 
 /// Abaixo desta largura o painel do lado passa por cima do palco.
 const NARROW: f32 = 860.0;
-const LOW: f32 = 420.0;
 /// O gato, enquanto se entra na sala.
 const LOADER: f32 = 128.0;
 /// A coluna dos servidores inteira, ao lado da chamada, a partir desta largura da janela.
@@ -55,7 +54,6 @@ const WHOLE_SIDE: f32 = 1240.0;
 const DOCK: f32 = theme::CONTROL_LARGE + 18.0 + SPACE;
 /// Sair, na barra estreita.
 pub const LEAVE_NARROW: f32 = 94.0;
-const ROOM_FOR_INVITE: f32 = 420.0;
 const GAP: f32 = 12.0;
 /// Do botão de minimizar até a borda do palco.
 const MINIMIZE_EDGE: f32 = 6.0;
@@ -254,20 +252,13 @@ impl<'a> CallView<'a> {
 
     /// Quem está aqui: sozinho, só vozes, ou com telas e câmeras.
     fn middle(self, size: Size) -> Element<'a, Message> {
-        let stage = if self.snapshot.people.is_empty() {
-            self.empty(size)
-        } else if self.tiles.is_empty() {
-            self.people()
-        } else {
-            self.stage().view()
-        };
+        let stage = if self.tiles.is_empty() { self.people() } else { self.stage().view() };
         // Voz e telas entram com suavidade. Ampliar não: apagaria a imagem de quem transmite.
-        let mode = match (self.snapshot.people.is_empty(), self.tiles.is_empty()) {
-            (true, _) => 20_u64,
-            (_, true) => 21,
-            _ => 22,
-        };
-        let stage = container(enter(mode, stage)).height(Fill);
+        let mode = if self.tiles.is_empty() { 21_u64 } else { 22 };
+        // Em uma sala, o convite fica embaixo até alguém entrar. Um servidor não tem convite de chamada.
+        let is_waiting = self.snapshot.people.is_empty() && self.server.is_none();
+        let stage = column![container(enter(mode, stage)).height(Fill)];
+        let stage = stage.push(is_waiting.then(|| self.invite())).height(Fill);
         let Some(cinema) = self.cinema.filter(|cinema| cinema.is_in) else { return stage.into() };
         // As pessoas continuam à vista, ao lado do vídeo.
         let beside = (size.width > BESIDE_FILM).then(|| stage.width(FILM_PEOPLE));
@@ -725,13 +716,15 @@ impl<'a> CallView<'a> {
             let films = films.on_press(Message::Cinema(crate::app::CinemaMessage::Choose));
             hint(films, self.t.share.together, hint::Side::Below)
         });
-        row![]
-            .push(channels)
-            .push(self.name())
-            .push(
-                self.server
-                    .and_then(|index| self.home.hub().way_in(index, size.width >= WHOLE_SIDE)),
-            )
+        let who = row![].push(channels).push(self.name()).spacing(8).align_y(Center);
+        let who: Element<'a, Message> = match self.server {
+            Some(index) => {
+                let way_in = self.home.hub().way_in(index, size.width >= WAY_IN_ROOMY, false);
+                row![who_block(who)].push(way_in).spacing(WHO_GAP).align_y(Center).into()
+            }
+            None => who.into(),
+        };
+        row![who]
             .push(space::horizontal())
             .push(films)
             .push(side(Icon::Chat, self.t.chat.button, unread, Side::Chat))
@@ -754,63 +747,32 @@ impl<'a> CallView<'a> {
         }
     }
 
-    /// Logo depois de criar, até alguém entrar.
-    fn empty(self, size: Size) -> Element<'a, Message> {
+    /// O convite de uma sala em que ainda não entrou ninguém.
+    fn invite(self) -> Element<'a, Message> {
         let t = &self.t.room;
-        if self.server.is_some() {
-            let alone = column![icons::symbol(self.dark, 72.0), title(t.only_you)];
-            return container(alone.spacing(14).align_x(Center)).center(Fill).into();
-        }
         let invite = self.snapshot.invite.as_ref();
         let code = invite.map_or_else(|| "…".to_owned(), ToString::to_string);
-        // Com vários endereços o convite é longo.
-        let size_of_code = if code.len() > 48 { 13 } else { 16 };
+        // Com vários endereços ele é longo, e não cabe inteiro. Quem o passa a alguém o copia.
+        let code = text(code).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
+        let code = container(code).padding([0, 12]).center_y(theme::CONTROL_SMALL).width(Fill);
+        let renew = tool(Icon::Refresh, Kind::Secondary).on_press(Message::RenewInvite);
+        let copy = with_icon(
+            if self.copied { Icon::Check } else { Icon::Copy },
+            if self.copied { t.copied } else { t.copy },
+            (12.0, 7.0),
+            Kind::Primary,
+            (theme::MEDIUM, theme::CONTROL_SMALL),
+        );
+        let copy = copy.on_press_maybe(invite.is_some().then_some(Message::CopyInvite));
+        let line = row![code.clip(true).style(theme::inset), hinted(renew, t.renew), copy];
         let warning = self.unreachable();
-        let again = self.absent;
-        let content = move || {
-            let mut content = column![].spacing(14).align_x(Center);
-            if size.height > LOW {
-                content = content.push(icons::symbol(self.dark, 72.0));
-            }
-            let content = content
-                .push(title(t.empty_title))
-                .push(
-                    container(
-                        text(code.clone())
-                            .size(size_of_code)
-                            .font(fonts::SEMIBOLD)
-                            .wrapping(text::Wrapping::Glyph),
-                    )
-                    .padding(12)
-                    .center_x(Fill)
-                    .style(theme::inset),
-                )
-                .push(footer(
-                    action(t.renew, Kind::Secondary, theme::LARGE).on_press(Message::RenewInvite),
-                    action(
-                        if self.copied { t.copied } else { t.copy },
-                        Kind::Primary,
-                        theme::LARGE,
-                    )
-                    .on_press_maybe(invite.is_some().then_some(Message::CopyInvite)),
-                ))
-                .push((again > 0).then(|| self.call_all()))
-                .push(
-                    warning
-                        .clone()
-                        .map(|it| caption(it).style(theme::tinted(|c| c.warning)).center()),
-                );
-            card(content).padding(24).max_width(560)
-        };
-        // Com espaço, no meio do palco. Sem ele, rola.
-        responsive(move |stage| {
-            if stage.height > ROOM_FOR_INVITE {
-                container(content()).padding(16).center(Fill).into()
-            } else {
-                scroll(container(content()).padding(16).center_x(Fill).center_y(Shrink))
-            }
-        })
-        .into()
+        let content = column![line.spacing(8).align_y(Center)]
+            .push((self.absent > 0).then(|| self.call_all()))
+            .push(warning.map(|it| caption(it).style(theme::tinted(|c| c.warning)).center()))
+            .spacing(10)
+            .align_x(Center)
+            .max_width(560);
+        container(content).padding(Padding::from([0, 16]).bottom(16)).center_x(Fill).into()
     }
 
     /// Chama de novo quem já esteve nesta sala.

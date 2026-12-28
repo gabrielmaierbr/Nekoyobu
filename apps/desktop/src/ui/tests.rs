@@ -3738,6 +3738,32 @@ fn my_own_screen_shows_under_the_mouse() {
     assert!(matches!(sent[..], [Message::Stage(StageMessage::Focus(Some(Owner::Me)))]), "{sent:?}");
 }
 
+/// O botão de gerenciar fica no mesmo lugar no servidor, na chamada, a qualquer tempo dela, e na tela dele.
+#[test]
+fn the_way_in_never_moves() {
+    use nekoyobu_hub::Role;
+    let (alone, many) = (Snapshot { people: Vec::new(), ..room(1) }, room(4));
+    for t in Language::ALL.map(Language::texts) {
+        for role in [Role::Owner, Role::Member] {
+            let (servers, hubs) = hub(role);
+            let label = if role == Role::Owner { t.hub.manage } else { t.hub.about_server };
+            let wide = Size::new(1440.0, 900.0);
+            let place = |view: Element<'_, Message>| {
+                let mut screen = simulate(view, wide);
+                screen.find(label).unwrap().visible_bounds().unwrap().position()
+            };
+            let at = place(hub_view(t, &servers, &hubs).view(HubPage::Talk(0)));
+            assert_eq!(at.x, place(hub_view(t, &servers, &hubs).view(HubPage::Manage(0))).x);
+            for (snapshot, seconds) in [(&alone, 5), (&many, 5), (&many, 36_000)] {
+                let home = Home { servers: &servers, hubs: &hubs, ..home(t) };
+                let lasted = std::time::Duration::from_secs(seconds);
+                let view = CallView { home, server: Some(0), lasted, ..call(t, snapshot, &[]) };
+                assert_eq!(at, place(view.view()), "{seconds} s");
+            }
+        }
+    }
+}
+
 /// Com uma tela na chamada, o ping de cada um continua à vista.
 #[test]
 fn the_ping_stays_beside_a_shared_screen() {
@@ -5390,6 +5416,17 @@ fn photos() {
         let next = vec!["Californication · Red Hot Chili Peppers".into()];
         let radio = nekoyobu_hub::Music { by: bot, next, ..radio.clone() };
         let plain = nekoyobu_hub::Music { sleeve: None, ..radio.clone() };
+        let only_me = Snapshot { people: Vec::new(), ..people.clone() };
+        for (name, small, dark) in
+            [("radio-sozinho", false, true), ("radio-sozinho-min", true, false)]
+        {
+            let mini = Mini { place: Some((0, 1)), others: &[], people: 1, ..mini(true) };
+            let home = Home { servers: &mine, hubs: &full, mini: Some(mini), ..home(pt) };
+            let music = Some(on_air(5300, true));
+            let view = CallView { home, dark, server: Some(0), music, ..call(pt, &only_me, &[]) };
+            let size = if small { SMALLEST } else { Size::new(1440.0, 900.0) };
+            photo(name, dark, size, view.view());
+        }
         for (name, dark, side) in [
             ("radio-na-chamada", true, Some(Side::Chat)),
             ("radio-na-chamada-clara", false, Some(Side::Chat)),

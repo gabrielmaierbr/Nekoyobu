@@ -211,7 +211,6 @@ pub(crate) static TEXTS: Texts = Texts {
         copy: "Copiar invitación",
         copied: "Copiado",
         renew: "Cambiar invitación",
-        empty_title: "Llama a tu grupo",
         mic: "Micrófono",
         mic_missing: "Sin mic",
         all: "Audio total",

@@ -399,6 +399,19 @@ pub fn text_room<'a>(
     menu::spot(row, Target::Channel(index, of))
 }
 
+/// O espaço do nome, no alto. O mesmo no servidor, na chamada e em Gerenciar: o botão ao lado dele nunca muda
+/// de lugar, seja qual for o nome ou o tempo de chamada.
+const WHO: f32 = 268.0;
+/// Entre o nome e o botão.
+pub const WHO_GAP: f32 = 10.0;
+/// O botão com o nome, e não só o desenho, a partir desta largura da janela.
+pub const WAY_IN_ROOMY: f32 = 1240.0;
+
+/// O que vai antes do botão de gerenciar.
+pub fn who_block<'a>(who: iced::widget::Row<'a, Message>) -> Element<'a, Message> {
+    container(who.align_y(Center)).width(WHO).clip(true).into()
+}
+
 impl<'a> HubView<'a> {
     pub fn view(self, page: HubPage) -> Element<'a, Message> {
         let index = match page {
@@ -413,13 +426,17 @@ impl<'a> HubView<'a> {
             let shell = Shell { home, server: index, roomy, is_start: false };
             match found {
                 Some((index, saved, live)) if is_talk => {
-                    let head = self.talk_head(index, saved, live, size.width >= ROOMY);
+                    let head = self.talk_head(index, saved, live, size.width);
                     let talk = self.talk(live, saved, size.width);
                     shell.around(size, head, enter(PAGES + 2 * index as u64, talk))
                 }
                 Some((index, saved, live)) => {
                     let to = (!saved.address.is_empty()).then_some(HubPage::Talk(index));
-                    let head = row![self.back(to), title(&saved.name)].spacing(10);
+                    let is_roomy = size.width >= WAY_IN_ROOMY;
+                    let head = row![self.who(index, saved, live)]
+                        .push(self.way_in(index, is_roomy, true))
+                        .push(self.back(to))
+                        .spacing(WHO_GAP);
                     let manage = self.manage(index, saved, live);
                     let manage = enter(PAGES + 1 + 2 * index as u64, manage);
                     shell.around(size, head.align_y(Center), manage)
@@ -706,45 +723,62 @@ impl<'a> HubView<'a> {
         index: usize,
         saved: &'a SavedServer,
         live: &'a HubLive,
-        has_people: bool,
+        width: f32,
     ) -> Element<'a, Message> {
+        row![self.who(index, saved, live)]
+            .push(self.way_in(index, width >= WAY_IN_ROOMY, false))
+            .push(space::horizontal())
+            .push(super::friends::toggle(
+                self.t,
+                self.home.friends.waiting(),
+                self.hubs.friends,
+                width >= ROOMY,
+                send(HubMessage::Friends),
+            ))
+            .spacing(WHO_GAP)
+            .align_y(Center)
+            .into()
+    }
+
+    /// De que servidor se trata, sempre com a mesma largura.
+    fn who(self, index: usize, saved: &'a SavedServer, live: &'a HubLive) -> Element<'a, Message> {
         let t = &self.t.hub;
         let members = live.state.online();
         let below = match status(self.t, saved, Some(live)) {
             Some((words, color)) => caption(words).style(theme::tinted(color)),
             None => caption((t.online)(&members.to_string())),
         };
-        let name = text(shorten(&saved.name, 30)).size(14).font(fonts::BOLD);
+        let name = text(shorten(&saved.name, 26)).size(14).font(fonts::BOLD);
+        let name = name.wrapping(text::Wrapping::None);
         let photo = live.state.key.and_then(|key| self.portraits.of_member(key));
         let face = avatar(&saved.name, index + 1, 32.0, Voice::Quiet, photo);
         let edge = container(space()).width(1).height(30).style(theme::plain(|c| c.strong_edge));
-        row![edge, face, column![name, below], self.way_in(index, has_people), space::horizontal()]
-            .push(super::friends::toggle(
-                self.t,
-                self.home.friends.waiting(),
-                self.hubs.friends,
-                has_people,
-                send(HubMessage::Friends),
-            ))
-            .spacing(12)
-            .align_y(Center)
-            .into()
+        let words = column![name, below.wrapping(text::Wrapping::None)];
+        who_block(row![edge, face, words].spacing(12))
     }
 
     /// Ao lado do nome do servidor, em qualquer lugar dele e também na chamada: leva à tela de gerenciar. Para
     /// quem não cuida de nada, ela só conta como o servidor é, e o botão diz isso.
-    pub fn way_in(self, index: usize, is_roomy: bool) -> Option<Element<'a, Message>> {
+    /// `is_open`: já estou nela, e ele volta à conversa.
+    pub fn way_in(
+        self,
+        index: usize,
+        is_roomy: bool,
+        is_open: bool,
+    ) -> Option<Element<'a, Message>> {
         let t = &self.t.hub;
         let live = self.hubs.lives.get(index)?;
         let (icon, label) =
             if self.runs(live) { (Icon::Gear, t.manage) } else { (Icon::Info, t.about_server) };
-        let open = send(HubMessage::Go(Some(HubPage::Manage(index))));
+        let page = if is_open { HubPage::Talk(index) } else { HubPage::Manage(index) };
+        let open = send(HubMessage::Go(Some(page)));
+        let kind = if is_open { Kind::Selected } else { Kind::Secondary };
         if !is_roomy {
-            let small = tool(icon, Kind::Secondary).on_press(open);
+            let small = tool(icon, kind).on_press(open);
             return Some(super::hint::hint(small, label, super::hint::Side::Below));
         }
         let size = (theme::SMALL + 14.0, theme::CONTROL_SMALL);
-        let gate = super::widgets::with_icon(icon, label, (13.0, 8.0), Kind::Secondary, size);
+        let gate = super::widgets::with_icon(icon, label, (13.0, 8.0), kind, size);
         Some(gate.on_press(open).into())
     }
 
