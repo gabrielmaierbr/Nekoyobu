@@ -7,7 +7,7 @@ use iced::widget::{column, container, row, space, stack, text};
 use iced::{Center, Element, Fill, Padding};
 use nekoyobu_i18n::Texts;
 use nekoyobu_network::{Listening, Mood, Player, Playing, PublicKey};
-use nekoyobu_storage::{Bond, Folder, Friend};
+use nekoyobu_storage::{Bond, Folder, Friend, KnownPerson};
 
 use super::button::{button, mark};
 use super::call::hinted;
@@ -24,6 +24,7 @@ use super::widgets::{
 use crate::app::{Message, ProfileMessage, mood_name, to_friend};
 use crate::friends::{Circle, Doubt, Live, Naming, Part, Trouble};
 use crate::past::Past;
+use crate::people::is_checked;
 use crate::portraits::Portraits;
 
 /// O mesmo dos painéis da chamada.
@@ -43,6 +44,13 @@ pub fn quiet_item<'a>(t: &'a Texts, circle: &Circle, key: PublicKey) -> Item<'a>
     } else {
         Item::More(t.friends.quiet, Target::Quiet(key))
     }
+}
+
+/// Dizer que o ID desta pessoa é mesmo o dela, ou voltar atrás.
+pub fn check_item<'a>(t: &'a Texts, people: &[KnownPerson], key: PublicKey) -> Item<'a> {
+    let is_checked = is_checked(people, key);
+    let label = if is_checked { t.room.uncheck } else { t.room.check };
+    Item::Action(label, Message::Checked(key, !is_checked))
 }
 
 /// O pedido de amizade no meio da tela. Um clique fora deixa para depois.

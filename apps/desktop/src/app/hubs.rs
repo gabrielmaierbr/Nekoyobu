@@ -2477,6 +2477,29 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// Qualquer membro confere o ID de qualquer outro, sem estar em uma chamada com ele.
+    #[test]
+    fn anyone_checks_the_id_of_anyone() {
+        use crate::ui::menu::Item;
+        let (ana, mut leo, server, folder) = toca("conferir");
+        let [ana_key, leo_key] = [&ana, &leo].map(|app| app.identity.as_ref().unwrap().key());
+        let offers = |app: &App, key| {
+            let (_, items) = app.member_options(0, key).unwrap();
+            items.into_iter().find_map(|item| match item {
+                Item::Action(_, Message::Checked(key, on)) => Some((key, on)),
+                _ => None,
+            })
+        };
+        assert!(leo.settings.people.is_empty(), "nunca se falaram");
+        assert_eq!(offers(&leo, ana_key), Some((ana_key, true)));
+        assert_eq!(offers(&leo, leo_key), None, "não em si");
+        let _ = leo.update(Message::Checked(ana_key, true));
+        assert_eq!(offers(&leo, ana_key), Some((ana_key, false)));
+        assert_eq!(leo.settings.people[0].name, "Ana");
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// A nova ordem aparece na hora para quem mexeu, e chega aos outros.
     #[test]
     fn a_new_order_of_channels_reaches_everyone() {

@@ -19,8 +19,8 @@ use super::chat::ChatView;
 use super::dialog;
 use super::files::Files;
 use super::float::FloatMessage;
-use super::friends::quiet_item;
 use super::friends::{self, FriendsView};
+use super::friends::{check_item, quiet_item};
 use super::hint::{self, hint};
 use super::home::Home;
 use super::hubs::tool;
@@ -513,11 +513,7 @@ impl<'a> CallView<'a> {
             }
             items.push(Item::Danger(t.remove, Message::Ask(Question::Remove(person.id))));
         }
-        items.extend(person.identity.map(|key| {
-            let is_checked = is_checked(self.known, key);
-            let label = if is_checked { t.uncheck } else { t.check };
-            Item::Action(label, Message::Checked(key, !is_checked))
-        }));
+        items.extend(person.identity.map(|key| check_item(self.t, self.known, key)));
         let circle = self.home.friends.circle;
         items.extend(person.identity.map(|key| quiet_item(self.t, circle, key)));
         items.extend(self.safety_options(person));

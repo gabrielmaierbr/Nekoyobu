@@ -27,7 +27,7 @@ use crate::ui::chat::TO_FRIEND;
 use crate::ui::dialog;
 use crate::ui::files::{self, Files};
 use crate::ui::friends::FOLDER_FIELD;
-use crate::ui::friends::{FriendsMessage, FriendsView, quiet_item};
+use crate::ui::friends::{FriendsMessage, FriendsView, check_item, quiet_item};
 use crate::ui::menu::{self, Item, Menu, Target};
 use crate::ui::reach::behind;
 use crate::ui::safety::SafetyMessage;
@@ -980,6 +980,7 @@ impl App {
                     let tell = send(FriendsMessage::Tell(key, !friend.tells));
                     items.push(Item::Check(t.friends.tell_online, friend.tells, tell));
                 }
+                items.push(check_item(t, &self.settings.people, key));
                 if has_lines {
                     items.push(Item::Danger(t.friends.erase, ask(Doubt::Erase)));
                 }
@@ -1170,7 +1171,9 @@ impl App {
                 let more = self.home().hub().member_options(index, key);
                 let is_me = self.identity.as_ref().is_some_and(|it| it.key() == key);
                 let quiet = (!is_me).then(|| quiet_item(self.t(), &self.circle, key));
-                std::iter::once(Item::Profile(key)).chain(quiet).chain(more).collect()
+                let check = (!is_me && !member.bot)
+                    .then(|| check_item(self.t(), &self.settings.people, key));
+                std::iter::once(Item::Profile(key)).chain(quiet).chain(check).chain(more).collect()
             },
             |(_, items)| items,
         );
@@ -1275,6 +1278,10 @@ mod tests {
         let mut leo = open();
         leo.wanted_by(&contact);
         assert!(leo.circle.fresh.len() == 1 && bonds(&leo.settings) == [Bond::Wants]);
+        let (_, items) = leo.friend_options(Target::Friend(contact.key)).unwrap();
+        let checks = |it: &Item<'_>| matches!(it, Item::Action(_, Message::Checked(_, true)));
+        assert!(items.iter().any(checks), "dá para conferir o ID pela lista");
+        drop(items);
         // O aviso leva ao pedido. Fechar deixa a resposta para depois, na lista.
         let say = |leo: &mut App, message| drop(leo.handle(Message::Friends(message)));
         let (id, shown) = (code(contact.key), |leo: &App| leo.toasts().len());

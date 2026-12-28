@@ -39,11 +39,12 @@ pub fn meet(
     let volume = old.map_or_else(|| audio.volume_of(&person.name), |known| known.volume);
     let name = person.name.clone();
     people.insert(0, KnownPerson { key, name, last: now, volume, blocked, silenced, checked });
-    // Um bloqueio não some com o tempo, nem conhecendo muita gente.
+    // Um bloqueio não some com o tempo, nem conhecendo muita gente. O ID conferido também não.
     let mut room = KnownPerson::MOST;
     people.retain(|known| {
-        room = room.saturating_sub(usize::from(!known.blocked));
-        known.blocked || room > 0
+        let stays = known.blocked || known.checked;
+        room = room.saturating_sub(usize::from(!stays));
+        stays || room > 0
     });
     Some(meeting)
 }
@@ -64,10 +65,19 @@ pub fn is_checked(people: &[KnownPerson], key: PublicKey) -> bool {
     people.iter().any(|known| known.checked && known.key == key)
 }
 
-pub fn set_checked(people: &mut [KnownPerson], key: PublicKey, on: bool) {
+/// `now` em segundos desde 1970. Dá para conferir quem nunca esteve em uma chamada comigo.
+pub fn set_checked(
+    people: &mut Vec<KnownPerson>,
+    (key, name): (PublicKey, &str),
+    on: bool,
+    now: u64,
+) {
     let key = key.to_string();
     if let Some(known) = people.iter_mut().find(|known| known.key == key) {
         known.checked = on;
+    } else if on {
+        let (name, usual) = (name.to_owned(), KnownPerson::default());
+        people.insert(0, KnownPerson { key, name, last: now, checked: true, ..usual });
     }
 }
 
@@ -228,11 +238,16 @@ mod tests {
         assert!(looks("LEO", Some(key(9))) && looks("bia", None));
         assert!(!looks("Leo", Some(key(1))) && !looks("Ana", None));
         // A marca de conferido fica com a pessoa quando ela volta com outro nome.
-        set_checked(&mut people, key(1), true);
+        set_checked(&mut people, (key(1), "Leo"), true, 5);
         let back =
             Person { identity: Some(key(1)), ..crate::ui::tests::person(PeerId(1), "Leozinho") };
         meet(&mut people, &back, &Audio::default(), 5);
         assert!(is_checked(&people, key(1)) && !is_checked(&people, key(2)));
+        // Quem nunca esteve comigo em uma chamada também pode ser conferido, e não é esquecido.
+        set_checked(&mut people, (key(7), "Duda"), false, 6);
+        assert!(!people.iter().any(|it| it.key == key(7).to_string()), "nada a desfazer");
+        set_checked(&mut people, (key(7), "Duda"), true, 6);
+        assert!(is_checked(&people, key(7)));
     }
 
     #[test]

@@ -162,9 +162,9 @@ pub(crate) static TEXTS: Texts = Texts {
             )
         },
         unproven_short: "No demostró quién es",
-        checked: "Código verificado",
-        check: "Marcar código como verificado",
-        uncheck: "Deshacer código verificado",
+        checked: "ID verificado",
+        check: "Marcar ID como verificado",
+        uncheck: "Deshacer ID verificado",
         strange_host: |a0, a1| {
             format!("Esta vez, la sala la abrió {a0}, a quien no conoces. Código: {a1}")
         },
@@ -198,8 +198,8 @@ pub(crate) static TEXTS: Texts = Texts {
         save_name: "Guardar",
         claim: "Asumir la sala",
         claim_hint: "Creaste esta sala y puedes volver a ser el anfitrión.",
-        my_code: |a0| format!("Tu código: {a0}"),
-        their_code: |a0| format!("Código: {a0}"),
+        my_code: |a0| format!("Tu ID: {a0}"),
+        their_code: |a0| format!("ID: {a0}"),
         code_hint: "El código de cada persona es siempre el mismo. Compárenlo en voz alta si hay dudas.",
         doubt: |a0| {
             format!(

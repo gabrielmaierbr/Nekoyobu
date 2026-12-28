@@ -1570,7 +1570,8 @@ impl App {
                 self.persist();
             }
             Message::Checked(key, on) => {
-                set_checked(&mut self.settings.people, key, on);
+                let name = self.known_name(key).unwrap_or_default();
+                set_checked(&mut self.settings.people, (key, &name), on, now());
                 self.persist();
             }
             Message::Stranger(yes) => {
