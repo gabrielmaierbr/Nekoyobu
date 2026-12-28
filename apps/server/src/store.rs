@@ -179,6 +179,8 @@ const IMAGE: &str = "imagem";
 const ORDERS: [&str; 2] = ["ordem-texto", "ordem-voz"];
 const MOVING_IMAGE: &str = "imagem-animada";
 const CATEGORIES: &str = "categorias";
+/// As chaves dos bots apagados.
+const RETIRED: &str = "bots-apagados";
 /// A ordem de todos os canais. As de cada tipo continuam gravadas, para um servidor mais antigo.
 const ROOMS: &str = "ordem";
 const APART: &str = "cargos-separados";
@@ -358,6 +360,13 @@ impl Store {
             work.execute(query, params![role_number(role), key.to_string()])?;
         }
         work.commit()
+    }
+
+    /// Se há um nome gravado para esta pessoa.
+    pub fn has_name(&self, key: PublicKey) -> Answer<bool> {
+        let query = "SELECT name <> '' FROM members WHERE key = ?";
+        let has = self.0.query_row(query, [key.to_string()], |row| row.get(0)).optional()?;
+        Ok(has.unwrap_or(false))
     }
 
     pub fn forget_member(&self, key: PublicKey) -> Answer<()> {
@@ -1243,6 +1252,28 @@ impl Store {
     pub fn make_bot(&self, key: PublicKey) -> Answer<()> {
         let query = "INSERT INTO made VALUES (?) ON CONFLICT DO NOTHING";
         self.0.execute(query, [key.to_string()]).map(drop)
+    }
+
+    /// Um bot apagado: a chave dele não vale mais, nem para entrar como uma pessoa. O programa dele
+    /// continua tentando, em algum computador.
+    pub fn retire_bot(&self, key: PublicKey) -> Answer<()> {
+        /// Dos mais antigos, ninguém mais tenta.
+        const MOST: usize = 200;
+        let mut all = self.retired()?;
+        all.retain(|it| *it != key.to_string());
+        all.push(key.to_string());
+        let extra = all.len().saturating_sub(MOST);
+        all.drain(..extra);
+        self.set_fact(RETIRED, &serde_json::to_string(&all).unwrap_or_default())
+    }
+
+    fn retired(&self) -> Answer<Vec<String>> {
+        let all = self.fact(RETIRED)?;
+        Ok(all.and_then(|all| serde_json::from_str(&all).ok()).unwrap_or_default())
+    }
+
+    pub fn is_retired(&self, key: PublicKey) -> Answer<bool> {
+        Ok(self.retired()?.contains(&key.to_string()))
     }
 
     pub fn is_made(&self, key: PublicKey) -> Answer<bool> {

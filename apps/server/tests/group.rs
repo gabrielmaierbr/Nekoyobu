@@ -2302,6 +2302,19 @@ fn a_bot_is_made_by_who_runs_the_group() {
     ana.ask(Ask::DropBot { key: theirs });
     until(&robot, "sair", |it| it.phase.is_over());
     until(&ana, "a lista", |it| it.members.len() == 2);
+    // Nem com a porta aberta: o programa dele tenta de novo, e não vira uma pessoa, com nome ou sem.
+    drop(robot);
+    ana.ask(Ask::Approval(false));
+    until(&ana, "a porta", |it| it.approval == Some(false));
+    let knock = |seed: u8, name: &str| {
+        let robot = Client::open(address(&server), key(seed), name.into(), Some(bot.server), None);
+        until(&robot, "recusar", |it| it.phase == Phase::Refused(Refusal::No));
+    };
+    knock(9, "");
+    knock(9, "x");
+    // Quem nunca esteve aqui também precisa de um nome.
+    knock(30, "");
+    assert_eq!(ana.with(|it| it.members.len()), 2);
 }
 
 /// Só um bot põe música, quem entra no meio pega do ponto certo, e ela para com ele.
@@ -2355,10 +2368,19 @@ fn a_bot_plays_for_everyone_in_a_voice_channel() {
     assert_eq!(trouble(&leo), Trouble::NotAllowed);
     ana.ask(Ask::Stop { voice });
     until(&leo, "parar", |it| it.musics.is_empty());
+    let again = music.clone();
     robot.ask(Ask::Play(music));
     until(&leo, "de novo", |it| it.musics.len() == 1);
     drop(robot);
     until(&leo, "o bot sair", |it| it.musics.is_empty());
+    // Apagado no meio da música, ela para na hora.
+    let robot = enter(&server, 9, "x", None);
+    until(&robot, "voltar", |it| it.is_newest);
+    robot.ask(Ask::Play(again));
+    until(&leo, "mais uma vez", |it| it.musics.len() == 1);
+    ana.ask(Ask::DropBot { key: theirs });
+    until(&leo, "apagado", |it| it.musics.is_empty());
+    until(&robot, "fora", |it| it.phase.is_over());
 }
 
 /// Ao vivo, os pedaços só chegam a quem está no canal, e só do bot que o anunciou.

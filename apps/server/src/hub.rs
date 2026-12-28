@@ -259,6 +259,18 @@ impl Hub {
         let name = if is_bot { String::new() } else { clean_name(name) };
         let is_free = self.release(&store, key)?;
         let known = store.standing(key).map_err(broken)?.filter(|_| !is_free);
+        // Um bot apagado que volta a bater na porta. Até a 0.30.0 ele entrava como uma pessoa sem nome: o
+        // que ficou assim sai agora.
+        let is_retired = store.is_retired(key).map_err(broken)?;
+        let is_ghost = name.is_empty() && !store.has_name(key).map_err(broken)?;
+        if !is_bot && known != Some(Standing::Banned) && (is_retired || is_ghost) {
+            if known.is_some() {
+                store.forget_member(key).map_err(broken)?;
+                drop(store);
+                self.show_members();
+            }
+            return Err(Trouble::NotAllowed);
+        }
         let right = store.fact(CODE).map_err(broken)?.filter(|code| !code.is_empty());
         let has_code = right.is_some_and(|right| code.is_some_and(|it| plain(it) == plain(&right)));
         let is_open = !self.approval(&store) && store.has_owner().map_err(broken)?;
@@ -979,6 +991,10 @@ impl Hub {
 
     /// Alguém deixou de ser membro: o que ele sabia dos canais de voz não serve mais.
     fn shut_out(&self, key: PublicKey) {
+        // O que um bot tocava para com ele.
+        if self.quiet_down(|music| music.by == key) {
+            self.show_musics(|_| true);
+        }
         if let Some(switch) = &self.switch {
             lock(switch).dismiss_all(key);
         }
@@ -1747,7 +1763,10 @@ impl Hub {
                     return Err(Trouble::Gone);
                 }
                 let who = self.named(bot);
-                lock(&self.store).forget_member(bot).map_err(broken)?;
+                let store = lock(&self.store);
+                store.forget_member(bot).map_err(broken)?;
+                store.retire_bot(bot).map_err(broken)?;
+                drop(store);
                 self.note(key, &Deed::BotGone { who });
                 self.tell(&Tell::Refused(Refusal::No), |it| it == bot);
                 self.reseat(bot);
