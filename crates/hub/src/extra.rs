@@ -184,7 +184,8 @@ pub struct Sound {
 }
 
 impl Sound {
-    pub const MOST: usize = 30;
+    /// Até a 0.28.2 eram 30: um servidor que já tenha mais fica com eles, e só não ganha outro.
+    pub const MOST: usize = 9;
     /// Em bytes.
     pub const BIGGEST: u64 = 256 * 1024;
 }

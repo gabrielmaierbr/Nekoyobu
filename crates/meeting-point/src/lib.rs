@@ -23,6 +23,7 @@ const HOST_GONE: u16 = 4004;
 const LEFT: u16 = 4005;
 const MAX_LETTER: usize = 4 * 1024;
 const MAX_LETTERS: usize = 32;
+const MAX_VAULT: usize = 256 * 1024;
 const TURN: Duration = Duration::from_millis(5);
 
 /// A “sala” em que cada programa aberto deixa uma ligação, para serem contados.
@@ -47,6 +48,8 @@ struct Room {
     guests: HashMap<u32, Sender<Out>>,
     /// Pedidos à espera do anfitrião, por remetente. Aqui não vencem.
     letters: HashMap<String, Vec<u8>>,
+    /// Se isto é o lugar da cópia de um perfil: a prova de dono, e o que há nele. Aqui não vence.
+    kept: Option<(String, Vec<u8>)>,
 }
 
 /// O número de um pedido à espera sai do começo do nome dele, para a resposta achar o caminho.
@@ -141,6 +144,8 @@ struct Visitor {
     letter: Option<String>,
     /// Sem anfitrião: só deixa o pedido.
     is_writer: bool,
+    /// Veio pela cópia de um perfil. Com a prova, para a trocar.
+    vault: Option<Option<String>>,
 }
 
 fn refuse(status: StatusCode) -> ErrorResponse {
@@ -161,7 +166,17 @@ fn admit(request: &Request, rooms: &Rooms, out: Sender<Out>) -> Result<Visitor, 
         place.guests.insert(id, out);
         place.count();
         let room = ONLINE.to_owned();
-        return Ok(Visitor { room, id, is_host: false, letter: None, is_writer: false });
+        return Ok(Visitor {
+            room,
+            id,
+            is_host: false,
+            letter: None,
+            is_writer: false,
+            vault: None,
+        });
+    }
+    if let Some(place) = request.uri().path().strip_prefix("/v1/vault/") {
+        return admit_to_vault(request, rooms, place, (id, &out));
     }
     let room = request.uri().path().strip_prefix("/v1/room/").unwrap_or_default();
     if room.len() != 64 {
@@ -201,7 +216,28 @@ fn admit(request: &Request, rooms: &Rooms, out: Sender<Out>) -> Result<Visitor, 
     } else {
         place.guests.insert(id, out);
     }
-    Ok(Visitor { room: room.to_owned(), id, is_host, letter, is_writer })
+    Ok(Visitor { room: room.to_owned(), id, is_host, letter, is_writer, vault: None })
+}
+
+/// Sem prova, recebe a cópia. Com ela, pode trocá-la ou apagá-la.
+fn admit_to_vault(
+    request: &Request,
+    rooms: &Rooms,
+    place: &str,
+    (id, out): (u32, &Sender<Out>),
+) -> Result<Visitor, StatusCode> {
+    let owner = request.headers().get("X-Bando-Owner").and_then(|it| it.to_str().ok());
+    let room = format!("cofre {place}");
+    let mut rooms = lock(rooms);
+    let kept = rooms.entry(room.clone()).or_default().kept.as_ref();
+    match (owner, kept) {
+        (None, None) => return Err(StatusCode::NOT_FOUND),
+        (None, Some((_, data))) => _ = out.send(Out::Data(data.clone())),
+        (Some(owner), Some((known, _))) if owner != known => return Err(StatusCode::CONFLICT),
+        (Some(_), _) => {}
+    }
+    let vault = Some(owner.map(str::to_owned));
+    Ok(Visitor { room, id, is_host: false, letter: None, is_writer: true, vault })
 }
 
 fn attend(stream: TcpStream, rooms: &Rooms, closed: &AtomicBool) {
@@ -266,8 +302,8 @@ fn serve(
             Err(_) => return,
         };
         sent += 1;
-        let is_too_much =
-            data.len() > MAX_MESSAGE || (!visitor.is_host && sent > MAX_GUEST_MESSAGES);
+        let most = if visitor.vault.is_some() { MAX_VAULT } else { MAX_MESSAGE };
+        let is_too_much = data.len() > most || (!visitor.is_host && sent > MAX_GUEST_MESSAGES);
         if is_too_much {
             return hang_up(socket, TOO_MUCH);
         }
@@ -289,6 +325,11 @@ fn pass(visitor: &Visitor, rooms: &Rooms, data: &[u8]) -> Option<u16> {
     }
     let mut rooms = lock(rooms);
     let room = rooms.get_mut(&visitor.room)?;
+    if let Some(owner) = &visitor.vault {
+        let Some(owner) = owner else { return Some(TOO_MUCH) };
+        room.kept = (!data.is_empty()).then(|| (owner.clone(), data.to_vec()));
+        return Some(LEFT);
+    }
     if let Some(letter) = visitor.letter.as_ref().filter(|_| visitor.is_writer || data.is_empty()) {
         return Some(if room.write(letter, data) { LEFT } else { TOO_MUCH });
     }

@@ -44,6 +44,25 @@ pub struct Cache {
 
 type ColorFilter = Option<[u8; 4]>;
 
+/// Nekoyobu: a mesma conta das letras, em `cryoglyph`. Quanto mais clara a cor, mais a beira conta. Sem
+/// isto, um traço fino em fundo escuro parece serrilhado.
+fn softened([red, green, blue, _]: [u8; 4]) -> [u8; 256] {
+    let linear = |part: u8| {
+        let part = f32::from(part) / 255.0;
+        if part <= 0.04045 {
+            part / 12.92
+        } else {
+            ((part + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let light =
+        0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue);
+    let power = 1.0 + (0.68 - 1.0) * light;
+    std::array::from_fn(|covered| {
+        ((covered as f32 / 255.0).powf(power) * 255.0).round() as u8
+    })
+}
+
 impl Cache {
     /// Load svg
     pub fn load(&mut self, handle: &svg::Handle) -> &Svg {
@@ -105,8 +124,10 @@ impl Cache {
         let id = handle.id();
 
         let (width, height) = (
-            (scale * size.width).ceil() as u32,
-            (scale * size.height).ceil() as u32,
+            // Nekoyobu: o tamanho exato que ocupa na tela. Com `ceil`, sobrava um ponto, e uma linha do
+            // desenho sumia ao ir para a tela.
+            (scale * size.width).round().max(1.0) as u32,
+            (scale * size.height).round().max(1.0) as u32,
         );
 
         let color = color.map(Color::into_rgba8);
@@ -135,25 +156,18 @@ impl Cache {
                 // It would be cool to be able to smooth resize the `svg` example.
                 let mut img = tiny_skia::Pixmap::new(width, height)?;
 
-                let tree_size = tree.size().to_int_size();
-
-                let target_size = if width > height {
-                    tree_size.scale_to_width(width)
-                } else {
-                    tree_size.scale_to_height(height)
-                };
-
-                let transform = if let Some(target_size) = target_size {
-                    let tree_size = tree_size.to_size();
-                    let target_size = target_size.to_size();
-
-                    tiny_skia::Transform::from_scale(
-                        target_size.width() / tree_size.width(),
-                        target_size.height() / tree_size.height(),
-                    )
-                } else {
-                    tiny_skia::Transform::default()
-                };
+                // Nekoyobu: do tamanho certo e no meio, sem arredondar a escala.
+                let whole = tree.size();
+                let scale = (width as f32 / whole.width())
+                    .min(height as f32 / whole.height());
+                let transform = tiny_skia::Transform::from_row(
+                    scale,
+                    0.0,
+                    0.0,
+                    scale,
+                    (width as f32 - whole.width() * scale) / 2.0,
+                    (height as f32 - whole.height() * scale) / 2.0,
+                );
 
                 // SVG rendering can panic on malformed or complex vectors.
                 // We catch panics to prevent crashes and continue gracefully.
@@ -168,11 +182,23 @@ impl Cache {
                     );
                 }
 
+                // Nekoyobu: a placa multiplica pela transparência ao misturar. Sem desfazer a que já
+                // vem no desenho, a borda de cada cor saía escura.
+                for pixel in img.pixels_mut() {
+                    let plain = pixel.demultiply();
+                    let [red, green, blue, alpha] =
+                        [plain.red(), plain.green(), plain.blue(), plain.alpha()];
+                    bytemuck::bytes_of_mut(pixel)
+                        .copy_from_slice(&[red, green, blue, alpha]);
+                }
+
                 let mut rgba = img.take();
 
                 if let Some(color) = color {
+                    let edges = softened(color);
                     rgba.chunks_exact_mut(4).for_each(|rgba| {
                         if rgba[3] > 0 {
+                            rgba[3] = edges[usize::from(rgba[3])];
                             rgba[0] = color[0];
                             rgba[1] = color[1];
                             rgba[2] = color[2];

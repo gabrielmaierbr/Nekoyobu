@@ -3,7 +3,7 @@
 
 use iced::widget::{column, container, row, space, text};
 use iced::{Center, Element, Fill, Padding};
-use nekoyobu_hub::{Mode, Phase, Poll, Power, Report, Said, Sound, Tally};
+use nekoyobu_hub::{Mode, Phase, Poll, Power, Report, Role, Said, Sound, Tally};
 use nekoyobu_network::PublicKey;
 
 use super::button::{button, mark};
@@ -518,10 +518,15 @@ impl<'a> HubView<'a> {
         column![].push(none).push(list).push(caption(t.sound_kinds)).spacing(14).into()
     }
 
-    /// Se há o que tocar no canal de voz em que estou.
+    /// Se há o que tocar no canal de voz em que estou. Quem é dono vê o botão antes do primeiro som: é por
+    /// ali que o adiciona.
     pub fn has_sounds(self) -> bool {
         let live = self.home.voice_place().and_then(|(index, _)| self.hubs.lives.get(index));
-        live.is_some_and(|live| !live.state.sounds.is_empty())
+        live.is_some_and(|live| !live.state.sounds.is_empty() || Self::gives_sounds(live))
+    }
+
+    fn gives_sounds(live: &HubLive) -> bool {
+        live.state.role == Role::Owner && talks(&live.state.running)
     }
 
     /// Ao lado da chamada.
@@ -533,8 +538,23 @@ impl<'a> HubView<'a> {
         let close = close.kind(Kind::Quiet).padding(0).width(30).height(30);
         let close = close.on_press(Message::ToggleSide(Side::Sounds));
         let name = text(t.sounds).size(14).font(fonts::BOLD);
-        let head = row![name.width(Fill), close].spacing(10).align_y(Center);
+        let is_mine = Self::gives_sounds(live);
+        let many = live.state.sounds.len();
+        let count = is_mine.then(|| caption(format!("{many}/{}", Sound::MOST)));
+        let head = row![name].push(count).push(space::horizontal()).push(close);
+        let head = head.spacing(10).align_y(Center);
         let head = container(head).padding(Padding::from([8, 8]).left(16));
+        let add = (is_mine && many < Sound::MOST).then(|| {
+            let add = super::widgets::with_icon(
+                Icon::Add,
+                t.sound_add,
+                (14.0, 8.0),
+                Kind::Primary,
+                (0.0, theme::CONTROL),
+            );
+            let add = add.width(Fill).on_press(extra(ExtraMessage::AddSoundHere));
+            container(add).padding(Padding::from([12, 12]).top(0))
+        });
         let rows = live.state.sounds.iter().map(|sound| {
             let icon = icons::icon(Icon::Music, 14.0, |c| c.secondary);
             let name = text(&sound.name).size(13).font(fonts::SEMIBOLD);
@@ -561,13 +581,8 @@ impl<'a> HubView<'a> {
             100,
             |percent| extra(ExtraMessage::SoundsVolume(u8::try_from(percent).unwrap_or(100))),
         );
-        let content = column![
-            head,
-            line(),
-            container(list).height(Fill),
-            line(),
-            container(volume).padding([10, 14])
-        ];
+        let content = column![head, line(), container(list).height(Fill)].push(add);
+        let content = content.push(line()).push(container(volume).padding([10, 14]));
         container(content).width(SOUNDS).height(Fill).clip(true).style(theme::block).into()
     }
 }

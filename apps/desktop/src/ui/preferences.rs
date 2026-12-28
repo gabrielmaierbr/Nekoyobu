@@ -39,6 +39,7 @@ use super::widgets::{
 use crate::app::{
     Carry, CarryMessage, Computers, DeviceChoice, GameMessage, HubMessage, Hubs, MedalMessage,
     Message, Out, OverlayMessage, OwnSound, PhotoMessage, PinForm, PinMessage, RecoveryMessage,
+    VaultMessage, VaultState,
 };
 use crate::effect::Ready;
 use crate::portraits::{Portraits, Shape};
@@ -317,6 +318,8 @@ pub struct Preferences<'a> {
     pub servers_test: Option<&'a ServersTest>,
     pub nat: Option<NatTest>,
     pub carrying: &'a Carry,
+    /// Em que pé está a cópia do perfil na internet.
+    pub vault: VaultState,
     pub pin_form: Option<&'a PinForm>,
     pub has_pin: bool,
     pub safety: Safety<'a>,
@@ -656,21 +659,22 @@ impl<'a> Preferences<'a> {
                 });
                 let files = row![].push(copy).push(import).spacing(8);
                 let ask = Message::Recovery;
-                // Ainda não salvo, o código pode ser visto. Depois, só ele muda a lista.
-                let is_open =
-                    is_main && !self.computers.all.is_empty() && !self.computers.is_locked;
-                let code = is_open.then(|| {
-                    small(t.recovery, Kind::Secondary, 0.0)
-                        .width(Fill)
-                        .on_press(ask(RecoveryMessage::Show))
-                });
+                let vault = (is_main && !self.computers.all.is_empty()).then(|| self.vault());
+                let rescue = with_icon(
+                    Icon::Shield,
+                    self.t.vault.rescue,
+                    (13.0, 8.0),
+                    Kind::Secondary,
+                    (0.0, theme::CONTROL),
+                );
+                let rescue = rescue.width(Fill).on_press_maybe(
+                    (!self.in_call).then_some(Message::Vault(VaultMessage::Rescue)),
+                );
                 let others = (is_main && self.computers.all.len() > 1).then(|| {
                     small(t.others, Kind::Danger, 0.0)
                         .width(Fill)
                         .on_press(ask(RecoveryMessage::Ask(Some(Out::Others))))
                 });
-                let guard = (code.is_some() || others.is_some())
-                    .then(|| row![].push(code).push(others).spacing(8));
                 let switch = action(self.t.profiles.switch, Kind::Secondary, theme::MEDIUM)
                     .on_press_maybe((!self.in_call).then_some(Message::SwitchProfile));
                 let here = entry(p.this_computer, None, switch);
@@ -681,7 +685,10 @@ impl<'a> Preferences<'a> {
                 column![head, other]
                     .push(all)
                     .push(files)
-                    .push(guard)
+                    .push(rescue)
+                    .push(others)
+                    .push(vault.is_some().then(super::shell::line))
+                    .push(vault)
                     .push(super::shell::line())
                     .push(here)
                     .push(busy)
@@ -735,6 +742,23 @@ impl<'a> Preferences<'a> {
             }
         };
         sheet(content.spacing(13)).into()
+    }
+
+    /// A cópia do perfil para quem perder o computador: como está, e o botão que a liga ou desliga.
+    fn vault(self) -> Element<'a, Message> {
+        let v = &self.t.vault;
+        let (words, label, turn): (_, _, bool) = match self.vault {
+            VaultState::Off => (v.off.to_owned(), v.turn_on, true),
+            VaultState::Waiting => (v.waiting.to_owned(), v.turn_off, false),
+            VaultState::Kept(at) => {
+                ((v.kept)(&super::home::ago(self.t, self.home.now, at)), v.turn_off, false)
+            }
+        };
+        let kind = if turn { Kind::Primary } else { Kind::Secondary };
+        let button = action(label, kind, theme::MEDIUM);
+        let button = button.on_press(Message::Vault(VaultMessage::Turn(turn)));
+        let words = column![text(v.title).size(14).font(fonts::SEMIBOLD), caption(words)];
+        row![words.spacing(1).width(Fill), button].spacing(12).align_y(Center).into()
     }
 
     fn voice(self, is_wide: bool) -> Element<'a, Message> {
@@ -812,7 +836,15 @@ impl<'a> Preferences<'a> {
         let volume = volume(t.volume, self.sounds.volume.into(), 100, |now| {
             Message::SoundsVolume(u8::try_from(now).unwrap_or(100))
         });
-        let alerts = column![head(Icon::Sound, p.alerts), switch, volume].spacing(16);
+        // O que o grupo toca tem o volume dele, separado dos avisos e das vozes.
+        let board =
+            super::widgets::volume(p.board_volume, self.home.group_volume.into(), 100, |now| {
+                let now = u8::try_from(now).unwrap_or(100);
+                Message::Hub(HubMessage::Extra(crate::app::extra::ExtraMessage::SoundsVolume(now)))
+            });
+        let board = column![board, caption(p.board_hint)].spacing(8);
+        let alerts = column![head(Icon::Sound, p.alerts), switch, volume];
+        let alerts = alerts.push(super::shell::line()).push(board).spacing(16);
         let all = cues(self.t);
         let is_seeking = !self.seeking.cue.trim().is_empty();
         let groups = CueGroup::ALL.map(|group| {
@@ -1376,7 +1408,7 @@ impl<'a> Preferences<'a> {
             Status::NotInstalled => (t.not_installed.to_owned(), Icon::Info, |c| c.danger),
         };
         let words = text(status).size(12).font(fonts::SEMIBOLD).style(theme::tinted(color));
-        let line = row![super::icons::icon(icon, 14.0, color), words.width(Fill)].spacing(6);
+        let line = row![super::icons::icon(icon, 16.0, color), words.width(Fill)].spacing(6);
         let is_ready = matches!(self.update, Status::Ready(_));
         let comes_back = (is_ready && self.in_call).then(|| caption(t.comes_back));
         column![line.align_y(Center)].push(comes_back).spacing(4).into()

@@ -46,6 +46,8 @@ pub enum ExtraMessage {
     Save(i64),
     CloseReport(i64),
     AddSound,
+    /// No servidor do canal de voz em que estou, sem sair da chamada.
+    AddSoundHere,
     /// O arquivo escolhido, já no servidor, ou por que não deu.
     SoundSent(PublicKey, String, Result<String, Failed>),
     DropSound(i64),
@@ -181,6 +183,10 @@ impl App {
                 }
                 return Task::none();
             }
+            ExtraMessage::AddSoundHere => {
+                let place = self.voice_place();
+                return place.map_or_else(Task::none, |(index, _)| self.choose_sound(index));
+            }
             ExtraMessage::SoundsVolume(volume) => {
                 self.settings.sounds.group = volume;
                 if let Some(cues) = &self.cues {
@@ -250,6 +256,7 @@ impl App {
             ExtraMessage::Hear(id) => self.open_sound(index, id),
             // Já tratadas acima.
             ExtraMessage::PlaySound(_)
+            | ExtraMessage::AddSoundHere
             | ExtraMessage::SoundsVolume(_)
             | ExtraMessage::SoundSent(..) => {}
         }

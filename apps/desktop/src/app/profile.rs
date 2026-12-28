@@ -57,6 +57,7 @@ impl App {
             || self.asks_cache
             || self.unlinking.is_some()
             || self.recovery.is_some()
+            || self.vault_form.is_some()
             || self.renaming.is_some()
             || self.locked.is_some()
             || !self.hubs.justice.unread.is_empty()
@@ -348,6 +349,7 @@ impl App {
             has_friends: self.settings.interface.friends,
             is_blocked,
             copied: self.circle.copied,
+            is_still: self.portraits.is_still,
         }
     }
 }

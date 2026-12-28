@@ -125,6 +125,10 @@ impl Luggage {
         Some((secret, Identity::from_seed(&secret.0)?))
     }
 
+    pub const fn take_pin(&mut self) -> Option<Carried> {
+        self.pin.take()
+    }
+
     /// Veio do computador principal, para vincular este.
     pub fn is_link(&self) -> bool {
         !self.is_copy && self.links.as_ref().is_some_and(|links| links.keeper.is_none())
@@ -298,12 +302,28 @@ impl App {
         links: Option<Links>,
         is_copy: bool,
     ) -> Option<(Vec<u8>, String)> {
+        pack(&serde_json::to_vec(&self.contents(links, is_copy)?).ok()?).ok()
+    }
+
+    /// Para a cópia na internet, sem o que pesa: da mais completa à menor, vale a primeira que couber.
+    pub(super) fn light_luggage(&self) -> Option<Vec<Vec<u8>>> {
+        let mut light = self.contents(self.computers.links.clone(), true)?;
+        (light.motion, light.moving_banner, light.moving_effect) = Default::default();
+        light.stickers.clear();
+        let first = serde_json::to_vec(&light).ok()?;
+        (light.banner, light.effect) = Default::default();
+        let second = serde_json::to_vec(&light).ok()?;
+        light.photo = None;
+        Some(vec![first, second, serde_json::to_vec(&light).ok()?])
+    }
+
+    fn contents(&self, links: Option<Links>, is_copy: bool) -> Option<Luggage> {
         let store = self.store.as_ref()?;
         let (banner, moving_banner) = store.banner();
         let (effect, moving_effect) = store.effect();
         let stickers = store.folder().map(|data| stickers::pack(&data, STICKERS));
         let stickers = stickers.unwrap_or_default().into_iter();
-        let luggage = Luggage {
+        Some(Luggage {
             secret: store.secret()?,
             nickname: self.settings.interface.nickname.clone(),
             phrase: self.settings.interface.phrase.clone(),
@@ -328,13 +348,12 @@ impl App {
             folders: self.settings.folders.clone(),
             stickers: stickers.map(|(name, it)| (name, STANDARD.encode(it))).collect(),
             pin: store.folder().as_deref().and_then(pin::pack),
-        };
-        pack(&serde_json::to_vec(&luggage).ok()?).ok()
+        })
     }
 
     /// Um arquivo aberto com um perfil em uso. Só a mesma conta se junta a ele: outra vira outro
     /// perfil, e o de agora fica inteiro.
-    fn receive(&mut self, luggage: Luggage) -> Task<Message> {
+    pub(super) fn receive(&mut self, luggage: Luggage) -> Task<Message> {
         // Em uma chamada, os outros me conhecem por quem eu sou agora.
         let came = luggage.identity().filter(|_| !matches!(self.stage, Stage::Call(_)));
         let Some((_, came)) = came else {
@@ -367,7 +386,7 @@ impl App {
         Task::batch([entered, self.recall()])
     }
 
-    fn tell_carried(&mut self, done: bool, is_link: bool) {
+    pub(super) fn tell_carried(&mut self, done: bool, is_link: bool) {
         let t = &self.t().settings;
         let words = match (done, is_link) {
             (false, _) => t.carry_failed,

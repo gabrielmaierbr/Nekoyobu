@@ -213,7 +213,8 @@ impl Computers {
         let old = self.links.as_ref()?;
         let keeper = unlock(old, code)?;
         let mine = self.only(here)?;
-        let mine = Links { keeper: old.keeper.clone(), locked: old.locked.clone(), ..mine };
+        let (keeper_too, locked) = (old.keeper.clone(), old.locked.clone());
+        let mine = Links { keeper: keeper_too, locked, vault: old.vault.clone(), ..mine };
         self.signed(mine, &keeper, &Pair::from_seed(account)?)
     }
 

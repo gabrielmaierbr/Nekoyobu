@@ -14,9 +14,12 @@ chegam sem parar. Com `SO_A_VISTA=1`, mede só a janela à vista.
 Também devolve à placa o que é das janelas que ninguém vê, quando o programa pede: `rescue::rest`.
 Voltam sozinhas ao aparecer.
 
-`iced_wgpu` é a 0.14.0 do mesmo Iced, com a mesma licença, e duas mudanças em `src/image`: as imagens
+`iced_wgpu` é a 0.14.0 do mesmo Iced, com a mesma licença, e estas mudanças: as imagens
 que ninguém desenha há uns segundos saem da placa mesmo sem chegar outra, e o espaço delas encolhe
 depois. Sem isto, as fotos de uma conversa já fechada ficavam na placa até o programa fechar.
+Os desenhos em SVG, em `src/image/vector.rs`, saem do tamanho exato que ocupam na tela, com cada ponto
+em um ponto, e as beiras seguem a mesma conta das letras. Antes sobrava um ponto, e em 125% uma linha do
+desenho sumia: os ícones pareciam serrilhados. Teste: `drawings_have_no_steps_at_any_scale`.
 `src/window/card.rs` é novo: diz por que o Windows tirou a placa do programa, e a tira de propósito
 nos testes. Para provar: `NEKO_FALHA=placa-some`.
 

@@ -2,7 +2,7 @@ use crate::{
     AboutTexts, ActionTexts, CameraTexts, ChatTexts, CrashTexts, CueTexts, DeedTexts, EndTexts,
     FileTexts, FriendTexts, GuideTexts, HomeTexts, HubTexts, JusticeTexts, KeyTexts, LobbyTexts,
     MedalTexts, MoodTexts, OverlayTexts, PickerTexts, PrefsTexts, ProfileTexts, RoomTexts,
-    SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
+    SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts, VaultTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -313,8 +313,8 @@ pub(crate) static TEXTS: Texts = Texts {
         unlink_ask: |a0| format!("¿Desvincular {a0}?"),
         unlink_text: "Pierde el acceso a la cuenta. Las conversaciones que ya están en él siguen ahí.",
         recovery: "Código de recuperación",
-        recovery_text: "Solo él saca de tu cuenta a quien entre sin ser tú.",
-        recovery_note: "Guárdalo fuera de este equipo. No volverá a aparecer.",
+        recovery_text: "Con él, recuperas el perfil en otro equipo y sacas de la cuenta a quien entre sin ser tú. Una copia cifrada del perfil, sin las conversaciones, queda en internet, y solo el código la abre.",
+        recovery_note: "Guárdalo fuera de este equipo y no se lo muestres a nadie: quien lo tenga entra en tu cuenta. No volverá a aparecer.",
         code_keep: "Continuar",
         code_file: "Guardar en un archivo",
         code_mail: "Enviar por correo",
@@ -379,6 +379,23 @@ pub(crate) static TEXTS: Texts = Texts {
         use_other: "Usar esa cuenta",
         keep_this: "Seguir con esta",
         not_saved: "No se pudieron guardar las preferencias. Valen hasta que cierres el programa.",
+    },
+    vault: VaultTexts {
+        title: "Recuperación del perfil",
+        off: "Desactivada",
+        waiting: "Esperando internet",
+        kept: |a0| format!("Copia guardada {a0}"),
+        turn_on: "Activar",
+        turn_off: "Desactivar",
+        turn_text: "Una copia cifrada del perfil, sin las conversaciones, queda en internet. Solo el código la abre.",
+        rescue: "Recuperar perfil",
+        rescue_text: "Escribe el código de recuperación. El perfil vuelve con los amigos y los servidores. Las conversaciones no.",
+        rescue_go: "Recuperar",
+        busy: "Buscando…",
+        wrong: "Ese no es el código.",
+        nothing: "Ningún perfil con este código.",
+        offline: "Sin respuesta. Revisa internet y vuelve a intentarlo.",
+        gone: "Copia eliminada.",
     },
     update: UpdateTexts {
         tab: "Actualizaciones",
@@ -1393,6 +1410,8 @@ pub(crate) static TEXTS: Texts = Texts {
         unwritable: |a0| format!("No se pudo guardar: {a0}"),
     },
     prefs: PrefsTexts {
+        board_volume: "Volumen de los sonidos del servidor",
+        board_hint: "Los que el grupo reproduce en la llamada. Solo cambia para ti.",
         find: "Buscar preferencias",
         find_none: "Nada encontrado.",
         account: "Cuenta",

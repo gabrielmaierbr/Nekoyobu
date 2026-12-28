@@ -69,6 +69,331 @@ fn simulate(element: Element<'_, Message>, size: Size) -> Simulator<'_, Message>
     Simulator::with_size(settings, size, element)
 }
 
+/// A tela como sai no monitor, ponto por ponto, com esta escala do Windows. As fotos do `Simulator`
+/// saem sempre no dobro do tamanho, e nelas nenhum serrilhado aparece.
+fn real_shot(
+    element: Element<'_, Message>,
+    size: Size,
+    tone: Tone,
+    scale: f32,
+) -> image::RgbaImage {
+    later_shot(element, size, tone, scale, std::time::Duration::ZERO)
+}
+
+/// O mesmo, depois deste tempo na tela.
+fn later_shot(
+    element: Element<'_, Message>,
+    size: Size,
+    tone: Tone,
+    scale: f32,
+    after: std::time::Duration,
+) -> image::RgbaImage {
+    use iced::advanced::renderer::{Headless, Style};
+    use iced::theme::Base;
+    use iced_test::runtime::{UserInterface, user_interface::Cache};
+
+    // Quem abre as letras é o `Simulator`.
+    drop(simulate(iced::widget::space().into(), size));
+    let new = <iced::Renderer as Headless>::new(fonts::REGULAR, 16.into(), None);
+    let mut renderer = iced_test::futures::futures::executor::block_on(new).unwrap();
+    let mut screen = UserInterface::build(element, size, Cache::default(), &mut renderer);
+    let (theme, away) = (theme::new(tone), iced::mouse::Cursor::Unavailable);
+    let redraw = iced::window::Event::RedrawRequested(std::time::Instant::now() + after);
+    let clipboard = &mut iced::advanced::clipboard::Null;
+    let events = [iced::Event::Window(redraw)];
+    let _ = screen.update(&events, away, &mut renderer, clipboard, &mut Vec::new());
+    let base = theme.base();
+    screen.draw(&mut renderer, &theme, &Style { text_color: base.text_color }, away);
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "tamanho de tela")]
+    let points = |length: f32| (length * scale).round() as u32;
+    let (width, height) = (points(size.width), points(size.height));
+    let whole = Size::new(width, height);
+    let all = renderer.screenshot(whole, scale, base.background_color);
+    image::RgbaImage::from_raw(width, height, all).unwrap()
+}
+
+/// Uma diagonal desenhada em SVG anda sempre o mesmo tanto de uma linha de pontos para a outra. Um ponto
+/// a mais no desenho fazia uma linha sumir, e a diagonal ganhava um degrau.
+#[test]
+fn drawings_have_no_steps_at_any_scale() {
+    const LINE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 60"><path d="M0 60 60 0" stroke="#fff" stroke-width="6"/></svg>"##;
+    let handle = iced::widget::svg::Handle::from_memory(LINE.as_bytes());
+    for scale in [1.0, 1.25, 1.5, 1.75] {
+        for (side, from) in [(41.0, 10.0), (45.0, 10.3), (58.0, 11.7), (50.6, 12.1)] {
+            let line = iced::widget::svg(handle.clone()).width(side).height(side);
+            let place = iced::widget::container(line).padding(from);
+            let picture = real_shot(place.into(), Size::new(100.0, 100.0), Tone::Oled, scale);
+            let middles = picture.rows().filter_map(|row| {
+                let weight = |(x, point): (u32, &image::Rgba<u8>)| {
+                    (f64::from(x) * f64::from(point.0[1]), f64::from(point.0[1]))
+                };
+                let sum = |a: (f64, f64), b: (f64, f64)| (a.0 + b.0, a.1 + b.1);
+                let (at, all) = (0..).zip(row).map(weight).fold((0.0, 0.0), sum);
+                (all > 300.0).then_some(at / all)
+            });
+            let middles: Vec<_> = middles.collect();
+            assert!(middles.len() > 30, "{} linhas", middles.len());
+            // As pontas são cortadas na diagonal, e ali o meio anda diferente.
+            for pair in middles[10..middles.len() - 10].windows(2) {
+                let step = pair[0] - pair[1];
+                assert!((step - 1.0).abs() < 0.3, "{step} em {scale}, de {side} e {from}");
+            }
+        }
+    }
+}
+
+/// A chamada dos membros com Leo, que é meu amigo, em um jogo de nome comprido, e eu em um curto.
+fn playing_circle(name: &str) -> (Circle, Portraits) {
+    let (leo, mut circle, mut icons) = (PublicKey([2; 32]), circle(), Portraits::default());
+    icons.set_icon(Some(leo), Some(game_points().into()));
+    let who = &mut circle.lives.get_mut(&leo).unwrap().snapshot.people[0];
+    who.playing = Some(Playing { name: name.into(), ..playing().clone() });
+    (circle, icons)
+}
+
+/// Nos membros, a frase não aparece mais. À direita fica o ícone do jogo e, ao lado, o de onde se ouve
+/// música, que toma o lugar do jogo quando não há um. Só se sabe de mim e dos meus amigos.
+#[test]
+fn members_show_what_they_play_and_hear() {
+    let t = Language::PortugueseBrazil.texts();
+    let (servers, mut hubs) = hub(nekoyobu_hub::Role::Member);
+    for member in &mut hubs.lives[0].state.members {
+        (member.online, member.phrase) = (true, "Só mais uma partida".into());
+    }
+    let (circle, mut icons) = playing_circle("Hades");
+    let mut hearing = playing_circle("Hades").0;
+    let leo = &mut hearing.lives.get_mut(&PublicKey([2; 32])).unwrap().snapshot.people[0];
+    let player = nekoyobu_network::Player::YouTube;
+    leo.playing = None;
+    leo.listening = Some(nekoyobu_network::Listening { player, ..tune() });
+    icons.set_icon(None, Some(game_points().into()));
+    let (none, game, mine) = (Circle::default(), playing(), tune());
+    let page = |circle, game, tune| {
+        let mut view = hub_view(t, &servers, &hubs);
+        view.home.friends = friends(t, circle);
+        (view.home.playing, view.home.tune, view.portraits) = (game, tune, &icons);
+        view.view(HubPage::Talk(0))
+    };
+    let before = page(&circle, Some(game), Some(&mine));
+    assert!(simulate(before, USUAL).find("Só mais uma partida").is_err());
+    let shot = |circle, game, tune| real_shot(page(circle, game, tune), USUAL, Tone::Oled, 1.25);
+    let nobody = shot(&none, None, None);
+    // Onde algo mudou, de fora para dentro: sozinha, a música fica no lugar do jogo.
+    let end = |picture: &image::RgbaImage| {
+        let changed = picture.enumerate_pixels().zip(nobody.pixels());
+        changed.filter(|((.., now), before)| now != before).map(|((x, ..), _)| x).max().unwrap()
+    };
+    let begin = |picture: &image::RgbaImage| {
+        let changed = picture.enumerate_pixels().zip(nobody.pixels());
+        changed.filter(|((.., now), before)| now != before).map(|((x, ..), _)| x).min().unwrap()
+    };
+    let (played, heard) = (shot(&none, Some(game), None), shot(&none, None, Some(&mine)));
+    let both = shot(&none, Some(game), Some(&mine));
+    assert!(end(&played).abs_diff(end(&heard)) <= 2, "{} {}", end(&played), end(&heard));
+    assert!(end(&both) == end(&played) && begin(&both) + 20 < begin(&played));
+    assert!(shot(&circle, None, None) != nobody, "e o de um amigo");
+    if std::env::var_os("FOTOS").is_some() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+        let picture = shot(&hearing, Some(game), Some(&mine));
+        picture.save(folder.join("jogo-membros.png")).unwrap();
+    }
+}
+
+/// Na chamada, quem é dono vê o botão dos sons antes do primeiro, e adiciona ali mesmo, até nove. Os
+/// outros só o veem quando há o que tocar. Um clique toca.
+#[test]
+fn sounds_are_played_and_added_from_the_call() {
+    use crate::app::extra::ExtraMessage;
+    use nekoyobu_hub::{Role, Sound};
+    let t = Language::PortugueseBrazil.texts();
+    let snapshot = room(4);
+    let shown = |role, many: usize, side| {
+        let (servers, mut hubs) = lively_hub();
+        let state = &mut hubs.lives[0].state;
+        (state.role, state.running) = (role, "0.28.2".into());
+        let sound =
+            |id: usize| Sound { id: id as i64, name: format!("Som {id}"), sha256: String::new() };
+        state.sounds = (1..=many).map(sound).collect();
+        let open = || {
+            let mut view = call(t, &snapshot, &[]);
+            view.home = Home { hubs: &hubs, servers: &servers, ..view.home };
+            simulate(CallView { side, ..view }.view(), USUAL)
+        };
+        let find = |label: &str| {
+            let mut screen = open();
+            screen.click(label).ok()?;
+            screen.into_messages().next()
+        };
+        let mut screen = open();
+        let board = screen.click(iced_test::selector::id(super::call::BOARD)).ok();
+        let board = board.and_then(|_| screen.into_messages().next());
+        (board, find(t.hub.sound_add), find("Som 1"))
+    };
+    let open = Some(Side::Sounds);
+    let is_button = |it: &Option<Message>| matches!(it, Some(Message::ToggleSide(Side::Sounds)));
+    assert!(is_button(&shown(Role::Owner, 0, None).0) && shown(Role::Member, 0, None).0.is_none());
+    assert!(is_button(&shown(Role::Member, 1, None).0));
+    let is_add = |it: &Option<Message>| {
+        matches!(it, Some(Message::Hub(HubMessage::Extra(ExtraMessage::AddSoundHere))))
+    };
+    assert!(is_add(&shown(Role::Owner, 0, open).1) && is_add(&shown(Role::Owner, 8, open).1));
+    assert!(shown(Role::Owner, 9, open).1.is_none() && shown(Role::Member, 3, open).1.is_none());
+    let played = shown(Role::Member, 9, open).2;
+    let is_played =
+        matches!(played, Some(Message::Hub(HubMessage::Extra(ExtraMessage::PlaySound(1)))));
+    assert!(is_played, "{played:?}");
+    // Em qualquer largura, transmitindo com som, “Sair” continua inteiro e dentro da janela.
+    let (servers, hubs) = lively_hub();
+    let mut widths = (840_u16..1500).step_by(20).map(|width| {
+        let size = Size::new(f32::from(width), 700.0);
+        let mut view = call(t, &snapshot, &[]);
+        view.home = Home { hubs: &hubs, servers: &servers, ..view.home };
+        view.server = Some(0);
+        let mut screen = simulate(view.view(), size);
+        let leave = screen.find(t.room.leave).unwrap();
+        let (whole, seen) = (leave.bounds(), leave.visible_bounds().unwrap());
+        assert!(whole.x + whole.width < size.width - 20.0, "{whole:?} em {width}");
+        assert!((whole.width - seen.width).abs() < 0.5, "{width}");
+        whole.width
+    });
+    let first = widths.next().unwrap();
+    assert!(widths.all(|width| (width - first).abs() < 0.5));
+}
+
+/// O volume dos sons do servidor é só dele, no painel da chamada e nas Preferências.
+#[test]
+fn server_sounds_have_their_own_volume() {
+    use crate::app::extra::ExtraMessage;
+    let (t, cues) = (Language::PortugueseBrazil.texts(), Sounds::default());
+    let page = preferences(t, Tab::Sounds, &cues, &[]);
+    let page = Preferences { home: Home { group_volume: 35, ..page.home }, ..page };
+    // Um clique no número volta ao volume de fábrica, e só o dele.
+    let sent = click(page.view(), WIDE, "35%");
+    let is_its_own = |it: &Message| {
+        let mut it = it;
+        while let Message::Settle(inner) = it {
+            it = inner;
+        }
+        matches!(it, Message::Hub(HubMessage::Extra(ExtraMessage::SoundsVolume(100))))
+    };
+    assert!(sent.len() == 1 && is_its_own(&sent[0]), "{sent:?}");
+}
+
+/// O tempo de jogo nunca sai da linha, por mais estreita que ela seja. Com um nome curto, fica logo depois
+/// dele.
+#[test]
+fn the_time_played_stays_inside_the_line() {
+    let hours = std::time::Duration::from_secs(47 * 3600 + 59 * 60);
+    let since = std::time::Instant::now().checked_sub(hours).unwrap_or_else(|| playing().since);
+    let bounds = |name: &str, width: f32| {
+        let game = Playing { name: name.into(), since, ..playing().clone() };
+        let line = super::friends::playing_line(&game, Some(&game_icon()), true);
+        let line = iced::widget::container(line).width(width);
+        let mut screen = simulate(line.into(), USUAL);
+        let time = super::friends::played(&game);
+        screen.find(time.as_str()).unwrap().visible_bounds().unwrap()
+    };
+    let long = "League of Legends (TM) Client";
+    for width in [110.0, 150.0, 177.0, 240.0, 400.0] {
+        let time = bounds(long, width);
+        assert!(time.x + time.width <= width + 0.5, "{time:?} em {width}");
+        // Inteiro, e não cortado para caber.
+        assert!((time.width - bounds("Hades", 400.0).width).abs() < 0.5, "{time:?}");
+    }
+    assert!(bounds("Hades", 400.0).x < 80.0);
+    if std::env::var_os("FOTOS").is_some() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+        let t = Language::PortugueseBrazil.texts();
+        let (circle, icons) = playing_circle(long);
+        let friends = FriendsView { portraits: &icons, ..friends(t, &circle) };
+        let mut screen = simulate(Home { portraits: &icons, friends, ..home(t) }.view(), USUAL);
+        let at = screen.find("Bia Fernandes").unwrap().visible_bounds().unwrap().center();
+        screen.point_at(at);
+        let moved = iced::Event::Mouse(iced::mouse::Event::CursorMoved { position: at });
+        let _ = screen.simulate([moved]);
+        let shot = screen.snapshot(&theme::new(Tone::Oled)).unwrap();
+        assert!(shot.matches_image(folder.join("jogo-dentro")).unwrap());
+    }
+}
+
+/// O nome do jogo e os da música que não cabem andam até o fim. O que cabe fica parado.
+#[test]
+#[ignore = "liga a animação no programa inteiro: rodar sozinho"]
+fn long_names_roll_to_the_end() {
+    super::motion::enable(true);
+    let t = Language::PortugueseBrazil.texts();
+    let game = |name: &str| Playing { name: name.into(), ..playing().clone() };
+    let long = game("Shovel Knight: Treasure Trove, Specter of Torment");
+    let short = game("Hades");
+    // Sem duração, não há a barra, que anda de verdade.
+    let length = std::time::Duration::ZERO;
+    let heard = nekoyobu_network::Listening { length, ..tune() };
+    let endless = nekoyobu_network::Listening {
+        title: "Uma faixa com um nome comprido demais para caber aqui".into(),
+        artist: "Os Gatos do Beco e a Orquestra da Meia-Noite de Santa Catarina".into(),
+        ..heard.clone()
+    };
+    let second = std::time::Duration::from_secs(1);
+    // O que há no cartão logo que ele abre, e depois de uns segundos.
+    let card = |playing, listening, is_still, time| {
+        let profile = Profile {
+            playing: Some((playing, None)),
+            listening: Some((listening, None)),
+            is_still,
+            ..stranger(t, false)
+        };
+        later_shot(profile.small(None), Size::new(320.0, 320.0), Tone::Oled, 1.25, second * time)
+    };
+    assert!(card(&long, &heard, false, 0) != card(&long, &heard, false, 4), "o jogo anda");
+    assert!(card(&short, &endless, false, 0) != card(&short, &endless, false, 4), "a faixa anda");
+    assert!(card(&short, &heard, false, 0) == card(&short, &heard, false, 4), "o que cabe, não");
+    // Com outro programa na frente, nada anda.
+    assert!(card(&long, &endless, true, 0) == card(&long, &endless, true, 4));
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+    let list = |name: &str, time| {
+        let (circle, icons) = playing_circle(name);
+        let home = Home { portraits: &icons, ..home(t) };
+        let friends = FriendsView { portraits: &icons, ..friends(t, &circle) };
+        later_shot(Home { friends, ..home }.view(), USUAL, Tone::Oled, 1.25, second * time)
+    };
+    let treasure = "Shovel Knight: Treasure Trove";
+    assert!(list(treasure, 0) != list(treasure, 4), "na lista de amigos também");
+    if std::env::var_os("FOTOS").is_some() {
+        for time in [0, 4] {
+            let save = |picture: image::RgbaImage, name: &str| {
+                picture.save(folder.join(format!("{name}-{time}.png"))).unwrap();
+            };
+            save(card(&long, &endless, false, time), "jogo-perfil");
+            save(list(treasure, time), "jogo-amigos");
+        }
+    }
+    super::motion::enable(false);
+}
+
+/// `ESCALA=antes cargo test -p nekoyobu real_size -- --ignored` deixa as fotos em `target/escala`.
+#[test]
+#[ignore = "tira fotos para comparar"]
+fn real_size() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/escala");
+    std::fs::create_dir_all(&folder).unwrap();
+    let name = std::env::var("ESCALA").unwrap_or_else(|_| "agora".into());
+    let (t, sounds) = (Language::PortugueseBrazil.texts(), Sounds::default());
+    let (some, speaking) = (room(4), [PeerId(0)]);
+    for scale in [1.0, 1.25, 1.5] {
+        let update =
+            Preferences { update: &Status::Latest, ..preferences(t, Tab::Updates, &sounds, &[]) };
+        let all: [(&str, Element<'_, Message>); 3] = [
+            ("atualizar", update.view()),
+            ("inicio", Home { invite: "", ..home(t) }.view()),
+            ("chamada", call(t, &some, &speaking).view()),
+        ];
+        for (screen, element) in all {
+            let picture = real_shot(element, USUAL, Tone::Oled, scale);
+            picture.save(folder.join(format!("{screen}-{scale}-{name}.png"))).unwrap();
+        }
+    }
+}
+
 /// O que dá para clicar nesta tela com este texto.
 fn click(element: Element<'_, Message>, size: Size, label: &str) -> Vec<Message> {
     let mut screen = simulate(element, size);
@@ -93,6 +418,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         open: nobody(),
         here: None,
         game: None,
+        playing: None,
         tune: None,
         mood: Mood::Online,
         phrase: "",
@@ -126,7 +452,7 @@ fn playing() -> &'static Playing {
 }
 
 /// O ícone de um jogo, com as pontas transparentes.
-fn game_icon() -> Handle {
+fn game_points() -> Vec<u8> {
     let side = nekoyobu_network::GAME_ICON;
     let dot = |at: u32| {
         let (x, y) = (f64::from(at % side) - 19.5, f64::from(at / side) - 19.5);
@@ -134,7 +460,12 @@ fn game_icon() -> Handle {
         let is_eye = x.hypot(y) < 7.0;
         if is_eye { [255, 240, 120, alpha] } else { [40, 110, 235, alpha] }
     };
-    Handle::from_rgba(side, side, (0..side * side).flat_map(dot).collect::<Vec<_>>())
+    (0..side * side).flat_map(dot).collect()
+}
+
+fn game_icon() -> Handle {
+    let side = nekoyobu_network::GAME_ICON;
+    Handle::from_rgba(side, side, game_points())
 }
 
 /// A tela inicial, com a pergunta sobre uma sala por cima.
@@ -1078,6 +1409,17 @@ fn portraits() -> &'static Portraits {
         }
         all
     })
+}
+
+/// A conta em um computador só, com o código já salvo.
+fn one_computer() -> crate::app::Computers {
+    let one =
+        nekoyobu_storage::Computer { name: "Computador da sala".into(), ..Default::default() };
+    crate::app::Computers {
+        all: vec![(PublicKey([1; 32]), one, true)],
+        is_main: true,
+        is_locked: true,
+    }
 }
 
 /// A minha foto é um GIF.
@@ -2449,6 +2791,7 @@ fn stranger(t: &'static Texts, is_bot: bool) -> Profile<'static> {
         has_friends: true,
         is_blocked: false,
         copied: None,
+        is_still: false,
     }
 }
 
@@ -2498,6 +2841,51 @@ fn my_status_opens_over_the_card() {
         let _ = screen.simulate(iced_test::simulator::click());
         let sent: Vec<_> = screen.into_messages().collect();
         assert!(matches!(sent[..], [Message::ShowMoods(false)]), "{sent:?}");
+    }
+}
+
+/// Na coluna, larga ou só de ícones, um clique abre o servidor, e segurar e arrastar muda o lugar dele.
+#[test]
+fn servers_are_moved_with_the_mouse() {
+    use iced::mouse::{Button, Event::*};
+    let t = Language::PortugueseBrazil.texts();
+    let (mut servers, mut hubs) = hub(nekoyobu_hub::Role::Owner);
+    servers.push(SavedServer { name: "Zona Leste".into(), ..servers[1].clone() });
+    hubs.lives.push(HubLive::default());
+    let event = |event| [iced::Event::Mouse(event)];
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+    for (size, first, last) in [(USUAL, "Toca dos gatos", "Zona Leste"), (SMALLEST, "TG", "ZL")] {
+        // Solto aqui, contado a partir do último servidor.
+        let drag = |to: Option<f32>| {
+            let home = Home { servers: &servers, hubs: &hubs, ..home(t) };
+            let mut screen = simulate(home.view(), size);
+            let from = screen.find(first).unwrap().visible_bounds().unwrap().center();
+            let end = screen.find(last).unwrap().visible_bounds().unwrap().center();
+            screen.point_at(from);
+            let _ = screen.simulate(event(ButtonPressed(Button::Left)));
+            if let Some(to) = to {
+                for at in [(from.y + end.y) / 2.0, end.y + to] {
+                    let position = iced::Point::new(from.x + 3.0, at);
+                    screen.point_at(position);
+                    let _ = screen.simulate(event(CursorMoved { position }));
+                }
+                if std::env::var_os("FOTOS").is_some() {
+                    let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
+                    let name = format!("mover-{}-{to}", size.width);
+                    assert!(shot.matches_image(folder.join(name)).unwrap());
+                }
+            }
+            let _ = screen.simulate(event(ButtonReleased(Button::Left)));
+            screen.into_messages().collect::<Vec<_>>()
+        };
+        let sent = drag(None);
+        assert!(matches!(sent[..], [Message::Hub(HubMessage::Go(Some(_)))]), "{sent:?}");
+        let sent = drag(Some(20.0));
+        assert!(matches!(sent[..], [Message::Hub(HubMessage::Shuffle(0, None))]), "{sent:?}");
+        let sent = drag(Some(-20.0));
+        assert!(matches!(sent[..], [Message::Hub(HubMessage::Shuffle(0, Some(2)))]), "{sent:?}");
+        // Devolvido ao lugar de onde saiu, nada muda, e também não abre.
+        assert!(drag(Some(-400.0)).is_empty());
     }
 }
 
@@ -3108,6 +3496,7 @@ fn preferences<'a>(
         robbed: None,
         nat: None,
         carrying: &Carry::Idle,
+        vault: crate::app::VaultState::Off,
         devices: lobby(t, devices),
         video: video(),
         show_game: true,
@@ -4039,6 +4428,38 @@ fn photos() {
         let page = preferences(pt, tab, &sounds, &devices);
         photo(&format!("larga-{tab:?}").to_lowercase(), true, WIDE, page.view());
     }
+    {
+        use crate::app::{VaultForm, VaultState, VaultTrouble};
+        let trouble = Some(VaultTrouble::Nothing);
+        let typed = VaultForm {
+            is_rescue: true,
+            code: "K7QW-MRT4-XH2P-ZN8C".into(),
+            trouble,
+            ..VaultForm::default()
+        };
+        let empty = VaultForm::default();
+        for (name, t, dark, size, form) in [
+            ("cofre-recuperar", pt, true, USUAL, &typed),
+            ("cofre-recuperar-min-es", es, false, SMALLEST, &typed),
+            ("cofre-ativar", pt, true, USUAL, &empty),
+        ] {
+            let below = preferences(t, Tab::Profile, &sounds, &[]).view();
+            photo(
+                name,
+                dark,
+                size,
+                iced::widget::stack![below, super::vault::form(t, form, None)].into(),
+            );
+        }
+        let computers = one_computer();
+        for (name, t, dark, size, vault) in [
+            ("cofre-ligado", pt, true, WIDE, VaultState::Kept(1_800_000_000 - 7300)),
+            ("cofre-desligado", pt, true, USUAL, VaultState::Off),
+        ] {
+            let page = preferences(t, Tab::Profile, &sounds, &[]);
+            photo(name, dark, size, Preferences { vault, computers: &computers, ..page }.view());
+        }
+    }
     let moving = moving_portraits();
     for (name, t, dark, size) in
         [("gif-perfil", pt, true, WIDE), ("gif-min-es", es, false, SMALLEST)]
@@ -4380,6 +4801,16 @@ fn photos() {
     let mut sounding = call(pt, &full, &speaking);
     sounding.home = Home { hubs: &lively, servers: &servers, ..sounding.home };
     photo("voz-sons", true, USUAL, CallView { side: Some(Side::Sounds), ..sounding }.view());
+    let (_, mut silent) = lively_hub();
+    silent.lives[0].state.sounds.clear();
+    let mut empty = call(es, &some, &speaking);
+    empty.home = Home { hubs: &silent, servers: &servers, ..empty.home };
+    photo(
+        "voz-sons-min-es",
+        false,
+        SMALLEST,
+        CallView { side: Some(Side::Sounds), ..empty }.view(),
+    );
     // Mensagens de voz: a de outra pessoa, a minha e uma sendo gravada.
     let (mut spoken, mut kept) = files_chat();
     spoken.lines.truncate(3);
@@ -5242,6 +5673,7 @@ fn photos() {
         has_friends: true,
         is_blocked: false,
         copied: None,
+        is_still: false,
     };
     for (name, t, dark, size, profile) in [
         ("perfil-amigo", pt, true, USUAL, shown(pt, Some(&wide), Some(Bond::Friends))),

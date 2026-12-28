@@ -23,6 +23,10 @@ Quem distribuir uma versão própria precisa publicar os seus e trocar a lista. 
 
 Com o cabeçalho `X-Bando-Letter: <64 letras hexadecimais>`, quem bate em uma porta sem anfitrião deixa o pedido, lacrado, de até 4 KB. O anfitrião o recebe ao se ligar, e a resposta o apaga. Cabem 32 por porta, um por remetente, por 30 dias. Uma mensagem vazia desiste dele.
 
+## A cópia de um perfil
+
+`/v1/vault/<64 letras hexadecimais>` guarda uma cópia cifrada de até 256 KB, para quem perder o computador. O endereço sai do código de recuperação da pessoa, e o servidor não sabe de quem é nem consegue abri-la. Sem cabeçalho, devolve a cópia, ou 404. Com `X-Bando-Owner`, a mensagem recebida a troca, e uma vazia a apaga; a prova precisa ser a da primeira vez. Sem ser renovada por um ano, some.
+
 ## Quantos estão online
 
 `/v1/online` aceita uma ligação de cada programa aberto e manda a todas quantas são, em texto. Não pede nada que diga de quem é, e só guarda o último total avisado. Várias mudanças em 30 segundos viram um aviso só. O programa usa apenas o principal.

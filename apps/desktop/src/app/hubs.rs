@@ -189,6 +189,8 @@ pub enum HubMessage {
     Admit(PublicKey, bool),
     /// Quem chega precisa ser aceito, ou entra direto.
     Approval(bool),
+    /// Põe este servidor da minha lista antes do outro, ou no fim.
+    Shuffle(usize, Option<usize>),
     /// Destrava os canais deste servidor para arrastar, ou trava.
     Arrange(Option<usize>),
     /// No servidor à vista, põe este canal antes do outro, ou no fim.
@@ -1598,6 +1600,7 @@ impl App {
                     live.state.approval = Some(on);
                 }
             }
+            HubMessage::Shuffle(from, before) => self.shuffle(from, before),
             HubMessage::Arrange(index) => (self.hubs.arranging, self.menu) = (index, None),
             HubMessage::MoveChannel(id, before) => {
                 ask(self, Ask::MoveChannel { id, before });
@@ -1794,6 +1797,36 @@ impl App {
         self.persist();
     }
 
+    /// A ordem é só minha. Tudo que aponta para um servidor pelo lugar dele muda junto.
+    fn shuffle(&mut self, from: usize, before: Option<usize>) {
+        let len = self.settings.servers.len();
+        if from >= len || before.is_some_and(|before| before > len) {
+            return;
+        }
+        let before = before.unwrap_or(len);
+        let to = if before > from { before - 1 } else { before };
+        self.hubs.lives.resize_with(len, Live::default);
+        let saved = self.settings.servers.remove(from);
+        self.settings.servers.insert(to, saved);
+        let live = self.hubs.lives.remove(from);
+        self.hubs.lives.insert(to, live);
+        let moved = |at: usize| match at {
+            at if at == from => to,
+            at if from < at && at <= to => at - 1,
+            at if to <= at && at < from => at + 1,
+            at => at,
+        };
+        let page = |page: HubPage| match page {
+            HubPage::Talk(at) => HubPage::Talk(moved(at)),
+            HubPage::Manage(at) => HubPage::Manage(moved(at)),
+        };
+        self.hubs.page = self.hubs.page.map(page);
+        self.hubs.arranging = self.hubs.arranging.map(moved);
+        self.trail.shuffle(page);
+        self.menu = None;
+        self.persist();
+    }
+
     fn start_guard(&self, index: usize) -> Option<Guarding> {
         let state = &self.hubs.lives.get(index)?.state;
         state.rules.filter(|rules| !rules.guarded)?;
@@ -1954,6 +1987,41 @@ mod tests {
         let live = &app.hubs.lives[0];
         let pages = live.channel.and_then(|id| live.state.pages.get(&id));
         pages.map_or_else(Vec::new, |it| it.all.iter().map(|it| it.post.text.as_str()).collect())
+    }
+
+    /// Mudar um servidor de lugar leva junto a conversa dele, a página aberta e os passos de voltar.
+    #[test]
+    fn servers_change_places() {
+        let mut app = app("Ana");
+        let saved = |name: &str| SavedServer { name: name.into(), ..SavedServer::default() };
+        app.settings.servers = ["a", "b", "c", "d"].map(saved).to_vec();
+        app.hubs.lives = (0..4).map(|id| Live { channel: Some(id), ..Live::default() }).collect();
+        let order = |app: &App| -> String {
+            let names = app.settings.servers.iter().map(|it| it.name.as_str());
+            // Cada ligação continua com o servidor dela.
+            for (saved, live) in app.settings.servers.iter().zip(&app.hubs.lives) {
+                assert_eq!(live.channel, "abcd".find(&saved.name).map(|at| at as i64));
+            }
+            names.collect()
+        };
+        let shuffle = |app: &mut App, from, before| {
+            let _ = app.handle(Message::Hub(HubMessage::Shuffle(from, before)));
+            order(app)
+        };
+        app.hubs.page = Some(HubPage::Talk(0));
+        let place = app.place();
+        app.hubs.page = Some(HubPage::Manage(1));
+        app.track(place, false);
+        assert_eq!(shuffle(&mut app, 0, None), "bcda");
+        assert_eq!(app.hubs.page, Some(HubPage::Manage(0)));
+        assert_eq!(shuffle(&mut app, 3, Some(1)), "bacd");
+        assert_eq!(shuffle(&mut app, 0, Some(2)), "abcd");
+        assert_eq!(shuffle(&mut app, 3, Some(0)), "dabc");
+        assert_eq!(app.hubs.page, Some(HubPage::Manage(2)));
+        assert_eq!(shuffle(&mut app, 9, None), "dabc");
+        // Voltar leva ao mesmo servidor de antes, onde ele estiver.
+        let _ = app.handle(Message::Go(false));
+        assert_eq!(app.hubs.page, Some(HubPage::Talk(1)));
     }
 
     /// Ana cria e hospeda, Leo entra pelo endereço, e os dois conversam.

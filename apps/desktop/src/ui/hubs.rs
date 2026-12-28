@@ -1670,22 +1670,22 @@ impl<'a> HubView<'a> {
             })
             .collect();
         let grades = (!grades.is_empty()).then(|| row(grades).spacing(8).wrap());
-        let phrase = if is_me { self.home.phrase } else { &member.phrase };
-        let phrase = (!phrase.is_empty()).then(|| super::friends::phrase_line(phrase, 28));
         // Quem está online tem só a bolinha verde: o resto se lê.
         let away = mood.filter(|mood| *mood != Mood::Online);
         let away = away.map(|mood| super::friends::mood_line(self.t, Some(mood), ""));
         let dash = (role.is_some() && away.is_some()).then(|| caption("·"));
         let status = (role.is_some() || away.is_some())
             .then(|| row![].push(role.map(caption)).push(dash).push(away).spacing(4));
-        let words = column![name].push(status).push(grades).push(phrase).spacing(1);
+        // A frase fica para o perfil: aqui, cada um ocupa no máximo o nome, o status e os cargos.
+        let words = column![name].push(status).push(grades).spacing(1);
         let dot = container(space()).width(12).height(12).style(theme::dot(mood));
         let dot = container(dot).align_right(Fill).align_bottom(Fill);
         let face = self.face(index, member.key, &member.name, FACE);
         let face = container(iced::widget::stack![face, dot]).width(FACE).height(FACE);
         let is_hushed = member.hushed.contains(&Member::EVERYWHERE);
         let hushed = is_hushed.then(|| super::icons::icon(Icon::MicOff, 14.0, |c| c.hushed));
-        let line = row![face, words.width(Fill)].push(hushed).push(bot_tag(self.t, member.bot));
+        let line = row![face, words.width(Fill)].push(self.doing(member)).push(hushed);
+        let line = line.push(bot_tag(self.t, member.bot));
         let line = button(line.spacing(10).align_y(Center))
             .kind(Kind::Quiet)
             .padding([5, 8])
@@ -1696,6 +1696,28 @@ impl<'a> HubView<'a> {
             Some(place) => menu::spot(line, Target::Member(place, member.key)),
             None => line,
         }
+    }
+
+    /// Os ícones do que esta pessoa ouve e joga, com os nomes ao parar o mouse. O jogo fica na ponta, e a
+    /// música toma o lugar dele quando não há um. Só se sabe de mim e dos meus amigos.
+    fn doing(self, member: &Member) -> Option<Element<'a, Message>> {
+        use super::friends::{game_mark, played, player_mark};
+        use super::shell::heard;
+        let is_me = Some(member.key) == self.me;
+        let live = self.home.friends.circle.lives.get(&member.key).filter(|_| !is_me);
+        let playing =
+            if is_me { self.home.playing } else { live.and_then(crate::friends::Live::playing) };
+        let tune =
+            if is_me { self.home.tune } else { live.and_then(crate::friends::Live::listening) };
+        let named = |mark, words| super::hint::hint(mark, words, super::hint::Side::Above);
+        let game = playing.map(|playing| {
+            let icon = self.portraits.icon((!is_me).then_some(member.key));
+            let mark = game_mark(icon, 20.0, |c| c.success);
+            named(mark, format!("{} · {}", playing.name, played(playing)))
+        });
+        let tune = tune.map(|tune| named(player_mark(tune.player, 18.0), heard(tune)));
+        (game.is_some() || tune.is_some())
+            .then(|| row![].push(tune).push(game).spacing(8).align_y(Center).into())
     }
 
     /// Quem espera para entrar. Só aparece para quem pode aceitar.

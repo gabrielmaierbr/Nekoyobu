@@ -2,7 +2,7 @@ use crate::{
     AboutTexts, ActionTexts, CameraTexts, ChatTexts, CrashTexts, CueTexts, DeedTexts, EndTexts,
     FileTexts, FriendTexts, GuideTexts, HomeTexts, HubTexts, JusticeTexts, KeyTexts, LobbyTexts,
     MedalTexts, MoodTexts, OverlayTexts, PickerTexts, PrefsTexts, ProfileTexts, RoomTexts,
-    SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts,
+    SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts, UpdateTexts, VaultTexts,
 };
 
 pub(crate) static TEXTS: Texts = Texts {
@@ -311,8 +311,8 @@ pub(crate) static TEXTS: Texts = Texts {
         unlink_ask: |a0| format!("Unlink {a0}?"),
         unlink_text: "It loses access to the account. Conversations already on it stay there.",
         recovery: "Recovery code",
-        recovery_text: "Only it can remove someone who gets into your account.",
-        recovery_note: "Save it away from this computer. It won't be shown again.",
+        recovery_text: "With it, you recover your profile on another computer and remove anyone who gets into your account. An encrypted copy of your profile, without your chats, stays online, and only the code opens it.",
+        recovery_note: "Save it away from this computer and show it to no one: whoever has it gets into your account. It won't be shown again.",
         code_keep: "Continue",
         code_file: "Save to a file",
         code_mail: "Send by email",
@@ -377,6 +377,23 @@ pub(crate) static TEXTS: Texts = Texts {
         use_other: "Use that account",
         keep_this: "Keep this one",
         not_saved: "Settings could not be saved. They last until you close the program.",
+    },
+    vault: VaultTexts {
+        title: "Profile recovery",
+        off: "Off",
+        waiting: "Waiting for the internet",
+        kept: |a0| format!("Copy saved {a0}"),
+        turn_on: "Turn on",
+        turn_off: "Turn off",
+        turn_text: "An encrypted copy of your profile, without your chats, stays online. Only the code opens it.",
+        rescue: "Recover profile",
+        rescue_text: "Enter the recovery code. Your profile comes back with friends and servers. Chats don't.",
+        rescue_go: "Recover",
+        busy: "Searching…",
+        wrong: "That's not the code.",
+        nothing: "No profile with this code.",
+        offline: "No answer. Check your internet and try again.",
+        gone: "Copy deleted.",
     },
     update: UpdateTexts {
         tab: "Updates",
@@ -1387,6 +1404,8 @@ pub(crate) static TEXTS: Texts = Texts {
         unwritable: |a0| format!("Could not save it: {a0}"),
     },
     prefs: PrefsTexts {
+        board_volume: "Server sounds volume",
+        board_hint: "The ones your group plays in the call. Only changes for you.",
         find: "Search preferences",
         find_none: "Nothing found.",
         account: "Account",

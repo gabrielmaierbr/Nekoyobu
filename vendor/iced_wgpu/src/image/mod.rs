@@ -313,6 +313,26 @@ impl State {
                     bounds,
                     clip_bounds,
                 } => {
+                    // Nekoyobu: cada ponto do desenho cai em um ponto da tela, inteiro. O tamanho não
+                    // depende do lugar, para o ícone não mudar ao rolar.
+                    let is_turned = f32::from(svg.rotation) != 0.0;
+                    let whole = |length: f32| (length * scale).round() / scale;
+                    let exact = Rectangle {
+                        x: whole(bounds.x),
+                        y: whole(bounds.y),
+                        width: whole(bounds.width).max(1.0 / scale),
+                        height: whole(bounds.height).max(1.0 / scale),
+                    };
+                    let bounds = if is_turned { bounds } else { &exact };
+                    let (left, top) =
+                        (whole(clip_bounds.x), whole(clip_bounds.y));
+                    let clip_bounds = &Rectangle {
+                        x: left,
+                        y: top,
+                        width: whole(clip_bounds.x + clip_bounds.width) - left,
+                        height: whole(clip_bounds.y + clip_bounds.height) - top,
+                    };
+
                     if let Some((atlas_entry, bind_group)) = cache
                         .upload_vector(
                             device,
@@ -346,9 +366,13 @@ impl State {
                             border::radius(0),
                             f32::from(svg.rotation),
                             svg.opacity,
-                            true,
+                            !is_turned,
                             atlas_entry,
-                            &mut self.nearest_instances,
+                            if is_turned {
+                                &mut self.linear_instances
+                            } else {
+                                &mut self.nearest_instances
+                            },
                         );
                     }
                 }

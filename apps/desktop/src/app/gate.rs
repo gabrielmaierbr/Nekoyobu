@@ -188,6 +188,7 @@ impl App {
                 | Message::DownloadUpdate
                 | Message::InstallUpdate
                 | Message::Dismiss(Told::Update(_))
+                | Message::Vault(_)
         )
     }
 

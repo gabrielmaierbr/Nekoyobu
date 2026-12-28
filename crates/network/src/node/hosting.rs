@@ -296,8 +296,9 @@ impl Node {
                 && knock.ask_to_wait().is_ok()
             {
                 hosting.waiting.push((id, knock, Instant::now()));
-                self.board.tell(Event::Arrived);
+                // Primeiro a lista: quem ouve o aviso já a encontra pronta.
                 self.publish();
+                self.board.tell(Event::Arrived);
             }
         } else if let Some(id) = returning.or_else(|| PeerId::random().ok()) {
             self.admit(id, knock);

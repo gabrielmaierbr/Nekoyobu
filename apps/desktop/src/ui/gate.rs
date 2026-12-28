@@ -45,13 +45,21 @@ fn tile<'a>(
     name: String,
     message: Option<GateMessage>,
 ) -> Element<'a, Message> {
+    tile_to(face, name, message.map(send))
+}
+
+fn tile_to<'a>(
+    face: Element<'a, Message>,
+    name: String,
+    message: Option<Message>,
+) -> Element<'a, Message> {
     let name = text(name).size(14).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
     let content = column![face, name].spacing(10).align_x(Center);
     button(container(content).center_x(Fill))
         .kind(Kind::Quiet)
         .padding([14, 8])
         .width(TILE)
-        .on_press_maybe(message.map(send))
+        .on_press_maybe(message)
         .into()
 }
 
@@ -113,7 +121,12 @@ fn choose<'a>(t: &'a Texts, dark: bool, gate: &'a Gate) -> Element<'a, Message> 
     let new = has_room.then(|| tile(blank(Icon::Plus), p.new.to_owned(), Some(GateMessage::New)));
     let import = has_room
         .then(|| tile(blank(Icon::Download), p.import.to_owned(), Some(GateMessage::Import)));
-    let tiles = row(gate.all.iter().enumerate().map(one)).extend(new).extend(import).spacing(12);
+    let rescue = has_room.then(|| {
+        let rescue = Message::Vault(crate::app::VaultMessage::Rescue);
+        tile_to(blank(Icon::Shield), t.vault.rescue.to_owned(), Some(rescue))
+    });
+    let tiles = row(gate.all.iter().enumerate().map(one)).extend(new).extend(import);
+    let tiles = tiles.extend(rescue).spacing(12);
     let label = if gate.managing { p.done } else { p.manage };
     let manage = (gate.all.len() > 1 || gate.managing)
         .then(|| small(label, Kind::Quiet, theme::LARGE).on_press(send(GateMessage::Manage)));

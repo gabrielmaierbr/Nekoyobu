@@ -7,7 +7,7 @@ use iced::advanced::widget::{Operation, Tree, Widget, tree};
 use iced::advanced::{Clipboard, Renderer as _, Shell, renderer};
 use iced::mouse::Cursor;
 use iced::widget::{Text, text};
-use iced::{Element, Event, Fill, Length, Rectangle, Renderer, Size, Theme, Vector, window};
+use iced::{Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector, window};
 
 use super::motion;
 
@@ -84,7 +84,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Marquee<'_, Message> {
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(Fill, Length::Shrink)
+        // Em uma linha, quem está ao lado escolhe o lugar primeiro, e este fica com o que sobrar.
+        Size::new(Length::Fill, Length::Shrink)
     }
 
     fn layout(
@@ -96,7 +97,9 @@ impl<Message> Widget<Message, Theme, Renderer> for Marquee<'_, Message> {
         let whole = layout::Limits::new(Size::ZERO, Size::INFINITE);
         let child = self.content.as_widget_mut();
         let child = child.layout(&mut tree.children[0], renderer, &whole);
-        let size = Size::new(limits.max().width, child.size().height);
+        // Curto, ocupa só o que precisa, e o que vem depois dele fica ao lado.
+        let width = child.size().width.min(limits.max().width);
+        let size = Size::new(width, child.size().height);
         layout::Node::with_children(size, vec![child])
     }
 

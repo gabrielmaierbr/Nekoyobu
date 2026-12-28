@@ -19,6 +19,7 @@ use super::hubs::{HubView, status, tool};
 use super::icons::{self, Icon};
 use super::menu::{self, Item, Target};
 use super::motion::enter;
+use super::order::Order;
 use super::shell::{GAP, Mini, Shell, clock, line, voice_tools};
 use super::theme::{self, Kind, Voice};
 use super::veil::{blurred, reveal};
@@ -51,6 +52,22 @@ const SMALL: f32 = 35.0;
 const LINE: f32 = 54.0;
 /// A altura da arte no alto, que acompanha a largura do centro.
 const ART: [f32; 2] = [130.0, 162.0];
+
+/// Há quanto tempo foi isto, em horas ou em dias. `now` e `at` em segundos desde 1970.
+pub fn ago(t: &Texts, now: u64, at: u64) -> String {
+    let hours = now.saturating_sub(at) / 3600;
+    match (hours, hours / 24) {
+        (0, _) => t.home.just_now.to_owned(),
+        (hours, 0) => (t.home.hours_ago)(&hours.to_string()),
+        (_, 1) => t.home.day_ago.to_owned(),
+        (_, days) => (t.home.days_ago)(&days.to_string()),
+    }
+}
+
+/// Este servidor da coluna, antes deste outro ou no fim.
+const fn shuffle(from: usize, before: Option<usize>) -> Message {
+    Message::Hub(HubMessage::Shuffle(from, before))
+}
 
 #[derive(Clone, Copy)]
 pub struct Home<'a> {
@@ -91,6 +108,8 @@ pub struct Home<'a> {
     pub music: Option<&'a nekoyobu_hub::Music>,
     /// O jogo aberto agora.
     pub game: Option<&'a nekoyobu_video::Game>,
+    /// O que os amigos sabem que jogo.
+    pub playing: Option<&'a nekoyobu_network::Playing>,
     /// O que toca neste computador.
     pub tune: Option<&'a nekoyobu_network::Listening>,
     /// Nos canais de voz, só quem é amigo aparece.
@@ -260,8 +279,7 @@ impl<'a> Home<'a> {
             });
             rows.push(container(column(choices).spacing(8)).padding(8).into());
         }
-        for (index, saved) in self.servers.iter().enumerate() {
-            rows.push(self.server(index, saved));
+        let all = self.servers.iter().enumerate().map(|(index, saved)| {
             let live = self.hubs.lives.get(index).filter(|live| live.state.phase == Phase::Open);
             let voices = live.into_iter().flat_map(|live| {
                 let hub = self.hub();
@@ -269,10 +287,11 @@ impl<'a> Home<'a> {
                 self.busy(live).map(move |(voice, people)| hub.voice(index, voice, people, false))
             });
             let voices: Vec<_> = voices.collect();
-            if !voices.is_empty() {
-                rows.push(container(column(voices)).padding(Padding::ZERO.left(26)).into());
-            }
-        }
+            let voices = (!voices.is_empty())
+                .then(|| container(column(voices)).padding(Padding::ZERO.left(26)));
+            column![self.server(index, saved)].push(voices).spacing(4).into()
+        });
+        rows.push(Order::new(all.collect(), shuffle).loose(LINE).into());
         widgets::scroll(container(column(rows).spacing(4)).padding(12))
     }
 
@@ -429,7 +448,7 @@ impl<'a> Home<'a> {
 
     /// Só os ícones: na janela estreita, e ao lado dos canais.
     pub fn rail(self, shown: Option<usize>) -> Element<'a, Message> {
-        let center = |content: Element<'a, Message>| container(content).center_x(Fill).into();
+        let center = |content: Element<'a, Message>| container(content).center_x(Fill);
         let tile = |face: Element<'a, Message>, is_shown, name: String, press: Option<Message>| {
             let tile = button(iced::widget::center(face))
                 .kind(if is_shown { Kind::Selected } else { Kind::Quiet })
@@ -439,18 +458,20 @@ impl<'a> Home<'a> {
                 .on_press_maybe(press);
             hint::hint(tile, name, hint::Side::Below)
         };
-        let mut rows: Vec<Element<'a, Message>> = Vec::new();
-        for (index, saved) in self.servers.iter().enumerate() {
+        let all = self.servers.iter().enumerate().map(|(index, saved)| {
             let face = self.server_face(index, saved, LARGE);
             let press = Some(go(Some(Self::page_of(index, saved))));
             let view = tile(face, shown == Some(index), shorten(&saved.name, 40), press);
             let badge = widgets::count(self.unread(index, saved))
                 .map(|badge| container(badge).align_right(LARGE + 8.0).align_bottom(LARGE + 8.0));
             let view = iced::widget::stack![view].push(badge);
-            rows.push(center(menu::spot(view, Target::Server(index))));
-        }
-        rows.push(center(self.add(LARGE)));
-        widgets::scroll(container(column(rows).spacing(6)).padding([9, 0]))
+            menu::spot(view, Target::Server(index))
+        });
+        let all = Order::new(all.collect(), shuffle).loose(LARGE + 8.0).gap(6.0);
+        let all =
+            (!self.servers.is_empty()).then(|| center(container(all).width(LARGE + 8.0).into()));
+        let rows = column![].push(all).push(center(self.add(LARGE))).spacing(6);
+        widgets::scroll(container(rows).padding([9, 0]))
     }
 
     // ---------- no centro
@@ -844,14 +865,7 @@ impl<'a> Home<'a> {
     }
 
     fn ago(self, room: &SavedRoom) -> String {
-        let t = &self.t.home;
-        let hours = self.now.saturating_sub(room.last) / 3600;
-        match (hours, hours / 24) {
-            (0, _) => t.just_now.to_owned(),
-            (hours, 0) => (t.hours_ago)(&hours.to_string()),
-            (_, 1) => t.day_ago.to_owned(),
-            (_, days) => (t.days_ago)(&days.to_string()),
-        }
+        ago(self.t, self.now, room.last)
     }
 
     fn has_name(self) -> bool {
