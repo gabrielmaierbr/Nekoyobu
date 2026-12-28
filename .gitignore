@@ -54,3 +54,5 @@ desktop.ini
 /apps/server/docker/LICENSE
 /apps/server/docker/THIRD-PARTY-LICENSES.txt
 /dados/
+/bots/radio-vps/nekoyobu-servidor
+/bots/radio-vps/chave*.txt
