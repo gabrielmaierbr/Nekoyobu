@@ -1,10 +1,10 @@
 //! Versões novas do programa: procurar, avisar e trocar.
 
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
-use nekoyobu_updater::{Updater, launch};
+use nekoyobu_updater::{Updater, Version, launch};
 
 use nekoyobu_window::HIDDEN;
 
@@ -12,6 +12,10 @@ use crate::tray;
 
 /// Intervalo entre as procuras com o programa aberto.
 pub const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// Com uma já baixada: outra pode sair antes de a pessoa reiniciar, e ela atualizaria duas vezes.
+pub const WAITING: Duration = Duration::from_secs(60 * 60);
+/// Quanto a abertura espera o GitHub dizer se a versão baixada ainda é a última.
+const GLANCE: Duration = Duration::from_secs(3);
 /// Espera depois de uma falha, que costuma ser passageira.
 pub const RETRY: Duration = Duration::from_secs(10 * 60);
 
@@ -53,16 +57,41 @@ pub fn swap_for_everyone(from: &str) -> bool {
     true
 }
 
-/// Ao abrir: troca pela versão já baixada, se houver. Verdadeiro quando ela assumiu, e este
-/// programa deve fechar.
+/// A versão baixada ficou para trás ao abrir: falta baixar a última.
+static STALE: AtomicBool = AtomicBool::new(false);
+
+pub fn is_stale() -> bool {
+    STALE.load(Ordering::Relaxed)
+}
+
+fn is_older(ready: &str, newest: &str) -> bool {
+    Version::parse(ready) < Version::parse(newest)
+}
+
+/// Se já saiu outra depois desta, que espera para entrar. Sem resposta logo, vale a que está aqui.
+fn has_newer(ready: &str) -> bool {
+    let (tell, answer) = mpsc::channel();
+    std::thread::spawn(move || {
+        let newest = updater().and_then(|updater| updater.check().ok().flatten());
+        let _ = tell.send(newest);
+    });
+    let newest = answer.recv_timeout(GLANCE).ok().flatten();
+    newest.is_some_and(|newest| is_older(ready, &newest))
+}
+
+/// Ao abrir: troca pela versão já baixada, se ainda for a última. Verdadeiro quando ela assumiu, e
+/// este programa deve fechar.
 pub fn take_over() -> bool {
     let Some(updater) = updater() else { return false };
     // Aberta pelo sistema, escondida, a nova também abre assim.
     let hidden = std::env::args().skip(1).any(|word| word == HIDDEN);
     let words = if hidden { &[HIDDEN][..] } else { &[] };
     // Pedir a permissão do Windows, só quando a pessoa manda instalar.
-    if !updater.is_guarded() && updater.ready().is_some() && install(&updater, words) {
-        return true;
+    if let Some(ready) = updater.ready().filter(|_| !updater.is_guarded()) {
+        STALE.store(has_newer(&ready), Ordering::Relaxed);
+        if !is_stale() && install(&updater, words) {
+            return true;
+        }
     }
     updater.clean_up();
     #[cfg(windows)]
@@ -161,5 +190,16 @@ pub fn download() -> Status {
         Ok(None) => Status::Latest,
         Ok(Some(version)) => Status::Ready(version),
         Err(_) => Status::Failed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_older;
+
+    #[test]
+    fn a_downloaded_version_waits_only_while_it_is_the_last() {
+        assert!(is_older("0.28.1", "0.28.2") && is_older("0.9.0", "0.10.0"));
+        assert!(!is_older("0.29.0", "0.29.0") && !is_older("0.29.0", "0.28.2"));
     }
 }
