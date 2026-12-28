@@ -1572,6 +1572,9 @@ impl App {
             Message::Checked(key, on) => {
                 let name = self.known_name(key).unwrap_or_default();
                 set_checked(&mut self.settings.people, (key, &name), on, now());
+                // Vale já na chamada aberta, sem sair e entrar.
+                let close = self.close_ones();
+                self.with_room(|room| room.set_close(close));
                 self.persist();
             }
             Message::Stranger(yes) => {

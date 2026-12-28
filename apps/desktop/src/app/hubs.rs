@@ -3198,6 +3198,20 @@ mod tests {
         until([&mut ana, &mut leo], "direto", |ana, leo| {
             both(ana, leo).iter().all(|it| it.is_some_and(|path| path != Path::Relayed))
         });
+        // Marcados pelo menu, no meio da chamada, vão direto sem ninguém sair dela.
+        for app in [&mut ana, &mut leo] {
+            app.settings.people.iter_mut().for_each(|it| it.checked = false);
+            app.sync_friends();
+        }
+        again(&mut ana, &mut leo);
+        until([&mut ana, &mut leo], "pelo servidor outra vez", |ana, leo| {
+            both(ana, leo) == [Some(Path::Relayed); 2]
+        });
+        let _ = ana.update(Message::Checked(keys[1], true));
+        let _ = leo.update(Message::Checked(keys[0], true));
+        until([&mut ana, &mut leo], "direto na mesma chamada", |ana, leo| {
+            both(ana, leo).iter().all(|it| it.is_some_and(|path| path != Path::Relayed))
+        });
         // Uma sala de fora só passa por aqui depois de o dono dizer, e quem cuida disso confere antes.
         let lent = nekoyobu_network::Lent { server: server.address.to_string(), pass: [7; 12] };
         assert!(!nekoyobu_network::relay_answers(&lent), "ninguém a emprestou");
