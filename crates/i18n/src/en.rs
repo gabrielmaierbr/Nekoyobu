@@ -1320,7 +1320,7 @@ pub(crate) static TEXTS: Texts = Texts {
         contact: "Contact",
         terms_title: "Before you start",
         terms_intro: "Nekoyobu is free and made for talking with people you know. By using it, you agree to this:",
-        terms_crime: "No crimes, threats, harassment or illegal content. Users answer for what they do.",
+        terms_crime: "No crimes, threats, harassment, illegal content or other people's works without the right to use them. Users answer for what they do: the author of the app does not see your chats or moderate them.",
         terms_record: "Messages and each participant's IP stay for 6 months on the computer of everyone in the conversation, and may be used as evidence.",
         terms_direct: "Voice, screens and cameras go directly between computers, and the app does not record them. People in the room and your friends can see your IP.",
         terms_seen: "Your friends see your status, the open game, how long you have been playing and what you play on Spotify or YT Music. You can turn this off in Settings.",

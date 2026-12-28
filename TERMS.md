@@ -1,6 +1,6 @@
 # Termos de uso
 
-Valem desde 23 de dezembro de 2026, para a versão 0.10.0 ou mais nova. Se mudarem, o programa mostra os novos antes de você continuar.
+Valem desde 23 de dezembro de 2026, para a versão 0.10.0 ou mais nova. Última mudança: dezembro de 2026. Se mudarem, o programa mostra os novos antes de você continuar.
 
 O Nekoyobu é um programa gratuito e de código aberto, sem fins comerciais, para conversar por voz, tela e câmera com quem você conhece.
 
@@ -9,7 +9,21 @@ O Nekoyobu é um programa gratuito e de código aberto, sem fins comerciais, par
 1. **Nada ilegal.** Não use o programa para crimes, ameaças, assédio, golpes, invasão de privacidade nem para material de abuso ou exploração de crianças e adolescentes.
 2. **Você responde pelo que faz.** Quem escreve, mostra ou envia algo é o responsável por isso.
 3. **Respeite os outros.** Não grave nem divulgue a voz, a imagem ou as mensagens de alguém sem poder fazer isso.
-4. **Idade.** Menores de 18 anos só podem usar com autorização e acompanhamento de um responsável.
+4. **Obras dos outros.** Só transmita, assista junto, envie ou use como som, sticker ou imagem aquilo que você tem o direito de usar. Ter um arquivo, ou pagar por um serviço, não dá sempre o direito de mostrá-lo a outras pessoas.
+5. **Idade.** Menores de 18 anos só podem usar com autorização e acompanhamento de um responsável.
+
+## O papel do autor
+
+O autor escreve o programa e o distribui de graça. Quando o usa com os amigos dele, é um usuário como os outros, e só isso. Como autor, ele:
+
+- **não vê, não lê e não ouve** as conversas de ninguém;
+- **não modera** salas, servidores nem pessoas, e não escolhe quem usa o programa;
+- **não hospeda** servidores de grupo para os outros. Cada um é de quem o cria, e quem o administra decide quem entra e o que fica nele;
+- **não consegue apagar** o que está no computador ou no servidor de outra pessoa.
+
+Os servidores do projeto só apresentam os computadores uns aos outros, e guardam por um tempo pedidos fechados à espera de quem está fora. Para quem ativa a recuperação do perfil, guardam também uma cópia dele. Tudo chega cifrado, e o autor não consegue abrir as conversas, os pedidos de amizade nem as cópias.
+
+Por isso, quem responde pelo que é dito, mostrado, enviado ou guardado é quem o fez e, em um servidor de grupo, também quem o administra, conforme a lei. Nada aqui tira os direitos que a lei garante a você, nem os deveres que ela dá ao autor.
 
 ## O que fica registrado
 
@@ -23,6 +37,8 @@ O autor do projeto não recebe nem consegue ler nada disso. Veja a [política de
 - **Denuncie:** botão direito na mensagem ou na pessoa, ou em Preferências, Privacidade. O programa monta um arquivo para você levar às autoridades. Nada é enviado sozinho.
 - **Bloqueie:** você deixa de ouvir, ler e ver a pessoa. Ela sai dos seus amigos e não entra nas salas que você abrir.
 - **No Brasil:** em perigo, ligue 190. Para crimes em geral, procure uma delegacia ou a delegacia online do seu estado. Para exploração infantil, Disque 100 ou Polícia Federal. Não salve nem repasse imagens ilegais.
+- **Conteúdo contra crianças e adolescentes:** além das autoridades, avise o projeto pelo contato abaixo, pedindo um meio reservado. **Não envie as imagens, nem conte o caso na página pública.**
+- **Direito autoral:** quem tem direitos sobre uma obra usada sem autorização pode usar o mesmo contato. O que está em um servidor de grupo só quem o administra consegue retirar.
 
 ## Se você hospeda um servidor de grupo
 
@@ -37,5 +53,7 @@ O código é aberto: quem usa uma versão modificada por outra pessoa não tem a
 ## Contato
 
 Pela [página do projeto](https://github.com/gabrielmaierbr/Nekoyobu/issues). Ela é pública: não escreva dados pessoais nem detalhes de uma denúncia. Se precisar tratar de algo reservado, diga só isso, e combinamos outro meio.
+
+Ninguém do projeto pede o seu PIN, o código de recuperação ou um perfil exportado.
 
 Autoridades podem usar o mesmo contato, e encontram o que precisam saber em [Para autoridades](AUTHORITIES.md). O autor não tem o conteúdo das conversas nem a lista de quem usa o programa: o registro existe só nos computadores de quem participou, e é neles que uma investigação o encontra.
