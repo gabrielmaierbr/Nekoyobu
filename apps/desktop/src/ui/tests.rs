@@ -465,7 +465,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         phrase: "",
         mute: MuteState::default(),
         group_volume: 60,
-        music_volume: 50,
+        music_volume: (50, false),
         music: None,
         friends: friends(t, Box::leak(Box::default())),
         only_friends: false,
@@ -5202,7 +5202,7 @@ fn photos() {
     let song = |live, lasts| nekoyobu_hub::Music {
         voice: 1,
         by: PublicKey([2; 32]),
-        title: "Rádio Toca".into(),
+        title: if live { "Whistle · Flo Rida" } else { "Rádio Toca" }.into(),
         sha256: String::new(),
         size: 0,
         lasts,
@@ -5217,7 +5217,8 @@ fn photos() {
         ("voz-musica", pt, USUAL, (&samba, 61_000, false)),
         ("voz-radio-min-es", es, SMALLEST, (&radio, 0, true)),
     ] {
-        let home = Home { servers: &voiced.0, hubs: &voiced.1, ..home(t) };
+        let music_volume = (35, size == SMALLEST);
+        let home = Home { servers: &voiced.0, hubs: &voiced.1, music_volume, ..home(t) };
         let view = CallView { home, server: Some(0), music: Some(music), ..call(t, &people, &[]) };
         photo(name, size != SMALLEST, size, view.view());
     }
@@ -5603,6 +5604,8 @@ fn photos() {
         ..hub_view(pt, &signed.0, &signed.1)
     };
     photo("servidor-banners", true, USUAL, banners.view(HubPage::Talk(0)));
+    let low = Size::new(1000.0, 416.0);
+    photo("servidor-banners-cortados", true, low, banners.view(HubPage::Talk(0)));
     photo("servidor-banners-gerenciar", true, USUAL, banners.view(HubPage::Manage(0)));
     let tall = Size::new(1280.0, 1700.0);
     photo("servidor-banners-gerenciar-alta", true, tall, banners.view(HubPage::Manage(0)));

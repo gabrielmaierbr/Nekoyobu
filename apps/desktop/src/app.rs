@@ -1187,7 +1187,10 @@ impl App {
                 self.stickers = None;
                 self.hubs.glimpses = glimpses::Glimpses::default();
                 let is_coming = matches!(self.update, Status::Downloading(..) | Status::Ready(_));
-                return in_background(move || crate::cache::clear(is_coming))
+                let folder = self.store.as_ref().and_then(Store::folder);
+                let shelf = folder.map(|it| crate::cache::Shelf::new(&it));
+                let pictures = move || shelf.map_or(0, |it| it.clear());
+                return in_background(move || crate::cache::clear(is_coming) + pictures())
                     .map(Message::CacheCleared);
             }
             Message::CacheCleared(freed) => {
@@ -3568,7 +3571,7 @@ impl App {
             phrase: self.phrase(),
             mute: self.my_mute(),
             group_volume: self.settings.sounds.group,
-            music_volume: self.settings.sounds.music,
+            music_volume: (self.settings.sounds.music, self.settings.sounds.music_off),
             music: self.my_music().map(|(music, ..)| music),
             only_friends: self.settings.interface.only_friends,
             blurs: self.settings.interface.blur_talks,

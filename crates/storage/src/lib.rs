@@ -278,14 +278,30 @@ pub struct Sounds {
     pub group: u8,
     /// A música dos bots.
     pub music: u8,
+    /// Muda, sem perder o volume escolhido.
+    pub music_off: bool,
     /// Os avisos com o som trocado, pelo nome deles, e como se chamava o arquivo. O som fica à parte.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub own: BTreeMap<String, String>,
 }
 
+impl Sounds {
+    /// Em que volume a música dos bots sai.
+    pub const fn music_now(&self) -> u8 {
+        if self.music_off { 0 } else { self.music }
+    }
+}
+
 impl Default for Sounds {
     fn default() -> Self {
-        Self { enabled: true, volume: 75, group: 60, music: 50, own: BTreeMap::new() }
+        Self {
+            enabled: true,
+            volume: 75,
+            group: 60,
+            music: 50,
+            music_off: false,
+            own: BTreeMap::new(),
+        }
     }
 }
 
@@ -1402,6 +1418,7 @@ mod tests {
                 volume: 30,
                 group: 45,
                 music: 35,
+                music_off: true,
                 own: BTreeMap::from([("mic_on".into(), "gato.mp3".into())]),
             },
             video: Video {

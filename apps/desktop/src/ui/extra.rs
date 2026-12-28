@@ -166,7 +166,7 @@ impl<'a> HubView<'a> {
         });
         let acts =
             container(row![].push(react).push(reply).push(more)).padding(1).style(theme::panel);
-        let acts = container(acts).align_right(Fill);
+        let acts = container(hint::brief(acts)).align_right(Fill);
         menu::spot(iced::widget::hover(content, acts), target)
     }
 

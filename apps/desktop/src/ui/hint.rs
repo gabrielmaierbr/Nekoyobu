@@ -189,6 +189,123 @@ impl<Message> Widget<Message, Theme, Renderer> for Hint<'_, Message> {
     }
 }
 
+/// Botões que só aparecem com o mouse em cima de algo. As dicas deles somem no instante em que o mouse
+/// sai: enquanto uma se apagava, segurava os botões na tela.
+pub fn brief<'a, Message: 'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    Element::new(Brief(content.into()))
+}
+
+struct Brief<'a, Message>(Element<'a, Message>);
+
+/// Se o mouse está nos botões.
+#[derive(Default)]
+struct Near(bool);
+
+impl<Message> Widget<Message, Theme, Renderer> for Brief<'_, Message> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Near>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Near::default())
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.0)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(&[&self.0]);
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.0.as_widget().size()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.0.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.0.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let near = tree.state.downcast_mut::<Near>();
+        let has_left = matches!(event, Event::Mouse(mouse::Event::CursorLeft));
+        let is_near = !has_left && cursor.is_over(layout.bounds());
+        if is_near != near.0 {
+            near.0 = is_near;
+            shell.invalidate_layout();
+            shell.request_redraw();
+        }
+        let (child, inner) = (&mut tree.children[0], self.0.as_widget_mut());
+        inner.update(child, event, layout, cursor, renderer, clipboard, shell, viewport);
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let child = &tree.children[0];
+        self.0.as_widget().mouse_interaction(child, layout, cursor, viewport, renderer)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let child = &tree.children[0];
+        self.0.as_widget().draw(child, renderer, theme, style, layout, cursor, viewport);
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        if !tree.state.downcast_ref::<Near>().0 {
+            return None;
+        }
+        let child = &mut tree.children[0];
+        self.0.as_widget_mut().overlay(child, layout, renderer, viewport, translation)
+    }
+}
+
 /// A própria dica, por cima de tudo.
 struct Note<'a, 'b, Message> {
     words: &'b mut Element<'a, Message>,
@@ -287,5 +404,36 @@ mod tests {
         // Quase todo escondido, não cabe dentro: vai para cima.
         let seen = Rectangle { height: 30.0, ..target };
         assert_eq!(place(size, (target, seen), Side::Below, window).y, 250.0 - GAP - 40.0);
+    }
+
+    /// Com o mouse no botão, ele e a dica aparecem. Fora, nada fica, nem por um instante.
+    #[test]
+    fn a_brief_button_and_its_hint_leave_at_once() {
+        use iced::widget::{column, container, hover, space};
+        let folder = std::env::temp_dir().join(format!("nekoyobu-dica-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let act = container(text("abc")).style(theme::panel);
+        let act = brief(hint(act, "Reagir", Side::Below));
+        let line = container(space().width(300).height(60));
+        let view: Element<'_, ()> = column![hover(line, act)].into();
+        let mut ui = iced_test::simulator(view);
+        let mut empty = |name: &str, x: f32, y: f32| {
+            let position = Point::new(x, y);
+            ui.point_at(position);
+            let _ = ui.simulate([Event::Mouse(mouse::Event::CursorMoved { position })]);
+            let shot = ui.snapshot(&theme::new(crate::ui::theme::Tone::Dark)).unwrap();
+            shot.matches_hash(folder.join(name)).unwrap()
+        };
+        // A primeira vez de cada nome só guarda.
+        assert!(empty("nada", 300.0, 300.0));
+        empty("botões", 200.0, 50.0);
+        empty("outro", 10.0, 10.0);
+        std::thread::sleep(APPEAR);
+        assert!(!empty("botões", 11.0, 10.0), "a dica está à vista");
+        assert!(empty("botões", 200.0, 50.0), "na mensagem, só os botões");
+        empty("outro", 10.0, 10.0);
+        std::thread::sleep(APPEAR);
+        assert!(empty("nada", 300.0, 300.0), "fora dela, nada");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

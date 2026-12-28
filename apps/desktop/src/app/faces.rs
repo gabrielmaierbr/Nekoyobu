@@ -1,6 +1,6 @@
 //! As fotos de perfil nos servidores: manda a minha e busca as dos outros.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -9,11 +9,15 @@ use nekoyobu_hub::{Ask, Face, Member, Phase, Sign, fetch, sha256, upload_bytes};
 use nekoyobu_network::{Look, Photo, PublicKey};
 
 use super::{App, HubMessage, Message, in_background, looks};
+use crate::cache::Shelf;
 use crate::portraits::Made;
 use crate::ui::hubs::{EFFECTS, has_banners, has_faces, has_signs, version};
 
 /// Espera para tentar de novo o que não deu certo.
 const AGAIN: Duration = Duration::from_secs(60);
+
+/// Imagens pedidas ao mesmo tempo a cada servidor.
+const AT_ONCE: usize = 4;
 
 /// As imagens de um perfil.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -244,21 +248,39 @@ impl App {
             if missing.is_empty() {
                 continue;
             }
-            // Uma de cada vez: as fotos não têm pressa.
-            let list = self.hub_faces.arrived.clone();
-            let me = self.my_key();
-            std::thread::spawn(move || {
-                let me = me?;
-                let get = |hash: &str, most| {
-                    fetch((&address, &me, server), hash, most).ok().map(Arc::<[u8]>::from)
-                };
-                for (of, face) in missing {
-                    let Some(still) = get(&face.still, Face::MOST_STILL) else { continue };
-                    let motion = face.motion.as_ref().and_then(|it| get(it, Face::MOST_MOTION));
-                    list.lock().ok()?.push((of, face, Look { still: Some(still), motion }));
-                }
-                Some(())
-            });
+            // Algumas ao mesmo tempo: em um servidor longe, uma de cada vez demora muito.
+            let missing = Arc::new(Mutex::new(VecDeque::from(missing)));
+            let folder = self.store.as_ref().and_then(nekoyobu_storage::Store::folder);
+            let shelf = folder.map(|it| Shelf::new(&it));
+            for _ in 0..AT_ONCE {
+                let list = self.hub_faces.arrived.clone();
+                let (me, address, shelf) = (self.my_key(), address.clone(), shelf.clone());
+                let missing = missing.clone();
+                std::thread::spawn(move || -> Option<()> {
+                    let me = me?;
+                    loop {
+                        let next = missing.lock().ok()?.pop_front();
+                        let (of, face) = next?;
+                        // As do servidor e dos canais ficam salvas. As das pessoas, não.
+                        let is_place = matches!(of.0, Kind::Sign(_)) || of.1 == server;
+                        let shelf = shelf.as_ref().filter(|_| is_place);
+                        let get = |hash: &str, most| {
+                            let kept = shelf.and_then(|it| it.get(hash, most));
+                            let data = kept.or_else(|| {
+                                let data = fetch((&address, &me, server), hash, most).ok()?;
+                                if let Some(shelf) = shelf {
+                                    shelf.put(hash, &data);
+                                }
+                                Some(data)
+                            })?;
+                            Some(Arc::<[u8]>::from(data))
+                        };
+                        let Some(still) = get(&face.still, Face::MOST_STILL) else { continue };
+                        let motion = face.motion.as_ref().and_then(|it| get(it, Face::MOST_MOTION));
+                        list.lock().ok()?.push((of, face, Look { still: Some(still), motion }));
+                    }
+                });
+            }
         }
         self.hub_faces.shown.retain(|of, _| wanted.contains_key(of));
         self.hub_faces.banners.retain(|key, _| wanted.contains_key(&(Kind::Banner, *key)));

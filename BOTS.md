@@ -79,6 +79,8 @@ O texto aceita `**negrito**`, `*itálico*`, `` `código` `` e `||spoiler||`.
 
 Cada pessoa no canal baixa o arquivo e o toca no próprio programa, no mesmo ponto que as outras, com o volume que escolher. O arquivo tem até 64 MB e some do servidor depois. Toque só o que você tem direito de tocar.
 
+Um `title` como `Garota de Ipanema · Tom Jobim` mostra o nome em cima e o artista embaixo. O que o bot escreve no chat de um canal de voz aparece sem avisar ninguém, a não ser quem ele marcar.
+
 O bot não entra no canal de voz como uma pessoa nem compartilha a tela. O som é estéreo, a 128 kbps, e não passa pelo tratamento da voz.
 
 ### Ao vivo

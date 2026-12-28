@@ -578,6 +578,13 @@ impl Live {
         }
     }
 
+    /// Uma mensagem de um bot na conversa de um canal de voz, como o nome da música que começou: aparece,
+    /// e não avisa ninguém.
+    fn is_chatter(&self, channel: i64, author: PublicKey) -> bool {
+        let mut talks = self.state.voices.iter().filter_map(|it| it.talk.as_ref());
+        talks.any(|it| it.id == channel) && self.state.is_bot(author)
+    }
+
     /// Quantas mensagens há por ler neste canal, sem as minhas e as de quem silenciei. Um canal
     /// silenciado não conta.
     pub fn unread_in(
@@ -595,7 +602,8 @@ impl Live {
             return 1;
         };
         let new = pages.all.iter().filter(|said| said.id > seen);
-        let count = new.filter(|it| Some(it.author) != me && !quiet.contains(&it.author)).count();
+        let is_quiet = |it: PublicKey| quiet.contains(&it) || self.is_chatter(channel.id, it);
+        let count = new.filter(|it| Some(it.author) != me && !is_quiet(it.author)).count();
         let range = pages.unread_before(seen);
         let older = self.state.counted.get(&channel.id);
         let older = older.filter(|(after, before, _)| Some((*after, *before)) == range);
@@ -877,6 +885,9 @@ impl App {
                 }
                 let me = self.identity.as_ref().map(|it| it.key());
                 let calls_me = me.is_some_and(|me| mention::is_for(said, &live.state.members, me));
+                if !calls_me && live.is_chatter(channel, said.author) {
+                    return;
+                }
                 let place = live.channel_name(channel).filter(|_| calls_me);
                 let answers = said.quoted.as_ref().is_some_and(|it| Some(it.author) == me);
                 let words = if answers { t.replied_you } else { t.marked };
@@ -3686,6 +3697,44 @@ mod tests {
         until([&mut ana, &mut leo], "chegar", |_, leo| waiting(leo) > 100);
         until([&mut ana, &mut leo], "gastar", |_, leo| waiting(leo) == 0);
         assert!(ana.hubs.lives[0].state.streams[&voice].lock().unwrap().is_empty());
+        // Muda para mim, sem perder o volume. Mexer nele traz o som de volta.
+        let sound = |app: &App| {
+            let it = &app.settings.sounds;
+            (it.music, it.music_off, it.music_now())
+        };
+        press(&mut leo, HubMessage::More(MoreMessage::MusicVolume(35)));
+        press(&mut leo, HubMessage::More(MoreMessage::MuteMusic));
+        assert_eq!(sound(&leo), (35, true, 0));
+        press(&mut leo, HubMessage::More(MoreMessage::MuteMusic));
+        assert_eq!(sound(&leo), (35, false, 35));
+        press(&mut leo, HubMessage::More(MoreMessage::MuteMusic));
+        press(&mut leo, HubMessage::More(MoreMessage::MusicVolume(20)));
+        assert_eq!(sound(&leo), (20, false, 20));
+        // O que ele escreve no chat da chamada aparece, e não avisa ninguém. O de uma pessoa avisa.
+        let talk = ana.hubs.lives[0].state.voices[0].talk.clone().unwrap().id;
+        let unread = |app: &App| app.home().voice_talk().map(|(.., it)| it);
+        let last = |app: &App| {
+            let pages = app.hubs.lives[0].state.pages.get(&talk);
+            pages.and_then(|it| Some(it.all.last()?.post.text.clone())).unwrap_or_default()
+        };
+        let writes = |text: &str| {
+            let me = key.key().unwrap();
+            let post = nekoyobu_hub::Post::write(
+                &me,
+                key.server,
+                (talk, journal::now()),
+                text.into(),
+                vec![],
+            );
+            bot.ask(Ask::Say { ticket: 1, post });
+        };
+        leo.news = None;
+        writes("♪ Samba");
+        until([&mut ana, &mut leo], "a mensagem do bot", |_, leo| last(leo) == "♪ Samba");
+        assert!(unread(&leo) == Some(0) && leo.news.is_none());
+        let place = ana.hubs.lives[0].state.key.unwrap();
+        ana.post_in_hub(place, talk, "oi".into(), Vec::new(), None);
+        until([&mut ana, &mut leo], "a da Ana", |_, leo| unread(leo) == Some(1));
         // Acabou, ou o bot saiu: silêncio.
         drop(bot);
         until([&mut ana, &mut leo], "parar", |_, leo| !leo.is_music_playing());

@@ -239,10 +239,12 @@ impl<'a> HubView<'a> {
         self,
         (name, music, times): (&'a str, &'a Music, Option<(u64, u64)>),
         can_stop: bool,
-        volume: u8,
+        (volume, is_off): (u8, bool),
     ) -> Element<'a, Message> {
         let t = &self.t.hub;
-        let title = text(shorten(&music.title, 60)).size(13).font(fonts::SEMIBOLD);
+        // “Nome · Artista”: o artista vai na linha de baixo.
+        let (title, artist) = music.title.split_once(" · ").unwrap_or((&music.title, ""));
+        let title = text(shorten(title, 60)).size(13).font(fonts::SEMIBOLD);
         let title = title.wrapping(text::Wrapping::None);
         let time = |millis| clock(std::time::Duration::from_millis(millis));
         let by = (t.music_by)(&shorten(name, 20));
@@ -250,8 +252,17 @@ impl<'a> HubView<'a> {
             Some((at, lasts)) => format!("{} / {}", time(at), time(lasts)),
             None => t.music_live.to_owned(),
         };
-        let below = caption(format!("{by} · {when}"));
+        let artist = if artist.is_empty() { String::new() } else { shorten(artist, 40) + " · " };
+        let below = caption(format!("{artist}{by} · {when}"));
         let words = column![title, below.wrapping(text::Wrapping::None)].spacing(1);
+        let mute = tool(
+            if is_off { Icon::SoundOff } else { Icon::Sound },
+            if is_off { Kind::Deaf } else { Kind::Quiet },
+        );
+        let mute = mute.on_press(more(MoreMessage::MuteMusic));
+        let room = &self.t.room;
+        let mute = hinted(mute, if is_off { room.unsilence } else { room.silence });
+        let volume = if is_off { 0 } else { volume };
         let slider = super::widgets::grip(volume.into(), 100, |percent| {
             more(MoreMessage::MusicVolume(u8::try_from(percent).unwrap_or(100)))
         });
@@ -277,7 +288,7 @@ impl<'a> HubView<'a> {
             .push(container(words).width(Fill).clip(true))
             .push(next)
             .push(skip)
-            .push(slider)
+            .push(row![mute, slider].spacing(6).align_y(Center))
             .push(stop);
         let line = container(line.spacing(12).align_y(Center)).padding([8, 14]);
         line.width(Fill).style(theme::block).into()

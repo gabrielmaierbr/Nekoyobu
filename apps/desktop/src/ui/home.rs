@@ -103,7 +103,8 @@ pub struct Home<'a> {
     /// O volume dos sons que o grupo toca, de 0 a 100.
     pub group_volume: u8,
     /// E da música dos bots.
-    pub music_volume: u8,
+    /// O volume da música dos bots, e se está muda para mim.
+    pub music_volume: (u8, bool),
     /// O que toca no canal de voz em que estou.
     pub music: Option<&'a nekoyobu_hub::Music>,
     /// O jogo aberto agora.

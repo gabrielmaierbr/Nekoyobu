@@ -52,6 +52,8 @@ pub enum MoreMessage {
     StopMusic,
     SkipMusic,
     MusicVolume(u8),
+    /// Cala a música para mim, ou volta ao volume de antes.
+    MuteMusic,
     /// Lembra de uma mensagem daqui a tantos segundos.
     Remind(Which, u64),
     /// Vai aonde está a mensagem de um lembrete.
@@ -191,8 +193,15 @@ impl App {
                 }
             }
             MoreMessage::MusicVolume(volume) => {
-                self.settings.sounds.music = volume.min(100);
+                let sounds = &mut self.settings.sounds;
+                (sounds.music, sounds.music_off) = (volume.min(100), false);
                 self.hubs.more.jukebox.volume.set_percent(volume.into());
+            }
+            MoreMessage::MuteMusic => {
+                let sounds = &mut self.settings.sounds;
+                sounds.music_off = !sounds.music_off;
+                self.hubs.more.jukebox.volume.set_percent(sounds.music_now().into());
+                self.persist();
             }
             MoreMessage::Remind(about, seconds) => self.remind(about, seconds),
             MoreMessage::Remember(at) => return self.remember(at),
@@ -253,7 +262,7 @@ impl App {
             let stream = self.hubs.lives[index].state.streams.get(&voice).cloned();
             Some((music.clone(), at, stream.filter(|_| music.live)))
         });
-        let volume = self.settings.sounds.music;
+        let volume = self.settings.sounds.music_now();
         let is_quiet = |by: PublicKey| self.blocked.iter().any(|(key, _)| *key == by);
         let music = music.filter(|(music, ..)| !is_quiet(music.by));
         let hub = place.and_then(|(index, _)| {

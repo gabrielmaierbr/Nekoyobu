@@ -830,7 +830,9 @@ impl<'a> HubView<'a> {
         let head = column![head].push(field).spacing(8).padding(Padding::from([8, 10]).left(16));
         let list = column![].push(banner).push(self.rooms(index, saved, live, is_free));
         let list = container(list).padding(Padding::new(8.0).top(2));
-        let list = column![head, container(scroll(list)).width(Fill).height(Fill)];
+        // Uma imagem que a rolagem corta para antes do contorno do cartão.
+        let list = container(scroll(list)).padding(Padding::ZERO.bottom(theme::EDGE));
+        let list = column![head, list.width(Fill).height(Fill)];
         if !may_move {
             return list.into();
         }

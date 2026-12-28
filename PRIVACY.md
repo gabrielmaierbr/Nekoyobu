@@ -94,6 +94,7 @@ Tudo fica na sua pasta de usuário: `%APPDATA%\Nekoyobu` no Windows, `~/.local/s
 - **Jogo aberto:** o programa olha quais janelas estão abertas para mostrar o nome e o ícone do jogo a você e aos seus amigos, com o tempo de jogo. Vai direto ao computador deles, e não é salvo. Dá para desligar os dois nas Preferências.
 - **O que toca no Spotify ou no YT Music:** o programa pergunta ao sistema (no Mac, o próprio Spotify avisa) o que o Spotify ou o ytm-rs, um programa para o YT Music, estão tocando neste computador (título, artista, álbum, capa e em que ponto está) para mostrar a você e aos seus amigos. Só esses dois, e só enquanto tocam: outros programas não são olhados, e nada é pedido à internet nem à sua conta. Vai direto ao computador dos amigos, e não é salvo. Dá para desligar nas Preferências.
 - **Preferências:** nome, status, frase do perfil, foto, banner, efeito, idioma, tema, aparelhos de som, qualidade e o tamanho da janela.
+- **Imagens dos servidores e dos canais,** para abrirem mais rápido. Limpar cache, nas Preferências, as apaga.
 - **Salas:** nome, apelidos, códigos de quem já esteve nela e data. O convite e a senha ficam cifrados.
 - **Amigos:** ID, chaves públicas e último nome. As mensagens que ainda esperam por alguém ficam cifradas, e saem daqui quando chegam.
 - **Servidores de grupo:** endereço, nome, chave pública e a última mensagem lida de cada canal. Dos que você criou, também a configuração, cifrada.
