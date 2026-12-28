@@ -11,8 +11,9 @@ use crate::microphone::soften;
 /// Quadros acumulados além da folga antes de descartar os mais velhos.
 const MAX_EXCESS: usize = 3;
 
-/// Até onde a folga cresce em uma rede que oscila, em quadros.
-const MOST_MARGIN: usize = 12;
+/// Até onde a folga cresce em uma rede que oscila, em quadros. Uma VPS na Europa, vista do Brasil, atrasa
+/// até uns 220 ms de vez em quando: com 12, cada pico desses cortava a voz.
+const MOST_MARGIN: usize = 24;
 /// Sem faltar som por este tempo, a folga diminui um quadro.
 const CALM: u64 = 20_000_000_000;
 /// Entre dois quadros captados, mais que isto é uma pausa de quem fala, e não atraso.
@@ -300,6 +301,19 @@ mod tests {
         let once = |frame: usize| if (500..505).contains(&frame) { 80 } else { 0 };
         assert!(talk(8, true, once).1 > 6);
         assert_eq!(talk(400, true, once).1, 2);
+    }
+
+    /// Os picos medidos em 2026-12-28 entre o Brasil e uma VPS na Europa: 40 a 220 ms, a cada uns 10 s.
+    #[test]
+    fn long_spikes_cut_only_at_first() {
+        let late = [60, 220, 90, 150, 45, 200, 180];
+        let spikes = |frame: usize| {
+            if frame % 1000 < 10 { late[frame / 1000 % late.len()] } else { 0 }
+        };
+        let (each, margin) = talk(120, true, spikes);
+        println!("faltas por segundo {each:?}, folga {margin}");
+        assert!(each[30..].iter().sum::<u32>() <= 2, "{each:?}");
+        assert!(margin <= MOST_MARGIN);
     }
 
     #[test]
