@@ -174,6 +174,42 @@ impl Category {
     pub const MOST: usize = 30;
 }
 
+/// Todos os canais em uma ordem só. Os que `order` não conhece ficam depois do último do mesmo tipo:
+/// sem ordem nenhuma, os de texto e depois os de voz.
+pub fn line_up(
+    order: &[Sign],
+    texts: impl IntoIterator<Item = i64>,
+    voices: impl IntoIterator<Item = i64>,
+) -> Vec<Sign> {
+    let texts: Vec<_> = texts.into_iter().map(Sign::Text).collect();
+    let voices: Vec<_> = voices.into_iter().map(Sign::Voice).collect();
+    let is_here = |room: &&Sign| texts.contains(room) || voices.contains(room);
+    let mut all: Vec<_> = order.iter().filter(is_here).copied().collect();
+    let is_text = |room: &Sign| matches!(room, Sign::Text(_));
+    for room in texts.iter().chain(&voices) {
+        if !all.contains(room) {
+            let last = all.iter().rposition(|it| is_text(it) == is_text(room));
+            let at = last.map_or(if is_text(room) { 0 } else { all.len() }, |last| last + 1);
+            all.insert(at, *room);
+        }
+    }
+    all
+}
+
+/// Põe um canal antes deste outro, ou no fim. `false` se um dos dois não existe.
+pub fn move_room(all: &mut Vec<Sign>, room: Sign, before: Option<Sign>) -> bool {
+    let is_known = |room: Sign| all.contains(&room);
+    if !is_known(room) || !before.is_none_or(is_known) {
+        return false;
+    }
+    if before != Some(room) {
+        all.retain(|it| *it != room);
+        let at = all.iter().position(|it| Some(*it) == before).unwrap_or(all.len());
+        all.insert(at, room);
+    }
+    true
+}
+
 /// Um som do grupo. O dono os escolhe, e todos os tocam nas chamadas.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sound {
@@ -269,5 +305,26 @@ mod tests {
         assert_eq!(tally.of(a), [0, 2]);
         assert_eq!(tally.who(2).collect::<Vec<_>>(), [a, b]);
         assert_eq!((tally.who(1).count(), tally.of(PublicKey([3; 32])).len()), (0, 0));
+    }
+
+    #[test]
+    fn texts_and_voices_share_one_order() {
+        let (text, voice) = (Sign::Text, Sign::Voice);
+        // Ninguém mexeu: os de texto e depois os de voz.
+        let usual = [text(1), text(2), voice(1), voice(2)];
+        assert_eq!(line_up(&[], [1, 2], [1, 2]), usual);
+        let mut all = usual.to_vec();
+        assert!(move_room(&mut all, voice(2), Some(text(2))));
+        assert_eq!(all, [text(1), voice(2), text(2), voice(1)]);
+        assert!(move_room(&mut all, text(1), None));
+        assert_eq!(all, [voice(2), text(2), voice(1), text(1)]);
+        assert!(move_room(&mut all, text(1), Some(text(1))), "antes de si, nada muda");
+        assert!(
+            !move_room(&mut all, text(9), None) && !move_room(&mut all, text(1), Some(voice(9)))
+        );
+        // Os novos ficam depois do último do mesmo tipo, e os apagados somem.
+        let now = line_up(&all, [1, 3], [1, 2, 3]);
+        assert_eq!(now, [voice(2), voice(1), voice(3), text(1), text(3)]);
+        assert_eq!(line_up(&[voice(1)], [1], [1]), [text(1), voice(1)]);
     }
 }

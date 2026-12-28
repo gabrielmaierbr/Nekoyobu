@@ -912,6 +912,7 @@ pub(crate) static TEXTS: Texts = Texts {
         unban: "Desbloquear",
         server: "Servidor",
         voices: "Voz",
+        texts_voices: "Texto e voz",
         new_voice: "Novo canal de voz",
         back_to_call: "Ampliar chamada",
         drop_channel: "Apagar canal",

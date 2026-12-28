@@ -1999,16 +1999,25 @@ fn channels_are_dragged_to_a_new_place() {
         play(&hubs, &steps)
     };
     let sent = drag(first, (last.0, last.1 + 40.0));
-    assert!(matches!(sent[..], [Message::Hub(HubMessage::MoveChannel(1, None))]), "{sent:?}");
+    let moved = |sent: &[Message]| match sent {
+        [Message::Hub(HubMessage::MoveRoom(room, before))] => Some((*room, *before)),
+        _ => None,
+    };
+    let (text, voz) = (Sign::Text, Sign::Voice(1));
+    // Logo acima do canal de voz, que está na mesma lista.
+    assert_eq!(moved(&sent), Some((text(1), Some(voz))));
     let sent = drag(last, (first.0, first.1 - 6.0));
-    assert!(matches!(sent[..], [Message::Hub(HubMessage::MoveChannel(3, Some(1)))]), "{sent:?}");
+    assert_eq!(moved(&sent), Some((text(3), Some(text(1)))));
     // Mesmo com o mouse já fora da lista.
     let sent = drag(last, (900.0, first.1 - 6.0));
-    assert!(matches!(sent[..], [Message::Hub(HubMessage::MoveChannel(3, Some(1)))]), "{sent:?}");
+    assert_eq!(moved(&sent), Some((text(3), Some(text(1)))));
     assert!(drag(first, (first.0, first.1 + 12.0)).is_empty(), "no mesmo lugar");
     let voice = place(&hubs, "voz");
     let sent = drag(voice, (voice.0, voice.1 + 300.0));
-    assert!(matches!(sent[..], [Message::Hub(HubMessage::MoveVoice(1, None))]), "{sent:?}");
+    assert!(sent.is_empty() || moved(&sent) == Some((voz, None)), "{sent:?}");
+    let sent = drag(voice, (voice.0, first.1 + 30.0));
+    assert_eq!(moved(&sent).map(|it| it.0), Some(voz), "entre os de texto: {sent:?}");
+    assert!(matches!(moved(&sent), Some((_, Some(Sign::Text(_))))), "{sent:?}");
     let view = hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
     let sent = click(view, USUAL, t.hub.lock_places);
     assert!(matches!(sent[..], [Message::Hub(HubMessage::Arrange(None))]), "{sent:?}");
@@ -4835,6 +4844,19 @@ fn photos() {
     grouped.page = Some(HubPage::Talk(0));
     grouped.arranging = Some(0);
     photo("categorias-ordem", true, USUAL, hub_view(pt, &sorted, &grouped).view(HubPage::Talk(0)));
+    // Texto e voz misturados, com e sem os canais soltos.
+    let (plain, mut mixed) = hub(nekoyobu_hub::Role::Owner);
+    mixed.page = Some(HubPage::Talk(0));
+    let state = &mut mixed.lives[0].state;
+    let mut order = state.line_up();
+    let voice = order.pop().unwrap();
+    order.insert(1, voice);
+    state.rooms = Some(order);
+    state.approval = Some(true);
+    photo("canais-misturados", true, USUAL, hub_view(pt, &plain, &mixed).view(HubPage::Talk(0)));
+    mixed.arranging = Some(0);
+    let page = hub_view(es, &plain, &mixed).view(HubPage::Talk(0));
+    photo("canais-misturados-soltos-min-es", false, SMALLEST, page);
     // Backup, já ligado, e trazer um de volta.
     let (mut hosted, mut keeping) = hub(nekoyobu_hub::Role::Owner);
     hosted[0].here = true;

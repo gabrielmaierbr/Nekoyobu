@@ -689,6 +689,7 @@ impl Default for SavedBackup {
 
 impl SavedServer {
     /// Em [`Self::folded`], no lugar de uma categoria: os canais de texto e os de voz sem nenhuma.
+    /// Com os dois misturados, o primeiro vale para todos.
     pub const TEXTS: i64 = -1;
     pub const VOICES: i64 = -2;
     pub const MOST: usize = 20;

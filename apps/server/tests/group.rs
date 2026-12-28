@@ -384,6 +384,24 @@ fn channels_change_places_and_the_door_can_stay_open() {
     until(&ana, "trocar", |it| channels(it) == [a, c, b] && voices(it) == [y, x, z]);
     ana.ask(Ask::MoveChannel { id: a, before: Some(99) });
     assert_eq!(trouble(&ana), Trouble::Gone);
+    // Um de voz entre os de texto. A lista de cada tipo continua certa, para os programas antigos.
+    let text = |all: [i64; 3]| all.map(Sign::Text);
+    let ([ta, tb, tc], [vx, vy, vz]) = (text([a, b, c]), [x, y, z].map(Sign::Voice));
+    until(&ana, "a ordem de todos", |it| it.line_up() == [ta, tc, tb, vy, vx, vz]);
+    ana.ask(Ask::MoveRoom { room: vz, before: Some(tc) });
+    let is_mixed = |it: &State| {
+        it.rooms.as_deref() == Some(&[ta, vz, tc, tb, vy, vx][..])
+            && channels(it) == [a, c, b]
+            && voices(it) == [z, y, x]
+    };
+    until(&ana, "misturar", is_mixed);
+    ana.ask(Ask::MoveRoom { room: vx, before: Some(Sign::Text(99)) });
+    assert_eq!(trouble(&ana), Trouble::Gone);
+    // Pedido por um programa antigo, o fim é depois do último do mesmo tipo.
+    ana.ask(Ask::MoveChannel { id: a, before: None });
+    until(&ana, "ir ao fim dos de texto", |it| it.line_up() == [vz, tc, tb, ta, vy, vx]);
+    ana.ask(Ask::MoveRoom { room: ta, before: Some(vz) });
+    until(&ana, "voltar", is_mixed);
 
     // Quem já esperava entra quando a porta abre, e os próximos, direto.
     let bia = enter(&server, 2, "Bia", None);
@@ -400,6 +418,8 @@ fn channels_change_places_and_the_door_can_stay_open() {
     }
     leo.ask(Ask::MoveVoice { id: x, before: None });
     assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    leo.ask(Ask::MoveRoom { room: vx, before: None });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
     // A porta aberta não vale para quem foi bloqueado.
     ana.ask(Ask::Ban { key: key(3).public(), on: true });
     until(&leo, "sair", |it| it.phase == Phase::Refused(Refusal::Banned));
@@ -410,7 +430,7 @@ fn channels_change_places_and_the_door_can_stay_open() {
     until(&leo, "continuar fora", |it| it.phase == Phase::Refused(Refusal::Banned));
     let duda = enter(&server, 4, "Duda", None);
     until(&duda, "entrar direto", |it| it.phase == Phase::Open);
-    until(&duda, "ver a mesma ordem", |it| channels(it) == [a, c, b] && voices(it) == [y, x, z]);
+    until(&duda, "ver a mesma ordem", is_mixed);
     let ana = enter(&server, 1, "Ana", None);
     until(&ana, "voltar", |it| it.approval == Some(false));
     ana.ask(Ask::Approval(true));

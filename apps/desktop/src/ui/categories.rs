@@ -18,27 +18,68 @@ use super::widgets::{caption, field, footer, input, quiet, shorten, small, title
 use super::{fonts, hubs};
 use crate::app::{HubDialog, HubLive, HubMessage, Message};
 
-/// Uma parte da lista: o que está fora das categorias, ou uma delas.
-struct Section<'a> {
-    category: Option<&'a Category>,
-    texts: Vec<&'a Channel>,
-    voices: Vec<&'a VoiceChannel>,
+/// Um canal da lista, de qualquer tipo.
+#[derive(Clone, Copy)]
+enum Room<'a> {
+    Text(&'a Channel),
+    Voice(&'a VoiceChannel),
 }
 
-fn sections(live: &HubLive) -> Vec<Section<'_>> {
+impl Room<'_> {
+    const fn is_text(self) -> bool {
+        matches!(self, Self::Text(_))
+    }
+
+    const fn sign(self) -> Sign {
+        match self {
+            Self::Text(it) => Sign::Text(it.id),
+            Self::Voice(it) => Sign::Voice(it.id),
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Self::Text(it) => &it.name,
+            Self::Voice(it) => &it.name,
+        }
+    }
+}
+
+/// O que há em cada parte da lista: fora das categorias, e em cada uma delas.
+fn sections(live: &HubLive) -> Vec<(Option<&Category>, Vec<Room<'_>>)> {
     let state = &live.state;
-    let placed = |of: Sign| state.categories.iter().any(|it| it.rooms.contains(&of));
-    let of = |category: Option<&Category>, room: Sign| match category {
-        Some(category) => category.rooms.contains(&room),
-        None => !placed(room),
+    let room = |of: Sign| match of {
+        Sign::Server => None,
+        Sign::Text(id) => state.channels.iter().find(|it| it.id == id).map(Room::Text),
+        Sign::Voice(id) => state.voices.iter().find(|it| it.id == id).map(Room::Voice),
+    };
+    let rooms: Vec<_> = state.line_up().into_iter().filter_map(room).collect();
+    let is_in = |category: Option<&Category>, of: Sign| match category {
+        Some(category) => category.rooms.contains(&of),
+        None => state.categories.iter().all(|it| !it.rooms.contains(&of)),
     };
     let all = std::iter::once(None).chain(state.categories.iter().map(Some));
-    all.map(|category| Section {
-        category,
-        texts: state.channels.iter().filter(|it| of(category, Sign::Text(it.id))).collect(),
-        voices: state.voices.iter().filter(|it| of(category, Sign::Voice(it.id))).collect(),
-    })
-    .collect()
+    let of = |category| rooms.iter().copied().filter(move |it| is_in(category, it.sign()));
+    all.map(|category| (category, of(category).collect())).collect()
+}
+
+/// Sem categoria, os de texto e os de voz têm cada um o seu título. Misturados, só um para todos.
+fn parts(rooms: Vec<Room<'_>>, is_one: bool) -> Vec<Vec<Room<'_>>> {
+    let parts: Vec<_> =
+        rooms.chunk_by(|a, b| a.is_text() == b.is_text()).map(<[_]>::to_vec).collect();
+    if is_one || parts.len() > 2 { vec![rooms] } else { parts }
+}
+
+/// O título de uma parte da lista, que a recolhe.
+fn folding<'a>(
+    index: usize,
+    id: i64,
+    head: String,
+    is_folded: bool,
+    is_first: bool,
+) -> Element<'a, Message> {
+    let head = super::sheet::folding(head, is_folded, send(HubMessage::Fold(index, id)));
+    container(head).padding(Padding::ZERO.top(if is_first { 0.0 } else { 8.0 })).into()
 }
 
 impl<'a> HubView<'a> {
@@ -56,69 +97,31 @@ impl<'a> HubView<'a> {
         let is_seeking = !wanted.is_empty();
         let fits = |name: &str| !is_seeking || crate::emoji::flat(name).contains(&wanted);
         let mut rows = Vec::new();
-        for section in sections(live) {
-            let Section { category, mut texts, mut voices } = section;
-            texts.retain(|it| fits(&it.name));
-            voices.retain(|it| fits(&it.name));
-            if is_seeking && texts.is_empty() && voices.is_empty() {
+        let is_folded = |id: i64| saved.folded.contains(&id) && !is_free && !is_seeking;
+        for (category, mut rooms) in sections(live) {
+            rooms.retain(|it| fits(it.name()));
+            let Some(category) = category else {
+                for part in parts(rooms, is_free) {
+                    let has = |is_text| part.iter().any(|it| it.is_text() == is_text);
+                    let (name, id) = match (has(true), has(false)) {
+                        (true, true) => (t.texts_voices, SavedServer::TEXTS),
+                        (true, false) => (t.texts, SavedServer::TEXTS),
+                        (false, _) => (t.voices, SavedServer::VOICES),
+                    };
+                    let head = format!("{name} · {}", part.len());
+                    let head = folding(index, id, head, is_folded(id), rows.is_empty());
+                    rows.push(Row::Other(head));
+                    rows.extend(self.room_rows((index, saved, live), part, is_folded(id), is_free));
+                }
+                continue;
+            };
+            if is_seeking && rooms.is_empty() {
                 continue;
             }
-            let is_folded = |id: i64| saved.folded.contains(&id) && !is_free && !is_seeking;
-            // Sem categoria, os de texto e os de voz se recolhem cada um por si.
-            let (folded, folds_voices) = match category {
-                Some(category) => (is_folded(category.id), is_folded(category.id)),
-                None => (is_folded(SavedServer::TEXTS), is_folded(SavedServer::VOICES)),
-            };
-            match category {
-                Some(category) => {
-                    let count = texts.len() + voices.len();
-                    rows.push(Row::Other(self.category_head(index, (category, count), folded)));
-                }
-                None if !texts.is_empty() => {
-                    let head = format!("{} · {}", t.texts, texts.len());
-                    let press = send(HubMessage::Fold(index, SavedServer::TEXTS));
-                    rows.push(Row::Other(super::sheet::folding(head, folded, press).into()));
-                }
-                None => {}
-            }
-            let voice_count = voices.len();
-            // Fechada, só o que pede atenção: o que há por ler, onde estou e onde há gente.
-            let texts: Vec<_> = texts
-                .into_iter()
-                .filter(|it| !folded || self.stands_out(saved, live, it))
-                .collect();
-            let voices: Vec<_> =
-                voices.into_iter().filter(|it| !folds_voices || !it.people.is_empty()).collect();
-            let text_rows =
-                texts.iter().map(|it| hubs::text_room(self, (index, saved, live), it, is_free));
-            let has_voice_head = category.is_none() && voice_count > 0;
-            let voice_head = has_voice_head
-                .then(|| Row::Other(self.voices_head(index, voice_count, folds_voices)));
-            if is_free {
-                let ids: Vec<_> = texts.iter().map(|it| it.id).collect();
-                rows.push(Row::Other(
-                    Order::new(text_rows.collect(), move |from, before| {
-                        let before = before.map(|before| ids[before]);
-                        send(HubMessage::MoveChannel(ids[from], before))
-                    })
-                    .into(),
-                ));
-                rows.extend(voice_head);
-                let ids: Vec<_> = voices.iter().map(|it| it.id).collect();
-                let voice_rows =
-                    voices.iter().map(|it| self.voice(index, it, Home::talking(live, it), true));
-                rows.push(Row::Other(
-                    Order::new(voice_rows.collect(), move |from, before| {
-                        let before = before.map(|before| ids[before]);
-                        send(HubMessage::MoveVoice(ids[from], before))
-                    })
-                    .into(),
-                ));
-            } else {
-                rows.extend(text_rows.map(Row::Other));
-                rows.extend(voice_head);
-                rows.extend(voices.iter().map(|it| Row::Voice(self.seats(index, live, it))));
-            }
+            let (id, is_folded) = (category.id, is_folded(category.id));
+            let head = format!("{} · {}", shorten(&category.name, 24), rooms.len());
+            rows.push(Row::Other(folding(index, id, head, is_folded, false)));
+            rows.extend(self.room_rows((index, saved, live), rooms, is_folded, is_free));
         }
         // Uma lista só: dá para levar alguém de uma categoria a outra.
         let carry =
@@ -126,30 +129,43 @@ impl<'a> HubView<'a> {
         carry.into()
     }
 
-    /// O título dos canais de voz sem categoria, que os recolhe como uma.
-    fn voices_head(self, index: usize, count: usize, is_folded: bool) -> Element<'a, Message> {
-        let head = format!("{} · {count}", self.t.hub.voices);
-        let press = send(HubMessage::Fold(index, SavedServer::VOICES));
-        let head = super::sheet::folding(head, is_folded, press);
-        container(head).padding(Padding::ZERO.top(8)).into()
+    /// Os canais de uma parte da lista. Fechada, só o que pede atenção: o que há por ler, onde estou e
+    /// onde há gente.
+    fn room_rows(
+        self,
+        (index, saved, live): (usize, &'a SavedServer, &'a HubLive),
+        mut rooms: Vec<Room<'a>>,
+        is_folded: bool,
+        is_free: bool,
+    ) -> Vec<Row<'a>> {
+        rooms.retain(|it| match it {
+            Room::Text(it) => !is_folded || self.stands_out(saved, live, it),
+            Room::Voice(it) => !is_folded || !it.people.is_empty(),
+        });
+        let text_row = |it| hubs::text_room(self, (index, saved, live), it, is_free);
+        if !is_free {
+            let row = |it: &Room<'a>| match *it {
+                Room::Text(it) => Row::Other(text_row(it)),
+                Room::Voice(it) => Row::Voice(self.seats(index, live, it)),
+            };
+            return rooms.iter().map(row).collect();
+        }
+        let row = |it: &Room<'a>| match *it {
+            Room::Text(it) => text_row(it),
+            Room::Voice(it) => self.voice(index, it, Home::talking(live, it), true),
+        };
+        let signs: Vec<_> = rooms.iter().map(|it| it.sign()).collect();
+        let order = Order::new(rooms.iter().map(row).collect(), move |from, before| {
+            let before = before.map(|before| signs[before]);
+            send(HubMessage::MoveRoom(signs[from], before))
+        });
+        vec![Row::Other(order.into())]
     }
 
     fn stands_out(self, saved: &SavedServer, live: &HubLive, channel: &Channel) -> bool {
         self.unread_in(saved, live, channel) > 0
             || live.channel == Some(channel.id)
             || self.marks(saved, live, channel.id) > 0
-    }
-
-    fn category_head(
-        self,
-        index: usize,
-        (category, count): (&'a Category, usize),
-        is_folded: bool,
-    ) -> Element<'a, Message> {
-        let head = format!("{} · {count}", shorten(&category.name, 24));
-        let press = send(HubMessage::Fold(index, category.id));
-        let head = super::sheet::folding(head, is_folded, press);
-        container(head).padding(Padding::ZERO.top(8)).into()
     }
 
     /// Se dá para pôr este canal em uma categoria.

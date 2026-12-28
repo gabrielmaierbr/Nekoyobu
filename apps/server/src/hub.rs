@@ -594,7 +594,8 @@ impl Hub {
                 Tell::Glimpses(_) | Tell::Glimpsed(_) | Tell::Punished(_) | Tell::Order(_)
             );
             let is_letter = matches!(tell, Tell::Letters(_) | Tell::MyLetters(_));
-            let is_known = (seat.level > 7 || !is_letter)
+            let is_known = (seat.level > 9 || !matches!(tell, Tell::Rooms(_)))
+                && (seat.level > 7 || !is_letter)
                 && (seat.level > 8 || !is_glimpse)
                 && (seat.knows_voice || !is_new)
                 && (seat.level > 4 || !is_latest)
@@ -697,22 +698,37 @@ impl Hub {
     fn show_signs(&self, wants: impl Fn(PublicKey) -> bool) {
         self.show_pictures(&wants);
         self.show_categories(&wants);
+        self.show_rooms(&wants);
+    }
+
+    /// A ordem dos canais, sem dizer que há outros.
+    fn show_rooms(&self, wants: impl Fn(PublicKey) -> bool) {
+        let _turn = lock(&self.turn);
+        let all = lock(&self.store).rooms().unwrap_or_default();
+        let known: Vec<_> =
+            all.into_iter().filter_map(|room| Some((room, self.door_of(&room)?))).collect();
+        for rights in self.rights().into_iter().filter(|it| wants(it.key)) {
+            let seen = known.iter().filter(|(_, door)| rights.sees(door));
+            let seen = seen.map(|(room, _)| *room).collect();
+            self.tell(&Tell::Rooms(seen), |key| key == rights.key);
+        }
+    }
+
+    fn door_of(&self, room: &Sign) -> Option<Door> {
+        let (kind, id) = match room {
+            Sign::Server => return None,
+            Sign::Text(id) => (Kind::Text, *id),
+            Sign::Voice(id) => (Kind::Voice, *id),
+        };
+        lock(&self.store).door(kind, id).ok()
     }
 
     /// Uma categoria em que a pessoa não vê nada não aparece para ela, a não ser que cuide delas.
     fn show_categories(&self, wants: impl Fn(PublicKey) -> bool) {
         let _turn = lock(&self.turn);
         let all = lock(&self.store).categories().unwrap_or_default();
-        let access = |room: &Sign| {
-            let (kind, id) = match room {
-                Sign::Server => return None,
-                Sign::Text(id) => (Kind::Text, *id),
-                Sign::Voice(id) => (Kind::Voice, *id),
-            };
-            lock(&self.store).door(kind, id).ok()
-        };
         let rooms = all.iter().flat_map(|it| it.rooms.iter().copied());
-        let known: Vec<_> = rooms.filter_map(|room| Some((room, access(&room)?))).collect();
+        let known: Vec<_> = rooms.filter_map(|room| Some((room, self.door_of(&room)?))).collect();
         for rights in self.rights().into_iter().filter(|it| wants(it.key)) {
             let sees =
                 |room: &Sign| known.iter().any(|(it, access)| it == room && rights.sees(access));
@@ -1899,12 +1915,31 @@ impl Hub {
                 self.arrange(Kind::Text, id, before, sees)?;
                 self.note(key, &Deed::Sorted);
                 self.show_channels()?;
+                self.show_rooms(|_| true);
             }
             Ask::MoveVoice { id, before } => {
                 can(Power::Channels)?;
                 self.arrange(Kind::Voice, id, before, sees)?;
                 self.note(key, &Deed::Sorted);
                 self.show_voices(|_| true);
+                self.show_rooms(|_| true);
+            }
+            Ask::MoveRoom { room, before } => {
+                can(Power::Channels)?;
+                for room in std::iter::once(room).chain(before) {
+                    match room {
+                        Sign::Server => return Err(Trouble::NotAllowed),
+                        Sign::Text(id) => sees(Kind::Text, id)?,
+                        Sign::Voice(id) => sees(Kind::Voice, id)?,
+                    }
+                }
+                if !lock(&self.store).move_room(room, before).map_err(broken)? {
+                    return Err(Trouble::Gone);
+                }
+                self.note(key, &Deed::Sorted);
+                self.show_channels()?;
+                self.show_voices(|_| true);
+                self.show_rooms(|_| true);
             }
             Ask::RenameServer { name } => {
                 needs(Role::Owner)?;
