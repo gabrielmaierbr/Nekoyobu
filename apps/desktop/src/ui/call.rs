@@ -1104,7 +1104,9 @@ impl<'a> CallView<'a> {
                     width: super::files::WIDTH,
                     members: &[],
                     dark: self.dark,
-                    pair: None,
+                    is_large: false,
+                    friend_face: None,
+                    portraits: Some(self.portraits),
                 }
                 .view()
             }
@@ -1354,8 +1356,8 @@ struct Tile<'a> {
 }
 
 /// Até aqui, conversar é como estar ao lado. Daqui ao segundo, dá para notar. Acima, atrapalha.
-const GOOD_PING: u32 = 80;
-const BAD_PING: u32 = 180;
+const GOOD_PING: u32 = 40;
+const BAD_PING: u32 = 90;
 
 pub fn ping_color(ping: u32) -> Pick {
     match ping {

@@ -11,7 +11,7 @@ use nekoyobu_storage::{Bond, Folder, Friend, KnownPerson};
 
 use super::button::{button, mark};
 use super::call::hinted;
-use super::chat::{ChatView, Pair};
+use super::chat::ChatView;
 use super::fonts;
 use super::icons::Icon;
 use super::marquee::marquee;
@@ -655,10 +655,9 @@ impl<'a> FriendsView<'a> {
             width: if is_large { LARGE } else { super::files::WIDTH },
             members: &[],
             dark: true,
-            pair: is_large.then(|| Pair {
-                mine: (&self.circle.name, 0, self.portraits.of(None)),
-                theirs: (name, index + 1, self.photo(Some(key), Some(live))),
-            }),
+            is_large,
+            friend_face: Some((name, index + 1, self.photo(Some(key), Some(live)))),
+            portraits: None,
         };
         let chat = chat.view().map(move |message| to_friend(key, message));
         column![head, edge, chat].into()

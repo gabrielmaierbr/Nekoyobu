@@ -65,7 +65,7 @@ pub struct Files<'a> {
 /// Um arquivo que não se vê aqui mesmo, em um cartão.
 fn framed<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     let card = container(content).padding([11, 12]).width(Fill).max_width(WIDTH * 1.3);
-    card.style(theme::bubble(false, false)).into()
+    card.style(theme::bubble(theme::Whose::Theirs, false, true)).into()
 }
 
 fn is_picture(name: &str) -> bool {

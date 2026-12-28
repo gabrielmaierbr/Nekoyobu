@@ -40,7 +40,8 @@ impl Pings {
             measures.count += 1;
             // Quem acabou de chegar não espera a próxima volta.
             if renews || measures.shown.is_none() {
-                let mean = (measures.sum / measures.count).as_micros();
+                // A medida é de ida e volta. À vista, só a ida: quanto a voz leva para chegar.
+                let mean = (measures.sum / measures.count / 2).as_micros();
                 // Na mesma rede é menos de um. Zero pareceria defeito.
                 let shown = u32::try_from((mean + 500) / 1000).unwrap_or(u32::MAX).max(1);
                 *measures = Measures { shown: Some(shown), ..Measures::default() };
@@ -48,7 +49,7 @@ impl Pings {
         }
     }
 
-    /// Ida e volta, em milissegundos. `None` enquanto não se sabe.
+    /// Só a ida, em milissegundos. `None` enquanto não se sabe.
     pub fn of(&self, id: PeerId) -> Option<u32> {
         self.people.get(&id)?.shown
     }
@@ -71,12 +72,12 @@ mod tests {
         assert_eq!(pings.of(PeerId(1)), None);
         // A primeira medida aparece na hora.
         pings.follow(&[person(40, true)], at(100));
-        assert_eq!(pings.of(PeerId(1)), Some(40));
+        assert_eq!(pings.of(PeerId(1)), Some(20), "só a ida");
         pings.follow(&[person(100, true)], at(2000));
         pings.follow(&[person(50, true)], at(4900));
-        assert_eq!(pings.of(PeerId(1)), Some(40));
+        assert_eq!(pings.of(PeerId(1)), Some(20));
         pings.follow(&[person(60, true)], at(5000));
-        assert_eq!(pings.of(PeerId(1)), Some(70));
+        assert_eq!(pings.of(PeerId(1)), Some(35));
         pings.follow(&[person(60, false)], at(5100));
         assert_eq!(pings.of(PeerId(1)), None);
     }

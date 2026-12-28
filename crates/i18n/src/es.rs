@@ -191,7 +191,7 @@ pub(crate) static TEXTS: Texts = Texts {
         connecting: "Conectando…",
         you: "Tú",
         float: "Ventana flotante",
-        ping_hint: "Latencia entre ustedes",
+        ping_hint: "Cuánto tarda la voz en llegar",
         host: "Anfitrión",
         owner: "Dueño",
         room_name: "Nombre de la sala",
@@ -1263,7 +1263,7 @@ pub(crate) static TEXTS: Texts = Texts {
         failed: "No se pudo guardar este sticker.",
     },
     radio: RadioTexts {
-        on: "Radio encendida. **!joingroup** suena para todos, y **!join**, solo para ti. Cualquiera pide con **!tocar** y el nombre de la canción, o un enlace de YouTube Music. **!saltar** abre una votación. También: !buscar y !cola.",
+        on: "Radio encendida. **!joingroup** suena para todos, y **!join**, solo para ti. Cualquiera pide con **!tocar** y el nombre de la canción, o un enlace de YouTube Music. **!saltar** abre una votación. También: **!buscar** y **!cola**.",
         off: "Radio apagada.",
         stopped: |a0| format!("La radio se detuvo: {a0}"),
         already: "Ya hay música en esta llamada.",

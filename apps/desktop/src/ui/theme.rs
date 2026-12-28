@@ -536,20 +536,45 @@ pub fn night(_: &Theme) -> container::Style {
     }
 }
 
-/// O que se disse: à direita, o meu, com a cor da marca. O canto do lado de quem disse é mais reto.
-pub fn bubble(is_mine: bool, is_private: bool) -> impl Fn(&Theme) -> container::Style {
+/// De quem é um balão da conversa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Whose {
+    Mine,
+    Theirs,
+    Bot,
+    /// Só para uma pessoa, na conversa de todos.
+    Private,
+    /// Me marcou, ou respondeu a mim.
+    Calling,
+}
+
+/// O que se disse: à direita, o meu, com a cor da marca. Os cantos do lado de quem disse são mais retos,
+/// menos o de baixo do último.
+pub fn bubble(whose: Whose, is_mine: bool, is_last: bool) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let c = colors(theme);
-        let (fill, edge) = match (is_private, is_mine) {
-            (true, _) => (c.info.scale_alpha(0.12), c.info.scale_alpha(0.35)),
-            (_, true) => (c.accent.scale_alpha(0.16), c.accent.scale_alpha(0.32)),
-            _ => (c.elevated, c.edge),
+        let (fill, edge) = match whose {
+            Whose::Private => (c.info.scale_alpha(0.12), c.info.scale_alpha(0.35)),
+            Whose::Mine => (c.accent.scale_alpha(0.18), c.accent.scale_alpha(0.32)),
+            Whose::Bot => (c.info.scale_alpha(0.09), c.info.scale_alpha(0.22)),
+            Whose::Calling => (c.accent.scale_alpha(0.10), c.accent),
+            Whose::Theirs => (c.elevated, c.edge),
         };
+        let below = if is_last { 12.0 } else { 4.0 };
         let round = border::radius(12);
-        let round = if is_mine { round.top_right(4) } else { round.top_left(4) };
+        let round = if is_mine {
+            round.top_right(4).bottom_right(below)
+        } else {
+            round.top_left(4).bottom_left(below)
+        };
         let border = Border { radius: round, width: 1.0, color: edge };
         container::Style { border, ..container::background(fill) }
     }
+}
+
+/// Um comando que se escreve no chat, dito por um bot.
+pub const fn command(dark: bool) -> Color {
+    if dark { DARK.info } else { LIGHT.info }
 }
 
 /// O campo de escrever, com os botões dele dentro.
@@ -621,6 +646,16 @@ pub fn count(theme: &Theme) -> container::Style {
         text_color: Some(c.on_notice),
         border: border::rounded(SMALL_RADIUS),
         ..container::background(c.notice)
+    }
+}
+
+/// O mesmo, pregado na borda de um canal. O contorno da cor da lista o separa de qualquer imagem.
+pub fn pinned(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    container::Style {
+        text_color: Some(c.on_accent),
+        border: border::rounded(11).width(2).color(c.subtle),
+        ..container::background(c.accent)
     }
 }
 

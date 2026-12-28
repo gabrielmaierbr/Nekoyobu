@@ -130,13 +130,8 @@ impl<'a> HubView<'a> {
         Some((shorten(name, 24), items))
     }
 
-    /// Responder e o resto, só com o mouse em cima da mensagem. O botão direito abre o mesmo.
-    pub fn acted(
-        self,
-        content: Element<'a, Message>,
-        live: &HubLive,
-        id: i64,
-    ) -> Element<'a, Message> {
+    /// Reagir, responder e o resto, ao lado da mensagem. O botão direito abre o mesmo.
+    pub fn acts(self, live: &HubLive, id: i64) -> Element<'a, Message> {
         let t = &self.t.hub;
         let target = Target::Post(id);
         let act = |icon, size| {
@@ -164,10 +159,8 @@ impl<'a> HubView<'a> {
             let react = if is_new { menu::opener(react, target) } else { react.into() };
             hint::hint(react, t.react, hint::Side::Above)
         });
-        let acts =
-            container(row![].push(react).push(reply).push(more)).padding(1).style(theme::panel);
-        let acts = container(hint::brief(acts)).align_right(Fill);
-        menu::spot(iced::widget::hover(content, acts), target)
+        let acts = container(row![].push(react).push(reply).push(more));
+        hint::brief(acts.padding(1).style(theme::panel))
     }
 
     /// Embaixo da mensagem, cada emoji com quantos o puseram. Clicar põe o meu, ou tira.
@@ -275,7 +268,7 @@ impl<'a> HubView<'a> {
                 let name = text(shorten(name, 20)).size(12).font(fonts::SEMIBOLD);
                 let words = caption(first_line(quoted, 90)).wrapping(text::Wrapping::None);
                 line.push(name.style(theme::tinted(|c| c.secondary)))
-                    .push(container(words).width(Fill).clip(true))
+                    .push(container(words).clip(true))
             }
             None => line.push(caption(self.t.hub.replied_gone)),
         };

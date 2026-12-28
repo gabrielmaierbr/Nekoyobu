@@ -18,7 +18,7 @@ use super::files::Files;
 use super::hint::{self, hint};
 use super::icons::Icon;
 use super::menu::{self, Target, Wish};
-use super::theme::{self, Kind};
+use super::theme::{self, Kind, Whose};
 use super::widgets::{caption, input, rolling, select, title};
 use super::{files, fonts, widgets};
 use crate::app::Message;
@@ -34,6 +34,8 @@ pub const FIELD: &str = "mensagem";
 /// O começo do “link” de um spoiler tapado. Depois vem qual deles é.
 pub const HIDDEN: &str = "\0spoiler ";
 /// O da conversa com um amigo, que pode estar à vista ao lado da de um servidor.
+/// O começo da mensagem de um bot que diz que música começou.
+const SONG: &str = "♪ ";
 pub const TO_FRIEND: &str = "mensagem-amigo";
 
 #[derive(Clone, Copy)]
@@ -53,25 +55,34 @@ pub struct ChatView<'a> {
     /// Quem pode ser marcado com @. Vazio fora dos servidores.
     pub members: &'a [Member],
     pub dark: bool,
-    /// Com espaço, cada um com a foto ao lado do que disse.
-    pub pair: Option<Pair<'a>>,
-}
-
-/// O nome, a cor das iniciais e a foto de cada um dos dois.
-#[derive(Clone, Copy)]
-pub struct Pair<'a> {
-    pub mine: (&'a str, usize, Option<&'a Handle>),
-    pub theirs: (&'a str, usize, Option<&'a Handle>),
+    /// A conversa com um amigo na página inteira: o campo tem mais botões.
+    pub is_large: bool,
+    /// Entre dois amigos, o nome, a cor das iniciais e a foto do outro.
+    pub friend_face: Option<(&'a str, usize, Option<&'a Handle>)>,
+    /// As de quem está na chamada.
+    pub portraits: Option<&'a crate::portraits::Portraits>,
 }
 
 /// De cada foto ao lado do que se disse.
 const FACE: f32 = 34.0;
 
 /// O máximo que a conversa ocupa, para uma fala não ficar longe da outra.
-const WIDEST: f32 = 960.0;
+pub const WIDEST: f32 = 960.0;
 /// E o de cada fala, em relação a ela.
 const PART: f32 = 0.78;
-const PART_NARROW: f32 = 0.88;
+const PART_NARROW: f32 = 0.94;
+/// Mais larga que isto, a conversa é a grande.
+const BIG: f32 = 620.0;
+/// O lugar da hora ao lado do que eu disse.
+const TIME: f32 = 42.0;
+/// Entre os balões de uma pessoa, e entre uma pessoa e outra.
+pub const NEAR: f32 = 4.0;
+pub const FAR: f32 = 14.0;
+
+/// O máximo de um balão em uma conversa desta largura.
+pub fn widest(width: f32) -> f32 {
+    width.min(WIDEST) * if width > BIG { PART } else { PART_NARROW }
+}
 
 /// A que horas foi. O dia está escrito acima.
 fn when(line: &Line) -> String {
@@ -82,7 +93,12 @@ fn when(line: &Line) -> String {
 
 /// O dia em que foi, no relógio daqui. `None` quando não se sabe: é de agora.
 fn day(line: &Line) -> Option<(i64, i64, i64)> {
-    let it = nekoyobu_window::local_moment(line.since?)?;
+    day_of(line.since?)
+}
+
+/// O mesmo, de um instante em segundos. `None`: hoje.
+pub fn day_of(at: u64) -> Option<(i64, i64, i64)> {
+    let it = nekoyobu_window::local_moment(at)?;
     let today = nekoyobu_window::local_moment(crate::journal::now() / 1000);
     let day = (it.year, it.month, it.day);
     let is_today = today.is_some_and(|now| (now.year, now.month, now.day) == day);
@@ -90,7 +106,7 @@ fn day(line: &Line) -> Option<(i64, i64, i64)> {
 }
 
 /// “25 de dezembro”, e o ano quando não é o de agora.
-fn day_name(t: &Texts, day: Option<(i64, i64, i64)>) -> String {
+pub fn day_name(t: &Texts, day: Option<(i64, i64, i64)>) -> String {
     let Some((year, month, day)) = day else { return t.chat.today.to_owned() };
     let months = t.chat.months.split(',').nth(usize::try_from(month - 1).unwrap_or(0));
     let name = (t.chat.day)(&day.to_string(), months.unwrap_or_default());
@@ -98,10 +114,31 @@ fn day_name(t: &Texts, day: Option<(i64, i64, i64)>) -> String {
     if now.is_some_and(|now| now.year == year) { name } else { format!("{name}, {year}") }
 }
 
-fn day_line<'a>(name: String) -> Element<'a, Message> {
+pub fn day_line<'a>(name: String) -> Element<'a, Message> {
     let edge = || container(super::shell::line()).width(Fill);
     let name = caption(name).wrapping(text::Wrapping::None);
     row![edge(), name, edge()].spacing(16).align_y(Center).into()
+}
+
+/// Um balão. `when`: a hora, dentro dele, só no último dos meus.
+pub fn bubble<'a>(
+    inside: impl Into<Element<'a, Message>>,
+    whose: Whose,
+    (is_mine, is_last): (bool, bool),
+    when: Option<String>,
+    widest: f32,
+) -> Element<'a, Message> {
+    let inside: Element<'a, Message> = match when {
+        Some(when) => {
+            let when = caption(when).wrapping(text::Wrapping::None);
+            let when = when.size(11).style(theme::tinted(|c| c.secondary));
+            let inside = container(inside).max_width(widest - TIME - 38.0);
+            row![inside, when].spacing(10).align_y(iced::Bottom).into()
+        }
+        None => inside.into(),
+    };
+    let inside = container(inside).padding([8, 14]).max_width(widest);
+    inside.style(theme::bubble(whose, is_mine, is_last)).into()
 }
 
 fn send(message: ChatMessage) -> Message {
@@ -136,11 +173,9 @@ impl<'a> ChatView<'a> {
 
     fn said(self, size: iced::Size) -> Element<'a, Message> {
         let all = &self.chat.lines;
-        let is_big = self.pair.is_some();
+        let is_big = size.width > BIG;
         let sides = if is_big { 20.0 } else { 14.0 };
-        let faces = if is_big { FACE + 12.0 } else { 0.0 };
-        let part = if is_big { PART } else { PART_NARROW };
-        let widest = ((size.width - 2.0 * sides).min(WIDEST) - faces) * part;
+        let widest = widest(size.width - 2.0 * sides - FACE - 10.0);
         let (mut groups, mut at, mut before) = (Vec::new(), 0, None);
         while let Some(first) = all.get(at) {
             let today = day(first);
@@ -153,7 +188,7 @@ impl<'a> ChatView<'a> {
             groups.push(self.group(at, &all[at..=at + rest], widest));
             at += rest + 1;
         }
-        let lines = column(groups).spacing(if is_big { 18 } else { 14 }).max_width(WIDEST);
+        let lines = column(groups).spacing(FAR).max_width(WIDEST);
         let lines = container(lines).center_x(Fill).padding(Padding::new(sides).top(14).bottom(10));
         // Com pouco escrito, fica embaixo, perto do campo de escrever.
         let lines = row![space().width(1).height(size.height), lines].align_y(iced::Bottom);
@@ -162,61 +197,67 @@ impl<'a> ChatView<'a> {
         super::motion::glide(lines.width(Fill).height(Fill))
     }
 
-    /// O que uma pessoa disse de uma vez, com o nome e a hora só no começo. `at` é o lugar da
-    /// primeira.
+    /// O que uma pessoa disse de uma vez. Do outro, a foto, o nome e a hora no começo. Do meu, só a hora,
+    /// no fim. `at` é o lugar da primeira.
     fn group(self, at: usize, lines: &'a [Line], widest: f32) -> Element<'a, Message> {
         let first = &lines[0];
         let is_mine = matches!(first.author, Author::Me(_));
         let t = &self.t.chat;
         let name = widgets::shorten(&first.name, 16);
         let is_private = first.private && self.friend.is_none();
-        let who = match (is_mine, is_private) {
-            (true, false) => t.you.to_owned(),
-            (true, true) => (t.private_to)(&name),
-            (false, false) => name,
-            (false, true) => (t.private_from)(&name),
-        };
-        let size = if self.pair.is_some() { 13 } else { 12 };
-        let who = text(who).size(size).font(fonts::BOLD).wrapping(text::Wrapping::None);
-        let color: theme::Pick = match (is_private, is_mine) {
-            (true, _) => |c| c.info,
-            (_, true) => |c| c.accent,
-            _ => |c| c.text,
-        };
-        let who = who.style(theme::tinted(color));
         let is_copied = lines.iter().any(|line| self.chat.is_copied(line));
-        let when = if is_copied { self.t.room.copied.to_owned() } else { when(first) };
-        let head = row![who, caption(when)].spacing(8).align_y(Center);
-        let side = if is_mine { iced::Alignment::End } else { iced::Alignment::Start };
-        // O que se disse em seguida fica em um balão só. Um arquivo tem o próprio cartão.
-        let mut parts = column![head].spacing(6).align_x(side);
-        let mut words: Vec<Element<'a, Message>> = Vec::new();
-        let bubble = |words: Vec<Element<'a, Message>>| {
-            let inside = container(column(words).spacing(4)).padding([9, 14]).max_width(widest);
-            Element::from(inside.style(theme::bubble(is_mine, is_private)))
+        let moment = |line| if is_copied { self.t.room.copied.to_owned() } else { when(line) };
+        // O meu não precisa dizer de quem é, a não ser que seja só para alguém.
+        let who = match (is_mine, is_private) {
+            (true, false) => None,
+            (true, true) => Some((t.private_to)(&name)),
+            (false, false) => Some(name),
+            (false, true) => Some((t.private_from)(&name)),
         };
-        for (line, index) in lines.iter().zip(at..) {
-            words.extend(self.line(index, line));
+        let head = who.map(|who| {
+            let color: theme::Pick = if is_private { |c| c.info } else { |c| c.text };
+            let who = text(who).size(13).font(fonts::BOLD).wrapping(text::Wrapping::None);
+            let when = (!is_mine).then(|| caption(moment(first)));
+            row![who.style(theme::tinted(color))].push(when).spacing(8).align_y(Center)
+        });
+        let side = if is_mine { iced::Alignment::End } else { iced::Alignment::Start };
+        let whose = match (is_private, is_mine) {
+            (true, _) => Whose::Private,
+            (_, true) => Whose::Mine,
+            _ => Whose::Theirs,
+        };
+        let mut parts = column![].spacing(NEAR).align_x(side);
+        for ((line, index), left) in lines.iter().zip(at..).zip((0..lines.len()).rev()) {
+            let when = (is_mine && left == 0).then(|| moment(line));
+            if let Some(words) = self.line(index, line) {
+                parts = parts.push(bubble(words, whose, (is_mine, left == 0), when, widest));
+            }
+            // Um arquivo tem o próprio cartão.
             if !line.files.is_empty() {
-                if !words.is_empty() {
-                    parts = parts.push(bubble(std::mem::take(&mut words)));
-                }
                 let files = container(self.files().cards(&line.files));
                 // Os botões de um arquivo precisam da largura toda do painel estreito.
-                let most = if self.pair.is_some() { widest } else { widest / PART_NARROW };
+                let most = if widest > BIG * PART { widest } else { widest / PART_NARROW };
                 parts = parts.push(files.max_width(self.width.max(files::WIDTH * 1.1).min(most)));
             }
         }
-        if !words.is_empty() {
-            parts = parts.push(bubble(words));
-        }
-        let Some(pair) = self.pair else {
+        let parts = column![].push(head).push(parts).spacing(5).align_x(side);
+        if is_mine {
             return container(parts).align_x(side).width(Fill).into();
-        };
-        let (name, index, photo) = if is_mine { pair.mine } else { pair.theirs };
-        let face = widgets::avatar(name, index, FACE, theme::Voice::Quiet, photo);
-        let all = if is_mine { row![parts, face] } else { row![face, parts] };
-        container(all.spacing(12)).align_x(side).width(Fill).into()
+        }
+        let face = self.face(first);
+        container(row![].push(face).push(parts).spacing(10)).width(Fill).into()
+    }
+
+    /// A foto de quem disse. Na chamada, com pouco lugar, também.
+    fn face(self, line: &Line) -> Option<Element<'a, Message>> {
+        if let Some((name, index, photo)) = self.friend_face {
+            return Some(widgets::avatar(name, index, FACE, theme::Voice::Quiet, photo));
+        }
+        let Author::Peer(id) = line.author else { return None };
+        let place = self.snapshot.people.iter().position(|it| it.id == id)?;
+        let name = self.snapshot.people[place].name.as_str();
+        let photo = self.portraits.and_then(|it| it.of(Some(id)));
+        Some(widgets::avatar(name, place + 1, FACE, theme::Voice::Quiet, photo))
     }
 
     /// O texto de uma mensagem. Sem ele, só há o que dizer se ela não chegou.
@@ -252,6 +293,15 @@ impl<'a> ChatView<'a> {
         if let Some(all) = crate::emoji::only(&line.text) {
             return super::picker::large(&all);
         }
+        // “♪ Nome”: a música que começou, com o desenho no lugar do sinal.
+        let lead = if line.text.starts_with(SONG) { SONG.len() } else { 0 };
+        let song = |words: Element<'a, Message>| {
+            if lead == 0 {
+                return words;
+            }
+            let icon = super::icons::icon(Icon::Music, 15.0, |c| c.info);
+            row![icon, words].spacing(8).align_y(Center).into()
+        };
         let links = find(&line.text);
         let names = mention::find(&line.text, self.members);
         let kept: Vec<_> =
@@ -259,7 +309,8 @@ impl<'a> ChatView<'a> {
         let pieces = marks::read(&line.text, &kept);
         let is_plain = kept.is_empty() && pieces.iter().all(|it| it.look == Look::default());
         if is_plain {
-            return text(&line.text).size(13).wrapping(text::Wrapping::WordOrGlyph).into();
+            let words = text(&line.text[lead..]).size(13);
+            return song(words.wrapping(text::Wrapping::WordOrGlyph).into());
         }
         let press = move |link| send(ChatMessage::Link(index, link));
         let mut parts: Vec<Element<'a, Message>> = Vec::new();
@@ -274,7 +325,10 @@ impl<'a> ChatView<'a> {
             let mut spans = Vec::new();
             for piece in pieces {
                 // Entre dois blocos, a quebra de linha já é o espaço entre eles.
-                let mut from = piece.range.start;
+                let mut from = piece.range.start.max(lead);
+                if from >= piece.range.end {
+                    continue;
+                }
                 let inside = |it: &std::ops::Range<usize>| {
                     it.start >= piece.range.start && it.end <= piece.range.end
                 };
@@ -310,7 +364,7 @@ impl<'a> ChatView<'a> {
             _ => column(parts).spacing(6).into(),
         };
         if links.is_empty() {
-            return words;
+            return song(words);
         }
         let words = hint(words, self.t.chat.link_hint, hint::Side::Above);
         let preview = line.preview.as_ref().map(|card| self.preview(index, card));
@@ -318,6 +372,14 @@ impl<'a> ChatView<'a> {
     }
 
     fn dressed(self, words: &'a str, look: Look) -> Span<'a, String> {
+        // “**!tocar**”: um comando que dá para escrever.
+        let is_command = look.bold && words.len() > 1 && words.starts_with('!');
+        if is_command && !look.code {
+            // Um sinal invisível depois do “!”: sem ele, a linha podia se partir ali, e quem desenha as
+            // letras dava a uma palavra só o peso da vizinha.
+            let words = format!("!\u{2060}{}", &words[1..]);
+            return span(words).font(fonts::BOLD).color(theme::command(self.dark));
+        }
         if look.code {
             let back = theme::code(self.dark);
             return span(words).font(fonts::CODE).background(back).padding([0, 3]);
@@ -407,8 +469,8 @@ impl<'a> ChatView<'a> {
         let later = self.later.filter(|_| is_alone);
         let ready = self.chat.ready(self.snapshot).or_else(|| later.and(self.chat.for_later()));
         let ready = ready.map(|_| send(ChatMessage::Send));
-        let hint = match (self.friend, self.pair) {
-            (Some(name), Some(_)) => (t.hint_to)(&widgets::shorten(name, 24)),
+        let hint = match (self.friend, self.is_large) {
+            (Some(name), true) => (t.hint_to)(&widgets::shorten(name, 24)),
             _ => t.hint.to_owned(),
         };
         let field = input(&hint, &self.chat.draft, |draft| send(ChatMessage::Draft(draft)))
@@ -451,7 +513,7 @@ impl<'a> ChatView<'a> {
 
     /// Anexar ou, onde não há lugar para tudo, um menu com isso e o estilo do texto.
     fn start(self) -> Element<'a, Message> {
-        if self.pair.is_some() {
+        if self.is_large {
             return self.clip();
         }
         let target = Target::Attach(self.wish);
@@ -472,7 +534,7 @@ impl<'a> ChatView<'a> {
         field: iced::widget::TextInput<'a, Message, iced::Theme>,
         go: Element<'a, Message>,
     ) -> Element<'a, Message> {
-        let has_style = self.pair.is_some() || matches!(self.wish, Wish::Hub(_));
+        let has_style = self.is_large || matches!(self.wish, Wish::Hub(_));
         let field = field.style(theme::bare).padding([10, 6]);
         let tools = super::picker::tools(self.t, self.wish, has_style);
         let all = row![start.into(), field, tools, go].spacing(4).align_y(Center);

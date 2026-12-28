@@ -4747,6 +4747,49 @@ fn photos() {
         let view = HubView { home: Home { dark: true, ..view.home }, ..view };
         photo(name, true, USUAL, view.view(HubPage::Talk(0)));
     }
+    // Um robô e as pessoas: os comandos em azul, a música com o desenho dela, e os meus à direita.
+    let (_, mut radio) = lively_hub();
+    radio.page = Some(HubPage::Talk(0));
+    let live = &mut radio.lives[0];
+    for member in live.state.members.iter_mut().filter(|it| it.key == PublicKey([2; 32])) {
+        (member.name, member.bot) = ("Aeri".into(), true);
+    }
+    let all = &mut live.state.pages.get_mut(&1).unwrap().all;
+    let first = nekoyobu_hub::Said { reactions: Vec::new(), quoted: None, ..all[1].clone() };
+    all.clear();
+    let on = pt.radio.on;
+    for (id, (key, text)) in (20..).zip([
+        (2, on),
+        (1, "!joingroup"),
+        (1, "!tocar whistle flo rida"),
+        (2, "♪ **Whistle** · Flo Rida"),
+        (3, "!tocar californication"),
+        (2, "Na fila, em 1º: **Californication · Red Hot Chili Peppers**"),
+        (2, "Pular esta música? 1 de 2 votos. Escreva **!pular** para votar."),
+        (2, "Música pulada."),
+        (2, "♪ **Californication** · Red Hot Chili Peppers"),
+        (1, "!aeri"),
+        (1, "oi"),
+    ]) {
+        let mut next = first.clone();
+        (next.id, next.author, next.post.reply) = (id, PublicKey([key; 32]), None);
+        next.post.text = text.into();
+        next.post.at += id.unsigned_abs() * 1000;
+        all.push(next);
+    }
+    live.state.version += 1;
+    live.arrange(Some(PublicKey([1; 32])));
+    let tall = Size::new(1100.0, 860.0);
+    photo("conversa-radio", true, tall, shown(pt, true, &radio).view(HubPage::Talk(0)));
+    photo("conversa-radio-clara", false, tall, shown(es, false, &radio).view(HubPage::Talk(0)));
+    let mut beside = simulate(shown(pt, true, &radio).view(HubPage::Talk(0)), tall);
+    beside.point_at(iced::Point::new(700.0, 640.0));
+    let shot = beside.snapshot(&theme::new(Tone::Dark)).unwrap();
+    assert!(
+        !wanted("conversa-radio-mouse")
+            || shot.matches_image(folder.join("conversa-radio-mouse")).unwrap()
+    );
+    drop(beside);
     // O que alguém diz de uma vez fica junto: o nome só no começo, e as marcas ao lado.
     let (_, mut quick) = lively_hub();
     quick.page = Some(HubPage::Talk(0));

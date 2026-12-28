@@ -24,13 +24,14 @@ use super::motion::{enter, fold, glide, slide};
 use super::peek::{Whom, keep, peek};
 use super::reach::toggle;
 use super::shell::{GAP, Shell, block, line};
+use super::speech::speech;
 use super::stage::{Status, voice_of};
-use super::theme::{self, Kind, Pick, Voice};
+use super::theme::{self, Kind, Pick, Voice, Whose};
 use super::widgets::{
     action, avatar, caption, card, field, footer, input, quiet, rolling, scroll, shorten, small,
     title,
 };
-use super::{fonts, hint};
+use super::{chat, fonts, hint};
 use crate::app::{
     Broken, Hosted, HubDialog, HubLive, HubMessage, HubPage, Hubs, Message, MoreMessage, passing,
     read_place, to_other,
@@ -74,10 +75,28 @@ pub const fn send(message: HubMessage) -> Message {
     Message::Hub(message)
 }
 
-/// Quantas marcas há por ler.
-fn marked<'a>(count: usize) -> Element<'a, Message> {
-    let count = if count > 9 { "9+".to_owned() } else { format!("@{count}") };
-    super::widgets::tally(count)
+/// Quantas mensagens há por ler em um canal, na borda de cima dele. Com alguma marca minha, quantas são: é o
+/// que mais importa saber. Clicar abre a conversa.
+fn counted<'a>(
+    row: impl Into<Element<'a, Message>>,
+    (unread, marks): (usize, usize),
+    open: Message,
+    (right, has_sign): (f32, bool),
+) -> Element<'a, Message> {
+    let words = match (unread, marks) {
+        (0, 0) => return row.into(),
+        (_, 1..) => format!("@{}", marks.min(99)),
+        (1000.., _) => "999+".to_owned(),
+        _ => unread.to_string(),
+    };
+    // Um círculo com um número só, e mais largo com outros.
+    let wide = words.chars().count() as f32 * 7.0 + 13.0;
+    let words = text(words).size(11).font(fonts::BOLD).wrapping(text::Wrapping::None);
+    let mark = container(words).center_y(22).center_x(wide.max(22.0)).style(theme::pinned);
+    let mark = iced::widget::mouse_area(mark)
+        .on_press(open)
+        .interaction(iced::mouse::Interaction::Pointer);
+    super::pin::pin(row, mark, right, has_sign)
 }
 
 /// Continua o que `first` começou: a mesma pessoa, para os mesmos, logo depois.
@@ -85,6 +104,20 @@ fn goes_with(said: &Said, first: &Said) -> bool {
     let gap = said.post.at.saturating_sub(first.post.at) / 1000;
     let is_same = (said.author, said.whose) == (first.author, first.whose);
     is_same && said.post.reply.is_none() && gap <= crate::chat::TOGETHER
+}
+
+/// O lugar de uma mensagem entre as que a mesma pessoa disse de uma vez, e o máximo do balão dela.
+#[derive(Clone, Copy)]
+struct Turn {
+    follows: bool,
+    is_last: bool,
+    widest: f32,
+}
+
+/// Só a hora: o dia está escrito em cima.
+fn time(at: u64) -> String {
+    let at = nekoyobu_window::local_moment(at / 1000);
+    at.map_or_else(String::new, |it| format!("{:02}:{:02}", it.hour, it.minute))
 }
 
 /// Data e hora, no fuso daqui.
@@ -354,15 +387,15 @@ pub fn text_room<'a>(
     let name = text(format!("# {}", shorten(&channel.name, 20))).size(13).font(font);
     let lock = lock(channel.access.as_ref(), channel.circle.as_ref(), channel.locked);
     let mode = mode_mark(channel.mode, 12.0);
-    // Marcado, vale a marca: é o que mais importa saber.
-    let count = if marks > 0 { Some(marked(marks)) } else { super::widgets::count(waiting) };
     let hushed = is_quiet.then(|| super::icons::icon(Icon::BellOff, 13.0, |c| c.secondary));
     let line = row![].push(grip(is_free));
     let line = line.push(name.wrapping(text::Wrapping::None).width(Fill));
-    let line = line.push(mode).push(lock).push(hushed).push(count).spacing(6);
+    let line = line.push(mode).push(lock).push(hushed).spacing(6);
     let of = Sign::Text(channel.id);
     let row = view.entry(live, of, line.align_y(Center), is_shown);
-    let row = row.on_press(send(HubMessage::OpenChannel(index, channel.id)));
+    let open = send(HubMessage::OpenChannel(index, channel.id));
+    let has_sign = live.state.key.is_some_and(|key| view.portraits.sign(key, of).is_some());
+    let row = counted(row.on_press(open.clone()), (waiting, marks), open, (10.0, has_sign));
     menu::spot(row, Target::Channel(index, of))
 }
 
@@ -1094,14 +1127,14 @@ impl<'a> HubView<'a> {
         let line = line.push(lock);
         let talk = voice.talk.as_ref();
         let known = self.servers.get(index).zip(self.hubs.lives.get(index));
-        let count = talk.zip(known).and_then(|(talk, (saved, live))| {
-            super::widgets::count(self.unread_in(saved, live, talk))
+        let count = talk.zip(known).map_or((0, 0), |(talk, (saved, live))| {
+            (self.unread_in(saved, live, talk), self.marks(saved, live, talk.id))
         });
         let of = Sign::Voice(voice.id);
         // Recolhido, a seta fica sempre ali: se só aparecesse com gente, contaria que há alguém.
         let is_shut = self.is_shut(index, voice.id);
         let has_arrow = !is_free && (is_shut || !voice.people.is_empty());
-        let line = line.push(count).push(has_arrow.then(|| space().width(20))).align_y(Center);
+        let line = line.push(has_arrow.then(|| space().width(20))).align_y(Center);
         let enter = match self.hubs.lives.get(index).filter(|_| has_signs) {
             Some(live) => self.entry(live, of, line, is_mine),
             None => plain(line, is_mine),
@@ -1125,8 +1158,11 @@ impl<'a> HubView<'a> {
             container(arrow).align_right(Fill).center_y(Fill).padding(Padding::ZERO.right(3))
         });
         let enter = iced::widget::stack![enter].push(arrow);
+        let chat = send(HubMessage::OpenVoiceChat(index, voice.id));
+        let place = (if has_arrow { 28.0 } else { 10.0 }, sign.is_some());
+        let pinned = |row| counted(row, count, chat, place);
         if talk.is_none() || is_free {
-            return enter.into();
+            return pinned(enter.into());
         }
         // Só com o mouse em cima do canal, como as outras coisas que quase não se usam.
         let open = button(iced::widget::center(mark(Icon::Chat, 14.0)))
@@ -1138,7 +1174,7 @@ impl<'a> HubView<'a> {
         let open = hinted(open, self.t.hub.open_chat);
         let open = container(open).align_right(Fill).center_y(Fill);
         let right = if has_arrow { 30.0 } else { 3.0 };
-        iced::widget::hover(enter, open.padding(Padding::ZERO.right(right)))
+        pinned(iced::widget::hover(enter, open.padding(Padding::ZERO.right(right))))
     }
 
     /// Um canal na lista, com a imagem dele atrás do nome, se tiver.
@@ -1320,25 +1356,19 @@ impl<'a> HubView<'a> {
             }
             let rows = found.iter().enumerate().map(|(at, said)| {
                 let channel = live.state.channel(said.post.channel);
-                self.said(live, (at, said), channel.map(|it| it.name.as_str()), false)
+                let turn =
+                    Turn { follows: false, is_last: true, widest: chat::widest(chat::WIDEST) };
+                let name = channel.map_or("…", |it| it.name.as_str());
+                self.said(live, (at, said), Some(name), turn)
             });
             let list = column![self.found_head(live, found.len())].extend(rows);
             let list = list.push(self.older_found(live)).spacing(8);
             return scroll(container(list).padding(16));
         }
         let pages = live.channel.and_then(|id| live.state.pages.get(&id));
-        let unsent =
-            live.state.unsent.iter().filter(|(_, post)| Some(post.channel) == live.channel);
-        let unsent: Vec<_> = unsent
-            .map(|(_, post)| {
-                let head = caption(t.unsent).style(theme::tinted(|c| c.warning));
-                let words = text(&post.text).size(13).wrapping(text::Wrapping::WordOrGlyph);
-                let bubble = container(column![head, words].spacing(3));
-                bubble.padding([8, 10]).width(Fill).style(theme::panel).into()
-            })
-            .collect();
         let all = pages.map_or(&[][..], |pages| &pages.all);
-        if all.is_empty() && unsent.is_empty() {
+        let is_unsent = |post: &nekoyobu_hub::Post| Some(post.channel) == live.channel;
+        if all.is_empty() && !live.state.unsent.iter().any(|(_, post)| is_unsent(post)) {
             if pages.is_none_or(|pages| !pages.ready) {
                 return self.waiting(saved, live, true);
             }
@@ -1346,6 +1376,25 @@ impl<'a> HubView<'a> {
             let name = name.map(|channel| (t.start_of)(&shorten(&channel.name, 32)));
             return super::sheet::nothing(Icon::Chat, name, t.empty);
         }
+        iced::widget::responsive(move |size| self.talked(live, size)).into()
+    }
+
+    /// A conversa do canal, em balões: os meus à direita.
+    fn talked(self, live: &'a HubLive, size: iced::Size) -> Element<'a, Message> {
+        const SIDES: f32 = 16.0;
+        let t = &self.t.hub;
+        let pages = live.channel.and_then(|id| live.state.pages.get(&id));
+        let all = pages.map_or(&[][..], |pages| &pages.all);
+        let widest = chat::widest(size.width - 2.0 * SIDES - FACE - 10.0);
+        let unsent =
+            live.state.unsent.iter().filter(|(_, post)| Some(post.channel) == live.channel);
+        let unsent = unsent.map(|(_, post)| {
+            let words = text(&post.text).size(13).wrapping(text::Wrapping::WordOrGlyph);
+            let bubble = chat::bubble(words, Whose::Mine, (true, true), None, widest);
+            let note = caption(t.unsent).style(theme::tinted(|c| c.warning));
+            let sent = column![bubble, note].spacing(3).align_x(iced::Alignment::End);
+            container(sent).align_right(Fill).into()
+        });
         let older = pages.is_some_and(|pages| pages.more).then(|| {
             let older = small(t.older, Kind::Secondary, theme::MEDIUM);
             container(older.on_press(send(HubMessage::Older))).center_x(Fill)
@@ -1353,27 +1402,38 @@ impl<'a> HubView<'a> {
         // Quem atende e escolheu uma pessoa só vê a conversa com ela.
         let only = live.only();
         let is_in = |said: &Said| only.is_none() || said.whose.is_none() || said.whose == only;
-        let rows = all.iter().enumerate().filter(|(_, said)| is_in(said));
+        let rows: Vec<_> = all.iter().enumerate().filter(|(_, said)| is_in(said)).collect();
         // O que alguém diz de uma vez fica junto, com o nome e a foto só no começo.
-        let mut groups: Vec<Vec<_>> = Vec::new();
+        let day = |said: &Said| chat::day_of(said.post.at / 1000);
+        let mut follows = vec![false; rows.len()];
         let mut first: Option<&Said> = None;
-        for (at, said) in rows {
-            let calls_me = self.calls_me(live, said);
-            let follows = !calls_me && first.is_some_and(|first| goes_with(said, first));
-            let view = self.said(live, (at, said), None, follows);
-            match groups.last_mut().filter(|_| follows) {
-                Some(group) => group.push(view),
-                None => {
-                    first = (!calls_me).then_some(said);
-                    groups.push(vec![view]);
-                }
+        for (at, (_, said)) in rows.iter().enumerate() {
+            let is_same = first.is_some_and(|it| goes_with(said, it) && day(said) == day(it));
+            follows[at] = is_same;
+            if !is_same {
+                first = Some(said);
             }
         }
-        let groups = groups.into_iter().map(|group| column(group).into());
-        let list = column![].push(older).extend(groups).extend(unsent).spacing(12);
+        let mut parts: Vec<Element<'a, Message>> = Vec::new();
+        let mut group = Vec::new();
+        for (at, (place, said)) in rows.iter().enumerate() {
+            if at == 0 || day(said) != day(rows[at - 1].1) {
+                parts.push(chat::day_line(chat::day_name(self.t, day(said))));
+            }
+            let is_last = follows.get(at + 1) != Some(&true);
+            let turn = Turn { follows: follows[at], is_last, widest };
+            group.push(self.said(live, (*place, said), None, turn));
+            if is_last {
+                let all = std::mem::take(&mut group);
+                parts.push(column(all).spacing(chat::NEAR).into());
+            }
+        }
+        let list = column![].push(older).extend(parts).extend(unsent).spacing(chat::FAR);
+        let list = container(list.max_width(chat::WIDEST)).center_x(Fill).padding(SIDES);
+        // Com pouco escrito, fica embaixo, perto do campo de escrever.
+        let list = row![space().width(1).height(size.height), list].align_y(iced::Bottom);
         // Presa embaixo: a mensagem nova aparece, a não ser que a pessoa esteja lendo acima.
-        let list = rolling(container(list).padding(16));
-        glide(list.anchor_bottom().width(Fill).height(Fill))
+        glide(rolling(list).anchor_bottom().width(Fill).height(Fill))
     }
 
     fn said(
@@ -1381,84 +1441,101 @@ impl<'a> HubView<'a> {
         live: &'a HubLive,
         (at, said): (usize, &'a Said),
         channel: Option<&'a str>,
-        follows: bool,
+        turn: Turn,
     ) -> Element<'a, Message> {
         let index = live.state.members.iter().position(|it| it.key == said.author);
         let known = index.and_then(|index| live.state.members.get(index));
         let name = known.map_or(said.name.as_str(), |member| member.name.as_str());
-        let who = text(shorten(name, 24)).size(13).font(fonts::BOLD);
-        // Na cor do primeiro cargo.
-        let color = known.and_then(|member| grades_of(live, member).next());
-        let who = match color {
-            Some(grade) => who.style(theme::grade(grade.color)),
-            None => who,
-        };
-        // A que a própria pessoa escolheu vale mais.
-        let who = super::more::colored(who, known);
-        let place = channel.map(|name| caption(format!("# {name}")));
-        let edited = said.edit.as_ref().map(|_| {
-            // Sem o nome em cima, a marca vai para o lado.
-            let words: Element<'a, Message> = if follows {
-                super::icons::icon(Icon::Pencil, 11.0, |c| c.secondary).into()
-            } else {
-                caption(format!("({})", self.t.hub.edited)).into()
-            };
-            let words = iced::widget::mouse_area(words)
-                .on_press(send(HubMessage::ShowEdits(said.id)))
-                .interaction(iced::mouse::Interaction::Pointer);
-            hint::hint(words, self.t.hub.edits, hint::Side::Above)
-        });
+        let is_bot = known.is_some_and(|member| member.bot);
+        // Entre os achados de uma busca, cada um diz de quem é e onde está.
+        let is_mine = Some(said.author) == self.me && channel.is_none();
         let line = live.talk.chat.lines.get(at);
         let line = line.filter(|line| i64::from(line.number) == said.id);
         let is_copied = line.is_some_and(|line| live.talk.chat.is_copied(line));
-        let moment = if is_copied { self.t.room.copied.to_owned() } else { when(said.post.at) };
-        let pinned = said.pinned.then(|| super::icons::icon(Icon::Pin, 11.0, |c| c.accent));
-        let tag = bot_tag(self.t, known.is_some_and(|member| member.bot));
-        let (head, side) = if follows {
-            let copied = is_copied.then(|| super::icons::icon(Icon::Check, 11.0, |c| c.accent));
-            let marks = row![].push(copied).push(edited).push(pinned).spacing(3);
-            let side = container(marks.align_y(Center)).align_right(FACE);
-            (None, side.padding(Padding::ZERO.top(3)).into())
-        } else {
-            let head = row![known_by(who, said.author)].push(tag).push(caption(moment));
-            let head = head.push(edited).push(pinned).push(place).spacing(8).align_y(Center);
-            let face = self.face(index.unwrap_or(0), said.author, name, FACE);
-            (Some(head), known_by(face, said.author))
+        let moment = match channel {
+            _ if is_copied => self.t.room.copied.to_owned(),
+            Some(_) => when(said.post.at),
+            None => time(said.post.at),
         };
-        let poll = said.post.poll.as_ref().map(|poll| self.poll(live, said, poll));
-        let inside = line.zip(live.state.key).map(|(line, key)| {
-            let view = self.chat(live);
-            let words = (!line.text.is_empty() && poll.is_none()).then(|| {
-                let words = container(view.words(at, line)).width(Fill);
-                iced::widget::mouse_area(words)
-                    .on_press(Message::Chat(ChatMessage::Copy(at)))
-                    .interaction(iced::mouse::Interaction::Pointer)
-            });
-            let files = (!line.files.is_empty()).then(|| {
-                let files = container(view.files().cards(&line.files)).max_width(WIDE);
-                let shown = line.files.iter().filter(|file| file.picture.is_some());
-                let shown: Vec<_> = shown.map(|file| file.id).collect();
-                seen(files.into(), key, shown)
-            });
-            let content = column![].push(words).push(files).spacing(6);
-            Element::from(content).map(move |message| to_other(Other::Hub(key), message))
+        let head = (!is_mine && !turn.follows).then(|| {
+            let who = text(shorten(name, 24)).size(13).font(fonts::BOLD);
+            // Na cor do primeiro cargo. A que a própria pessoa escolheu vale mais.
+            let color = known.and_then(|member| grades_of(live, member).next());
+            let who = match color {
+                Some(grade) => who.style(theme::grade(grade.color)),
+                None => who,
+            };
+            let who = known_by(super::more::colored(who, known), said.author);
+            let place = channel.map(|name| caption(format!("# {name}")));
+            let head = row![who].push(bot_tag(self.t, is_bot)).push(caption(moment.clone()));
+            head.push(place).spacing(8).align_y(Center)
         });
-        let quoted = self.quoted(live, said);
-        let whose = self.whose(live, said);
-        let reactions = self.reactions(live, said);
-        let content = column![].push(quoted).push(head).push(whose).push(inside).push(poll);
-        let content = content.push(reactions);
-        let content = content.spacing(4).width(Fill);
-        let line = row![side, content].spacing(10);
-        let line: Element<'a, Message> = if follows {
-            // Da altura das opções que aparecem com o mouse em cima.
-            container(line).padding([4, 0]).into()
-        } else if self.calls_me(live, said) {
-            container(line).padding(8).style(theme::alert(|c| c.accent)).into()
+        let edited = said.edit.as_ref().map(|_| {
+            let mark = caption(format!("({})", self.t.hub.edited)).size(11);
+            let mark = iced::widget::mouse_area(mark)
+                .on_press(send(HubMessage::ShowEdits(said.id)))
+                .interaction(iced::mouse::Interaction::Pointer);
+            hint::hint(mark, self.t.hub.edits, hint::Side::Above)
+        });
+        let copied = (is_copied && turn.follows && !is_mine)
+            .then(|| super::icons::icon(Icon::Check, 11.0, |c| c.accent));
+        let pinned = said.pinned.then(|| super::icons::icon(Icon::Pin, 11.0, |c| c.accent));
+        let has_marks = edited.is_some() || copied.is_some() || pinned.is_some();
+        let marks = row![].push(copied).push(edited).push(pinned).spacing(4).align_y(Center);
+        let marks = has_marks.then_some(marks);
+
+        let whose = if self.calls_me(live, said) {
+            Whose::Calling
+        } else if is_mine {
+            Whose::Mine
+        } else if is_bot {
+            Whose::Bot
         } else {
-            line.into()
+            Whose::Theirs
         };
-        self.acted(line, live, said.id)
+        let poll = said.post.poll.as_ref();
+        let poll =
+            poll.map(|poll| container(self.poll(live, said, poll)).width(turn.widest.min(WIDE)));
+        let key = live.state.key;
+        let has_words = line.is_some_and(|line| !line.text.is_empty()) && poll.is_none();
+        let words = line.zip(key).filter(|_| has_words).map(|(line, key)| {
+            let words = iced::widget::mouse_area(self.chat(live).words(at, line))
+                .on_press(Message::Chat(ChatMessage::Copy(at)))
+                .interaction(iced::mouse::Interaction::Pointer);
+            Element::from(words).map(move |message| to_other(Other::Hub(key), message))
+        });
+        let (quoted, kept) = (self.quoted(live, said), self.whose(live, said));
+        let has_bubble = words.is_some() || quoted.is_some() || kept.is_some();
+        let spoken = has_bubble.then(|| {
+            let inside = column![].push(quoted).push(kept).push(words).spacing(5);
+            let when = (is_mine && turn.is_last).then(|| moment.clone());
+            chat::bubble(inside, whose, (is_mine, turn.is_last), when, turn.widest)
+        });
+        let files = line.zip(key).filter(|(line, _)| !line.files.is_empty());
+        let files = files.map(|(line, key)| {
+            let files = container(self.chat(live).files().cards(&line.files)).max_width(WIDE);
+            let shown = line.files.iter().filter(|file| file.picture.is_some());
+            let shown: Vec<_> = shown.map(|file| file.id).collect();
+            let files = seen(files.into(), key, shown);
+            files.map(move |message| to_other(Other::Hub(key), message))
+        });
+        let side = if is_mine { iced::Alignment::End } else { iced::Alignment::Start };
+        let body = column![].push(spoken).push(files).push(poll).push(self.reactions(live, said));
+        let body = body.spacing(chat::NEAR).align_x(side);
+        let body = if is_mine { row![].push(marks).push(body) } else { row![body].push(marks) };
+        let body = speech(body.spacing(6).align_y(Center), self.acts(live, said.id), is_mine);
+        let content = column![].push(head).push(body).spacing(5);
+        let line = if is_mine {
+            container(content)
+        } else {
+            let face: Element<'a, Message> = if turn.follows {
+                space().width(FACE).into()
+            } else {
+                known_by(self.face(index.unwrap_or(0), said.author, name, FACE), said.author)
+            };
+            container(row![face, content].spacing(10))
+        };
+        menu::spot(line.width(Fill), Target::Post(said.id))
     }
 
     /// Alguém me marcou, ou respondeu a mim.
@@ -1480,7 +1557,9 @@ impl<'a> HubView<'a> {
             width: WIDE,
             members: &live.state.members,
             dark: self.home.dark,
-            pair: None,
+            is_large: false,
+            friend_face: None,
+            portraits: None,
         }
     }
 
