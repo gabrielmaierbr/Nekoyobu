@@ -422,6 +422,14 @@ impl Medals {
     pub fn take(&mut self, mint: &Mint, id: &str, award: Award, now: u64) -> bool {
         self.of_id(id).contains(&award) && self.sign(mint, award, String::new(), now)
     }
+
+    /// O mesmo, sem saber de quem é, na notícia que se conta aos outros. `None` se a chave não pode, ou se
+    /// ela é para sempre.
+    pub fn free(&mut self, mint: &Mint, award: Award, now: u64) -> Option<Tidings> {
+        let is_free = self.sign(mint, award, String::new(), now);
+        let medal = self.all.get(&award).filter(|_| is_free)?.clone();
+        Some(Tidings { medals: vec![medal], ..Tidings::default() })
+    }
 }
 
 #[cfg(test)]
@@ -578,6 +586,24 @@ mod tests {
         assert_eq!(theirs.shown(ana).len(), 2);
         // De volta à vista.
         assert!(mine.hide(ana, Vec::new(), 1, &sign) && mine.shown(ana).len() == 2);
+    }
+
+    /// Liberar um número não exige saber de quem é, e quem ouve a notícia o tem livre de novo.
+    #[test]
+    fn a_number_is_freed_without_knowing_whose_it_is() {
+        let (master, mint, mut mine) = mints(None);
+        assert_eq!(mine.give(&mint, ANA, FIRST, 5), Some(first(1)));
+        let mut theirs = Medals::under(master.public());
+        assert!(tell(&mut theirs, &mine) && theirs.of_id(ANA) == [first(1)]);
+        // Outro computador, que não conhece ninguém, só com a chave.
+        let mut tool = Medals::under(master.public());
+        assert!(tell(&mut tool, &mine));
+        tool.all.clear();
+        let news = tool.free(&mint, first(1), 9).unwrap();
+        assert!(theirs.learn(news) && theirs.of_id(ANA).is_empty());
+        assert_eq!(theirs.give(&mint, LEO, FIRST, 10), Some(first(1)));
+        let (_, stranger, _) = mints(None);
+        assert!(tool.free(&stranger, first(2), 9).is_none());
     }
 
     /// As que vêm com o programa são para sempre.

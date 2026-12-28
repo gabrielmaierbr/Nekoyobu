@@ -14,7 +14,7 @@ use aws_lc_rs::digest::{Context, SHA256};
 use nekoyobu_protocol::{Linked, Mood, PublicKey, Roster};
 
 use crate::doors::{Circles, Proposal};
-use crate::extra::Category;
+use crate::extra::{Category, line_up, move_room};
 use crate::justice::{Order, Sentence};
 use crate::line::Packet;
 use crate::{
@@ -137,6 +137,8 @@ pub struct State {
     pub sounds: Vec<Sound>,
     /// Os grupos de canais, na ordem.
     pub categories: Vec<Category>,
+    /// A ordem de todos os canais. `None` em um servidor de antes da 0.30.0, que não os mistura.
+    pub rooms: Option<Vec<Sign>>,
     /// As denúncias em aberto, a quem cuida das mensagens.
     pub reports: Vec<Report>,
     /// Os pedidos para separar canais, e os que não vejo. Só para a administração.
@@ -175,6 +177,43 @@ pub struct State {
 }
 
 impl State {
+    /// Todos os canais que vejo, na ordem em que aparecem.
+    pub fn line_up(&self) -> Vec<Sign> {
+        let (texts, voices) = (self.channels.iter(), self.voices.iter());
+        let order = self.rooms.as_deref().unwrap_or_default();
+        line_up(order, texts.map(|it| it.id), voices.map(|it| it.id))
+    }
+
+    /// Já põe este canal antes do outro, ou no fim, e devolve o que pedir ao servidor. Um de antes da
+    /// 0.30.0 não mistura os tipos: vale o lugar entre os do mesmo.
+    pub fn move_room(&mut self, room: Sign, before: Option<Sign>) -> Option<Ask> {
+        let mut all = self.line_up();
+        if !move_room(&mut all, room, before) {
+            return None;
+        }
+        let place = |of: Sign| all.iter().position(|it| *it == of);
+        self.channels.sort_by_key(|it| place(Sign::Text(it.id)));
+        self.voices.sort_by_key(|it| place(Sign::Voice(it.id)));
+        if self.rooms.is_some() {
+            self.rooms = Some(all);
+            return Some(Ask::MoveRoom { room, before });
+        }
+        let mut after = all.iter().skip_while(|it| **it != room).skip(1);
+        match room {
+            Sign::Server => None,
+            Sign::Text(id) => {
+                let before =
+                    after.find_map(|it| if let Sign::Text(id) = it { Some(*id) } else { None });
+                Some(Ask::MoveChannel { id, before })
+            }
+            Sign::Voice(id) => {
+                let before =
+                    after.find_map(|it| if let Sign::Voice(id) = it { Some(*id) } else { None });
+                Some(Ask::MoveVoice { id, before })
+            }
+        }
+    }
+
     /// Quantas pessoas estão aqui. Um bot não é uma.
     pub fn online(&self) -> usize {
         self.members.iter().filter(|member| member.online && !member.bot).count()
@@ -698,6 +737,7 @@ impl Worker {
             }
             Tell::Sounds(all) => state.sounds = all,
             Tell::Categories(all) => state.categories = all,
+            Tell::Rooms(all) => state.rooms = Some(all),
             Tell::Played { id, by } => {
                 let _ = self.tells.send(Event::Played(id, by));
             }
@@ -1051,4 +1091,31 @@ pub fn download(
     }
     std::fs::rename(&partial, path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(id: i64) -> Channel {
+        let name = String::new();
+        let (keep_days, access, slow, mode, circle, locked) = (None, None, None, None, None, None);
+        Channel { id, name, keep_days, last: 0, access, slow, mode, circle, locked }
+    }
+
+    /// Um servidor de antes da 0.30.0 só ouve o lugar entre os do mesmo tipo.
+    #[test]
+    fn an_old_server_is_asked_what_it_understands() {
+        let mut state = State { channels: [1, 2, 3].map(text).to_vec(), ..State::default() };
+        let asked = state.move_room(Sign::Text(3), Some(Sign::Text(1)));
+        assert!(matches!(asked, Some(Ask::MoveChannel { id: 3, before: Some(1) })));
+        assert_eq!(state.line_up(), [3, 1, 2].map(Sign::Text));
+        let asked = state.move_room(Sign::Text(1), None);
+        assert!(matches!(asked, Some(Ask::MoveChannel { id: 1, before: None })));
+        state.rooms = Some(Vec::new());
+        let asked = state.move_room(Sign::Text(1), Some(Sign::Text(2)));
+        let wanted = (Sign::Text(1), Some(Sign::Text(2)));
+        assert!(matches!(asked, Some(Ask::MoveRoom { room, before }) if (room, before) == wanted));
+        assert!(state.move_room(Sign::Text(9), None).is_none());
+    }
 }

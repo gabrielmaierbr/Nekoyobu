@@ -159,9 +159,10 @@ pub enum HubMessage {
     MoveCategory(i64, Option<i64>),
     /// Em um servidor da lista, põe este canal em uma categoria, ou fora de todas.
     Place(usize, Sign, Option<i64>),
-    /// Recolhe ou abre este canal de voz do servidor da lista. `None`: todos.
-    Shut(usize, Option<i64>),
-    /// Abre ou fecha uma categoria na lista de canais.
+    /// Esconde ou mostra as pessoas deste canal de voz do servidor da lista.
+    Shut(usize, i64),
+    /// Abre ou fecha uma categoria na lista de canais, ou os que não estão em nenhuma:
+    /// [`SavedServer::TEXTS`] e [`SavedServer::VOICES`].
     Fold(usize, i64),
     NewGrade(String),
     AddGrade,
@@ -194,8 +195,7 @@ pub enum HubMessage {
     /// Destrava os canais deste servidor para arrastar, ou trava.
     Arrange(Option<usize>),
     /// No servidor à vista, põe este canal antes do outro, ou no fim.
-    MoveChannel(i64, Option<i64>),
-    MoveVoice(i64, Option<i64>),
+    MoveRoom(Sign, Option<Sign>),
     /// Leva alguém a este canal de voz do servidor da lista.
     Carry(usize, PublicKey, i64),
     /// O mesmo, com a transmissão dela no ar ou não.
@@ -232,17 +232,6 @@ pub enum HubMessage {
     },
     /// Sai deste servidor da lista, ou só o tira dela, se não estou nele.
     LeaveFrom(usize),
-}
-
-/// Põe um item antes de outro, ou no fim.
-fn put<T>(all: &mut Vec<T>, id_of: impl Fn(&T) -> i64, id: i64, before: Option<i64>) {
-    if before == Some(id) {
-        return;
-    }
-    let Some(at) = all.iter().position(|it| id_of(it) == id) else { return };
-    let item = all.remove(at);
-    let to = all.iter().position(|it| Some(id_of(it)) == before).unwrap_or(all.len());
-    all.insert(to, item);
 }
 
 /// Um quadro por cima da tela em que a pessoa está.
@@ -1503,15 +1492,11 @@ impl App {
                 }
             }
             HubMessage::Shut(index, id) => {
-                let Some(live) = self.hubs.lives.get(index) else { return Task::none() };
-                let all: Vec<_> = live.state.voices.iter().map(|voice| voice.id).collect();
                 let shut = &mut self.settings.servers[index].shut;
-                match id {
-                    Some(id) if shut.contains(&id) => shut.retain(|it| *it != id),
-                    Some(id) => shut.push(id),
-                    // Todos de uma vez: se já estão recolhidos, abre todos.
-                    None if all.iter().all(|id| shut.contains(id)) => shut.clear(),
-                    None => *shut = all,
+                if shut.contains(&id) {
+                    shut.retain(|it| *it != id);
+                } else {
+                    shut.push(id);
                 }
                 self.persist();
             }
@@ -1602,11 +1587,11 @@ impl App {
             }
             HubMessage::Shuffle(from, before) => self.shuffle(from, before),
             HubMessage::Arrange(index) => (self.hubs.arranging, self.menu) = (index, None),
-            HubMessage::MoveChannel(id, before) => {
-                ask(self, Ask::MoveChannel { id, before });
+            HubMessage::MoveRoom(room, before) => {
                 // Já aparece no lugar novo. O que o servidor responder é o que vale.
                 if let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index)) {
-                    put(&mut live.state.channels, |it| it.id, id, before);
+                    let wanted = live.state.move_room(room, before);
+                    wanted.into_iter().for_each(|ask| live.ask(ask));
                 }
             }
             HubMessage::Carry(index, key, channel) => {
@@ -1703,12 +1688,6 @@ impl App {
             }
             HubMessage::TooOld => {
                 self.news = Topic::Trouble.tell(self.t().hub.too_old);
-            }
-            HubMessage::MoveVoice(id, before) => {
-                ask(self, Ask::MoveVoice { id, before });
-                if let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index)) {
-                    put(&mut live.state.voices, |it| it.id, id, before);
-                }
             }
             HubMessage::Leave { erase } => {
                 if let Some(index) = shown {
@@ -2519,12 +2498,21 @@ mod tests {
         let state = &ana.hubs.lives[0].state;
         let (first, second) = (state.channels[0].id, state.channels[1].id);
         let voice = state.voices[0].id;
-        press(&mut ana, HubMessage::MoveChannel(second, Some(first)));
-        press(&mut ana, HubMessage::MoveVoice(voice, None));
+        let (first, second) = (Sign::Text(first), Sign::Text(second));
+        press(&mut ana, HubMessage::MoveRoom(second, Some(first)));
+        press(&mut ana, HubMessage::MoveRoom(Sign::Voice(voice), None));
         let wanted = ["jogos", "geral", "jogos", "voz"];
         assert_eq!(order(&ana), wanted, "na hora");
         until([&mut ana, &mut leo], "chegar", |ana, leo| {
             [ana, leo].iter().all(|it| order(it) == wanted)
+        });
+        // O de voz entre os de texto.
+        press(&mut ana, HubMessage::MoveRoom(Sign::Voice(voice), Some(first)));
+        let line = |app: &App| app.hubs.lives[0].state.line_up();
+        let mixed = line(&ana);
+        assert_eq!(mixed[..3], [second, Sign::Voice(voice), first]);
+        until([&mut ana, &mut leo], "misturar", |ana, leo| {
+            [ana, leo].iter().all(|it| line(it) == mixed)
         });
         // Esc trava, sem sair da página. Ir a outro lugar também.
         let _ = ana.escape();

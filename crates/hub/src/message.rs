@@ -90,6 +90,7 @@ impl Letter {
 }
 
 impl Hello {
+    /// 10: canais de texto e de voz em uma ordem só. Desde a 0.30.0.
     /// 9: a imagem parada de quem transmite a tela. Desde a 0.25.0.
     /// 8: mensagens fechadas, à espera de quem não está aqui. Desde a 0.24.0.
     /// 7: o som ao vivo de um bot. Desde a 0.22.0.
@@ -99,7 +100,7 @@ impl Hello {
     /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.18.0.
     /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
-    pub const LEVEL: u32 = 9;
+    pub const LEVEL: u32 = 10;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -908,6 +909,11 @@ pub enum Ask {
         id: i64,
         before: Option<i64>,
     },
+    /// O mesmo, com texto e voz em uma ordem só. Desde a 0.30.0, e só se veio [`Tell::Rooms`].
+    MoveRoom {
+        room: Sign,
+        before: Option<Sign>,
+    },
     /// Leva quem está em um canal de voz a outro. Desde a 0.15.2.
     Carry {
         key: PublicKey,
@@ -1263,6 +1269,8 @@ pub enum Tell {
     },
     /// Só os canais que a pessoa vê.
     Categories(Vec<Category>),
+    /// A ordem de todos os canais que a pessoa vê. Só para programas de nível 10. Ver [`line_up`].
+    Rooms(Vec<Sign>),
     /// Alguém tocou um som do grupo no canal de voz em que estou.
     Played {
         id: i64,

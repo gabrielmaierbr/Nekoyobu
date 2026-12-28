@@ -260,6 +260,47 @@ fn sounds_are_played_and_added_from_the_call() {
     assert!(widths.all(|width| (width - first).abs() < 0.5));
 }
 
+/// Na lista de amigos, os tempos de jogo terminam todos no mesmo lugar, com nome curto ou comprido, com ou
+/// sem algo por ler. Em uma chamada, também com quem já está nela.
+#[test]
+fn times_played_line_up_on_the_right() {
+    let t = Language::PortugueseBrazil.texts();
+    let ago = |minutes: u64| {
+        let ago = std::time::Duration::from_secs(minutes * 60 + 5);
+        std::time::Instant::now().checked_sub(ago).unwrap()
+    };
+    let (mut circle, _) = playing_circle("League of Legends (TM) Client");
+    let mut play = |key: u8, name: &str, minutes| {
+        let live = circle.lives.get_mut(&PublicKey([key; 32])).unwrap();
+        let game = Playing { name: name.into(), since: ago(minutes), icon: None };
+        live.snapshot.people[0].playing = Some(game);
+        live.talk.chat.unread
+    };
+    let unread = [play(1, "Hades", 9), play(2, "League of Legends (TM) Client", 113)];
+    assert!(unread[0] == 0 && unread[1] > 0, "só um tem o que ler: {unread:?}");
+    let person = |key: u8| nekoyobu_network::Person {
+        identity: Some(PublicKey([key; 32])),
+        ..person(PeerId(9), "Leo")
+    };
+    let (alone, together) = (Vec::new(), vec![person(1)]);
+    for (can_invite, here) in [(false, &alone), (true, &alone), (true, &together)] {
+        let friends = FriendsView { can_invite, here, ..friends(t, &circle) };
+        let mut screen = simulate(Home { friends, ..home(t) }.view(), USUAL);
+        let mut end = |time: &str| {
+            let bounds = screen.find(time).unwrap().visible_bounds().unwrap();
+            bounds.x + bounds.width
+        };
+        let ends = [end("9 min"), end("1 h 53 min")];
+        assert!((ends[0] - ends[1]).abs() < 0.5, "{ends:?} {can_invite}");
+        if std::env::var_os("FOTOS").is_some() && !can_invite {
+            let folder =
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+            let shot = screen.snapshot(&theme::new(Tone::Oled)).unwrap();
+            assert!(shot.matches_image(folder.join("jogo-alinhado")).unwrap());
+        }
+    }
+}
+
 /// O volume dos sons do servidor é só dele, no painel da chamada e nas Preferências.
 #[test]
 fn server_sounds_have_their_own_volume() {
@@ -287,7 +328,7 @@ fn the_time_played_stays_inside_the_line() {
     let since = std::time::Instant::now().checked_sub(hours).unwrap_or_else(|| playing().since);
     let bounds = |name: &str, width: f32| {
         let game = Playing { name: name.into(), since, ..playing().clone() };
-        let line = super::friends::playing_line(&game, Some(&game_icon()), true);
+        let line = super::friends::playing_line(&game, Some(&game_icon()), true, false);
         let line = iced::widget::container(line).width(width);
         let mut screen = simulate(line.into(), USUAL);
         let time = super::friends::played(&game);
@@ -727,6 +768,31 @@ fn sorted_hub() -> (Vec<SavedServer>, Hubs) {
     (servers, hubs)
 }
 
+/// Voz recolhe os canais de voz como uma categoria, com imagem de fundo ou não: só sobra onde há gente. O
+/// título continua ali, com quantos são, para abrir de novo.
+#[test]
+fn voice_channels_fold_under_their_title() {
+    let t = Language::PortugueseBrazil.texts();
+    let (mut servers, mut hubs) = hub(nekoyobu_hub::Role::Member);
+    hubs.page = Some(HubPage::Talk(0));
+    let title = format!("{} · 2", t.hub.voices.to_uppercase());
+    let has = |servers: &[SavedServer], hubs: &Hubs, name: &str| {
+        let page = hub_view(t, servers, hubs).view(HubPage::Talk(0));
+        simulate(page, USUAL).find(name).is_ok()
+    };
+    assert!(has(&servers, &hubs, "voz") && has(&servers, &hubs, "jogos"));
+    servers[0].folded = vec![SavedServer::VOICES];
+    assert!(has(&servers, &hubs, "voz") && !has(&servers, &hubs, "jogos"), "só onde há gente");
+    assert!(has(&servers, &hubs, "# memes"), "os de texto não mudam");
+    for voice in &mut hubs.lives[0].state.voices {
+        voice.people.clear();
+    }
+    assert!(!has(&servers, &hubs, "voz") && has(&servers, &hubs, &title));
+    let page = hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
+    let sent = click(page, USUAL, &title);
+    assert!(matches!(sent[..], [Message::Hub(HubMessage::Fold(0, SavedServer::VOICES))]));
+}
+
 /// O título abre e fecha, uma fechada ainda mostra onde há gente, e cada canal muda pelo menu.
 #[test]
 fn categories_fold_and_channels_move_between_them() {
@@ -841,9 +907,13 @@ fn a_voice_channel_hides_who_is_in_it() {
                 matches!(sent[..], [Message::Hub(HubMessage::JoinVoice(0, id))] if id == voice)
             );
             let sent = click(list(), USUAL, &format!("{} · 2", t.hub.voices.to_uppercase()));
-            assert!(matches!(sent[..], [Message::Hub(HubMessage::Shut(0, None))]), "{sent:?}");
+            assert!(
+                matches!(sent[..], [Message::Hub(HubMessage::Fold(0, SavedServer::VOICES))]),
+                "{sent:?}"
+            );
             let by_key = keyboard::sent_by(list(), USUAL);
-            let is_arrow = |it: &Message| matches!(it, Message::Hub(HubMessage::Shut(0, Some(id))) if *id == voice);
+            let is_arrow =
+                |it: &Message| matches!(it, Message::Hub(HubMessage::Shut(0, id)) if *id == voice);
             assert!(by_key.iter().any(is_arrow));
             let label = if is_shut { t.hub.voice_open } else { t.hub.voice_shut };
             let view = hub_view(t, &servers, &hubs);
@@ -1929,16 +1999,25 @@ fn channels_are_dragged_to_a_new_place() {
         play(&hubs, &steps)
     };
     let sent = drag(first, (last.0, last.1 + 40.0));
-    assert!(matches!(sent[..], [Message::Hub(HubMessage::MoveChannel(1, None))]), "{sent:?}");
+    let moved = |sent: &[Message]| match sent {
+        [Message::Hub(HubMessage::MoveRoom(room, before))] => Some((*room, *before)),
+        _ => None,
+    };
+    let (text, voz) = (Sign::Text, Sign::Voice(1));
+    // Logo acima do canal de voz, que está na mesma lista.
+    assert_eq!(moved(&sent), Some((text(1), Some(voz))));
     let sent = drag(last, (first.0, first.1 - 6.0));
-    assert!(matches!(sent[..], [Message::Hub(HubMessage::MoveChannel(3, Some(1)))]), "{sent:?}");
+    assert_eq!(moved(&sent), Some((text(3), Some(text(1)))));
     // Mesmo com o mouse já fora da lista.
     let sent = drag(last, (900.0, first.1 - 6.0));
-    assert!(matches!(sent[..], [Message::Hub(HubMessage::MoveChannel(3, Some(1)))]), "{sent:?}");
+    assert_eq!(moved(&sent), Some((text(3), Some(text(1)))));
     assert!(drag(first, (first.0, first.1 + 12.0)).is_empty(), "no mesmo lugar");
     let voice = place(&hubs, "voz");
     let sent = drag(voice, (voice.0, voice.1 + 300.0));
-    assert!(matches!(sent[..], [Message::Hub(HubMessage::MoveVoice(1, None))]), "{sent:?}");
+    assert!(sent.is_empty() || moved(&sent) == Some((voz, None)), "{sent:?}");
+    let sent = drag(voice, (voice.0, first.1 + 30.0));
+    assert_eq!(moved(&sent).map(|it| it.0), Some(voz), "entre os de texto: {sent:?}");
+    assert!(matches!(moved(&sent), Some((_, Some(Sign::Text(_))))), "{sent:?}");
     let view = hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
     let sent = click(view, USUAL, t.hub.lock_places);
     assert!(matches!(sent[..], [Message::Hub(HubMessage::Arrange(None))]), "{sent:?}");
@@ -2731,14 +2810,15 @@ fn friends_channels_and_members_can_be_found() {
     circle.seek = "ninguém assim".into();
     assert!(has(&circle, t.friends.nobody));
 
-    let (servers, mut hubs) = hub(nekoyobu_hub::Role::Member);
+    let (mut servers, mut hubs) = hub(nekoyobu_hub::Role::Member);
     hubs.page = Some(HubPage::Talk(0));
-    let has = |hubs: &Hubs, name: &str| {
-        let page = hub_view(t, &servers, hubs).view(HubPage::Talk(0));
+    let open = |servers: &[SavedServer], hubs: &Hubs, name: &str| {
+        let page = hub_view(t, servers, hubs).view(HubPage::Talk(0));
         simulate(page, USUAL).find(name).is_ok()
     };
-    assert!(has(&hubs, "# geral") && has(&hubs, "# memes"));
-    hubs.shut_parts.insert("textos 0".into());
+    assert!(open(&servers, &hubs, "# geral") && open(&servers, &hubs, "# memes"));
+    servers[0].folded = vec![SavedServer::TEXTS];
+    let has = |hubs: &Hubs, name: &str| open(&servers, hubs, name);
     assert!(!has(&hubs, "# memes"), "recolhido, sem nada por ler");
     hubs.seek_room = Some("MÊM".into());
     assert!(has(&hubs, "# memes") && !has(&hubs, "# geral"));
@@ -4764,6 +4844,19 @@ fn photos() {
     grouped.page = Some(HubPage::Talk(0));
     grouped.arranging = Some(0);
     photo("categorias-ordem", true, USUAL, hub_view(pt, &sorted, &grouped).view(HubPage::Talk(0)));
+    // Texto e voz misturados, com e sem os canais soltos.
+    let (plain, mut mixed) = hub(nekoyobu_hub::Role::Owner);
+    mixed.page = Some(HubPage::Talk(0));
+    let state = &mut mixed.lives[0].state;
+    let mut order = state.line_up();
+    let voice = order.pop().unwrap();
+    order.insert(1, voice);
+    state.rooms = Some(order);
+    state.approval = Some(true);
+    photo("canais-misturados", true, USUAL, hub_view(pt, &plain, &mixed).view(HubPage::Talk(0)));
+    mixed.arranging = Some(0);
+    let page = hub_view(es, &plain, &mixed).view(HubPage::Talk(0));
+    photo("canais-misturados-soltos-min-es", false, SMALLEST, page);
     // Backup, já ligado, e trazer um de volta.
     let (mut hosted, mut keeping) = hub(nekoyobu_hub::Role::Owner);
     hosted[0].here = true;

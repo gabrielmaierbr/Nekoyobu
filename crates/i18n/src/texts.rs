@@ -974,6 +974,7 @@ pub struct HubTexts {
     pub unban: &'static str,
     pub server: &'static str,
     pub voices: &'static str,
+    pub texts_voices: &'static str,
     pub new_voice: &'static str,
     pub back_to_call: &'static str,
     pub drop_channel: &'static str,

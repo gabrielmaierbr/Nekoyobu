@@ -21,7 +21,9 @@ pub use client::{
     Client, Event, Pages, Phase, State, TYPING, download, fetch, upload, upload_bytes,
 };
 pub use doors::{Apart, Circles, Proposal, is_pin};
-pub use extra::{Category, Poll, Reaction, Reply, Report, Sieve, Sort, Sound, Tally};
+pub use extra::{
+    Category, Poll, Reaction, Reply, Report, Sieve, Sort, Sound, Tally, line_up, move_room,
+};
 pub use guard::Guard;
 pub use justice::{Order, Penalty, Sentence, clean_reason};
 pub use key::{Key, sha256};

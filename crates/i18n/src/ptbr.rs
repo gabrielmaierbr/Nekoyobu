@@ -249,7 +249,7 @@ pub(crate) static TEXTS: Texts = Texts {
         asleep: "A sala está fechada. Só quem a criou pode abrir de novo.",
         stranger: |a0| format!("A sala foi aberta por {a0}, que não provou quem é."),
         unreachable: "Ninguém respondeu pelo convite. Confira se a sala está aberta. Um convite só da rede local não funciona de fora dela.",
-        no_path: "A sala respondeu, mas a conexão direta não se formou. Um antivírus, uma VPN ou um acelerador de jogos pode estar no caminho.",
+        no_path: "A sala respondeu, mas a conexão não se formou. Um antivírus, uma VPN ou um acelerador de jogos pode estar no caminho.",
         path_mine_blocked: "A sala respondeu, mas a sua rede não deixa passar chamadas.",
         path_theirs_blocked: "A sala respondeu, mas a rede de quem abriu a sala não deixa passar chamadas.",
         path_both_strict: "A sala respondeu, mas as duas redes têm NAT restrito.",
@@ -420,7 +420,7 @@ pub(crate) static TEXTS: Texts = Texts {
     },
     about: AboutTexts {
         tab: "Sobre",
-        what: "Voz, tela e webcam entre amigos, direto entre os computadores. Grátis e sem conta.",
+        what: "Voz, tela e webcam entre amigos. Grátis e sem conta.",
         source: "Código aberto",
         site: "Site oficial",
         see_site: "Abrir o site",
@@ -704,7 +704,7 @@ pub(crate) static TEXTS: Texts = Texts {
         yes_erase: "Apagar",
         erased: "Conversa apagada.",
         erase_failed: "Não deu para apagar tudo. Tente de novo.",
-        talk_empty: "Nenhuma mensagem ainda. O que vocês escreverem vai direto de um computador ao outro.",
+        talk_empty: "Nenhuma mensagem ainda.",
         talk_offline: |a0| {
             format!("{a0} está offline. A mensagem chega quando vocês dois estiverem online.")
         },
@@ -912,6 +912,7 @@ pub(crate) static TEXTS: Texts = Texts {
         unban: "Desbloquear",
         server: "Servidor",
         voices: "Voz",
+        texts_voices: "Texto e voz",
         new_voice: "Novo canal de voz",
         back_to_call: "Ampliar chamada",
         drop_channel: "Apagar canal",
@@ -1328,7 +1329,7 @@ pub(crate) static TEXTS: Texts = Texts {
         contact: "Contato",
         terms_title: "Antes de usar",
         terms_intro: "O Nekoyobu é gratuito e feito para conversar com quem você conhece. Ao usar, você concorda com isto:",
-        terms_crime: "Nada de crimes, ameaças, assédio ou conteúdo ilegal. Quem usa responde pelo que faz.",
+        terms_crime: "Nada de crimes, ameaças, assédio, conteúdo ilegal ou obras dos outros sem direito de usar. Quem usa responde pelo que faz: o autor do programa não vê as suas conversas nem as modera.",
         terms_record: "As mensagens e o IP de cada participante ficam 6 meses no computador de todos na conversa, e podem servir de prova.",
         terms_direct: "Voz, telas e câmeras vão direto entre os computadores, e o programa não as grava. Quem está na sala e os seus amigos podem ver o seu IP.",
         terms_seen: "Os seus amigos veem o seu status, o jogo aberto, há quanto tempo você joga e o que ouve no Spotify ou no YT Music. Dá para desligar nas Preferências.",

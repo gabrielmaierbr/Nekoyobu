@@ -6,7 +6,7 @@ use std::path::Path;
 use nekoyobu_hub::{
     Access, Attached, Category, Channel, Deed, Edit, Face, Grade, Invitation, Letter, Likeness,
     LinkPreview, Member, Mode, Named, Penalty, Poll, Post, Reaction, Record, Reply, Report, Rest,
-    Result, Role, Said, Sentence, Sieve, Sign, Sort, Sound, Tally, VoiceChannel,
+    Result, Role, Said, Sentence, Sieve, Sign, Sort, Sound, Tally, VoiceChannel, line_up,
 };
 use nekoyobu_protocol::{PublicKey, Roster};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -179,6 +179,8 @@ const IMAGE: &str = "imagem";
 const ORDERS: [&str; 2] = ["ordem-texto", "ordem-voz"];
 const MOVING_IMAGE: &str = "imagem-animada";
 const CATEGORIES: &str = "categorias";
+/// A ordem de todos os canais. As de cada tipo continuam gravadas, para um servidor mais antigo.
+const ROOMS: &str = "ordem";
 const APART: &str = "cargos-separados";
 const REST: &str = "ausentes";
 
@@ -908,25 +910,51 @@ impl Store {
         Ok(order.and_then(|order| serde_json::from_str(&order).ok()).unwrap_or_default())
     }
 
+    /// Todos os canais, na ordem em que aparecem.
+    pub fn rooms(&self) -> Answer<Vec<Sign>> {
+        let order = self.fact(ROOMS)?;
+        let order: Vec<Sign> =
+            order.and_then(|order| serde_json::from_str(&order).ok()).unwrap_or_default();
+        let texts = self.channels()?.into_iter().map(|it| it.id);
+        Ok(line_up(&order, texts, self.voices()?.into_iter().map(|it| it.id)))
+    }
+
     /// Põe um canal antes de `before`, ou no fim. `false` se um dos dois já não existe.
-    pub fn move_channel(&self, kind: Kind, id: i64, before: Option<i64>) -> Answer<bool> {
-        let mut order: Vec<_> = match kind {
-            Kind::Text => self.channels()?.into_iter().map(|it| it.id).collect(),
-            Kind::Voice => self.voices()?.into_iter().map(|it| it.id).collect(),
-        };
-        let is_known = |id| order.contains(&id);
-        if !is_known(id) || !before.is_none_or(is_known) {
+    pub fn move_room(&self, room: Sign, before: Option<Sign>) -> Answer<bool> {
+        let mut all = self.rooms()?;
+        if !nekoyobu_hub::move_room(&mut all, room, before) {
             return Ok(false);
         }
-        if before != Some(id) {
-            order.retain(|it| *it != id);
-            let end = order.len();
-            let at = order.iter().position(|it| Some(*it) == before).unwrap_or(end);
-            order.insert(at, id);
-            let order = serde_json::to_string(&order).unwrap_or_default();
-            self.set_fact(ORDERS[kind as usize], &order)?;
+        let save = |name, order: String| self.set_fact(name, &order);
+        save(ROOMS, serde_json::to_string(&all).unwrap_or_default())?;
+        let text = |room: &Sign| if let Sign::Text(id) = room { Some(*id) } else { None };
+        let voice = |room: &Sign| if let Sign::Voice(id) = room { Some(*id) } else { None };
+        let texts: Vec<_> = all.iter().filter_map(text).collect();
+        let voices: Vec<_> = all.iter().filter_map(voice).collect();
+        for (kind, order) in [(Kind::Text, texts), (Kind::Voice, voices)] {
+            save(ORDERS[kind as usize], serde_json::to_string(&order).unwrap_or_default())?;
         }
         Ok(true)
+    }
+
+    /// O mesmo, pedido por um programa que não mistura os tipos: o fim é depois do último do mesmo.
+    pub fn move_channel(&self, kind: Kind, id: i64, before: Option<i64>) -> Answer<bool> {
+        let of = |id| match kind {
+            Kind::Text => Sign::Text(id),
+            Kind::Voice => Sign::Voice(id),
+        };
+        let before = match before {
+            Some(before) => Some(of(before)),
+            None => {
+                let all = self.rooms()?;
+                let is_same = |it: &Sign| matches!(it, Sign::Text(_)) == (kind == Kind::Text);
+                let last = all.iter().rposition(|it| is_same(it) && *it != of(id));
+                last.map_or(Some(of(id)), |last| {
+                    all[last + 1..].iter().copied().find(|it| *it != of(id))
+                })
+            }
+        };
+        self.move_room(of(id), before)
     }
 
     pub fn add_voice(&self, name: &str, secret: &str, pass: &str) -> Answer<()> {

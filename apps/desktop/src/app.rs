@@ -174,7 +174,7 @@ const MOST_ROOMS: usize = 15;
 /// Com microfone aberto a tela acompanha a voz.
 const TICK: Duration = Duration::from_millis(50);
 /// Muda quando os termos de uso mudam, para a pessoa aceitar de novo.
-const TERMS: u32 = 5;
+const TERMS: u32 = 6;
 /// Ritmo das imagens animadas do chat.
 const FRAME: Duration = Duration::from_millis(33);
 /// E o das fotos de perfil, que ficam à vista o tempo todo.
@@ -839,7 +839,7 @@ impl App {
         let start = [
             opening,
             system::theme().map(Message::SystemTheme),
-            if settings.interface.auto_update {
+            if settings.interface.auto_update || update::is_stale() {
                 Task::done(Message::FollowUpdates)
             } else {
                 Task::none()
@@ -1775,6 +1775,11 @@ impl App {
                 return self.look_for_update();
             }
             Message::Updated(status) => {
+                // Com uma pronta, só interessa se saiu outra depois.
+                let is_waiting = matches!(self.update, Status::Ready(_));
+                if is_waiting && !matches!(status, Status::Found(_)) {
+                    return Task::none();
+                }
                 self.update = status;
                 if self.downloads && matches!(self.update, Status::Found(_)) {
                     return self.download_update();
@@ -2242,12 +2247,12 @@ impl App {
     }
 
     fn look_for_update(&mut self) -> Task<Message> {
-        let is_busy =
-            matches!(self.update, Status::Checking | Status::Downloading(..) | Status::Ready(_));
-        if is_busy {
-            return Task::none();
+        match self.update {
+            Status::Checking | Status::Downloading(..) => return Task::none(),
+            // Continua à espera de reiniciar enquanto procura.
+            Status::Ready(_) => {}
+            _ => self.update = Status::Checking,
         }
-        self.update = Status::Checking;
         in_background(update::look).and_then(|status| Task::done(Message::Updated(status)))
     }
 
@@ -4655,7 +4660,11 @@ impl App {
             }),
         ];
         if self.settings.interface.auto_update {
-            let wait = if self.update == Status::Failed { update::RETRY } else { update::EVERY };
+            let wait = match self.update {
+                Status::Failed => update::RETRY,
+                Status::Ready(_) => update::WAITING,
+                _ => update::EVERY,
+            };
             all.push(iced::time::every(wait).map(|_| Message::FollowUpdates));
         }
         let is_downloading = matches!(self.update, Status::Downloading(..));
@@ -5312,9 +5321,14 @@ pub mod tests {
         let _ = app.update(Message::DownloadUpdate);
         assert_eq!(app.update, Status::Downloading("9.9.9".into(), 0));
         let _ = app.update(Message::Updated(Status::Ready("9.9.9".into())));
-        // Pronta, nada a tira do lugar até reiniciar.
+        // Pronta, só uma mais nova a tira do lugar: ninguém atualiza duas vezes seguidas.
         let _ = app.update(Message::FollowUpdates);
-        assert_eq!(app.update, Status::Ready("9.9.9".into()));
+        for nothing in [Status::Latest, Status::Failed, Status::Unavailable] {
+            let _ = app.update(Message::Updated(nothing));
+            assert_eq!(app.update, Status::Ready("9.9.9".into()));
+        }
+        let _ = app.update(Message::Updated(Status::Found("9.9.10".into())));
+        assert_eq!(app.update, Status::Downloading("9.9.10".into(), 0));
 
         let mut app = self::app("Leo");
         let _ = app.update(Message::FollowUpdates);
