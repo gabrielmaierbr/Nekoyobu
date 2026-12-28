@@ -68,6 +68,8 @@ jobs:
         run: |
           mkdir -p fotos; own="$HOME/Library/Application Support/Nekoyobu/Settings"; mkdir -p "$own"
           printf 'version = 2\nterms = 5\nnickname = "Teste"\nauto_update = false\nlanguage = "pt-BR"\n' > "$own/interface.toml"
+          # Conta de mentira: não gasta uma das insígnias dos primeiros 50.
+          printf 'version = 2\nasks = 255\n' > "$own/medals.toml"
           open -n saida/Nekoyobu.app; sleep 12; screencapture -x fotos/aberto.png || true
           pgrep -x Nekoyobu || { ls ~/Library/Logs/DiagnosticReports; cat ~/Library/Logs/DiagnosticReports/Nekoyobu* 2>/dev/null | head -80; cat "$own/../falha.txt" 2>/dev/null; exit 1; }
           ps -o rss,command -p "$(pgrep -x Nekoyobu | head -1)"; ls -la "$own"
@@ -87,6 +89,7 @@ jobs:
           new=target/aarch64-apple-darwin/release/Nekoyobu
           tools/mac-app.sh $new target/x86_64-apple-darwin/release/Nekoyobu velho
           touch velho/portatil.txt; printf 'version = 2\nterms = 5\nnickname = "Fica"\n' > velho/Data/Settings/interface.toml
+          printf 'version = 2\nasks = 255\n' > velho/Data/Settings/medals.toml
           python3 tools/release-server.py prova/lancamento "$version" & server=$!; sleep 1
           open -n velho/Nekoyobu.app
           for _ in $(seq 60); do [ -e velho/Nekoyobu-atualizacao/update.json ] && break; sleep 1; done

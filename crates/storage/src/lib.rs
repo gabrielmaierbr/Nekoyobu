@@ -1293,6 +1293,20 @@ mod tests {
     use super::*;
 
     /// Quem segura o arquivo por um instante não faz perder o que se gravou.
+    /// As provas do GitHub escrevem este arquivo à mão, para as contas delas não pedirem insígnia. Ver
+    /// `tools/appimage-test.sh`.
+    #[test]
+    fn a_made_up_account_never_asks_for_a_medal() {
+        let folder = std::env::temp_dir().join(format!("turma-medalhas-{}", std::process::id()));
+        let store = Store::at(&folder);
+        fs::create_dir_all(folder.join("Settings")).unwrap();
+        fs::write(folder.join("Settings/medals.toml"), "version = 2\nasks = 255\n").unwrap();
+        assert_eq!(store.load().medal_asks, 255);
+        store.save(&store.load()).unwrap();
+        assert_eq!(store.load().medal_asks, 255, "e continua assim");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
     #[test]
     #[cfg(windows)]
     fn a_file_held_for_a_moment_is_still_replaced() {
