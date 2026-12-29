@@ -12,10 +12,12 @@ services:
       - "47800:47800/udp"
     volumes:
       # O chat, os arquivos e a configuração.
-      - ./dados:/dados
+      - ./data:/data
       # O backup automático, se servidor.toml tiver backup = "/backup". À esquerda, onde ele fica.
       - ./backup:/backup
-    # O programa só escreve nessas duas pastas, e não precisa de mais nada.
+      # Só para ler: avisa se o seu servidor está na pasta "dados", o nome de antes da 0.33.0.
+      - ./:/folder:ro
+    # O programa só escreve em data e em backup, e não precisa de mais nada.
     read_only: true
     security_opt:
       - no-new-privileges:true

@@ -692,7 +692,7 @@ fn write_kit(folder: &Path, setup: &Setup, data: Option<&Path>) -> std::io::Resu
 fn write_kit_files(folder: &Path, setup: &Setup, data: Option<&Path>) -> std::io::Result<PathBuf> {
     // Um nome que serve em qualquer sistema.
     let folder = folder.join(clean_file_name(&format!("Servidor {}", setup.name)));
-    let place = folder.join("dados");
+    let place = folder.join("data");
     // Misturar com o que já está ali poderia trocar um servidor por outro.
     if data.is_some() && place.join("servidor.db").exists() {
         return Err(std::io::ErrorKind::AlreadyExists.into());
@@ -2127,7 +2127,7 @@ mod tests {
         // A pasta que ela exporta é a que o servidor usa.
         let folder = std::env::temp_dir().join(format!("turma-kit-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
-        let data = folder.join("dados");
+        let data = folder.join("data");
         let setup = Setup { port: 0, ..ana.setup_of(0).unwrap() };
         setup.write(&data).unwrap();
         let read = Setup::read(&data).unwrap();
@@ -2515,7 +2515,7 @@ mod tests {
         let kit = write_kit_files(&folder.join("fora"), &setup, Some(&data)).unwrap();
         assert!(write_kit_files(&folder.join("fora"), &setup, Some(&data)).is_err());
         assert_eq!(ana.hubs.lives[0].state.phase, Phase::Open);
-        let place = kit.with_file_name("dados");
+        let place = kit.with_file_name("data");
         let read = Setup::read(&place).unwrap();
         assert!(read.relay && read.port == nekoyobu_hub::PORT);
         press(&mut ana, HubMessage::Go(Some(HubPage::Manage(0))));
@@ -4796,9 +4796,9 @@ mod tests {
         let setup = Setup::new("Toca: dos/gatos", None).unwrap();
         write_kit_files(&folder, &setup, None).unwrap();
         let kit = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap().path();
-        assert_eq!(Setup::read(&kit.join("dados")).unwrap(), setup);
+        assert_eq!(Setup::read(&kit.join("data")).unwrap(), setup);
         let compose = std::fs::read_to_string(kit.join("compose.yml")).unwrap();
-        assert!(compose.contains("./dados:/dados") && compose.contains("47800:47800"));
+        assert!(compose.contains("./data:/data") && compose.contains("47800:47800"));
         for name in ["LEIA-ME.txt", "atualizar.sh", "update.sh", "actualizar.sh", "atualizar.bat"] {
             assert!(kit.join(name).exists(), "{name}");
         }

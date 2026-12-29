@@ -10,7 +10,24 @@ use aws_lc_rs::digest::{Context, SHA256};
 /// O que ficou pela metade espera por este tempo quem o mandava.
 const HALF_WAY: Duration = Duration::from_secs(2 * 24 * 3600);
 const PIECE: usize = 256 * 1024;
-const KEPT: &str = "arquivos";
+/// Os nomes das pastas desde a 0.33.0, e os de antes. Quem já tem as de antes continua com elas.
+const KEPT: [&str; 2] = ["files", "arquivos"];
+const ARRIVING: [&str; 2] = ["incoming", "chegando"];
+
+fn either(folder: &Path, [new, old]: [&str; 2]) -> PathBuf {
+    let before = folder.join(old);
+    if before.is_dir() { before } else { folder.join(new) }
+}
+
+/// Onde ficam os arquivos inteiros, na pasta de um servidor ou de um backup.
+pub fn kept_in(folder: &Path) -> PathBuf {
+    either(folder, KEPT)
+}
+
+/// As pastas de arquivos que um servidor pode ter, com qualquer dos nomes.
+pub fn folders() -> impl Iterator<Item = &'static str> {
+    KEPT.into_iter().chain(ARRIVING)
+}
 
 pub struct Files {
     kept: PathBuf,
@@ -24,13 +41,13 @@ pub fn is_hash(text: &str) -> bool {
 
 /// Onde fica um arquivo inteiro, na pasta de um servidor.
 pub fn place_in(folder: &Path, sha256: &str) -> PathBuf {
-    folder.join(KEPT).join(&sha256[..2]).join(sha256)
+    kept_in(folder).join(&sha256[..2]).join(sha256)
 }
 
 /// Todos os arquivos inteiros, pelo resumo.
 pub fn all(folder: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     let mut all = Vec::new();
-    for drawer in fs::read_dir(folder.join(KEPT))? {
+    for drawer in fs::read_dir(kept_in(folder))? {
         let drawer = drawer?.path();
         if !drawer.is_dir() {
             continue;
@@ -48,7 +65,7 @@ pub fn all(folder: &Path) -> io::Result<Vec<(String, PathBuf)>> {
 
 /// Os arquivos inteiros. O que estava chegando a pessoa manda de novo.
 pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
-    let (from, to) = (from.join(KEPT), to.join(KEPT));
+    let (from, to) = (kept_in(from), kept_in(to));
     fs::create_dir_all(&to)?;
     for drawer in fs::read_dir(from)? {
         let drawer = drawer?;
@@ -68,7 +85,7 @@ pub fn copy(from: &Path, to: &Path) -> io::Result<()> {
 
 impl Files {
     pub fn open(folder: &Path) -> io::Result<Self> {
-        let files = Self { kept: folder.join(KEPT), arriving: folder.join("chegando") };
+        let files = Self { kept: kept_in(folder), arriving: either(folder, ARRIVING) };
         fs::create_dir_all(&files.kept)?;
         fs::create_dir_all(&files.arriving)?;
         Ok(files)

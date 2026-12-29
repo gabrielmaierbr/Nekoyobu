@@ -8,6 +8,9 @@ place=$(pwd)
 # Até a 0.20.0 o nome era outro. Quem já usava continua com o arquivo que tem.
 program=nekoyobu-servidor
 [ -f "$program" ] || program=bandolargo-servidor
+# Até a 0.32.0 a pasta dos dados era outra. Quem já a tem continua nela.
+data=data
+[ -f dados/servidor.toml ] && [ ! -f data/servidor.toml ] && data=dados
 units=/etc/systemd/system
 stop() {
     [ -f "$units/$1.service" ] || return 0
@@ -16,14 +19,14 @@ stop() {
 }
 if [ "$1" = remover ]; then
     stop nekoyobu; stop bandolargo
-    echo "Pronto. O chat e os arquivos continuam em $place/dados."
+    echo "Pronto. O chat e os arquivos continuam em $place/$data."
     exit 0
 fi
 [ -f "$program" ] || { echo "Falta o nekoyobu-servidor nesta pasta."; exit 1; }
 # Com a conta de quem é dona da pasta, e nunca com a de administrador, se houver outra.
 owner=${SUDO_USER:-$(stat -c %U .)}
 chmod +x "$program"
-mkdir -p dados && chown -R "$owner" dados
+mkdir -p "$data" && chown -R "$owner" "$data"
 # Os dois juntos disputariam a mesma porta.
 stop bandolargo
 cat > "$units/nekoyobu.service" <<UNIT
@@ -35,7 +38,7 @@ Wants=network-online.target
 [Service]
 User=$owner
 WorkingDirectory=$place
-ExecStart="$place/$program" dados
+ExecStart="$place/$program" $data
 Restart=always
 RestartSec=5
 NoNewPrivileges=true

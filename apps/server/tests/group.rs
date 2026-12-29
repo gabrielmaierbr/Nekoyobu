@@ -1013,10 +1013,10 @@ fn a_backup_comes_back_whole() {
     assert!(backup::make(&place.0, &setup, &lost).is_err() && !away.0.join("disco").exists());
     let first = backup::make(&place.0, &setup, &plan).unwrap();
     assert_eq!(backup::code_in(&plan.folder), Some(code.replace('-', "")));
-    let kept = || std::fs::read_dir(plan.folder.join("arquivos")).unwrap().count();
+    let kept = || std::fs::read_dir(plan.folder.join("files")).unwrap().count();
     assert_eq!(kept(), 1);
     // Nada fica à vista na pasta, nem o nome do arquivo.
-    for file in std::fs::read_dir(plan.folder.join("arquivos")).unwrap().flatten() {
+    for file in std::fs::read_dir(plan.folder.join("files")).unwrap().flatten() {
         assert_ne!(file.file_name().to_string_lossy(), map);
     }
     let named = |brand: brand::Brand| plan.folder.join(format!("copia-{first}{}", brand.backup));
@@ -1031,7 +1031,7 @@ fn a_backup_comes_back_whole() {
     until(&leo, "apagar", |it| !texts(it, 1).iter().any(|it| it == "mapa"));
     say(&bia, 2, 1, "depois do backup");
     find(&leo, "depois do backup");
-    std::fs::remove_dir_all(place.0.join("arquivos").join(&map[..2])).unwrap();
+    std::fs::remove_dir_all(place.0.join("files").join(&map[..2])).unwrap();
     let locked = Plan { locked: true, ..plan.clone() };
     let second = backup::make(&place.0, &setup, &locked).unwrap();
     assert!(second > first && backup::code_in(&plan.folder).is_none());

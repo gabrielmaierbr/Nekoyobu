@@ -27,7 +27,6 @@ const TAG: usize = 16;
 /// Letras que não se confundem ao copiar à mão.
 const LETTERS: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE: usize = 25;
-const FILES: &str = "arquivos";
 /// Está ao lado das cópias quando a pessoa escolhe não proteger a pasta.
 const CODE_FILE: &str = "codigo do backup.txt";
 const READ_ME: &str = "Backup de um servidor do Nekoyobu. Para restaurar, no programa: Criar \
@@ -345,7 +344,7 @@ pub fn make(server: &Path, setup: &Setup, plan: &Plan) -> Result<u64> {
     if !folder.parent().is_some_and(Path::is_dir) {
         return Err("a pasta do backup não está lá".into());
     }
-    let kept = folder.join(FILES);
+    let kept = files::kept_in(folder);
     fs::create_dir_all(&kept)?;
     fs::write(folder.join("LEIA-ME.txt"), READ_ME)?;
     let code = folder.join(CODE_FILE);
@@ -427,7 +426,7 @@ fn trim(folder: &Path, plan: &Plan, secret: &Secret) {
         let Ok((head, _)) = open(folder, *at, secret) else { return };
         cited.extend(head.files.iter().map(|it| secret.name(it)));
     }
-    for file in fs::read_dir(folder.join(FILES)).into_iter().flatten().flatten() {
+    for file in fs::read_dir(files::kept_in(folder)).into_iter().flatten().flatten() {
         let name = file.file_name().to_string_lossy().into_owned();
         // Só o que tem o jeito dos nossos: a pessoa pode ter posto algo ali.
         let stem = name.strip_suffix(".parte").unwrap_or(&name);
@@ -452,7 +451,7 @@ pub fn restore(folder: &Path, at: u64, code: &str, to: &Path) -> Result<(Setup, 
     fs::create_dir_all(to)?;
     let mut missing = 0;
     for sha256 in head.files.iter().filter(|it| files::is_hash(it)) {
-        let Ok(file) = File::open(folder.join(FILES).join(secret.name(sha256))) else {
+        let Ok(file) = File::open(files::kept_in(folder).join(secret.name(sha256))) else {
             missing += 1;
             continue;
         };

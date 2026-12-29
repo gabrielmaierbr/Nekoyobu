@@ -62,20 +62,35 @@ jobs:
           test | tee saida; grep -q 'mensagens de antes: 1' saida
           docker exec nekoyobu /servidor saude
           docker run --rm "$image" atualizador | cmp - ../apps/server/docker/atualizar.sh
-          docker images "$image"; docker stats --no-stream nekoyobu; sudo ls -la dados
-      - name: Prova sem Docker
+          docker images "$image"; docker stats --no-stream nekoyobu; sudo ls -la data
+      - name: Prova com a pasta de antes da 0.33.0
         run: |
           (cd prova && docker compose down)
+          mkdir antes && sudo cp -r prova/data antes/dados && cd antes
+          new=../apps/server/docker/compose.yml
+          test() { (cd .. && NEKO_SERVIDOR=127.0.0.1:47800 cargo test --locked -q -p nekoyobu-server a_running -- --ignored --nocapture) | tee saida; }
+          # O compose.yml que a pessoa já tem, com o programa novo: nada muda de lugar.
+          sed 's#./data:/data#./dados:/dados#; /folder:ro/d' "$new" > compose.yml
+          docker compose up -d --pull never; sleep 4; docker compose logs
+          test; grep -q 'mensagens de antes: 2' saida; [ ! -e data ]
+          # O novo por cima dela: avisa, em vez de começar outro servidor vazio.
+          docker compose down; cp "$new" .; docker compose up -d --pull never; sleep 3
+          docker compose logs | tee saida; grep -q 'mv dados data' saida; sudo test ! -e data/servidor.toml
+          docker compose down; sudo rmdir data; sudo mv dados data
+          docker compose up -d --pull never; sleep 4; test; grep -q 'mensagens de antes: 3' saida
+          docker compose down
+      - name: Prova sem Docker
+        run: |
           # Os dados do Docker continuam em uma máquina sem ele.
           mkdir solto && cp apps/server/docker/amd64/nekoyobu-servidor apps/server/docker/*.sh solto/
-          sudo cp -r prova/dados solto/
+          sudo cp -r prova/data solto/
           cd solto && sudo sh instalar.sh && systemctl status nekoyobu --no-pager
           (cd .. && NEKO_SERVIDOR=127.0.0.1:47800 cargo test --locked -q -p nekoyobu-server a_running -- --ignored --nocapture) | tee saida
           grep -q 'mensagens de antes: 2' saida
           sh atualizar.sh
           for script in update actualizar; do sh $script.sh > saida; cat saida; grep -q 'Started again' saida; done
           sleep 3; ./nekoyobu-servidor saude
-          sudo sh instalar.sh remover; ls dados/servidor.db
+          sudo sh instalar.sh remover; ls data/servidor.db
           ! ./nekoyobu-servidor saude 2> /dev/null
       - name: Publicar
         if: ${{ inputs.publish }}

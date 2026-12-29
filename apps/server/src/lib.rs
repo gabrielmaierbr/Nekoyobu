@@ -22,6 +22,7 @@ use nekoyobu_hub::{Result, Setup};
 use nekoyobu_protocol::PublicKey;
 use socket2::SockRef;
 
+pub use crate::files::folders as file_folders;
 use crate::hub::Hub;
 pub use crate::store::Standing;
 

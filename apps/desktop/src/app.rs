@@ -935,7 +935,10 @@ impl App {
         Task::batch([back.chain(name), past, sounds])
     }
 
-    fn new(settings: Settings, store: Option<Store>, cues: Option<Cues>) -> Self {
+    fn new(mut settings: Settings, store: Option<Store>, cues: Option<Cues>) -> Self {
+        if let Some(data) = store.as_ref().and_then(Store::folder) {
+            hosting::follow_data(&mut settings.servers, &data);
+        }
         #[cfg(test)]
         if std::env::var_os("NEKO_SOM").is_none() {
             nekoyobu_audio::silence();

@@ -78,9 +78,17 @@ pub fn find(at: impl Fn(&Brand) -> PathBuf) -> PathBuf {
     ALL.iter().map(&at).find(|place| place.exists()).unwrap_or_else(|| at(&NOW))
 }
 
-/// A variável do Docker com a pasta dos dados, com qualquer dos nomes.
-pub fn data_variable() -> Option<PathBuf> {
+/// A variável do Docker com a pasta dos dados, desde a 0.33.0.
+pub const DATA: &str = "NEKO_DATA";
+
+/// O mesmo, com os nomes de antes.
+pub fn old_data_variable() -> Option<PathBuf> {
     ALL.iter().find_map(|brand| std::env::var_os(brand.data)).map(PathBuf::from)
+}
+
+/// Com qualquer dos nomes. Só existe no Docker.
+pub fn data_variable() -> Option<PathBuf> {
+    std::env::var_os(DATA).map(PathBuf::from).or_else(old_data_variable)
 }
 
 /// Um número para estes bytes (FNV-1a), para os testes que seguram as palavras de dentro das contas.

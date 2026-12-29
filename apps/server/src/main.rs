@@ -21,7 +21,7 @@ Servidor do Nekoyobu
   nekoyobu-servidor restaurar <backup> <pasta nova> [código] [número]
                                         traz um backup de volta: sem número, o mais novo
 
-Na primeira vez, cria a configuração em servidor.toml. No Docker, a pasta vem de NEKO_DADOS.";
+Na primeira vez, cria a configuração em servidor.toml. No Docker, a pasta vem de NEKO_DATA.";
 
 fn main() {
     let words: Vec<_> = std::env::args().skip(1).collect();
@@ -100,8 +100,30 @@ fn look_for_updates() {
 }
 
 fn data(folder: Option<PathBuf>) -> PathBuf {
-    let folder = folder.or_else(brand::data_variable);
-    folder.unwrap_or_else(|| PathBuf::from("dados"))
+    // Quem escolheu a pasta com a variável de antes sabe onde ela está.
+    if let Some(folder) = folder.or_else(brand::old_data_variable) {
+        return folder;
+    }
+    let new = std::env::var_os(brand::DATA).map_or_else(|| PathBuf::from("data"), PathBuf::from);
+    let old = new.with_file_name(OLD_DATA);
+    chosen(new, old)
+}
+
+/// A pasta dos dados até a 0.32.0.
+const OLD_DATA: &str = "dados";
+/// No Docker, a pasta do `compose.yml`, só para ler.
+const AROUND: &str = "/folder";
+
+/// A de agora, ou a de antes, se é nela que o servidor está.
+fn chosen(new: PathBuf, old: PathBuf) -> PathBuf {
+    let has_server = |folder: &Path| folder.join(Setup::FILE).exists();
+    let is_old = !has_server(&new) && (has_server(&old) || (old.is_dir() && !new.is_dir()));
+    if is_old { old } else { new }
+}
+
+/// O `compose.yml` novo, ao lado da pasta de antes: ligar assim começaria outro servidor, vazio.
+fn left_behind(folder: &Path, around: &Path) -> bool {
+    !folder.join(Setup::FILE).exists() && around.join(OLD_DATA).join(Setup::FILE).exists()
 }
 
 /// Dia e hora em UTC, sem depender do fuso de quem hospeda.
@@ -163,6 +185,11 @@ fn run(folder: Option<PathBuf>) -> Result<()> {
         if folder.join(DATABASE).exists() {
             return Err("há dados aqui, mas falta o servidor.toml. Traga a cópia dele.".into());
         }
+        if brand::data_variable().is_some() && left_behind(&folder, Path::new(AROUND)) {
+            let words = "O seu servidor está na pasta \"dados\", e agora ela se chama \"data\". \
+                Rode: docker compose down; mv dados data; docker compose up -d";
+            return Err(words.into());
+        }
         Setup::new("", None)?.write(&folder)?;
     }
     let setup = Setup::read(&folder)?;
@@ -192,6 +219,27 @@ fn run(folder: Option<PathBuf>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// Quem já tinha a pasta com o nome de antes continua nela. Quem começa agora usa a nova.
+    #[test]
+    fn the_folder_from_before_still_works() {
+        use super::{Setup, chosen, left_behind};
+        let root = std::env::temp_dir().join(format!("neko-pastas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (new, old) = (root.join("data"), root.join("dados"));
+        let pick = || chosen(new.clone(), old.clone());
+        assert_eq!(pick(), new);
+        std::fs::create_dir_all(&old).unwrap();
+        assert_eq!(pick(), old, "o compose.yml de antes, ligado pela primeira vez");
+        std::fs::create_dir_all(&new).unwrap();
+        assert_eq!(pick(), new);
+        std::fs::write(old.join(Setup::FILE), "").unwrap();
+        assert_eq!(pick(), old);
+        assert!(left_behind(&new, &root));
+        std::fs::write(new.join(Setup::FILE), "").unwrap();
+        assert!(pick() == new && !left_behind(&new, &root));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn days_are_right_around_the_leap() {
         let read = [0, 951_782_399, 951_782_400, 951_868_800, 1_798_203_912].map(super::moment);

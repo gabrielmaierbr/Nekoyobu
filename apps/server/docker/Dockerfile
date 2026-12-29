@@ -6,8 +6,7 @@ FROM scratch
 ARG TARGETARCH
 COPY ${TARGETARCH}/nekoyobu-servidor /servidor
 COPY LICENSE THIRD-PARTY-LICENSES.txt /
-ENV NEKO_DADOS=/dados
-VOLUME /dados
+ENV NEKO_DATA=/data
 EXPOSE 47800 47800/udp
 HEALTHCHECK --interval=60s --timeout=10s --start-period=10s CMD ["/servidor", "saude"]
 ENTRYPOINT ["/servidor"]

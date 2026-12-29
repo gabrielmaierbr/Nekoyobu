@@ -3,8 +3,8 @@
 //! Até a 0.12.3 eles ficavam em `Data`, ao lado do programa. Na primeira vez, os de lá vêm para cá.
 //! Com um arquivo `portatil.txt` ao lado do programa, continuam ao lado dele.
 //!
-//! A pasta tem o nome do programa. Se ele mudar, a de quem já a tem continua sendo a mesma: nada é
-//! levado de lugar, e os caminhos salvos nas preferências continuam certos.
+//! A pasta tem o nome do programa. A de quem o usa desde o nome antigo passa para o de hoje ao abrir. Se
+//! não der, por outro programa estar com um arquivo dela, a antiga continua valendo, e fica para a próxima.
 
 use std::ffi::OsString;
 use std::io::{self, ErrorKind};
@@ -82,6 +82,44 @@ impl Surroundings {
 fn places() -> Option<Places> {
     let is_portable = |folder: &Path| cfg!(debug_assertions) || folder.join(PORTABLE).exists();
     Surroundings::read()?.places(is_portable)
+}
+
+/// Leva `parent/antigo` para `parent/novo`. Só troca nomes: nada é copiado nem apagado, e o que já
+/// existir com o nome novo não é tocado.
+fn take_name(parent: &Path) -> io::Result<()> {
+    let (old, new) = (parent.join(brand::OTHER.name), parent.join(brand::NOW.name));
+    if !old.is_dir() {
+        return Ok(());
+    }
+    if !new.exists() {
+        return rename(&old, &new);
+    }
+    // As duas existem. Só o que falta na nova vem para ela.
+    for path in fs::read_dir(&old)?.flatten().map(|entry| entry.path()) {
+        let target = new.join(path.file_name().unwrap_or_default());
+        if !target.exists() {
+            rename(&path, &target)?;
+        }
+    }
+    // Só some se ficou vazia.
+    let _ = fs::remove_dir(old);
+    Ok(())
+}
+
+impl Surroundings {
+    /// Onde pode haver uma pasta com o nome antigo. No Linux, a chave das senhas fica à parte.
+    fn homes(&self) -> Vec<PathBuf> {
+        let home = self.home.as_ref().map(Path::new);
+        let own = self.data_home.as_ref().map(PathBuf::from).filter(|path| path.is_absolute());
+        if self.is_windows {
+            return own.into_iter().collect();
+        }
+        let own = own.or_else(|| Some(home?.join(".local/share")));
+        let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+        let config = config.filter(|path| path.is_absolute());
+        let config = config.or_else(|| Some(home?.join(".config")));
+        config.into_iter().chain(own.filter(|_| !self.is_mac)).collect()
+    }
 }
 
 impl Places {
@@ -229,6 +267,14 @@ pub fn root() -> Option<PathBuf> {
 /// # Errors
 /// Quando a pasta da pessoa não aceita escrita, ou outro programa segura uma delas.
 pub fn settle(adopts: bool) -> io::Result<()> {
+    if places().is_some_and(|places| places.own.is_some())
+        && let Some(around) = Surroundings::read()
+    {
+        for home in around.homes() {
+            let _ = take_name(&home);
+        }
+    }
+    // Só agora se sabe com que nome ela ficou.
     let Some(places) = places() else { return Ok(()) };
     let result = places.settle(adopts);
     let is_lost = result.is_err() && !has_settings(places.data());
@@ -262,6 +308,30 @@ mod tests {
     fn write(path: PathBuf, text: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
+    }
+
+    /// Os dados passam para a pasta com o nome de hoje, inteiros, e nada do que já há lá se perde.
+    #[test]
+    fn the_folder_takes_the_name_of_today() {
+        let root = root("troca");
+        let old = |name: &str| root.join(brand::OTHER.name).join(name);
+        let new = |name: &str| root.join(brand::NOW.name).join(name);
+        take_name(&root).unwrap();
+        assert!(!root.join(brand::NOW.name).exists(), "sem a antiga, não há o que fazer");
+        write(old("Data/Settings/identity.toml"), "eu");
+        write(old("Data/Servers/Toca/servidor.db"), "tudo");
+        take_name(&root).unwrap();
+        assert_eq!(fs::read_to_string(new("Data/Settings/identity.toml")).unwrap(), "eu");
+        assert_eq!(fs::read_to_string(new("Data/Servers/Toca/servidor.db")).unwrap(), "tudo");
+        assert!(!root.join(brand::OTHER.name).exists());
+        // Uma versão antiga abriu depois, e fez outra: a conta em uso não é trocada por ela.
+        write(old("Data/Settings/identity.toml"), "outra");
+        write(old("Perdido/a.txt"), "a");
+        take_name(&root).unwrap();
+        assert_eq!(fs::read_to_string(new("Data/Settings/identity.toml")).unwrap(), "eu");
+        assert_eq!(fs::read_to_string(old("Data/Settings/identity.toml")).unwrap(), "outra");
+        assert!(new("Perdido/a.txt").exists());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

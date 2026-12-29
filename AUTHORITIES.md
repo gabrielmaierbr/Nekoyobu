@@ -2,7 +2,7 @@
 
 Informações para polícia, Ministério Público e Judiciário sobre o Nekoyobu, versão 0.10.0 ou mais nova. Até a 0.20.0 ele se chamava **BandoLargo**.
 
-**As pastas:** onde este texto diz `Nekoyobu`, procure também `BandoLargo`, no mesmo lugar. Quem já usava o programa antes da 0.21.0 continua com a pasta antiga.
+**As pastas:** onde este texto diz `Nekoyobu`, procure também `BandoLargo`, no mesmo lugar. Quem usava o programa antes da 0.21.0 tem a pasta com o nome antigo até abrir a 0.33.0, que o troca.
 
 **Em resumo:** as conversas e os IPs de quem participou ficam salvos nos computadores dos próprios participantes, por 6 meses. O autor do projeto não os recebe e não tem como lê-los nem entregá-los.
 

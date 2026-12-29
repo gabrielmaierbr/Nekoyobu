@@ -59,6 +59,18 @@ fn folder_in(base: &Path, name: &str, code: &str) -> PathBuf {
     all.find(is_free).unwrap_or_else(|| base.join(format!("{name} {code}")))
 }
 
+/// Os dados do programa mudaram de lugar, com os servidores dentro: as preferências passam a dizer onde.
+pub fn follow_data(servers: &mut [SavedServer], data: &Path) {
+    for saved in servers {
+        let Some(folder) = saved.folder.as_ref().filter(|it| !it.exists()) else { continue };
+        let moved = folder.file_name().map(|name| usual(data).join(name));
+        let code = code_of(saved).unwrap_or_default();
+        if let Some(moved) = moved.filter(|moved| is_of(moved, &code)) {
+            saved.folder = Some(moved);
+        }
+    }
+}
+
 /// Deixa a pasta pronta, com o que o servidor já tinha em `from`. Ele precisa estar parado.
 pub fn prepare(folder: &Path, code: &str, from: Option<&Path>) -> nekoyobu_hub::Result<()> {
     fs::create_dir_all(folder)?;
@@ -90,7 +102,7 @@ fn clear(folder: PathBuf) {
         {
             let _ = fs::remove_file(folder.join(name));
         }
-        for name in ["arquivos", "chegando"] {
+        for name in nekoyobu_server::file_folders() {
             let _ = fs::remove_dir_all(folder.join(name));
         }
         // Só some se não sobrou nada.
@@ -314,6 +326,32 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_is_found_where_the_data_went() {
+        let base = std::env::temp_dir().join(format!("neko-levados-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let key = PublicKey([7; 32]);
+        let old = base.join("Antiga/Data/Servers/Toca");
+        let saved = SavedServer {
+            key: key.to_string(),
+            folder: Some(old.clone()),
+            ..SavedServer::default()
+        };
+        let mut servers = [saved];
+        prepare(&old, &code(key), None).unwrap();
+        fs::write(old.join(DATABASE), "x").unwrap();
+        fs::rename(base.join("Antiga"), base.join("Nova")).unwrap();
+        follow_data(&mut servers, &base.join("Nova/Data"));
+        let new = base.join("Nova/Data/Servers/Toca");
+        assert_eq!(servers[0].folder.as_deref(), Some(&*new));
+        // De outro servidor, ou sumida de vez, fica como está.
+        servers[0].folder = Some(base.join("Outra/Toca"));
+        servers[0].key = PublicKey([8; 32]).to_string();
+        follow_data(&mut servers, &base.join("Nova/Data"));
+        assert_eq!(servers[0].folder, Some(base.join("Outra/Toca")));
+        fs::remove_dir_all(base).unwrap();
+    }
 
     /// A pasta tem o nome do servidor, e nenhuma que já sirva a outra coisa é usada.
     #[test]

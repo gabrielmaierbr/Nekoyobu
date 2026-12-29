@@ -1,5 +1,5 @@
 #!/bin/sh
-# Baixa a versão mais nova do servidor e liga de novo. O chat e os arquivos continuam em dados/.
+# Baixa a versão mais nova do servidor e liga de novo. O chat e os arquivos continuam na pasta deles.
 cd "$(dirname "$0")" || exit 1
 # update.sh e actualizar.sh são este mesmo, com as mensagens em inglês.
 started="Ligado de novo."
@@ -21,5 +21,12 @@ old=ghcr.io/gabrielmaierbr/bandolargo-servidor
 new=ghcr.io/gabrielmaierbr/nekoyobu-servidor
 if grep -q "$old:latest" compose.yml && docker pull -q "$new:latest" > /dev/null 2>&1; then
     cp compose.yml compose.yml.antes && sed "s#$old#$new#" compose.yml.antes > compose.yml
+fi
+# O compose.yml novo usa a pasta data. Quem ainda tem a dados, o nome de antes, passa para ela.
+if grep -q "./data:/data" compose.yml && [ -f dados/servidor.toml ] && [ ! -f data/servidor.toml ]; then
+    docker compose down
+    # Vazia, sobrou de uma tentativa de ligar.
+    rmdir data 2> /dev/null
+    [ -e data ] || mv dados data || sudo mv dados data || exit 1
 fi
 docker compose pull && docker compose up -d && docker image prune -f
