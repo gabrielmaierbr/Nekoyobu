@@ -693,9 +693,17 @@ impl Peer {
                 self.rtc.add_local_candidate(candidate);
             }
         }
-        self.ways.0.clone_from(&ways.seen);
-        self.send(&Control::Ways(ways.clone()));
         let now = Instant::now();
+        // A parte de cada lado na procura depende de como os dois são vistos. O endereço dela pode ter
+        // chegado antes de eu saber o meu.
+        if self.ways.0 != ways.seen {
+            self.ways.0.clone_from(&ways.seen);
+            if !self.ways.1.is_empty() {
+                self.dig = Dig::new(&self.ways.0, &self.ways.1, now);
+                self.digs_since = now;
+            }
+        }
+        self.send(&Control::Ways(ways.clone()));
         (self.told, self.timeout) = (Some((ways, now)), now);
     }
 

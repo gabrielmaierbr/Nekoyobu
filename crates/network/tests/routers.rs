@@ -372,15 +372,16 @@ fn hidden_people_never_touch_each_other() {
 }
 
 /// Dois em um lugar em que ninguém vê o endereço de ninguém. Devolve quantos pacotes foram de uma casa
-/// para a outra. `late`: só se escolhem no meio da conversa, e entraram sem ter ninguém próximo.
-fn close_ones(close: [bool; 2], kinds: [Kind; 2], seed: u64, late: bool) -> u32 {
+/// para a outra. `late`: só se escolhem no meio da conversa, o segundo este tempo depois do primeiro, e
+/// entraram sem ter ninguém próximo.
+fn close_ones(close: [bool; 2], kinds: [Kind; 2], seed: u64, late: Option<Duration>) -> u32 {
     let tickets = [Ticket::random().unwrap(), Ticket::random().unwrap()];
     let world = World::start(kinds, seed, tickets);
     let meeting = meeting_point::Server::start();
     let who = [1, 2].map(|seed| Arc::new(Identity::from_seed(&[seed; 32]).unwrap()));
     let network = |at: usize| Network {
         identity: Some(who[at].clone()),
-        close: if close[at] && !late { vec![who[1 - at].key()] } else { Vec::new() },
+        close: if close[at] && late.is_none() { vec![who[1 - at].key()] } else { Vec::new() },
         meeting: vec![meeting.address.clone()],
         stun: OUTSIDE.map(str::to_owned).to_vec(),
         gateway: Some(world.doors[at]),
@@ -411,7 +412,7 @@ fn close_ones(close: [bool; 2], kinds: [Kind; 2], seed: u64, late: bool) -> u32 
     let guest = Room::join(invite, "Leo", (false, false), network(1), sinks());
     let (mut first, mut sent) = (None, 0);
     let is_mutual = close == [true; 2];
-    let mut has_chosen = !late;
+    let mut has_chosen = late.is_none();
     let direct = loop {
         assert!(Instant::now() < limit, "{:?}", guest.snapshot());
         guest.media().voice(nekoyobu_clock::now(), &[1; 40]);
@@ -424,6 +425,9 @@ fn close_ones(close: [bool; 2], kinds: [Kind; 2], seed: u64, late: bool) -> u32 
             has_chosen = true;
             assert_eq!(world.crossed.load(Ordering::Relaxed), 0, "antes de se escolherem");
             for (at, room) in [&host, &guest].into_iter().enumerate() {
+                if at == 1 {
+                    thread::sleep(late.unwrap_or_default());
+                }
                 if close[at] {
                     room.set_close(vec![who[1 - at].key()]);
                 }
@@ -457,25 +461,31 @@ fn close_ones(close: [bool; 2], kinds: [Kind; 2], seed: u64, late: bool) -> u32 
 fn only_two_who_chose_each_other_go_direct() {
     let steady = [Kind::Steady; 2];
     for close in [[true, false], [false, true], [false; 2]] {
-        assert_eq!(close_ones(close, steady, 31, false), 0, "{close:?}: um endereço escapou");
+        assert_eq!(close_ones(close, steady, 31, None), 0, "{close:?}: um endereço escapou");
     }
-    assert!(close_ones([true; 2], steady, 31, false) > 0);
+    assert!(close_ones([true; 2], steady, 31, None) > 0);
     // Uma das redes troca de porta a cada destino: a procura também funciona aqui.
-    assert!(close_ones([true; 2], [Kind::Steady, Kind::Shifty(6000)], 29, false) > 0);
+    assert!(close_ones([true; 2], [Kind::Steady, Kind::Shifty(6000)], 29, None) > 0);
 }
 
 /// Marcar um ao outro no meio da conversa vale na hora, mesmo para quem entrou nela sem conhecer
 /// ninguém e nem tinha perguntado como é visto de fora.
 #[test]
 fn choosing_each_other_in_the_middle_goes_direct() {
-    assert!(close_ones([true; 2], [Kind::Steady; 2], 33, true) > 0);
+    assert!(close_ones([true; 2], [Kind::Steady; 2], 33, Some(Duration::ZERO)) > 0);
     // Só um escolhe: nada sai de uma casa para a outra.
-    assert_eq!(close_ones([true, false], [Kind::Steady; 2], 35, true), 0);
+    assert_eq!(close_ones([true, false], [Kind::Steady; 2], 35, Some(Duration::ZERO)), 0);
 }
 
 #[test]
 fn choosing_each_other_works_behind_a_shifty_router() {
-    assert!(close_ones([true; 2], [Kind::Steady, Kind::Shifty(6000)], 29, true) > 0);
+    // O segundo ainda não sabe como é visto de fora quando o primeiro já lhe conta o endereço.
+    let runs = [[Kind::Steady, Kind::Shifty(6000)], [Kind::Shifty(6000), Kind::Steady]];
+    let runs = runs.map(|kinds| {
+        let gap = Some(Duration::from_secs(2));
+        thread::spawn(move || close_ones([true; 2], kinds, 29, gap))
+    });
+    runs.into_iter().for_each(|run| assert!(run.join().unwrap() > 0));
 }
 
 /// Com ele a voz começa logo, e passa a ir direto quando dá.
