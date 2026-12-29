@@ -433,6 +433,35 @@ pub struct Post {
     /// servidor usa, para saber quem lê.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<PublicKey>,
+    /// As versões pequenas das imagens, para aparecerem na hora. Uma versão antiga não as conhece.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub small: Option<Smalls>,
+}
+
+/// Uma versão pequena de cada imagem, na ordem dos arquivos. Vazia, não há: a imagem já é leve ou se mexe.
+/// Com assinatura própria, para quem hospeda não mostrar outra no lugar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Smalls {
+    pub all: Vec<String>,
+    pub signature: String,
+}
+
+impl Smalls {
+    /// Tamanho de cada uma, em bytes.
+    pub const MOST: u64 = 200 * 1024;
+
+    fn signed((server, of): (PublicKey, &str), all: &[String]) -> Vec<u8> {
+        let content = serde_json::json!([server, of, all]);
+        format!("Nekoyobu miniaturas 1\0{content}").into_bytes()
+    }
+
+    fn write(me: &Key, of: (PublicKey, &str), all: Vec<String>) -> Self {
+        Self { signature: me.sign(&Self::signed(of, &all)), all }
+    }
+
+    fn is_from(&self, author: PublicKey, of: (PublicKey, &str)) -> bool {
+        Key::is_signed(author, &Self::signed(of, &self.all), &self.signature)
+    }
 }
 
 impl Post {
@@ -452,7 +481,17 @@ impl Post {
         files: Vec<Attached>,
     ) -> Self {
         let signature = String::new();
-        let post = Self { channel, at, text, files, signature, reply: None, poll: None, to: None };
+        let post = Self {
+            channel,
+            at,
+            text,
+            files,
+            signature,
+            reply: None,
+            poll: None,
+            to: None,
+            small: None,
+        };
         let signature = me.sign(&post.signed(server));
         Self { signature, ..post }
     }
@@ -470,11 +509,22 @@ impl Post {
         Self { poll, ..self }
     }
 
+    /// Com as versões pequenas das imagens, na ordem dos arquivos.
+    #[must_use]
+    pub fn with_smalls(self, me: &Key, server: PublicKey, all: Vec<String>) -> Self {
+        let has_any = all.iter().any(|it| !it.is_empty()) && all.len() == self.files.len();
+        let small = has_any.then(|| Smalls::write(me, (server, &self.signature), all));
+        Self { small, ..self }
+    }
+
     /// O que vai junto também é de quem a escreveu.
     pub fn is_whole(&self, author: PublicKey, server: PublicKey) -> bool {
         let mine = self.signature.as_str();
         self.reply.as_ref().is_none_or(|it| it.is_from(author, server, mine))
             && self.poll.as_ref().is_none_or(|it| it.is_from(author, server, mine))
+            && self.small.as_ref().is_none_or(|it| {
+                it.all.len() == self.files.len() && it.is_from(author, (server, mine))
+            })
     }
 
     pub fn is_from(&self, author: PublicKey, server: PublicKey) -> bool {
@@ -609,6 +659,9 @@ impl Said {
         let mine = self.post.signature.clone();
         self.post.reply = self.post.reply.filter(|it| it.is_from(author, server, &mine));
         self.post.poll = self.post.poll.filter(|it| it.is_from(author, server, &mine));
+        let files = self.post.files.len();
+        let is_theirs = |it: &Smalls| it.all.len() == files && it.is_from(author, (server, &mine));
+        self.post.small = self.post.small.filter(is_theirs);
         let reply = self.post.reply.as_ref();
         let is_it = |it: &Self| reply.is_some_and(|reply| reply.of == it.post.signature);
         let quoted = self.quoted.take().filter(|it| is_it(it));
@@ -1273,6 +1326,8 @@ pub enum Ask {
     /// O cartão desta pessoa.
     CardOf(PublicKey),
     Ping,
+    /// Outro arquivo, na ligação em que acabou de passar um.
+    Next(Purpose),
 }
 
 /// O que cabe neste servidor, em bytes.
@@ -1493,6 +1548,9 @@ pub enum Tell {
     /// Pode mandar o arquivo a partir deste ponto. No tamanho dele, já está tudo lá.
     Ready {
         from: u64,
+        /// Depois deste, a mesma ligação serve para outro. Desde a 0.33.0.
+        #[serde(default)]
+        more: bool,
     },
     Done,
     Pong,
@@ -1552,6 +1610,7 @@ mod tests {
             reply: None,
             poll: None,
             to: None,
+            small: None,
         };
         let edit = Edit { at: 1, text: "oi".into(), signature: String::new() };
         let preview = LinkPreview {

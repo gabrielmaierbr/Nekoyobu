@@ -258,7 +258,7 @@ impl<'a> Files<'a> {
                 send(ChatMessage::Volume(percent))
             })));
         }
-        if here.is_some() {
+        if here.is_some() || (id.owner == Some(HUB) && file.picture.is_some()) {
             let label = match (&file.picture, file.is_film()) {
                 (Some(_), _) => f.copy_picture,
                 (None, true) => f.copy_film,

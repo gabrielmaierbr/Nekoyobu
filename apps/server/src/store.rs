@@ -6,7 +6,7 @@ use std::path::Path;
 use nekoyobu_hub::{
     Access, Attached, Category, Channel, Deed, Edit, Face, Grade, Invitation, Letter, Likeness,
     LinkPreview, Member, Mode, Named, Penalty, Poll, Post, Reaction, Record, Reply, Report, Rest,
-    Result, Role, Said, Sentence, Sieve, Sign, Sort, Sound, Tally, VoiceChannel, line_up,
+    Result, Role, Said, Sentence, Sieve, Sign, Smalls, Sort, Sound, Tally, VoiceChannel, line_up,
 };
 use nekoyobu_protocol::{Approach, PublicKey, Roster};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -53,6 +53,11 @@ CREATE TABLE IF NOT EXISTS attached (
     position INTEGER NOT NULL, sha256 TEXT NOT NULL REFERENCES files (sha256),
     name TEXT NOT NULL, PRIMARY KEY (message, position)) STRICT;
 CREATE INDEX IF NOT EXISTS by_file ON attached (sha256);
+CREATE TABLE IF NOT EXISTS smalls (
+    message INTEGER NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
+    position INTEGER NOT NULL, sha256 TEXT NOT NULL REFERENCES files (sha256),
+    signature TEXT NOT NULL, PRIMARY KEY (message, position)) STRICT;
+CREATE INDEX IF NOT EXISTS by_small ON smalls (sha256);
 CREATE TABLE IF NOT EXISTS previews (
     message INTEGER PRIMARY KEY REFERENCES messages (id) ON DELETE CASCADE,
     link TEXT NOT NULL, title TEXT NOT NULL, picture TEXT REFERENCES files (sha256),
@@ -763,6 +768,7 @@ impl Store {
         let query = "SELECT DISTINCT channel FROM messages \
             WHERE (whose IS NULL OR ?2 OR whose = ?3) AND id IN \
             (SELECT message FROM attached WHERE sha256 = ?1 \
+            UNION SELECT message FROM smalls WHERE sha256 = ?1 \
             UNION SELECT message FROM previews WHERE picture = ?1)";
         let mut query = self.0.prepare_cached(query)?;
         let values = params![sha256, eyes.all, eyes.key.to_string()];
@@ -1477,6 +1483,14 @@ impl Store {
                     let query = "INSERT INTO attached VALUES (?, ?, ?, ?)";
                     work.execute(query, params![id, position, file.sha256, file.name])?;
                 }
+                for (position, sha256) in post.small.iter().flat_map(|it| it.all.iter().enumerate())
+                {
+                    if !sha256.is_empty() {
+                        let signature = post.small.as_ref().map(|it| it.signature.as_str());
+                        let query = "INSERT INTO smalls VALUES (?, ?, ?, ?)";
+                        work.execute(query, params![id, position, sha256, signature])?;
+                    }
+                }
                 if let Some(Reply { to, of, signature }) = &post.reply {
                     let query = "INSERT INTO replies VALUES (?, ?, ?, ?)";
                     work.execute(query, params![id, to, of, signature])?;
@@ -1618,6 +1632,23 @@ impl Store {
         self.0.execute("DELETE FROM reports WHERE id = ?", [id]).map(drop)
     }
 
+    /// As versões pequenas das imagens de uma mensagem.
+    fn small_of(&self, id: i64, files: usize) -> Answer<Option<Smalls>> {
+        let query = "SELECT position, sha256, signature FROM smalls WHERE message = ?";
+        let mut query = self.0.prepare_cached(query)?;
+        let mut smalls: Option<Smalls> = None;
+        let mut rows = query.query([id])?;
+        while let Some(row) = rows.next()? {
+            let new = || Smalls { all: vec![String::new(); files], signature: String::new() };
+            let smalls = smalls.get_or_insert_with(new);
+            if let Some(small) = smalls.all.get_mut(row.get::<_, usize>(0)?) {
+                *small = row.get(1)?;
+            }
+            smalls.signature = row.get(2)?;
+        }
+        Ok(smalls)
+    }
+
     fn read_alone(&self, row: &Row<'_>) -> Answer<Option<Said>> {
         let id = row.get(0)?;
         let (poll, tally) = self.poll(id)?.unzip();
@@ -1629,7 +1660,8 @@ impl Store {
             let size = row.get::<_, i64>(2)?.unsigned_abs();
             Ok(Attached { sha256: row.get(0)?, name: row.get(1)?, size })
         })?;
-        let files = files.collect::<Answer<_>>()?;
+        let files = files.collect::<Answer<Vec<_>>>()?;
+        let small = self.small_of(id, files.len())?;
         let author: Option<PublicKey> = row.get::<_, String>(2)?.parse().ok();
         let post = Post {
             channel: row.get(1)?,
@@ -1640,6 +1672,7 @@ impl Store {
             reply,
             poll,
             to: None,
+            small,
         };
         let whose = row.get::<_, Option<String>>(7)?;
         // Uma chave estragada não abre a mensagem a todos.
@@ -1893,7 +1926,8 @@ impl Store {
     /// ainda pode ser citado.
     pub fn drop_loose_files(&self, now: u64, patience: u64) -> Answer<Vec<String>> {
         let query = "DELETE FROM files WHERE arrived <= ? \
-            AND sha256 NOT IN (SELECT sha256 FROM attached UNION SELECT still FROM faces \
+            AND sha256 NOT IN (SELECT sha256 FROM attached UNION SELECT sha256 FROM smalls \
+            UNION SELECT still FROM faces \
             UNION SELECT motion FROM faces WHERE motion IS NOT NULL \
             UNION SELECT still FROM banners \
             UNION SELECT motion FROM banners WHERE motion IS NOT NULL \

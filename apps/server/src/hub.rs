@@ -15,7 +15,8 @@ use nekoyobu_hub::{
     Apart, Ask, Bell, Category, Channel, Circles, Deed, Doing, Edit, Face, Glimpse, Grade, Guard,
     Invitation, Letter, Likeness, Limits, LinkPreview, MOST_COUNTED, Mode, Music, Named, Penalty,
     Piece, Poll, Post, Power, Proposal, Reaction, Refusal, Report, Result, Role, Rules, Said,
-    Setup, Sign, Sound, Space, Switch, Tell, Trouble, VoiceChannel, clean_title, is_pin, sha256,
+    Setup, Sign, Smalls, Sound, Space, Switch, Tell, Trouble, VoiceChannel, clean_title, is_pin,
+    sha256,
 };
 use nekoyobu_protocol::{
     Badge, Change, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text,
@@ -110,6 +111,8 @@ pub struct Hub {
     setup: Setup,
     /// O que ainda está chegando, para dois arquivos não passarem juntos do limite.
     pub arriving: Mutex<u64>,
+    /// As ligações por onde passam arquivos agora.
+    pub guests: Mutex<HashMap<u64, Bell>>,
     pub is_closed: Flag,
     approval: bool,
     /// `None` quando quem hospeda não quer.
@@ -216,6 +219,7 @@ impl Hub {
             key: setup.key().ok_or("sem chave")?.public(),
             setup: setup.clone(),
             arriving: Mutex::new(0),
+            guests: Mutex::default(),
             is_closed: Flag::new(false),
             approval: setup.approval,
             switch: switch.map(Mutex::new),
@@ -2368,8 +2372,8 @@ impl Hub {
             // Só se pede a quem ainda não entrou.
             Ask::Code(_) => {}
             Ask::Preview { of, preview } => self.preview(key, &of, preview)?,
-            // Já respondido.
-            Ask::Ping => {}
+            // Já respondido, e o que é de uma ligação de arquivos.
+            Ask::Ping | Ask::Next(_) => {}
         }
         Ok(())
     }
@@ -2727,6 +2731,12 @@ impl Hub {
                 return Err(Trouble::Gone);
             }
         }
+        for small in post.small.iter().flat_map(|it| &it.all).filter(|it| !it.is_empty()) {
+            let size = store.has_file(small).ok().flatten();
+            if !is_hash(small) || size.is_none_or(|size| size > Smalls::MOST) {
+                return Err(Trouble::Gone);
+            }
+        }
         let answered = self.is_fine(&store, rights, &post)?;
         let members = store.members(false).map_err(broken)?;
         // A resposta a uma mensagem que só alguns veem fica entre eles, onde quer que esteja.
@@ -3077,6 +3087,7 @@ impl Hub {
     pub fn close(&self) {
         self.is_closed.store(true, Ordering::Relaxed);
         lock(&self.seats).values().for_each(|seat| seat.bell.ring());
+        lock(&self.guests).values().for_each(Bell::ring);
     }
 
     pub fn closing(&self) -> bool {

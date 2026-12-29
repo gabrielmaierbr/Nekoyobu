@@ -2,16 +2,16 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use iced::Task;
 use nekoyobu_audio::Cue;
 use nekoyobu_hub::{
     Access, Ask, Attached, Channel, Client, Edit, Event, Face, Grade, Guard, Invitation, Key,
-    Likeness, Mood, Pages, Phase, Poll, Post, Role, Said, Setup, Sieve, Sign, Sort, State, Trouble,
-    upload,
+    Likeness, Mood, Pages, Phase, Poll, Post, Role, Said, Setup, Sieve, Sign, Smalls, Sort, State,
+    Trouble, upload, upload_bytes,
 };
 use nekoyobu_network::{
     FileId, PublicKey, Room, Snapshot, Tunnel, Way, clean_file_name, clean_name, clean_phrase,
@@ -35,7 +35,7 @@ use crate::ui::call::Side;
 use crate::ui::chat::FIELD;
 use crate::ui::files::size;
 use crate::ui::glow;
-use crate::ui::hubs::{COUNTS, carries_live, has_previews, version};
+use crate::ui::hubs::{COUNTS, SMALLS, carries_live, has_previews, version};
 use crate::ui::widgets::shorten;
 use crate::{journal, mention};
 use nekoyobu_server::copy_data;
@@ -1063,6 +1063,11 @@ impl App {
             Some(poll) => post.asking(&me, key, poll),
             None => live.bind(&me, key, post),
         };
+        let made = live.shelf.made.lock().unwrap_or_else(PoisonError::into_inner);
+        let small = |file: &Attached| made.get(&file.sha256).cloned().unwrap_or_default();
+        let smalls = post.files.iter().map(small).collect();
+        drop(made);
+        let post = post.with_smalls(&me, key, smalls);
         let post = Post { to: live.to_in(channel), ..post };
         let of = post.signature.clone();
         live.spoke.insert(channel, Instant::now());
@@ -2027,6 +2032,8 @@ impl App {
         self.talk.chat.draft.clear();
         live.sending = Some(progress.clone());
         let going = files.clone();
+        let made = live.shelf.made.clone();
+        let knows_small = version(&live.state.running) >= SMALLS;
         in_background(move || {
             let count = going.len();
             let sent = going.iter().enumerate().map(|(at, file)| {
@@ -2040,7 +2047,16 @@ impl App {
                     progress.store(percent as u32, Ordering::Relaxed);
                     true
                 };
-                upload((&address, &me, key), &file.path, file.name.clone(), step).ok()
+                let place = (&address, &me, key);
+                let sent = upload(place, &file.path, file.name.clone(), step).ok()?;
+                // Sem a pequena, quem lê espera a inteira, como sempre.
+                let small =
+                    knows_small.then(|| crate::pictures::small(&file.path, Smalls::MOST)).flatten();
+                if let Some(hash) = small.and_then(|small| upload_bytes(place, &small).ok()) {
+                    let mut made = made.lock().unwrap_or_else(PoisonError::into_inner);
+                    made.insert(sent.sha256.clone(), hash);
+                }
+                Some(sent)
             });
             sent.collect::<Option<Vec<_>>>()
         })
@@ -2061,6 +2077,7 @@ mod tests {
     use super::super::tests::{app, until};
     use super::super::{Stage, Which};
     use super::*;
+    use crate::pictures::Picture;
     use crate::ui::menu;
 
     fn chat(app: &mut App, message: ChatMessage) {
@@ -4486,7 +4503,7 @@ mod tests {
     /// Imagem, arquivo e link no canal: aparecem para o outro, e o que ele salva é o original.
     #[test]
     fn pictures_and_links_are_shown_in_the_channel() {
-        use crate::pictures::{Picture, load_light};
+        use crate::pictures::load_light;
         use crate::preview::LinkCard;
         use nekoyobu_hub::LinkPreview;
         let (mut ana, mut leo, server, folder) = toca("imagens");
@@ -4586,6 +4603,96 @@ mod tests {
         assert_eq!(std::fs::metadata(&kept).unwrap().len(), size);
         drop((ana, leo, server));
         assert!(!kept.exists(), "o que veio só para mostrar some");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Quem abre o chat vê a imagem sem clicar e sem baixar a inteira, que só vem para ampliar ou copiar.
+    #[test]
+    fn a_heavy_picture_shows_at_once_and_comes_whole_when_asked() {
+        let (mut ana, mut leo, server, folder) = toca("leves");
+        let key = ana.hubs.lives[0].state.key.unwrap();
+        for app in [&mut ana, &mut leo] {
+            press(app, HubMessage::Go(Some(HubPage::Talk(0))));
+        }
+        until([&mut ana, &mut leo], "abrir", |ana, leo| {
+            [ana, leo].iter().all(|app| app.hubs.lives[0].channel.is_some())
+        });
+        // Pesada, como a captura de uma tela.
+        let path = folder.join("tela.png");
+        let noise = |x: u32, y: u32| (x.wrapping_mul(7919) ^ y.wrapping_mul(104_729)) as u8;
+        image::RgbImage::from_fn(1600, 900, |x, y| image::Rgb([noise(x, y), (x / 8) as u8, 90]))
+            .save(&path)
+            .unwrap();
+        assert!(std::fs::metadata(&path).unwrap().len() > 1_000_000);
+        let address = ana.settings.servers[0].address.parse::<nekoyobu_hub::Address>().unwrap();
+        let me = ana.my_key().unwrap();
+        let place = (&address, &me, key);
+        let sent = upload(place, &path, "tela.png".into(), |_| true).unwrap();
+        let small = crate::pictures::small(&path, Smalls::MOST).unwrap();
+        assert!(small.len() as u64 <= Smalls::MOST);
+        let hash = upload_bytes(place, &small).unwrap();
+        ana.hubs.lives[0].shelf.made.lock().unwrap().insert(sent.sha256.clone(), hash);
+        let channel = ana.hubs.lives[0].channel.unwrap();
+        press(&mut ana, HubMessage::Uploaded(key, channel, "".into(), vec![], Some(vec![sent])));
+        until([&mut ana, &mut leo], "chegar", |_, leo| {
+            leo.hubs.lives[0].talk.chat.lines.len() == 1
+        });
+        let id = leo.hubs.lives[0].talk.chat.lines[0].files[0].id;
+        let shown = |app: &App| app.hubs.lives[0].talk.chat.file(id).unwrap().picture.clone();
+        let whole = |app: &App| {
+            let live = &app.hubs.lives[0];
+            live.talk.chat.file(id).unwrap().here(&live.shelf.snapshot).map(Path::to_owned)
+        };
+        press(&mut leo, HubMessage::Seen(key, id));
+        until([&mut ana, &mut leo], "a pequena", |_, leo| {
+            matches!(shown(leo), Some(Picture::Ready(_, (840, _))))
+        });
+        assert!(whole(&leo).is_none() && leo.hubs.lives[0].shelf.snapshot.transfers[0].done == 0);
+        // Longe da vista e de volta, ela não é pedida de novo.
+        leo.hubs.lives[0].talk.chat.draw(id, Some(&Picture::Waiting));
+        press(&mut leo, HubMessage::Seen(key, id));
+        assert!(matches!(shown(&leo), Some(Picture::Ready(..))));
+        chat(&mut leo, ChatMessage::Enlarge(Some(id)));
+        until([&mut ana, &mut leo], "a inteira", |_, leo| whole(leo).is_some());
+        assert_eq!(std::fs::read(whole(&leo).unwrap()).unwrap(), std::fs::read(&path).unwrap());
+        assert!(shown(&leo).is_some(), "a pequena fica enquanto a inteira se abre");
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Uma imagem que falha tenta de novo sozinha, em vez de virar um arquivo à espera de um clique.
+    #[test]
+    fn a_picture_that_fails_is_asked_again() {
+        let (mut ana, mut leo, server, folder) = toca("falhas");
+        let key = ana.hubs.lives[0].state.key.unwrap();
+        press(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
+        until([&mut ana, &mut leo], "abrir", |_, leo| leo.hubs.lives[0].channel.is_some());
+        let path = folder.join("leve.png");
+        image::RgbImage::from_pixel(60, 40, image::Rgb([9, 9, 90])).save(&path).unwrap();
+        let address = ana.settings.servers[0].address.parse::<nekoyobu_hub::Address>().unwrap();
+        let me = ana.my_key().unwrap();
+        let sent = upload((&address, &me, key), &path, "leve.png".into(), |_| true).unwrap();
+        let channel = leo.hubs.lives[0].channel.unwrap();
+        press(&mut ana, HubMessage::Uploaded(key, channel, "".into(), vec![], Some(vec![sent])));
+        until([&mut ana, &mut leo], "chegar", |_, leo| {
+            leo.hubs.lives[0].talk.chat.lines.len() == 1
+        });
+        // O arquivo some do disco do servidor por um instante: o pedido cai no meio.
+        let (kept, away) = (folder.join("files"), folder.join("fora"));
+        let files = [kept, folder.join("servidor/files"), folder.join("toca/files")];
+        let kept = files.into_iter().find(|it| it.is_dir()).expect("a pasta do servidor");
+        std::fs::rename(&kept, &away).unwrap();
+        let id = leo.hubs.lives[0].talk.chat.lines[0].files[0].id;
+        press(&mut leo, HubMessage::Seen(key, id));
+        until([&mut ana, &mut leo], "falhar", |_, leo| leo.hubs.lives[0].shelf.has_failed(id));
+        assert!(leo.hubs.lives[0].talk.chat.file(id).unwrap().picture.is_some());
+        assert!(leo.news.is_none(), "sem incomodar ninguém");
+        std::fs::rename(&away, &kept).unwrap();
+        until([&mut ana, &mut leo], "vir na outra vez", |_, leo| {
+            let live = &leo.hubs.lives[0];
+            live.talk.chat.file(id).unwrap().here(&live.shelf.snapshot).is_some()
+        });
+        drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

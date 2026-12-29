@@ -17,6 +17,7 @@ use crate::doors::{Circles, Proposal};
 use crate::extra::{Category, line_up, move_room};
 use crate::justice::{Order, Sentence};
 use crate::line::Packet;
+use crate::lines::{Borrowed, borrow};
 use crate::{
     Address, Ask, Attached, Bell, Channel, Doing, Edit, Face, Grade, Hello, Invitation, Key,
     Letter, Likeness, Limits, Line, Member, Music, Piece, Post, Power, Purpose, Record, Refusal,
@@ -966,17 +967,16 @@ fn hello(me: &Key, server: PublicKey, name: String, purpose: Purpose) -> Hello {
     }
 }
 
-fn begin(
-    (address, me, known): (&Address, &Key, PublicKey),
-    purpose: Purpose,
-) -> Result<(Line, u64)> {
-    let mut line = connect(address, me, Some(known))?;
-    line.send(&hello(me, line.other, String::new(), purpose))?;
-    match line.wait::<Tell>(ANSWER)? {
-        Packet::Message(Tell::Ready { from }) => Ok((line, from)),
-        Packet::Message(Tell::Sorry { why, .. }) => Err(format!("{why:?}").into()),
-        _ => Err("o servidor não aceitou o arquivo".into()),
-    }
+/// Até este tamanho, espera a vez entre as poucas ligações de coisas pequenas.
+const SMALL: u64 = 4 * 1024 * 1024;
+
+fn begin(place: (&Address, &Key, PublicKey), purpose: &Purpose, size: u64) -> Result<Borrowed> {
+    let (address, me, known) = place;
+    borrow(place, purpose, size <= SMALL, ANSWER, |purpose| {
+        let mut line = connect(address, me, Some(known))?;
+        line.send(&hello(me, line.other, String::new(), purpose))?;
+        Ok(line)
+    })
 }
 
 /// Manda um arquivo, para depois citá-lo em uma mensagem. Roda na thread de quem chama. `on_step`
@@ -1003,7 +1003,8 @@ pub fn upload(
     }
     let sha256 = hex(context.finish().as_ref());
     let purpose = Purpose::Upload { sha256: sha256.clone(), size };
-    let (mut line, mut at) = begin(place, purpose)?;
+    let mut borrowed = begin(place, &purpose, size)?;
+    let (line, mut at) = (&mut borrowed.line, borrowed.from);
     if at < size {
         file.seek(SeekFrom::Start(at))?;
         while at < size {
@@ -1024,7 +1025,7 @@ pub fn upload(
             _ => return Err("o arquivo não chegou inteiro".into()),
         }
     }
-    line.close();
+    borrowed.give_back();
     Ok(Attached { sha256, name, size })
 }
 
@@ -1034,7 +1035,9 @@ pub fn upload(
 /// Quando o servidor não aceita ou a ligação cai.
 pub fn upload_bytes(place: (&Address, &Key, PublicKey), data: &[u8]) -> Result<String> {
     let (hash, size) = (sha256(data), data.len() as u64);
-    let (mut line, at) = begin(place, Purpose::Upload { sha256: hash.clone(), size })?;
+    let purpose = Purpose::Upload { sha256: hash.clone(), size };
+    let mut borrowed = begin(place, &purpose, size)?;
+    let (line, at) = (&mut borrowed.line, borrowed.from);
     if at < size {
         for piece in data[usize::try_from(at)?..].chunks(PIECE) {
             line.send_data(piece)?;
@@ -1043,7 +1046,7 @@ pub fn upload_bytes(place: (&Address, &Key, PublicKey), data: &[u8]) -> Result<S
             return Err("não chegou inteiro".into());
         };
     }
-    line.close();
+    borrowed.give_back();
     Ok(hash)
 }
 
@@ -1052,10 +1055,11 @@ pub fn upload_bytes(place: (&Address, &Key, PublicKey), data: &[u8]) -> Result<S
 /// # Errors
 /// Quando não existe mais, é grande demais ou não confere.
 pub fn fetch(place: (&Address, &Key, PublicKey), hash: &str, most: u64) -> Result<Vec<u8>> {
-    let (mut line, _) = begin(place, Purpose::Download { sha256: hash.to_owned(), from: 0 })?;
+    let purpose = Purpose::Download { sha256: hash.to_owned(), from: 0 };
+    let mut borrowed = begin(place, &purpose, most.min(SMALL))?;
     let mut all = Vec::new();
     while sha256(&all) != hash {
-        let Packet::Data(data) = line.wait::<Tell>(ANSWER)? else {
+        let Packet::Data(data) = borrowed.line.wait::<Tell>(ANSWER)? else {
             return Err("não existe mais".into());
         };
         all.extend(data);
@@ -1063,7 +1067,7 @@ pub fn fetch(place: (&Address, &Key, PublicKey), hash: &str, most: u64) -> Resul
             return Err("grande demais".into());
         }
     }
-    line.close();
+    borrowed.give_back();
     Ok(all)
 }
 
@@ -1094,9 +1098,9 @@ pub fn download(
     out.seek(SeekFrom::Start(at))?;
     if at < file.size {
         let purpose = Purpose::Download { sha256: file.sha256.clone(), from: at };
-        let (mut line, _) = begin(place, purpose)?;
+        let mut borrowed = begin(place, &purpose, file.size)?;
         while at < file.size {
-            let Packet::Data(data) = line.wait::<Tell>(ANSWER)? else {
+            let Packet::Data(data) = borrowed.line.wait::<Tell>(ANSWER)? else {
                 return Err("o arquivo não existe mais".into());
             };
             context.update(&data);
@@ -1107,7 +1111,7 @@ pub fn download(
                 return Err("desistência".into());
             }
         }
-        line.close();
+        borrowed.give_back();
     }
     out.sync_all()?;
     drop(out);

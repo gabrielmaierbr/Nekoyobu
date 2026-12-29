@@ -44,6 +44,8 @@ pub struct Faces {
     /// Para cada servidor, quando mandei a minha.
     sent: HashMap<Of, Instant>,
     arrived: Arc<Mutex<Vec<Arrived>>>,
+    /// As paradas cuja animação ainda está vindo.
+    early: Arc<Mutex<Vec<(Of, Look)>>>,
     /// A minha já está neste servidor: falta dizer que é ela.
     ready: Arc<Mutex<Vec<(Of, Face)>>>,
     /// As largas que já vieram, ainda fechadas.
@@ -151,17 +153,24 @@ impl App {
         .map(move |face| Message::Hub(HubMessage::Imaged(key, of, face.flatten())))
     }
 
+    fn show_face(&mut self, kind: Kind, key: PublicKey, look: Look) {
+        match kind {
+            Kind::Photo => self.portraits.set_member(key, look.still, look.motion),
+            Kind::Banner => _ = self.hub_faces.banners.insert(key, look),
+            Kind::Effect => _ = self.hub_faces.effects.insert(key, look),
+            Kind::Sign(of) => self.portraits.set_sign((key, of), look),
+        }
+    }
+
     pub(super) fn follow_faces(&mut self) {
         if self.seed.is_none() {
             return;
         }
+        for ((kind, key), look) in take(&self.hub_faces.early) {
+            self.show_face(kind, key, look);
+        }
         for ((kind, key), face, look) in take(&self.hub_faces.arrived) {
-            match kind {
-                Kind::Photo => self.portraits.set_member(key, look.still, look.motion),
-                Kind::Banner => _ = self.hub_faces.banners.insert(key, look),
-                Kind::Effect => _ = self.hub_faces.effects.insert(key, look),
-                Kind::Sign(of) => self.portraits.set_sign((key, of), look),
-            }
+            self.show_face(kind, key, look);
             self.hub_faces.shown.insert((kind, key), face);
         }
         let me = self.identity.as_ref().map(|identity| identity.key());
@@ -253,7 +262,7 @@ impl App {
             let folder = self.store.as_ref().and_then(nekoyobu_storage::Store::folder);
             let shelf = folder.map(|it| Shelf::new(&it));
             for _ in 0..AT_ONCE {
-                let list = self.hub_faces.arrived.clone();
+                let (list, early) = (self.hub_faces.arrived.clone(), self.hub_faces.early.clone());
                 let (me, address, shelf) = (self.my_key(), address.clone(), shelf.clone());
                 let missing = missing.clone();
                 std::thread::spawn(move || -> Option<()> {
@@ -261,9 +270,7 @@ impl App {
                     loop {
                         let next = missing.lock().ok()?.pop_front();
                         let (of, face) = next?;
-                        // As do servidor e dos canais ficam salvas. As das pessoas, não.
-                        let is_place = matches!(of.0, Kind::Sign(_)) || of.1 == server;
-                        let shelf = shelf.as_ref().filter(|_| is_place);
+                        let shelf = shelf.as_ref();
                         let get = |hash: &str, most| {
                             let kept = shelf.and_then(|it| it.get(hash, most));
                             let data = kept.or_else(|| {
@@ -276,6 +283,11 @@ impl App {
                             Some(Arc::<[u8]>::from(data))
                         };
                         let Some(still) = get(&face.still, Face::MOST_STILL) else { continue };
+                        // A parada aparece já. A animação pesa bem mais, e vem depois.
+                        if face.motion.is_some() {
+                            let look = Look { still: Some(still.clone()), motion: None };
+                            early.lock().ok()?.push((of, look));
+                        }
                         let motion = face.motion.as_ref().and_then(|it| get(it, Face::MOST_MOTION));
                         list.lock().ok()?.push((of, face, Look { still: Some(still), motion }));
                     }

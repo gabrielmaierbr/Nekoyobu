@@ -10,8 +10,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use nekoyobu_hub::{
-    Ask, Doing, Hello, Line, Packet, Purpose, Refusal, Result, Tell, Trouble, VERSION, accept,
-    sha256,
+    Ask, Bell, Doing, Hello, Line, Packet, Purpose, Refusal, Result, Tell, Trouble, VERSION,
+    accept, sha256,
 };
 use nekoyobu_protocol::{Mood, clean_phrase};
 use rustls::ServerConfig;
@@ -135,8 +135,55 @@ fn visit(line: &mut Line, hub: &Hub) -> Result<()> {
     }
     match hello.purpose {
         Purpose::Talk { ref code } => talk(line, hub, &hello, code.as_deref()),
-        Purpose::Upload { sha256, size } => upload(line, hub, &sha256, size),
-        Purpose::Download { sha256, from } => download(line, hub, &sha256, from),
+        purpose => serve(line, hub, &hello.device, purpose),
+    }
+}
+
+/// Uma ligação de arquivos, enquanto dura.
+struct Guest<'a>(&'a Hub, u64);
+
+impl<'a> Guest<'a> {
+    fn new(hub: &'a Hub, bell: Bell) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        lock(&hub.guests).insert(id, bell);
+        Self(hub, id)
+    }
+}
+
+impl Drop for Guest<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.guests).remove(&self.1);
+    }
+}
+
+/// Um arquivo depois do outro na mesma ligação: abrir uma para cada custaria várias idas e voltas.
+fn serve(line: &mut Line, hub: &Hub, device: &str, mut purpose: Purpose) -> Result<()> {
+    // O servidor que fecha acorda quem espera aqui: enquanto a ligação durar, os dados dele seguem abertos.
+    let _guest = Guest::new(hub, line.bell());
+    loop {
+        match purpose {
+            Purpose::Talk { .. } => return Ok(()),
+            Purpose::Upload { sha256, size } => upload(line, hub, &sha256, size)?,
+            Purpose::Download { sha256, from } => download(line, hub, &sha256, from)?,
+        }
+        // Quem não quer mais nada desliga.
+        let until = Instant::now() + SILENCE;
+        let next = loop {
+            if hub.closing() || Instant::now() > until {
+                return Ok(());
+            }
+            match line.receive::<Ask>(IDLE)? {
+                None => {}
+                Some(Packet::Message(Ask::Next(next))) => break next,
+                Some(_) => return Ok(()),
+            }
+        };
+        // Entre um e outro, este computador pode ter sido tirado da conta.
+        if !hub.trusts(line.other, device) {
+            return Ok(());
+        }
+        purpose = next;
     }
 }
 
@@ -310,13 +357,13 @@ fn upload(line: &mut Line, hub: &Hub, sha256: &str, size: u64) -> Result<()> {
     if has == Some(size) {
         // Já está aqui. Renova a espera por quem vai citá-lo.
         lock(&hub.store).add_file(sha256, size, now())?;
-        line.send(&Tell::Ready { from: size })?;
+        line.send(&Tell::Ready { from: size, more: true })?;
         return Ok(());
     }
     let Some(_booked) = Booked::new(hub, size) else { return sorry(line, Trouble::Full) };
     let mut arriving = hub.files.receive(sha256, &line.other.to_string()[..16], size)?;
     // No tamanho certo, ainda falta conferir: pede pelo menos o fim de novo.
-    line.send(&Tell::Ready { from: arriving.at })?;
+    line.send(&Tell::Ready { from: arriving.at, more: true })?;
     while arriving.at < size {
         let Packet::Data(data) = line.wait::<Ask>(SILENCE)? else {
             return Err("esperava um pedaço".into());
@@ -345,7 +392,7 @@ fn download(line: &mut Line, hub: &Hub, sha256: &str, from: u64) -> Result<()> {
     let size = lock(&hub.store).has_file(sha256)?;
     let Some(size) = size.filter(|size| from < *size) else { return sorry(line, Trouble::Gone) };
     let mut file = hub.files.read(sha256, from)?;
-    line.send(&Tell::Ready { from })?;
+    line.send(&Tell::Ready { from, more: true })?;
     let (mut at, mut piece) = (from, vec![0; PIECE]);
     while at < size {
         let len = file.read(&mut piece)?;
@@ -355,7 +402,5 @@ fn download(line: &mut Line, hub: &Hub, sha256: &str, from: u64) -> Result<()> {
         line.send_data(&piece[..len])?;
         at += len as u64;
     }
-    // Quem recebe desliga quando terminar.
-    let _ = line.wait::<Ask>(SILENCE);
     Ok(())
 }

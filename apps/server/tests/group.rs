@@ -3,6 +3,7 @@
 use std::net::{Ipv4Addr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -3193,4 +3194,139 @@ fn the_radio_has_one_bot_lent_to_who_plays() {
     leo.ask(Ask::Phrase("oi".into()));
     until(&ana, "continuar", |it| it.members.iter().any(|it| it.phrase == "oi"));
     assert!(ana.with(|it| it.members.iter().any(|it| it.key == mine)));
+}
+
+/// Um caminho comprido até o servidor: cada pedaço demora `late` para chegar. Conta as ligações.
+fn far(server: &Server, late: Duration) -> (Address, Arc<AtomicUsize>) {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    let (listener, to) = (TcpListener::bind("127.0.0.1:0").unwrap(), server.address.port());
+    let port = listener.local_addr().unwrap().port();
+    let count = Arc::<AtomicUsize>::default();
+    let seen = count.clone();
+    let carry = move |mut from: TcpStream, mut into: TcpStream| {
+        let (sender, arriving) = std::sync::mpsc::channel::<(Instant, Vec<u8>)>();
+        thread::spawn(move || {
+            for (at, data) in arriving {
+                thread::sleep((at + late).saturating_duration_since(Instant::now()));
+                if into.write_all(&data).is_err() {
+                    break;
+                }
+            }
+            let _ = into.shutdown(std::net::Shutdown::Both);
+        });
+        thread::spawn(move || {
+            let mut buffer = [0; 16 * 1024];
+            while let Ok(len @ 1..) = from.read(&mut buffer) {
+                if sender.send((Instant::now(), buffer[..len].to_vec())).is_err() {
+                    break;
+                }
+            }
+        });
+    };
+    thread::spawn(move || {
+        for one in listener.incoming().flatten() {
+            seen.fetch_add(1, Ordering::Relaxed);
+            let Ok(other) = TcpStream::connect(("127.0.0.1", to)) else { continue };
+            let _ = (one.set_nodelay(true), other.set_nodelay(true));
+            carry(one.try_clone().unwrap(), other.try_clone().unwrap());
+            carry(other, one);
+        }
+    });
+    (Address { host: "127.0.0.1".into(), port }, count)
+}
+
+/// Longe do servidor, abrir uma ligação para cada foto custaria várias idas e voltas em cada uma.
+#[test]
+fn many_pictures_come_by_few_lines() {
+    const ALL: u32 = 24;
+    let place = Place::new("muitas-fotos");
+    let setup = Setup { owner: Some(key(1).public()), ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "entrar", |it| it.phase == Phase::Open);
+    let (near, me, known) = (address(&server), key(1), setup.key().unwrap().public());
+    let pictures: Vec<_> = (0..ALL).map(|at| at.to_le_bytes().repeat(5_000)).collect();
+    let send = |data: &Vec<u8>| upload_bytes((&near, &me, known), data).unwrap();
+    let files: Vec<_> = pictures.iter().map(send).collect();
+    let file = |it: &String| Attached { sha256: it.clone(), name: "a.png".into(), size: 20_000 };
+    let names: Vec<_> = files.iter().map(file).collect();
+    ana.ask(Ask::NewChannel { name: "outro".into() });
+    until(&ana, "criar", |it| it.channels.len() == 2);
+    ana.ask(Ask::History { channel: 1, before: None });
+    for (ticket, some) in names.chunks(10).enumerate() {
+        ana.ask(Ask::Say { ticket: ticket as u64, post: write(&ana, 1, 1, "", some.to_vec()) });
+    }
+    until(&ana, "chegar", |it| it.pages.get(&1).is_some_and(|it| it.all.len() == 3));
+
+    let (address, lines) = far(&server, Duration::from_millis(50));
+    let started = Instant::now();
+    let next = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                while let Some(hash) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    assert_eq!(fetch((&address, &me, known), hash, 50_000).unwrap().len(), 20_000);
+                }
+            });
+        }
+    });
+    let (took, count) = (started.elapsed(), lines.load(Ordering::Relaxed));
+    println!("{ALL} fotos a 100 ms daqui: {took:?}, em {count} ligações");
+    assert!(count <= 4 && took < Duration::from_secs(4), "{count} ligações, {took:?}");
+
+    // Um não, e o que ficou pela metade, não estragam a ligação para o próximo.
+    let place = (&address, &me, known);
+    assert!(fetch(place, &"ab".repeat(32), 50_000).is_err());
+    assert!(fetch(place, &files[0], 10).is_err());
+    assert!(fetch(place, &files[1], 50_000).is_ok());
+    // O que deixou de existir não continua a vir por uma ligação já aberta.
+    ana.ask(Ask::DropChannel { id: 1 });
+    until(&ana, "apagar", |it| it.channels.len() == 1);
+    assert!(fetch(place, &files[2], 50_000).is_err());
+}
+
+/// A imagem pequena vai com a mensagem, é de quem a escreveu, e o servidor não consegue trocá-la.
+#[test]
+fn a_small_picture_goes_with_the_message() {
+    let place = Place::new("pequenas");
+    let setup = Setup { owner: Some(key(1).public()), ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "entrar", |it| it.phase == Phase::Open);
+    ana.ask(Ask::History { channel: 1, before: None });
+    let (address, me, known) = (address(&server), key(1), setup.key().unwrap().public());
+    let to = (&address, &me, known);
+    let (whole, small) = (vec![1; 900_000], vec![2; 40_000]);
+    let (sha256, hash) = (upload_bytes(to, &whole).unwrap(), upload_bytes(to, &small).unwrap());
+    let file = Attached { sha256, name: "tela.png".into(), size: 900_000 };
+    let files = vec![file.clone(), Attached { name: "leve.png".into(), ..file }];
+    let post = write(&ana, 1, 1, "", files.clone());
+    let post = post.with_smalls(&me, known, vec![hash.clone(), String::new()]);
+    ana.ask(Ask::Say { ticket: 1, post });
+    until(&ana, "chegar", |it| it.pages.get(&1).is_some_and(|it| it.all.len() == 1));
+    let said = ana.with(|it| it.pages[&1].all[0].clone());
+    let smalls = said.post.small.clone().unwrap();
+    assert_eq!(smalls.all, [hash.clone(), String::new()]);
+    assert_eq!(fetch(to, &hash, 200_000).unwrap(), small);
+    // Lida de novo do banco, continua com ela, e ainda é de quem a escreveu.
+    drop(ana);
+    let again = enter(&server, 1, "Ana", None);
+    until(&again, "voltar", |it| it.phase == Phase::Open);
+    again.ask(Ask::History { channel: 1, before: None });
+    until(&again, "ler", |it| it.pages.get(&1).is_some_and(|it| it.all.len() == 1));
+    assert_eq!(again.with(|it| it.pages[&1].all[0].post.small.clone()), Some(smalls));
+    // Trocada por quem hospeda, só ela some.
+    let mut fake = said;
+    fake.post.small.as_mut().unwrap().all[0] = "ab".repeat(32);
+    let fake = fake.proven(known).unwrap();
+    assert!(fake.post.small.is_none() && fake.post.files.len() == 2);
+    // Uma que não está lá, ou grande demais, não entra.
+    let big = upload_bytes(to, &vec![3; 300_000]).unwrap();
+    for wrong in ["cd".repeat(32), big] {
+        let post = write(&again, 1, 1, "", files.clone());
+        let post = post.with_smalls(&me, known, vec![wrong, String::new()]);
+        again.ask(Ask::Say { ticket: 2, post });
+        assert_eq!(trouble(&again), Trouble::Gone);
+    }
 }

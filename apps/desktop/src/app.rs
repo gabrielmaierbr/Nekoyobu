@@ -2898,6 +2898,14 @@ impl App {
                 let Some((_, snapshot)) = line else { return Task::none() };
                 let Some(card) = self.talk.chat.file(id) else { return Task::none() };
                 let Some(path) = card.here(snapshot).map(Path::to_owned) else {
+                    // De um servidor pode haver só a versão pequena: copia assim que vier a inteira.
+                    if let Some(Other::Hub(key)) = self.talking
+                        && let Some(index) = self.hub_index(key)
+                    {
+                        let shelf = &mut self.hubs.lives[index].shelf;
+                        shelf.want_whole(id);
+                        shelf.copying = Some(id);
+                    }
                     return Task::none();
                 };
                 // O Linux só leva uma coisa por vez, e a imagem perderia o movimento.
@@ -3072,8 +3080,10 @@ impl App {
 
     /// Abre, fora da tela, as imagens que acabaram de chegar.
     fn open_pictures(&mut self) -> Task<Message> {
-        let is_light = matches!(self.talking, Some(Other::Hub(_)));
+        let is_hub = matches!(self.talking, Some(Other::Hub(_)));
+        let enlarged = self.talk.chat.enlarged;
         let open = |(id, path): (FileId, PathBuf)| {
+            let is_light = is_hub && enlarged != Some(id);
             in_background(move || if is_light { load_light(&path) } else { load(&path) })
                 .map(move |picture| Message::Chat(ChatMessage::Drawn(id, picture.flatten())))
         };

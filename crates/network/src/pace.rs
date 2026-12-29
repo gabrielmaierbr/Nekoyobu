@@ -18,13 +18,15 @@ const SETTLED: Duration = Duration::from_secs(2);
 /// O que sobra para o arquivo mesmo assim, da conexão toda. Sem isso, ele pararia.
 const LEFT: f64 = 0.1;
 /// Em bytes por segundo. Começa devagar, para não entupir uma internet lenta.
-const START: f64 = 60_000.0;
+const START: f64 = 100_000.0;
 const LEAST: f64 = 16_000.0;
 const MOST: f64 = 80_000_000.0;
 /// De quanto em quanto tempo o ritmo é revisto, enquanto um arquivo sai.
 const REVIEW: Duration = Duration::from_millis(100);
 /// Quanto cresce a cada revisão sem espera nenhuma: até achar o limite, e depois dele.
 const EXPLORING: f64 = 0.2;
+/// O mesmo, com os próprios pedaços do arquivo dizendo quanto demoram: o aviso de que encheu vem logo.
+const SPRINTING: f64 = 0.6;
 const CAREFUL: f64 = 0.05;
 /// Ao achar o limite, já passou dele: esvazia a fila que criou.
 const OVERSHOT: f64 = -0.5;
@@ -135,7 +137,7 @@ impl Pace {
             let previous = self.last.replace(took).unwrap_or(took);
             let steady =
                 if self.is_exploring && self.image.is_none() { took } else { took.min(previous) };
-            self.review(took, steady, now);
+            self.review(took, steady, true, now);
         }
     }
 
@@ -146,11 +148,13 @@ impl Pace {
         let is_recent = |at| now.duration_since(at) < Duration::from_secs(1);
         if !self.measured.is_some_and(is_recent) {
             // Procurando o limite, o primeiro sinal já vale.
-            self.review(echo, if self.is_exploring { echo } else { echo.min(previous) }, now);
+            let steady = if self.is_exploring { echo } else { echo.min(previous) };
+            self.review(echo, steady, false, now);
         }
     }
 
-    fn review(&mut self, echo: Duration, steady: Duration, now: Instant) {
+    /// `is_sure`: a medida é dos próprios pedaços do arquivo, e não de um eco.
+    fn review(&mut self, echo: Duration, steady: Duration, is_sure: bool, now: Instant) {
         // Sobe um pouco com o tempo, para o caso de o caminho ter mudado.
         let floor = self.floor.map_or(echo, |floor| (floor + floor / 1000).min(echo));
         self.floor = Some(floor);
@@ -174,7 +178,12 @@ impl Pace {
             // Quem limita é o disco ou a outra ponta: crescer não provaria nada.
             0.0
         } else {
-            slack * if self.is_exploring { EXPLORING } else { CAREFUL } / far
+            let growth = match (self.is_exploring, is_sure && self.image.is_none()) {
+                (false, _) => CAREFUL,
+                (true, true) => SPRINTING,
+                (true, false) => EXPLORING,
+            };
+            slack * growth / far
         };
         let (change, least) = self.give_way(change, now);
         if change < 0.0 {
@@ -259,6 +268,67 @@ mod tests {
             println!("{capacity}: usou {used:.2}, espera {usual:.3} s, pior {worst:.3} s");
             assert!(used > 0.55, "{capacity}: usou {used:.2}");
             assert!(usual < 0.06 && worst < 0.4, "{capacity}: esperou {usual:.3}, {worst:.3}");
+        }
+    }
+
+    /// Um arquivo deste tamanho por um caminho com esta capacidade e esta ida e volta, com a fila de um
+    /// roteador comum. Devolve quanto levou e a pior espera, em segundos.
+    fn carry(size: f64, capacity: f64, there: f64) -> (f64, f64) {
+        let start = Instant::now();
+        let mut pace = Pace::new(start);
+        let (mut queue, mut left, mut worst) = (0.0_f64, size, 0.0_f64);
+        let mut flying: VecDeque<(f64, f64)> = VecDeque::new();
+        let (mut in_flight, mut arrived, mut counted) = (0.0, 0.0, 0_u64);
+        for step in 1..600_000_u32 {
+            let at = f64::from(step) / 1000.0;
+            let now = start + Duration::from_millis(step.into());
+            let leaves = queue.min(capacity / 1000.0);
+            queue -= leaves;
+            if leaves > 0.0 {
+                flying.push_back((at + there, leaves));
+            }
+            let mut came = false;
+            while flying.front().is_some_and(|(when, _)| *when <= at) {
+                let (_, bytes) = flying.pop_front().unwrap();
+                in_flight -= bytes;
+                arrived += bytes;
+                came = true;
+            }
+            if arrived >= size - 1.0 {
+                return (at, worst);
+            }
+            if came {
+                counted += 1;
+                let took = Duration::from_secs_f64(there + queue / capacity);
+                let flight = Flight { sent: counted, lost: 0, quickest: Some(took) };
+                pace.carried(flight, now);
+            }
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            while left > 0.0 && pace.allows(in_flight as usize, now) {
+                let piece = left.min(8_000.0);
+                pace.spend(8_000);
+                queue += piece;
+                in_flight += piece;
+                left -= piece;
+            }
+            worst = worst.max(queue / capacity);
+        }
+        (600.0, worst)
+    }
+
+    #[test]
+    #[ignore = "só mede"]
+    fn how_long_files_take() {
+        println!("arquivo, rede, ida e volta: tempo (o melhor possível), pior espera");
+        for size in [1.0, 10.0, 100.0] {
+            for (mbits, there) in [(10.0, 0.02), (50.0, 0.02), (50.0, 0.2), (300.0, 0.02)] {
+                let capacity = mbits * 1e6 / 8.0;
+                let (took, worst) = carry(size * 1e6, capacity, there);
+                let best = size * 1e6 / capacity + there;
+                println!(
+                    "{size:>4} MB, {mbits:>3} Mb/s, {there:.2} s: {took:6.1} s ({best:.1}), {worst:.3} s"
+                );
+            }
         }
     }
 }

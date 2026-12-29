@@ -3,7 +3,7 @@
 //! A conversa é mostrada com as mesmas peças da chamada. Aqui, cada arquivo do servidor vira um
 //! deles: o que falta baixar aparece como oferecido, e o que está vindo, como andamento.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use iced::Task;
 use nekoyobu_audio::Cue;
 use nekoyobu_hub::{Address, Ask, Attached, Key, LinkPreview, Said, download, fetch, upload_bytes};
+use nekoyobu_hub::{Phase, Smalls};
 use nekoyobu_network::{FileId, PeerId, Preview, PublicKey, Snapshot, Transfer, TransferState};
 
 use super::alerts::Topic;
@@ -25,8 +26,12 @@ use crate::preview::{self, LinkCard};
 
 /// Dono dos arquivos de um servidor. Nenhuma pessoa tem este número.
 pub const HUB: PeerId = PeerId(1);
-/// Uma imagem maior que isto espera um clique, como qualquer arquivo.
-const LARGEST: u64 = 10 * 1024 * 1024;
+/// Uma imagem maior que isto, e sem a versão pequena, espera um clique, como qualquer arquivo.
+const LARGEST: u64 = 32 * 1024 * 1024;
+/// Quantas vezes uma imagem que não veio é pedida de novo, e a espera antes de cada uma.
+const RETRIES: [u64; 5] = [1, 3, 10, 30, 60];
+/// Versões pequenas guardadas na memória, já comprimidas.
+const MOST_SMALLS: usize = 200;
 /// Imagens vindo ao mesmo tempo.
 const TOGETHER: usize = 3;
 /// O que se guarda no disco para não baixar de novo, até fechar o programa.
@@ -62,6 +67,19 @@ pub struct Shelf {
     /// Da que está fora da vista há mais tempo à última.
     seen: VecDeque<FileId>,
     stock: VecDeque<(FileId, PathBuf, u64)>,
+    /// A versão pequena de cada imagem, pelo resumo dela, e as que estão vindo.
+    smalls: HashMap<FileId, String>,
+    coming: HashSet<FileId>,
+    asking: HashSet<FileId>,
+    came: Arc<Mutex<Vec<(FileId, Option<Vec<u8>>)>>>,
+    light: VecDeque<(FileId, Arc<[u8]>)>,
+    /// Das que eu mandei daqui: a pequena de cada uma.
+    pub made: Arc<Mutex<HashMap<String, String>>>,
+    /// As que não vieram: quantas vezes, e quando pedir de novo.
+    failed: HashMap<FileId, usize>,
+    again: Vec<(Instant, FileId)>,
+    /// A que vai ser copiada assim que chegar inteira.
+    pub copying: Option<FileId>,
     /// De que estado são as linhas de agora.
     drawn: Option<(u64, Option<i64>, bool)>,
     cards: HashMap<i64, LinkCard>,
@@ -77,23 +95,61 @@ fn partial(path: &Path) -> PathBuf {
 
 impl Shelf {
     pub fn is_busy(&self) -> bool {
-        !self.queue.is_empty() || self.loads.values().any(|load| !load.held)
+        !self.queue.is_empty()
+            || !self.coming.is_empty()
+            || !self.asking.is_empty()
+            || !self.again.is_empty()
+            || self.loads.values().any(|load| !load.held)
     }
 
     fn transfer(&mut self, id: FileId) -> Option<&mut Transfer> {
         self.snapshot.transfers.iter_mut().find(|it| it.id == id)
     }
 
-    fn card(&mut self, file: &Attached, from: &str) -> FileCard {
+    fn card_with(&mut self, file: &Attached, small: String, from: &str) -> FileCard {
+        if !small.is_empty() && is_picture(&file.name) {
+            let id = self.number(file);
+            self.smalls.insert(id, small);
+        }
+        self.card(file, from)
+    }
+
+    fn number(&mut self, file: &Attached) -> FileId {
         let next = u32::try_from(self.numbers.len()).unwrap_or(u32::MAX);
         let number = *self.numbers.entry(file.sha256.clone()).or_insert(next);
-        let id = FileId { owner: Some(HUB), number };
+        FileId { owner: Some(HUB), number }
+    }
+
+    /// Traz a imagem inteira, para ampliar ou copiar.
+    pub fn want_whole(&mut self, id: FileId) {
+        if !self.loads.contains_key(&id) && !self.queue.contains(&id) {
+            self.queue.push_front(id);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn has_failed(&self, id: FileId) -> bool {
+        self.failed.contains_key(&id)
+    }
+
+    /// Pede de novo depois de um tempo. Falso se já foram vezes demais.
+    fn try_again(&mut self, id: FileId) -> bool {
+        let times = self.failed.entry(id).or_default();
+        let Some(wait) = RETRIES.get(*times) else { return false };
+        *times += 1;
+        self.again.push((Instant::now() + Duration::from_secs(*wait), id));
+        true
+    }
+
+    fn card(&mut self, file: &Attached, from: &str) -> FileCard {
+        let id = self.number(file);
         if self.files.insert(id, file.clone()).is_none() {
             let state = TransferState::Offered;
             let transfer = Transfer { id, peer: HUB, done: 0, state, partial: None, path: None };
             self.snapshot.transfers.push(transfer);
         }
-        let is_shown = is_picture(&file.name) && file.size <= LARGEST;
+        let has_small = self.smalls.contains_key(&id);
+        let is_shown = is_picture(&file.name) && (has_small || file.size <= LARGEST);
         FileCard {
             id,
             name: file.name.clone(),
@@ -145,8 +201,11 @@ impl Live {
         let all = self.visible().to_vec();
         let shelf = &mut self.shelf;
         let lines = all.iter().map(|said| {
+            let smalls = said.post.small.iter().flat_map(|it| it.all.iter().cloned());
+            let smalls = smalls.chain(std::iter::repeat(String::new()));
+            let both = said.post.files.iter().zip(smalls);
             let mut files: Vec<_> =
-                said.post.files.iter().map(|file| shelf.card(file, &said.name)).collect();
+                both.map(|(file, small)| shelf.card_with(file, small, &said.name)).collect();
             for file in &mut files {
                 if let Some(picture) = pictures.get(&file.id) {
                     file.picture.clone_from(picture);
@@ -197,6 +256,13 @@ impl Live {
         if let Some(path) = here.map(Path::to_owned) {
             if talk.arrived.iter().all(|(arrived, _)| *arrived != id) {
                 talk.arrived.push((id, path));
+            }
+        } else if let Some((_, data)) = shelf.light.iter().find(|(kept, _)| *kept == id) {
+            // Já esteve aqui: é só abrir.
+            talk.chat.draw(id, pictures::open_light(data).as_ref());
+        } else if shelf.smalls.contains_key(&id) {
+            if !shelf.asking.contains(&id) {
+                shelf.coming.insert(id);
             }
         } else if !shelf.loads.contains_key(&id) && !shelf.queue.contains(&id) {
             shelf.queue.push_back(id);
@@ -320,6 +386,8 @@ impl App {
         for index in 0..self.hubs.lives.len() {
             let Some(key) = self.hubs.lives[index].state.key else { continue };
             self.follow_loads(index);
+            self.follow_smalls(index, key);
+            tasks.extend(self.copy_whole(index, key));
             let shelf = &mut self.hubs.lives[index].shelf;
             let running = shelf.loads.values().filter(|load| load.passing && !load.held).count();
             for _ in running..TOGETHER {
@@ -345,8 +413,8 @@ impl App {
     }
 
     fn follow_loads(&mut self, index: usize) {
-        let Live { shelf, talk, .. } = &mut self.hubs.lives[index];
-        let (mut is_kept, mut is_lost) = (false, false);
+        let Live { shelf, talk, state, .. } = &mut self.hubs.lives[index];
+        let (mut is_kept, mut is_lost, mut pictures) = (false, false, Vec::new());
         for transfer in &mut shelf.snapshot.transfers {
             let Some(load) = shelf.loads.get(&transfer.id) else { continue };
             let id = transfer.id;
@@ -373,22 +441,39 @@ impl App {
                     continue;
                 }
                 Some(false) => {
-                    if load.stop.load(Ordering::Relaxed) {
+                    let is_stopped = load.stop.load(Ordering::Relaxed);
+                    if is_stopped {
                         let _ = std::fs::remove_file(partial(&load.path));
-                    } else {
-                        is_lost = true;
                     }
                     (transfer.state, transfer.done) = (TransferState::Offered, 0);
                     transfer.partial = None;
                     talk.chat.set_passing(id, false);
-                    // Uma imagem que não veio vira um arquivo comum, para a pessoa tentar.
-                    talk.chat.draw(id, None);
+                    let has_picture = talk.chat.file(id).is_some_and(|it| it.picture.is_some());
+                    if load.passing && has_picture && !is_stopped {
+                        pictures.push(id);
+                    } else {
+                        is_lost |= !is_stopped;
+                    }
                     if talk.chat.wanted == Some(id) {
                         talk.chat.wanted = None;
                     }
                 }
             }
             shelf.loads.remove(&id);
+        }
+        for id in pictures {
+            // Uma imagem que não vem de jeito nenhum vira um arquivo comum, para a pessoa tentar.
+            if !shelf.try_again(id) {
+                talk.chat.draw(id, None);
+                is_lost = true;
+            }
+        }
+        // Sem o servidor, espera ele voltar.
+        if state.phase == Phase::Open {
+            let now = Instant::now();
+            for (_, id) in shelf.again.extract_if(.., |(at, _)| *at <= now) {
+                shelf.queue.push_back(id);
+            }
         }
         shelf.fit_disk(talk.showing.as_ref().map(|showing| showing.id));
         if is_kept {
@@ -397,6 +482,55 @@ impl App {
         if is_lost {
             self.news = Topic::Trouble.tell(self.t().hub.get_failed);
         }
+    }
+
+    /// As versões pequenas das imagens à vista: pede as que faltam e mostra as que chegaram.
+    fn follow_smalls(&mut self, index: usize, key: PublicKey) {
+        let place = self.hub_place(key);
+        let Live { shelf, talk, .. } = &mut self.hubs.lives[index];
+        let came = std::mem::take(&mut *shelf.came.lock().unwrap_or_else(PoisonError::into_inner));
+        for (id, data) in came {
+            shelf.asking.remove(&id);
+            let picture = data.as_deref().and_then(pictures::open_light);
+            let Some((picture, data)) = picture.zip(data) else {
+                // Sem ela, vem a inteira.
+                shelf.smalls.remove(&id);
+                shelf.queue.push_back(id);
+                continue;
+            };
+            shelf.light.push_back((id, data.into()));
+            if shelf.light.len() > MOST_SMALLS {
+                shelf.light.pop_front();
+            }
+            // A inteira pode ter chegado antes.
+            if matches!(talk.chat.file(id).map(|it| &it.picture), Some(Some(Picture::Waiting))) {
+                talk.chat.draw(id, Some(&picture));
+            }
+        }
+        let Some((_, address, me)) = place else { return };
+        let me = Arc::new(me);
+        let wanted: Vec<_> = shelf.coming.drain().collect();
+        for id in wanted {
+            let Some(hash) = shelf.smalls.get(&id).cloned() else { continue };
+            let (came, address, me) = (shelf.came.clone(), address.clone(), me.clone());
+            shelf.asking.insert(id);
+            std::thread::spawn(move || {
+                let data = fetch((&address, &me, key), &hash, Smalls::MOST).ok();
+                came.lock().unwrap_or_else(PoisonError::into_inner).push((id, data));
+            });
+        }
+    }
+
+    /// A que a pessoa mandou copiar acabou de chegar inteira.
+    fn copy_whole(&mut self, index: usize, key: PublicKey) -> Option<Task<Message>> {
+        let Live { shelf, talk, .. } = &mut self.hubs.lives[index];
+        let id = shelf.copying?;
+        let is_here = talk.chat.file(id).is_some_and(|it| it.here(&shelf.snapshot).is_some());
+        let copy = crate::chat::ChatMessage::CopyFile(id);
+        is_here.then(|| {
+            shelf.copying = None;
+            Task::done(Message::Hub(HubMessage::Chat(key, copy)))
+        })
     }
 
     /// Monta as prévias que vieram com as mensagens. A imagem de cada uma também vem do servidor.
@@ -469,7 +603,16 @@ impl App {
     }
 
     /// Ampliada, a imagem é aberta de novo no tamanho dela.
-    pub(super) fn open_whole(&self, key: PublicKey, id: FileId) -> Task<Message> {
+    pub(super) fn open_whole(&mut self, key: PublicKey, id: FileId) -> Task<Message> {
+        // Até aqui só veio a versão pequena: agora vem a de verdade, que se abre ao chegar.
+        if let Some(index) = self.hub_index(key)
+            && let Some(card) = self.talk.chat.file(id)
+            && card.picture.is_some()
+            && card.here(&self.hubs.lives[index].shelf.snapshot).is_none()
+        {
+            self.hubs.lives[index].shelf.want_whole(id);
+            return Task::none();
+        }
         let shelf = self.hub_index(key).map(|index| &self.hubs.lives[index].shelf);
         let card = self.talk.chat.file(id);
         let is_reduced = card.is_some_and(|card| match card.picture.as_ref() {

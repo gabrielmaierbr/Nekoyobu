@@ -969,6 +969,7 @@ fn hub(role: nekoyobu_hub::Role) -> (Vec<SavedServer>, Hubs) {
             reply: None,
             poll: None,
             to: None,
+            small: None,
         },
         whose: None,
         reactions: Vec::new(),

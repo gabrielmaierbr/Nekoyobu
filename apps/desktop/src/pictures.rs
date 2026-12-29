@@ -385,6 +385,25 @@ pub fn keep_pasted(pasted: Pasted, folder: &Path) -> Option<PathBuf> {
     Some(path)
 }
 
+/// Uma versão leve desta imagem, para ir junto com a mensagem de um servidor. `None` se ela já é leve, se
+/// mexe ou tem partes transparentes: essas vão inteiras.
+pub fn small(path: &Path, most: u64) -> Option<Vec<u8>> {
+    if !is_picture(&path.to_string_lossy()) || fs::metadata(path).ok()?.len() <= most {
+        return None;
+    }
+    let Picture::Ready(Handle::Rgba { width, height, pixels, .. }, _) = load_light(path)? else {
+        return None;
+    };
+    let picture = RgbaImage::from_raw(width, height, pixels.to_vec())?;
+    let is_solid = picture.pixels().all(|point| point.0[3] == 255);
+    jpeg(&picture, usize::try_from(most).ok()?).filter(|_| is_solid)
+}
+
+/// Abre uma dessas.
+pub fn open_light(data: &[u8]) -> Option<Picture> {
+    open_small(data, LIGHT).map(|(handle, size)| Picture::Ready(handle, size))
+}
+
 /// Em JPEG, com até `most` bytes.
 pub fn jpeg(picture: &RgbaImage, most: usize) -> Option<Vec<u8>> {
     // O JPEG não tem transparência. Sobre preto, um recorte ficaria com letras sumidas no escuro.

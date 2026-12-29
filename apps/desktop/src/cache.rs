@@ -11,9 +11,9 @@ use nekoyobu_hub::sha256;
 const FRESH: Duration = Duration::from_secs(3600);
 
 /// Quanto cabe entre as imagens salvas. Passando disto, saem as que não aparecem há mais tempo.
-const MOST_PICTURES: u64 = 64 << 20;
+const MOST_PICTURES: u64 = 256 << 20;
 
-/// As imagens dos servidores e dos canais, pelo resumo delas: trazê-las de um servidor longe a cada vez
+/// As imagens dos servidores, dos canais e das pessoas, pelo resumo delas: trazê-las de um servidor longe a cada vez
 /// que o programa abre leva muito tempo.
 #[derive(Debug, Clone)]
 pub struct Shelf(PathBuf);

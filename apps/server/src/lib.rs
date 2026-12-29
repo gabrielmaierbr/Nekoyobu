@@ -163,6 +163,13 @@ impl Drop for Server {
             thread.thread().unpark();
             let _ = thread.join();
         }
+        // As de arquivos saem por conta própria. Espera um instante, para os dados ficarem soltos.
+        for _ in 0..50 {
+            if hub::lock(&self.hub.guests).is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
