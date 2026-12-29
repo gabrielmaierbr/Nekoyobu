@@ -32,6 +32,19 @@ calm() {
         sleep 0.5
     done
 }
+# Quem abriu a sala escolhe entre copiar e trocar o convite, em um menu embaixo do botão. Descendo por ele, o
+# primeiro clique que vale é o de copiar.
+copy_invite() {
+    local from at
+    for from in 60 70 80 90; do
+        press 1210 28
+        for at in $(seq "$from" 10 140); do
+            press 1210 "$at"; invite=$(xclip -selection clipboard -o 2>/dev/null || true)
+            if [[ "$invite" == NEKO-* ]]; then return; fi
+        done
+    done
+    fail "não copiou o convite"
+}
 # Estas contas são de mentira: já pediram a insígnia dos primeiros 50 tantas vezes que não pedem mais. Sem
 # isto, cada prova gastava três dos 50 números de verdade.
 no_medal() { printf 'version = 2\nasks = 255\n' > "$1/Data/Settings/medals.toml"; }
@@ -41,7 +54,7 @@ echo "== abre e traz os dados que estavam ao lado"
 place="$home/Meu Neko"; mkdir -p "$place"; cp "$real" "$place/Neko.AppImage"
 mkdir -p "$place/Data/Settings"
 # Sem ninguém para aceitar quem chega depois.
-printf 'version = 2\nterms = 6\nnickname = "Teste"\nauto_update = false\nlanguage = "pt-BR"\napproval = false\n' \
+printf 'version = 2\nterms = 7\nwarn_direct = false\nnickname = "Teste"\nauto_update = false\nlanguage = "pt-BR"\napproval = false\n' \
     > "$place/Data/Settings/interface.toml"
 no_medal "$place"
 "$place/Neko.AppImage" > "$photos/saida.txt" 2>&1 & pid=$!
@@ -68,10 +81,9 @@ mkdir "$home/copia"; cp "$real" "$home/copia/"
 timeout 15 "$home/copia/$(basename "$real")" > /dev/null 2>&1 || fail "abriu a mesma conta duas vezes"
 
 echo "== outra pessoa entra na mesma sala"
-press 1210 28; invite=$(xclip -selection clipboard -o)
-[[ "$invite" == NEKO-* ]] || fail "não copiou o convite"
+copy_invite
 other="$home/Amiga"; mkdir -p "$other/Data/Settings"; cp "$real" "$other/"; touch "$other/portatil.txt"
-printf 'version = 2\nterms = 6\nnickname = "Amiga"\nauto_update = false\nlanguage = "pt-BR"\n' \
+printf 'version = 2\nterms = 7\nwarn_direct = false\nnickname = "Amiga"\nauto_update = false\nlanguage = "pt-BR"\n' \
     > "$other/Data/Settings/interface.toml"
 no_medal "$other"
 # É outra pessoa, que na vida real estaria em outro computador.
@@ -95,7 +107,7 @@ fi
 
 echo "== troca a si mesmo"
 swap="$home/troca"; mkdir -p "$swap/Data/Settings"; cp "$old" "$swap/Outro nome.AppImage"; touch "$swap/portatil.txt"
-printf 'version = 2\nterms = 6\nnickname = "Fica"\n' > "$swap/Data/Settings/interface.toml"; no_medal "$swap"
+printf 'version = 2\nterms = 7\nwarn_direct = false\nnickname = "Fica"\n' > "$swap/Data/Settings/interface.toml"; no_medal "$swap"
 cmp -s "$old" "$real" && fail "as duas versões são iguais"
 python3 "$root/tools/release-server.py" "$release" "$version" & server=$!
 trap 'kill $server' EXIT; sleep 1
@@ -113,7 +125,7 @@ pkill -f "Outro nome.AppImage" || true; sleep 2
 
 echo "== troca no meio de uma chamada, e volta a ela"
 call="$home/chamada"; mkdir -p "$call/Data/Settings"; cp "$old" "$call/Neko.AppImage"; touch "$call/portatil.txt"
-printf 'version = 2\nterms = 6\nnickname = "Volta"\n' > "$call/Data/Settings/interface.toml"; no_medal "$call"
+printf 'version = 2\nterms = 7\nwarn_direct = false\nnickname = "Volta"\n' > "$call/Data/Settings/interface.toml"; no_medal "$call"
 "$call/Neko.AppImage" &
 # Só há o que trocar depois que a versão nova chega.
 for _ in $(seq 60); do [ -e "$call/Nekoyobu-atualizacao/update.json" ] && break; sleep 0.5; done
@@ -123,8 +135,7 @@ press 772 221
 for _ in $(seq 40); do cmp -s "$call/Neko.AppImage" "$real" && break; sleep 0.5; done
 cmp "$call/Neko.AppImage" "$real" || fail "não trocou no meio da chamada"
 sleep 14; photo de-volta-na-sala
-printf nada | xclip -selection clipboard; press 1210 28
-[[ "$(xclip -selection clipboard -o)" == NEKO-* ]] || fail "não voltou à sala"
+printf nada | xclip -selection clipboard; copy_invite
 grep -q resume "$call/Data/Settings/interface.toml" && fail "voltaria à sala para sempre"
 pkill -f "$call/Neko.AppImage" || true
 echo "tudo certo"
