@@ -155,10 +155,7 @@ fn connect_to(server: &str, path: &str, who: As<'_>) -> io::Result<Socket> {
         }
     }
     match call(server, request)? {
-        Ok((socket, _)) => {
-            tcp(&socket).set_read_timeout(Some(TURN))?;
-            Ok(socket)
-        }
+        Ok((socket, _)) => Ok(socket),
         Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(answer))) => {
             Err(match answer.status().as_u16() {
                 // Outros sites também respondem 404. O nosso se identifica.
@@ -175,8 +172,8 @@ fn connect_to(server: &str, path: &str, who: As<'_>) -> io::Result<Socket> {
     }
 }
 
-fn tcp(socket: &Socket) -> &TcpStream {
-    match socket.get_ref() {
+fn tcp(way: &MaybeTlsStream<TcpStream>) -> &TcpStream {
+    match way {
         MaybeTlsStream::Rustls(stream) => &stream.sock,
         MaybeTlsStream::Plain(stream) => stream,
         // As outras variantes não são compiladas neste programa.
@@ -186,15 +183,7 @@ fn tcp(socket: &Socket) -> &TcpStream {
 
 /// `Ok(None)` quando ainda não chegou nada.
 fn read(socket: &mut Socket) -> tungstenite::Result<Option<Message>> {
-    match socket.read() {
-        Ok(message) => Ok(Some(message)),
-        Err(tungstenite::Error::Io(error))
-            if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
-        {
-            Ok(None)
-        }
-        Err(error) => Err(error),
-    }
+    nekoyobu_patience::read(socket, tcp, TURN)
 }
 
 /// Caminho de volta até quem bateu pelo ponto de encontro.
@@ -716,7 +705,6 @@ impl Online {
     fn follow(server: &str, count: &AtomicU32, closed: &AtomicBool) -> io::Result<()> {
         let request = address(server, "online").into_client_request().map_err(failed)?;
         let (mut socket, _) = call(server, request)?.map_err(failed)?;
-        tcp(&socket).set_read_timeout(Some(Duration::from_millis(500)))?;
         let (mut heard, mut pinged) = (Instant::now(), Instant::now());
         while !closed.load(Ordering::Relaxed) && heard.elapsed() < SILENCE_LIMIT {
             if pinged.elapsed() > PING_EVERY {
@@ -725,7 +713,7 @@ impl Online {
                     return Ok(());
                 }
             }
-            match read(&mut socket) {
+            match nekoyobu_patience::read(&mut socket, tcp, Duration::from_millis(500)) {
                 Ok(Some(Message::Text(text))) => {
                     heard = Instant::now();
                     if let Ok(total) = text.as_str().parse() {

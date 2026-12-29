@@ -2814,6 +2814,7 @@ dependencies = [
  "nekoyobu-links",
  "nekoyobu-meeting-point",
  "nekoyobu-network",
+ "nekoyobu-patience",
  "nekoyobu-server",
  "nekoyobu-session",
  "nekoyobu-storage",
@@ -2932,6 +2933,7 @@ name = "nekoyobu-meeting-point"
 version = "0.0.0"
 dependencies = [
  "brand",
+ "nekoyobu-patience",
  "tungstenite",
 ]
 
@@ -2948,6 +2950,7 @@ dependencies = [
  "nekoyobu-domain",
  "nekoyobu-hub",
  "nekoyobu-meeting-point",
+ "nekoyobu-patience",
  "nekoyobu-protocol",
  "nekoyobu-transfer",
  "rustls",
@@ -2962,6 +2965,14 @@ dependencies = [
 [[package]]
 name = "nekoyobu-nvenc-sys"
 version = "0.0.0"
+
+[[package]]
+name = "nekoyobu-patience"
+version = "0.0.0"
+dependencies = [
+ "tungstenite",
+ "windows 0.62.2",
+]
 
 [[package]]
 name = "nekoyobu-protocol"

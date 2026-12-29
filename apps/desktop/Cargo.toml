@@ -25,6 +25,7 @@ nekoyobu-hub = { path = "../../crates/hub" }
 nekoyobu-i18n = { path = "../../crates/i18n" }
 nekoyobu-links = { path = "../../crates/links" }
 nekoyobu-network = { path = "../../crates/network" }
+nekoyobu-patience = { path = "../../crates/patience" }
 nekoyobu-server = { path = "../server" }
 nekoyobu-session = { path = "../../crates/session" }
 nekoyobu-storage = { path = "../../crates/storage" }

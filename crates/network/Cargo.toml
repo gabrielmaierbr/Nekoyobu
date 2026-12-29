@@ -11,6 +11,7 @@ aws-lc-rs = { version = "1", default-features = false }
 base64 = "0.22"
 nekoyobu-clock = { path = "../clock" }
 nekoyobu-domain = { path = "../domain" }
+nekoyobu-patience = { path = "../patience" }
 nekoyobu-protocol = { path = "../protocol" }
 nekoyobu-transfer = { path = "../transfer" }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

@@ -1,6 +1,5 @@
 //! O Aeri escondido, com um perfil só dele e sem conta, tocando o que se pede no chat da chamada. Fala com o controle remoto dele, que só atende este computador.
 
-use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -333,8 +332,6 @@ fn connect() -> Result<Wire, Fault> {
             let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
             let place = format!("ws://{PLACE}");
             let (wire, _) = client(place, stream).map_err(|_| Fault::NoAnswer)?;
-            let turn = wire.get_ref().set_read_timeout(Some(TURN));
-            turn.map_err(|_| Fault::NoAnswer)?;
             return Ok(wire);
         }
         if since.elapsed() > OPENS {
@@ -398,8 +395,8 @@ fn follow(
                 Err(TryRecvError::Disconnected) => return Ok(()),
             }
         }
-        match wire.read() {
-            Ok(Message::Text(text)) => {
+        match nekoyobu_patience::read(&mut wire, |it| it, TURN) {
+            Ok(Some(Message::Text(text))) => {
                 if let Ok(mut new) = serde_json::from_str::<Now>(&text) {
                     let is_same = (new.position, new.playing) == (now.position, now.playing)
                         && new.song.id == now.song.id;
@@ -409,8 +406,6 @@ fn follow(
                 }
             }
             Ok(_) => {}
-            Err(tungstenite::Error::Io(error))
-                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
             Err(error) => return Err(failed(error)),
         }
         if now.playing {

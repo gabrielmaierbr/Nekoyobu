@@ -8,6 +8,7 @@ description = "O ponto de encontro dentro dos testes. O de verdade fica em meeti
 
 [dependencies]
 brand = { path = "../brand" }
+nekoyobu-patience = { path = "../patience" }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 [lints]

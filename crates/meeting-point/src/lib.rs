@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tungstenite::http::StatusCode;
@@ -252,7 +252,6 @@ fn attend(stream: TcpStream, rooms: &Rooms, closed: &AtomicBool) {
     let socket = accept_hdr(stream, check).ok();
     let Some(visitor) = visitor else { return };
     if let Some(mut socket) = socket {
-        let _ = socket.get_ref().set_read_timeout(Some(TURN));
         serve(&mut socket, &visitor, rooms, &to_send, closed);
     }
     leave(&visitor, rooms);
@@ -271,34 +270,23 @@ fn serve(
             let done = match out {
                 Out::Data(data) => socket.send(Message::binary(data)),
                 Out::Count(count) => socket.send(Message::text(count.to_string())),
-                Out::Close(code) => {
-                    let frame = CloseFrame { code: code.into(), reason: "".into() };
-                    let _ = socket.close(Some(frame));
-                    let _ = socket.flush();
-                    return;
-                }
+                Out::Close(code) => return hang_up(socket, code),
             };
             if done.is_err() {
                 return;
             }
         }
-        let data = match socket.read() {
-            Ok(Message::Text(text)) if text.as_str() == "ping" => {
+        let data = match nekoyobu_patience::read(socket, |it| it, TURN) {
+            Ok(Some(Message::Text(text))) if text.as_str() == "ping" => {
                 let _ = socket.send(Message::text("pong"));
                 continue;
             }
-            Ok(Message::Text(_)) if visitor.room == ONLINE => return hang_up(socket, TOO_MUCH),
-            Ok(Message::Binary(data)) => data,
-            Ok(Message::Close(_)) => return,
-            Ok(_) => continue,
-            Err(tungstenite::Error::Io(error))
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) =>
-            {
-                continue;
+            Ok(Some(Message::Text(_))) if visitor.room == ONLINE => {
+                return hang_up(socket, TOO_MUCH);
             }
+            Ok(Some(Message::Binary(data))) => data,
+            Ok(Some(Message::Close(_))) => return,
+            Ok(_) => continue,
             Err(_) => return,
         };
         sent += 1;
@@ -313,9 +301,16 @@ fn serve(
     }
 }
 
+/// Fechar com algo por ler corta a ligação, e o motivo se perde no caminho. Antes, espera a resposta.
 fn hang_up(socket: &mut WebSocket<TcpStream>, code: u16) {
     let _ = socket.close(Some(CloseFrame { code: code.into(), reason: "".into() }));
     let _ = socket.flush();
+    let limit = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < limit {
+        if nekoyobu_patience::read(socket, |it| it, TURN).is_err() {
+            return;
+        }
+    }
 }
 
 /// Devolve com que código desligar, quando acabou.
