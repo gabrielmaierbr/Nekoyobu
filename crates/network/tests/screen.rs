@@ -164,10 +164,16 @@ fn screen_goes_only_to_who_is_watching() {
     until("parou", || person(&host, bia_id)?.stream.screen.is_none().then_some(()));
     bia.share(Feed::Screen, Some(STREAM), BITRATE);
     until("recomeçou", || person(&host, bia_id)?.stream.screen);
-    let before = {
+    let count = || {
         let ana = boxes[0].lock().unwrap();
         (ana.sounds, ana.pictures.len(), ana.voices)
     };
+    // O que já estava a caminho ainda conta, em uma máquina lenta: espera parar de chegar.
+    let before = until("silêncio", || {
+        let old = count();
+        thread::sleep(Duration::from_millis(400));
+        (old == count()).then_some(old)
+    });
     for _ in 0..30 {
         media.sound(clock::now(), &[9; 80]);
         media.picture(Feed::Screen, clock::now(), Codec::H264, picture(true, 900));
