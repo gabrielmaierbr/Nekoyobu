@@ -1288,7 +1288,6 @@ impl<'a> CallView<'a> {
 }
 
 /// Mensagem que acabou de chegar, no canto, sem empurrar nada. Clicar abre o chat.
-
 fn preview<'a>(
     (who, words): (&'a str, &'a str),
     lasts: Option<(std::time::Instant, std::time::Duration)>,
