@@ -206,7 +206,7 @@ pub struct Badge {
     proof: String,
     /// Desde a 0.32.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    change: Option<Change>,
+    change: Option<Box<Change>>,
 }
 
 /// Este computador, vinculado a uma conta.
@@ -222,7 +222,7 @@ impl Linked {
     /// `place` precisa ser só daquela conversa, para a prova não servir em outra.
     pub fn badge(&self, place: &[u8]) -> Badge {
         let proof = self.device.sign(&[PROOF, place].concat());
-        let change = self.change.clone();
+        let change = self.change.clone().map(Box::new);
         Badge { roster: self.roster.clone(), device: self.device.public(), proof, change }
     }
 }
@@ -277,11 +277,12 @@ pub fn judge(
                 && it.at <= now.saturating_add(CLOCKS)
                 && it.is_for(account, roster)
         };
-        if let Some(change) = badge.change.as_ref().filter(is_newer) {
+        let shown = badge.change.as_deref();
+        if let Some(change) = shown.filter(is_newer) {
             roster.pending = Some(Box::new(Pending { change: change.clone(), seen: now }));
         }
         let known = roster.pending.as_ref().map(|it| &it.change);
-        notice = known.filter(|it| badge.change.as_ref() != Some(*it)).cloned();
+        notice = known.filter(|it| shown != Some(*it)).cloned();
     }
     Verdict { is_welcome, roster, notice }
 }

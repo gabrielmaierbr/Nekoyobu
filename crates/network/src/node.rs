@@ -718,7 +718,7 @@ impl Node {
                 let is_mine =
                     me.zip(mine).is_some_and(|(me, mine)| change.is_for(me, &mine.roster));
                 if is_mine {
-                    self.board.tell(Event::Changing(Box::new(change)));
+                    self.board.tell(Event::Changing(change));
                 }
             }
             Control::Unlinked(roster) => {
@@ -840,7 +840,7 @@ impl Node {
                 self.turn_away(id);
             }
         } else if let Some(notice) = notice {
-            self.send(id, &Control::Changing(notice));
+            self.send(id, &Control::Changing(Box::new(notice)));
         }
         verdict.is_welcome
     }

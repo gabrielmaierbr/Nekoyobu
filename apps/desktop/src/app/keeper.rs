@@ -2,7 +2,7 @@
 //! outros computadores da conta ficam sabendo por quem viu o pedido, e qualquer um deles pode cancelar. Sem a
 //! espera, quem copiasse a pasta ficaria com a conta.
 
-use nekoyobu_network::{CHANGE_WAIT, Change, Pair, PublicKey, Roster};
+use nekoyobu_network::{CHANGE_WAIT, Change, Pair, Roster};
 use nekoyobu_storage::Links;
 use serde::{Deserialize, Serialize};
 
@@ -170,6 +170,7 @@ impl Computers {
 
 #[cfg(test)]
 mod tests {
+    use nekoyobu_network::PublicKey;
     use nekoyobu_storage::Store;
 
     use super::super::recovery::RecoveryMessage;

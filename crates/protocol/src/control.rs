@@ -313,7 +313,7 @@ pub enum Control {
     /// A conta de quem recebe tem esta lista, e o computador dela não está nela.
     Unlinked(Roster),
     /// Alguém pediu uma guardiã nova para a conta de quem recebe, ou desistiu. Desde a 0.32.0.
-    Changing(Change),
+    Changing(Box<Change>),
     /// Sou o dono da sala e quero ser o anfitrião.
     Claim,
     /// O anfitrião vai passar a sala para `to`.
