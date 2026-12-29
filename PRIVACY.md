@@ -1,6 +1,6 @@
 # Política de privacidade
 
-Vale desde 23 de dezembro de 2026, para a versão 0.10.0 ou mais nova do Nekoyobu, que se chamava BandoLargo até a 0.20.0. Foi escrita seguindo a Lei Geral de Proteção de Dados (LGPD, Lei 13.709/2018).
+Vale desde 23 de dezembro de 2026, para a versão 0.10.0 ou mais nova do Nekoyobu. Foi escrita seguindo a Lei Geral de Proteção de Dados (LGPD, Lei 13.709/2018).
 
 **Em poucas palavras:** não há conta, propaganda nem coleta de uso. A chamada vai direto entre os computadores, cifrada. O que fica salvo fica no seu computador e no de quem conversou com você, por 6 meses.
 
@@ -91,14 +91,14 @@ Dá para remover um amigo a qualquer hora, e desligar a lista em Preferências, 
 
 ## O que fica no seu computador
 
-Tudo fica na sua pasta de usuário: `%APPDATA%\Nekoyobu` no Windows, `~/.local/share/Nekoyobu` no Linux, e `~/Library/Application Support/Nekoyobu` no Mac. Quem já usava o programa antes da 0.21.0 continua na pasta de sempre, `BandoLargo`, no mesmo lugar. Até a versão 0.12.3 ficava em `Data`, ao lado do programa, e ele leva de lá na primeira vez. Com um arquivo `portatil.txt` ao lado do programa, continua ali.
+Tudo fica na sua pasta de usuário: `%APPDATA%\Nekoyobu` no Windows, `~/.local/share/Nekoyobu` no Linux, e `~/Library/Application Support/Nekoyobu` no Mac. Quem usa o programa desde antes da 0.21.0 tem a pasta com o nome de então, e ela passa a este na primeira vez que a 0.33.0 abrir. Até a versão 0.12.3 ficava em `Data`, ao lado do programa, e ele leva de lá na primeira vez. Com um arquivo `portatil.txt` ao lado do programa, continua ali.
 
 - **Perfis:** cada um tem os próprios dados. Com um PIN, a identidade, as conversas e os servidores dele também ficam cifrados com o PIN.
 - **Jogo aberto:** o programa olha quais janelas estão abertas para mostrar o nome e o ícone do jogo a você e aos seus amigos, com o tempo de jogo. Vai direto ao computador deles, e não é salvo. Dá para desligar os dois nas Preferências.
 - **O que toca no Spotify ou no YT Music:** o programa pergunta ao sistema (no Mac, o próprio Spotify avisa) o que o Spotify ou o ytm-rs, um programa para o YT Music, estão tocando neste computador (título, artista, álbum, capa e em que ponto está) para mostrar a você e aos seus amigos. Só esses dois, e só enquanto tocam: outros programas não são olhados, e nada é pedido à internet nem à sua conta. Vai direto ao computador dos amigos, e não é salvo. Dá para desligar nas Preferências.
 - **A rádio,** no Windows: só existe quando alguém escreve `!radio` em uma chamada. O computador dessa pessoa procura e toca as músicas no YouTube Music, sem conta nenhuma, com o [Aeri](https://github.com/grapedjuice/aeri), um programa livre de outras pessoas que vem junto. O Google recebe o IP dela e o que os participantes pediram. O [Better Lyrics](https://betterlyrics.org), de onde vem a letra, recebe o IP dela e o nome, o artista, o álbum e a duração de cada música. O Aeri também pode consultar serviços de letras e o SponsorBlock, como diz a [política dele](https://github.com/grapedjuice/aeri/blob/main/PRIVACY.md). Quem só ouve recebe o som, a capa e a letra pelo servidor do grupo ou, em uma sala, direto do computador de quem ligou a rádio, e não se conecta a esses sites. O Nekoyobu não é ligado ao projeto Aeri.
-- **Preferências:** nome, status, frase do perfil, foto, banner, efeito, idioma, tema, aparelhos de som, qualidade e o tamanho da janela.
-- **Imagens dos servidores e dos canais,** para abrirem mais rápido. Limpar cache, nas Preferências, as apaga.
+- **Preferências:** nome, status, frase do perfil, foto, banner, efeito, idioma, tema, cores, fonte, aparelhos de som, qualidade e o tamanho da janela.
+- **Imagens dos servidores e dos canais, e as fotos de perfil de quem está neles e dos seus amigos,** para abrirem mais rápido. Limpar cache, nas Preferências, as apaga.
 - **Salas:** nome, apelidos, códigos de quem já esteve nela e data. O convite e a senha ficam cifrados.
 - **Amigos:** ID, chaves públicas e último nome. As mensagens que ainda esperam por alguém ficam cifradas, e saem daqui quando chegam.
 - **Servidores de grupo:** endereço, nome, chave pública e a última mensagem lida de cada canal. Dos que você criou, também a configuração, cifrada.
@@ -108,7 +108,7 @@ Tudo fica na sua pasta de usuário: `%APPDATA%\Nekoyobu` no Windows, `~/.local/s
 - **Registro de falha:** se o programa cair, o motivo e os últimos comandos usados, em `falha.txt`. Sai sem mensagens, nomes, convites nem IP, e só vai a alguém se você o mandar.
 - **A chave deste computador:** cifrada. Quem conversa com você recebe só a parte pública, e com ela reconhece você da próxima vez.
 
-No Windows, quem cifra é o próprio sistema, e só a sua conta abre. No Linux e no Mac, é uma chave em `~/.config/Nekoyobu/key`, ou `~/.config/BandoLargo/key` para quem já usava, que só a sua conta lê.
+No Windows, quem cifra é o próprio sistema, e só a sua conta abre. No Linux e no Mac, é uma chave em `~/.config/Nekoyobu/key`, que só a sua conta lê.
 
 Voz, telas e câmeras não são gravadas. Um arquivo só é recebido se você aceitar. A exceção são as imagens de até 10 MB que amigos e pessoas já conhecidas mandam no chat. Elas chegam sozinhas para aparecer na conversa, em uma pasta temporária apagada quando você sai da sala.
 
@@ -123,7 +123,7 @@ A LGPD (art. 18) garante que você possa confirmar, ver, corrigir, levar e apaga
 - **Corrigir:** nome, foto, banner e efeito em Preferências, Meu perfil.
 - **Apagar o registro:** feche o programa e apague a pasta `Record`, que fica com os outros dados. Não há botão para apagar tudo, para ninguém perder uma prova sem querer.
 - **Apagar a conversa com um amigo:** botão direito no amigo, Apagar conversa. Ela sai da tela e do registro deste computador, e deixa de servir de prova.
-- **Apagar tudo:** feche o programa e apague a pasta `Nekoyobu` ou `BandoLargo` indicada acima.
+- **Apagar tudo:** feche o programa e apague a pasta `Nekoyobu` indicada acima.
 
 Não é possível apagar, daqui, a cópia que está no computador de outra pessoa: ela some sozinha em 6 meses. Para pedidos sobre os servidores do projeto, use o contato acima. A resposta vem em até 15 dias. Você também pode reclamar à Autoridade Nacional de Proteção de Dados (ANPD).
 
