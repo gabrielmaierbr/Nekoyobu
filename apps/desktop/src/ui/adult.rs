@@ -129,6 +129,10 @@ impl<'a> HubView<'a> {
     ) -> Option<Element<'a, Message>> {
         let index = self.hubs.lives.iter().position(|it| std::ptr::eq(it, live))?;
         let needed = missing(saved, live, of)?;
+        // Com o aviso de um canal de voz por cima, dois parecidos confundiriam.
+        if matches!(self.hubs.dialog, Some(crate::app::HubDialog::Adult(..))) {
+            return Some(container(iced::widget::space()).center(Fill).into());
+        }
         let page = responsive(move |space| {
             let (width, is_low) = (space.width - 32.0, space.height < 350.0);
             let card = self.age_card((index, needed), None, width, is_low);

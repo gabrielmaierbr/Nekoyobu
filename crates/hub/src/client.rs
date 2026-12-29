@@ -34,8 +34,6 @@ const SILENCE: Duration = Duration::from_secs(50);
 const ANSWER: Duration = Duration::from_secs(20);
 /// Quem parou de escrever some depois disto. O programa dela avisa de novo a cada [`TYPING`] / 2.
 pub const TYPING: Duration = Duration::from_secs(6);
-/// Pacotes de som ao vivo à espera de quem os toque: oito segundos.
-const MOST_HEARD: usize = 800;
 /// Pedaço de um arquivo.
 const PIECE: usize = 256 * 1024;
 
@@ -459,6 +457,17 @@ impl Client {
         self.ring();
     }
 
+    /// O mesmo que [`Self::ask`], para outra thread. Só para o que não espera resposta.
+    pub fn messenger(&self) -> impl Fn(Ask) + Send + 'static {
+        let (asks, bell) = (self.asks.clone(), self.bell.clone());
+        move |ask| {
+            let _ = asks.send(ask);
+            if let Some(bell) = &*lock(&bell) {
+                bell.ring();
+            }
+        }
+    }
+
     /// A pessoa saiu da busca: o que ela achou não volta com a próxima novidade.
     pub fn forget_found(&self) {
         let mut state = lock(&self.state);
@@ -622,10 +631,7 @@ impl Worker {
         // Chega duas vezes por segundo e não muda a tela: ninguém precisa copiar tudo de novo.
         if let Tell::Heard { voice, piece } = tell {
             if let (Some(stream), Some(piece)) = (state.streams.get(&voice), Piece::read(&piece)) {
-                let mut stream = lock(stream);
-                stream.extend(piece.0);
-                let extra = stream.len().saturating_sub(MOST_HEARD);
-                stream.drain(..extra);
+                piece.pour(stream);
             }
             return Ok(());
         }

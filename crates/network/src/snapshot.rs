@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use nekoyobu_domain::Role;
 use nekoyobu_protocol::{
-    Codec, Invite, Keeping, Mood, PeerId, PublicKey, Reel, Refusal, Roster, Sketch, Stream, Tune,
-    clean_name, clean_text,
+    Codec, Invite, Keeping, Mood, PeerId, PublicKey, RadioNote, Reel, Refusal, Roster, Sketch,
+    Stream, Tune, clean_name, clean_text,
 };
 
 use crate::feed::{Each, Feed};
@@ -443,6 +443,8 @@ pub enum Event {
     Unlinked(Box<Roster>),
     /// Um arquivo que aceitei está guardado.
     FileKept(FileId),
+    /// Sobre a rádio desta sala.
+    Radio(PeerId, RadioNote),
     /// Esta pessoa está escrevendo para mim, ou para todos.
     Typing(PeerId),
     /// `by` salvou os últimos segundos da tela de `of`.

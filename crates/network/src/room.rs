@@ -10,8 +10,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nekoyobu_protocol::{
-    Codec, Invite, Keeping, Member, PeerId, Pens, PublicKey, Refusal, Reply, Request, Response,
-    Sketch, Stream, clean_name, random_secret,
+    Codec, Invite, Keeping, Member, PeerId, Pens, PublicKey, RadioNote, Refusal, Reply, Request,
+    Response, Sketch, Stream, clean_name, random_secret,
 };
 
 use nekoyobu_transfer::clean_file_name;
@@ -316,6 +316,17 @@ impl Room {
     /// Conta que estou escrevendo, a todos ou só a esta pessoa. Vale por alguns segundos.
     pub fn typing(&self, to: Option<PeerId>) {
         self.command(Command::Typing(to));
+    }
+
+    /// Sobre a rádio desta sala, a uma pessoa ou a todos.
+    pub fn radio(&self, to: Option<PeerId>, note: RadioNote) {
+        self.command(Command::Radio(to, note));
+    }
+
+    /// O mesmo, para a thread que tem o som.
+    pub fn antenna(&self) -> impl Fn(RadioNote) + Send + 'static {
+        let commands = self.commands.clone();
+        move |note| drop(commands.send(Command::Radio(None, note)))
     }
 
     /// Quem pode desenhar na minha tela, até eu parar de compartilhar.

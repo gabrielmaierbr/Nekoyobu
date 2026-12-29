@@ -601,6 +601,11 @@ impl Live {
         }
     }
 
+    /// Para outra thread mandar por aqui.
+    pub(super) fn messenger(&self) -> Option<impl Fn(Ask) + Send + 'static> {
+        self.client.as_ref().map(nekoyobu_hub::Client::messenger)
+    }
+
     /// Uma mensagem de um bot na conversa de um canal de voz, como o nome da música que começou: aparece,
     /// e não avisa ninguém.
     fn is_chatter(&self, channel: i64, author: PublicKey) -> bool {
@@ -981,7 +986,8 @@ impl App {
                 self.play(Cue::JoinRequest);
             }
             // Só um bot pede para ouvir isto.
-            Event::Skipped(..) | Event::Radio(..) => {}
+            Event::Skipped(voice, by) => self.radio_skipped(*voice, *by),
+            Event::Radio(voice, why) => self.radio_lent(*voice, *why),
             Event::Whispered(from, data) => self.heard_whisper(*from, data),
             Event::Trouble(trouble) => {
                 let most = live.state.limits.map_or(0, |limits| limits.file);
@@ -2682,7 +2688,7 @@ mod tests {
                 _ => None,
             })
         };
-        write(&mut ana, "!aeri");
+        write(&mut ana, "!radio");
         write(&mut ana, "!volume 4");
         until([&mut ana, &mut leo], "ligar", |_, leo| said(leo, "Rádio ligada"));
         assert!(leo.station.is_none());
@@ -2711,7 +2717,7 @@ mod tests {
         });
         let by = music(&leo).unwrap().by;
         let bot = leo.hubs.lives[0].state.members.iter().find(|it| it.key == by).unwrap();
-        assert!(bot.made && bot.name == "Aeri");
+        assert!(bot.made && bot.name == "Utaneko" && bot.face.is_some());
         assert_eq!(leo.home().voice_talk().map(|(.., it)| it), Some(0), "nada por ler");
         // O som chega aos dois, e quem toca o ouve pela barra como os outros.
         for app in [&ana, &leo] {
@@ -2807,7 +2813,7 @@ mod tests {
         });
         let (songs, lines) = (music(&ana).unwrap().next.len(), there(&ana, talk, ""));
         write(&mut ana, "!tocar https://music.youtube.com/watch?v=jNQXAC9IVRw");
-        write(&mut ana, "!aeri");
+        write(&mut ana, "!radio");
         until([&mut ana, &mut leo], "apontar", |ana, _| {
             there(ana, talk, "atende em **#musica**") == 1
         });
@@ -2850,23 +2856,52 @@ mod tests {
             ana.hubs.lives[0].state.members.iter().any(|it| it.name == "VPS")
         });
         let keeper = nekoyobu_hub::Client::open(place, made, String::new(), Some(key), None);
-        keeper.set_phrase("!aeri");
+        keeper.set_phrase("!radio");
         until([&mut ana, &mut leo], "a frase dele", |ana, _| {
-            ana.hubs.lives[0].state.members.iter().any(|it| it.online && it.phrase == "!aeri")
+            ana.hubs.lives[0].state.members.iter().any(|it| it.online && it.phrase == "!radio")
         });
-        write(&mut ana, "!aeri");
+        write(&mut ana, "!radio");
         pass(&mut ana, &mut leo, 1.0);
         assert!(ana.station.is_none());
         drop(keeper);
         until([&mut ana, &mut leo], "ele sair", |ana, _| {
-            ana.hubs.lives[0].state.members.iter().all(|it| it.phrase != "!aeri" || !it.online)
+            ana.hubs.lives[0].state.members.iter().all(|it| it.phrase != "!radio" || !it.online)
+        });
+        // Quem administra também pode controlar a de outra pessoa, e pular vira na hora.
+        let admins = nekoyobu_hub::Access::Only(Vec::new());
+        let rules =
+            nekoyobu_hub::RadioRules { control: Some(admins), votes: false, ..Default::default() };
+        press(&mut ana, HubMessage::More(MoreMessage::RadioRules(Box::new(rules.clone()))));
+        until([&mut ana, &mut leo], "as regras", |ana, leo| {
+            [ana, leo].iter().all(|it| {
+                let known = it.hubs.lives[0].state.rules.as_ref();
+                known.is_some_and(|it| it.radio_rules.as_ref() == Some(&rules))
+            })
+        });
+        // Leo, que não administra nada, liga a dele, e o robô é o mesmo.
+        write(&mut leo, "!radio");
+        write(&mut leo, "!volume 4");
+        write(&mut leo, "!joingroup");
+        write(&mut leo, "!tocar https://music.youtube.com/watch?v=jNQXAC9IVRw");
+        write(&mut leo, "!tocar tempo perdido legião urbana");
+        until([&mut ana, &mut leo], "a de Leo", |ana, _| {
+            music(ana).is_some_and(|it| it.by == by && it.next.len() == 1)
+        });
+        assert!(leo.station.is_some() && ana.station.is_none());
+        write(&mut ana, "!pular");
+        until([&mut ana, &mut leo], "pular na hora", |ana, _| {
+            music(ana).is_some_and(|it| it.title.starts_with("Tempo Perdido"))
+        });
+        write(&mut ana, "!stop");
+        until([&mut ana, &mut leo], "desligar a dele", |ana, leo| {
+            leo.station.is_none() && music(ana).is_none()
         });
         // De novo: o robô é o mesmo.
-        write(&mut ana, "!aeri");
+        write(&mut ana, "!radio");
         write(&mut ana, "!joingroup");
         until([&mut ana, &mut leo], "de novo", |_, leo| music(leo).is_some_and(|it| it.by == by));
         let all = &leo.hubs.lives[0].state.members;
-        assert_eq!(all.iter().filter(|it| it.made && it.name == "Aeri").count(), 1);
+        assert_eq!(all.iter().filter(|it| it.made && it.name == "Utaneko").count(), 1);
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }

@@ -4869,7 +4869,7 @@ fn photos() {
     radio.page = Some(HubPage::Talk(0));
     let live = &mut radio.lives[0];
     for member in live.state.members.iter_mut().filter(|it| it.key == PublicKey([2; 32])) {
-        (member.name, member.bot) = ("Aeri".into(), true);
+        (member.name, member.bot) = ("Utaneko".into(), true);
     }
     let all = &mut live.state.pages.get_mut(&1).unwrap().all;
     let first = nekoyobu_hub::Said { reactions: Vec::new(), quoted: None, ..all[1].clone() };
@@ -4885,7 +4885,7 @@ fn photos() {
         (2, "Pular esta música? 1 de 2 votos. Escreva **!pular** para votar."),
         (2, "Música pulada."),
         (2, "♪ **Californication** · Red Hot Chili Peppers"),
-        (1, "!aeri"),
+        (1, "!radio"),
         (1, "oi"),
     ]) {
         let mut next = first.clone();
@@ -5403,6 +5403,7 @@ fn photos() {
     })));
     let tuned = |music, at, has_verses| crate::app::Tuned {
         music,
+        by: "Utaneko",
         at,
         can_stop: true,
         art: None,
@@ -5449,7 +5450,7 @@ fn photos() {
         }
         live.state.members.push(nekoyobu_hub::Member {
             key: bot,
-            name: "Aeri".into(),
+            name: "Utaneko".into(),
             role: nekoyobu_hub::Role::Member,
             bot: true,
             made: true,
@@ -5469,7 +5470,7 @@ fn photos() {
         let first = page.all[0].clone();
         page.all.clear();
         for (id, (key, text)) in (30..).zip([
-            (PublicKey([1; 32]), "!aeri"),
+            (PublicKey([1; 32]), "!radio"),
             (bot, pt.radio.on),
             (PublicKey([1; 32]), "!joingroup"),
             (PublicKey([1; 32]), "!tocar whistle"),
@@ -5539,6 +5540,7 @@ fn photos() {
                 side,
                 music: Some(crate::app::Tuned {
                     music: if side.is_some() { &radio } else { &plain },
+                    by: "Utaneko",
                     ..on_air(5300, true)
                 }),
                 ..call(pt, &people, &[PeerId(0)])
@@ -5749,9 +5751,11 @@ fn photos() {
             let page = HubPage::Talk(0);
             photo("adultos", true, USUAL, hub_view(pt, &servers, &hubs).view(page));
             photo("adultos-min-es", false, SMALLEST, hub_view(es, &servers, &hubs).view(page));
+            hubs.dialog = Some(HubDialog::Adult(0, Sign::Voice(voice), voice));
             let view = hub_view(pt, &servers, &hubs);
             let ask = view.dialog(HubDialog::Adult(0, Sign::Voice(voice), voice), None);
             photo("adultos-voz", true, USUAL, iced::widget::stack![view.view(page), ask].into());
+            hubs.dialog = None;
             {
                 fn one<'a>(
                     view: super::hubs::HubView<'a>,
@@ -6162,7 +6166,8 @@ fn photos() {
             ..nekoyobu_hub::Order::default()
         });
         let radio = Some(state.channels[0].id);
-        state.rules = Some(nekoyobu_hub::Rules { radio, ..nekoyobu_hub::Rules::default() });
+        let radio_rules = Some(nekoyobu_hub::RadioRules::default());
+        state.rules = Some(nekoyobu_hub::Rules { radio, radio_rules, ..Default::default() });
         state.banned = vec![state.members[1].clone()];
         state.waiting = vec![state.members[2].clone()];
         (state.members[1].mood, state.members[1].online) = (Mood::Away, true);

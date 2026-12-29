@@ -1234,6 +1234,16 @@ pub struct HubTexts {
     pub adult_server: &'static str,
     pub adult_server_text: &'static str,
     pub adult_server_voice: &'static str,
+    pub radio_title: &'static str,
+    pub radio_start: &'static str,
+    pub radio_ask: &'static str,
+    pub radio_control: &'static str,
+    pub radio_starter: &'static str,
+    pub radio_votes: &'static str,
+    pub radio_key: &'static str,
+    pub radio_use: &'static str,
+    pub radio_bad_key: &'static str,
+    pub radio_credit: &'static str,
 }
 
 /// As regras de um servidor, e as punições.
@@ -1411,6 +1421,10 @@ pub struct RadioTexts {
     pub refused: &'static str,
     pub no_place: &'static str,
     pub no_sound: &'static str,
+    pub needs_staff: &'static str,
+    pub no_start: &'static str,
+    pub no_ask: &'static str,
+    pub no_skip: &'static str,
 }
 
 /// Como a pessoa aparece para os outros.

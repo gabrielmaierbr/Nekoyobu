@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use nekoyobu_domain::MAX_PEOPLE;
 use nekoyobu_protocol::{
     Codec, Control, Invite, Keeping, Linked, Medals, Member, Mood, PeerId, Pens, Presence,
-    PublicKey, Sketch, Stream, clean_name, clean_phrase, judge, number_of,
+    PublicKey, RadioNote, Sketch, Stream, clean_name, clean_phrase, judge, number_of,
 };
 
 pub use chat::Chat;
@@ -152,6 +152,8 @@ pub enum Command {
     Typing(Option<PeerId>),
     Clipped(PeerId),
     Reel(Cue),
+    /// A rádio desta sala, para uma pessoa ou para todos.
+    Radio(Option<PeerId>, RadioNote),
     LetDraw(Pens),
     Sketch(Sketch),
     /// A lista da minha conta mudou, ou a de outras.
@@ -610,6 +612,7 @@ impl Node {
                 }
             }
             Control::Sketch(sketch) => self.hear_sketch(from, sketch),
+            Control::Radio(note) => self.board.tell(Event::Radio(from, note)),
             Control::Together(reel) => self.hear_reel(from, reel),
             Control::Phrase(text) => {
                 if let Some(peer) = self.peer(from) {
@@ -1000,6 +1003,11 @@ impl Node {
             Command::Typing(None) => self.broadcast(&Control::Typing),
             Command::Typing(Some(to)) => self.send(to, &Control::Typing),
             Command::Reel(cue) => self.cue(cue),
+            Command::Radio(to, note) => {
+                let message = Control::Radio(note);
+                let is_it = |peer: &&mut Peer| to.is_none_or(|to| peer.member.id == to);
+                self.peers.iter_mut().filter(is_it).for_each(|peer| peer.radio(&message));
+            }
             Command::LetDraw(pens) => self.let_draw(pens),
             Command::Sketch(sketch) => self.sketch(sketch),
             Command::Clipped(of) => self.broadcast(&Control::Clipped(of)),

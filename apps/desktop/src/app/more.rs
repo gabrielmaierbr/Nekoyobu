@@ -10,9 +10,10 @@ use iced::{Color, Task};
 use image::ImageReader;
 use nekoyobu_audio::{Music as Playing, Volume, note};
 use nekoyobu_hub::{Ask, BotKey, Invitation, Key, Music, Phase, Rest, Stream, fetch};
-use nekoyobu_network::{Mood, PublicKey, clean_name};
+use nekoyobu_network::{Mood, PublicKey, RadioNote, clean_name};
 use nekoyobu_storage::Reminder;
 
+use super::air::{Heard, Source};
 use super::alerts::{Lead, Topic};
 use super::hosting::local_port;
 use super::hubs::{HubDialog, HubMessage, HubPage};
@@ -54,6 +55,13 @@ pub enum MoreMessage {
     Rest(Option<Rest>),
     /// Em que canal de texto a rádio atende.
     RadioRoom(Option<i64>),
+    /// Quem a usa.
+    RadioRules(Box<nekoyobu_hub::RadioRules>),
+    /// A chave de um bot daqui, para ser o dela.
+    RadioKey(String),
+    UseRadioKey,
+    /// A página do projeto que toca a rádio.
+    RadioCredit,
     StopMusic,
     SkipMusic,
     MusicVolume(u8),
@@ -80,6 +88,8 @@ pub enum Which {
 /// O que se escolhe nos quadros.
 #[derive(Default)]
 pub struct More {
+    /// A chave de um bot, para a rádio. Só enquanto se cola.
+    pub radio_key: String,
     pub hours: Option<u32>,
     pub uses: Option<u32>,
     pub grade: Option<i64>,
@@ -174,6 +184,8 @@ fn tint(cover: &image::RgbaImage) -> Color {
 #[derive(Debug, Clone, Copy)]
 pub struct Tuned<'a> {
     pub music: &'a Music,
+    /// Quem toca.
+    pub by: &'a str,
     /// Em que milésimo está.
     pub at: u64,
     pub can_stop: bool,
@@ -269,16 +281,29 @@ impl App {
             MoreMessage::DropBot(key) => ask(self, Ask::DropBot { key }),
             MoreMessage::Rest(rest) => ask(self, Ask::Rest(rest)),
             MoreMessage::RadioRoom(room) => ask(self, Ask::RadioRoom(room)),
-            MoreMessage::SkipMusic => {
-                if let Some((index, voice)) = self.voice_place() {
+            MoreMessage::RadioRules(rules) => ask(self, Ask::RadioRules(*rules)),
+            MoreMessage::RadioKey(text) => self.hubs.more.radio_key = text,
+            MoreMessage::UseRadioKey => self.use_radio_key(self.shown()),
+            MoreMessage::RadioCredit => {
+                nekoyobu_window::open_link("https://github.com/grapedjuice/aeri");
+            }
+            MoreMessage::SkipMusic => match self.playing_here().map(|it| it.source) {
+                Some(Source::Hub(index, voice)) => {
                     self.hubs.lives[index].ask(Ask::Skip { voice });
                 }
-            }
-            MoreMessage::StopMusic => {
-                if let Some((index, voice)) = self.voice_place() {
+                Some(Source::Mine) => self.skip_my_radio(),
+                Some(Source::Peer(id)) => {
+                    self.with_room(|room| room.radio(Some(id), RadioNote::Skip));
+                }
+                None => {}
+            },
+            MoreMessage::StopMusic => match self.playing_here().map(|it| it.source) {
+                Some(Source::Hub(index, voice)) if !self.is_my_radio(voice) => {
                     self.hubs.lives[index].ask(Ask::Stop { voice });
                 }
-            }
+                Some(Source::Hub(..) | Source::Mine) => self.stop_my_radio(),
+                Some(Source::Peer(_)) | None => {}
+            },
             MoreMessage::MusicVolume(volume) => {
                 let sounds = &mut self.settings.sounds;
                 (sounds.music, sounds.music_off) = (volume.min(100), false);
@@ -304,6 +329,21 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    fn use_radio_key(&mut self, index: Option<usize>) {
+        let key = std::mem::take(&mut self.hubs.more.radio_key);
+        let Some(live) = index.and_then(|index| self.hubs.lives.get(index)) else { return };
+        let made = |key: &BotKey| {
+            let public = key.key().map(|it| it.public());
+            let mut members = live.state.members.iter();
+            Some(key.server) == live.state.key
+                && members.any(|it| it.made && Some(it.key) == public)
+        };
+        match key.parse::<BotKey>().ok().filter(made) {
+            Some(key) => live.ask(Ask::RadioKey(PublicKey(key.seed).to_string())),
+            None => self.news = Topic::Trouble.tell(self.t().hub.radio_bad_key),
+        }
     }
 
     /// O segredo nasce aqui: o servidor só recebe a parte pública da chave.
@@ -348,11 +388,7 @@ impl App {
     /// Toca o que toca no canal de voz em que estou, no ponto em que está para todos.
     pub(super) fn follow_music(&mut self) {
         let place = self.voice_place();
-        let music = place.and_then(|(index, voice)| {
-            let (music, at) = self.hubs.lives[index].state.music(voice)?;
-            let stream = self.hubs.lives[index].state.streams.get(&voice).cloned();
-            Some((music.clone(), at, stream.filter(|_| music.live)))
-        });
+        let music = self.playing_here().map(|it| (it.music.clone(), it.at, it.stream.cloned()));
         let volume = self.settings.sounds.music_now();
         let is_quiet = |by: PublicKey| self.blocked.iter().any(|(key, _)| *key == by);
         let music = music.filter(|(music, ..)| !is_quiet(music.by));
@@ -429,11 +465,26 @@ impl App {
 
     /// O que toca onde estou, para a tela, e se posso pará-la.
     pub fn my_music(&self) -> Option<Tuned<'_>> {
-        let (index, voice) = self.voice_place()?;
-        let state = &self.hubs.lives[index].state;
-        let (music, at) = state.music(voice)?;
+        let Heard { music, at, source, .. } = self.playing_here()?;
+        // Parada, ou sem nada tocando, não há barra.
+        if music.sleeve.as_ref().is_some_and(|it| it.paused) {
+            return None;
+        }
         let me = self.identity.as_ref().map(|identity| identity.key());
-        let can_stop = state.can(me, nekoyobu_hub::Power::People);
+        let (by, can_stop) = match source {
+            Source::Hub(index, voice) => {
+                let state = &self.hubs.lives[index].state;
+                let by = state.members.iter().find(|it| it.key == music.by);
+                let can = state.can(me, nekoyobu_hub::Power::People) || self.is_my_radio(voice);
+                (by.map(|it| it.name.as_str()), can)
+            }
+            Source::Mine => (Some(self.t().room.you), true),
+            Source::Peer(id) => {
+                let Stage::Call(call) = &self.stage else { return None };
+                let person = call.snapshot.people.iter().find(|it| it.id == id);
+                (person.map(|it| it.name.as_str()), false)
+            }
+        };
         // O som ao vivo sai aqui um pouco depois de tocado lá.
         let late = u64::try_from(nekoyobu_audio::LIVE_DELAY.as_millis()).unwrap_or(0);
         let at = match &music.sleeve {
@@ -445,7 +496,7 @@ impl App {
         let art = box_.art.as_ref().and_then(|it| it.1.as_ref());
         let bands = box_.live.as_ref().map(|it| it.1.bands());
         let has_verses = self.settings.sounds.verses;
-        Some(Tuned { music, at, can_stop, art, bands, has_verses })
+        Some(Tuned { music, by: by.unwrap_or_default(), at, can_stop, art, bands, has_verses })
     }
 
     /// Parado há tempo na voz, vou para o canal de quem está ausente, com o microfone fechado.

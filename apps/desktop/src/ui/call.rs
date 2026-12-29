@@ -311,11 +311,8 @@ impl<'a> CallView<'a> {
     /// A música de um bot, em cima dos controles.
     fn music(self) -> Option<Element<'a, Message>> {
         let tuned = self.music?;
-        let live = self.server.and_then(|index| self.home.hubs.lives.get(index))?;
-        let by = live.state.members.iter().find(|it| it.key == tuned.music.by);
-        let by = by.map_or("", |it| it.name.as_str());
         let is_still = self.portraits.is_still;
-        Some(self.home.hub().music(by, tuned, self.home.music_volume, is_still))
+        Some(self.home.hub().music(tuned, self.home.music_volume, is_still))
     }
 
     /// O nome da sala, com quem está nela e há quanto tempo.

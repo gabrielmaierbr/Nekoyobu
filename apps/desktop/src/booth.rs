@@ -1,4 +1,5 @@
-//! O robô da rádio, dentro do próprio programa. Entra no servidor com uma chave só dele, e o som do Aeri aparece na barra de música de quem está no canal.
+//! De onde sai o som da rádio. Em um servidor de antes da 0.32.0, também o robô dela: entra nele com uma
+//! chave própria, e o som aparece na barra de música de quem está no canal.
 
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread;
@@ -15,6 +16,23 @@ const TURN: Duration = Duration::from_millis(20);
 const ENTERS: Duration = Duration::from_secs(12);
 const ACCEPTS: Duration = Duration::from_secs(5);
 
+/// O som da rádio, em pedaços, enquanto existir.
+pub struct Tap(#[allow(dead_code)] ScreenSound);
+
+impl Tap {
+    /// `None` se não deu para ouvir este programa.
+    pub fn open(process: u32, mut send: impl FnMut(Piece) + Send + 'static) -> Option<Self> {
+        let mut packets = Vec::new();
+        let hear = move |_, packet: &[u8]| {
+            packets.push(packet.to_vec());
+            if packets.len() >= Piece::PACKETS {
+                send(Piece(std::mem::take(&mut packets)));
+            }
+        };
+        ScreenSound::programs(&[process], hear).ok().map(Self)
+    }
+}
+
 /// O que aparece na barra.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Bill {
@@ -27,7 +45,7 @@ pub struct Bill {
 }
 
 impl Bill {
-    fn sleeve(&self) -> Box<Sleeve> {
+    pub fn sleeve(&self) -> Box<Sleeve> {
         let at = self.began.map(|it| u64::try_from(it.elapsed().as_millis()).unwrap_or(0));
         Box::new(Sleeve { at: at.unwrap_or(self.sleeve.at), ..self.sleeve.clone() })
     }
@@ -128,6 +146,14 @@ fn serve(
                 Err(TryRecvError::Disconnected) => {
                     if told.is_some() {
                         client.ask(Ask::Stop { voice });
+                    }
+                    for (channel, text) in said.drain(..) {
+                        ticket += 1;
+                        let post =
+                            Post::write(&mine, key.server, (channel, now()), text, Vec::new());
+                        client.ask(Ask::Say { ticket, post });
+                    }
+                    if told.is_some() || ticket > 0 {
                         // O pedido ainda precisa sair.
                         thread::sleep(Duration::from_millis(400));
                     }
@@ -221,6 +247,23 @@ pub mod keys {
                 .filter_map(|it| it.trim().parse().ok())
                 .find(|it: &BotKey| it.server == server)
         })
+    }
+
+    /// Os segredos dos que este computador criou neste servidor, em hexadecimal, que saem do arquivo.
+    pub fn take(folder: &Path, server: PublicKey) -> Vec<String> {
+        let path = folder.join(NAME);
+        let Ok(text) = std::fs::read_to_string(&path) else { return Vec::new() };
+        let is_it = |line: &&str| line.trim().parse().is_ok_and(|it: BotKey| it.server == server);
+        let (mine, others): (Vec<_>, Vec<_>) = text.lines().partition(is_it);
+        if mine.is_empty() {
+            return Vec::new();
+        }
+        let rest: String = others.iter().map(|it| format!("{it}\n")).collect();
+        if std::fs::write(path, rest).is_err() {
+            return Vec::new();
+        }
+        let seeds = mine.iter().filter_map(|it| it.trim().parse::<BotKey>().ok());
+        seeds.map(|it| PublicKey(it.seed).to_string()).collect()
     }
 
     pub fn save(folder: &Path, key: &BotKey) -> std::io::Result<()> {

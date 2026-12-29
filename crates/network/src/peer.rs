@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use nekoyobu_clock as clock;
 use nekoyobu_protocol::{
-    Badge, Block, Codec, Control, Member, Mood, PeerId, Pens, PublicKey, Stream, Ways, number_of,
+    Badge, Block, Codec, Control, Member, Mood, PeerId, Pens, PublicKey, RadioNote, Stream, Ways,
+    number_of,
 };
 use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
@@ -813,6 +814,17 @@ impl Peer {
     pub fn send(&mut self, message: &Control) {
         if let Some(mut channel) = self.channel.and_then(|id| self.rtc.channel(id)) {
             let _ = channel.write(true, &message.encode());
+        }
+    }
+
+    /// Um pedaço de som só vai a quem está dando conta. O resto não se perde.
+    pub fn radio(&mut self, message: &Control) {
+        const MOST_QUEUED: usize = 96 * 1024;
+        let is_sound = matches!(message, Control::Radio(RadioNote::Sound(_)));
+        let queued = self.channel.and_then(|id| self.rtc.channel(id));
+        let queued = queued.map_or(0, |mut channel| channel.buffered_amount());
+        if self.connected && (!is_sound || queued < MOST_QUEUED) {
+            self.send(message);
         }
     }
 

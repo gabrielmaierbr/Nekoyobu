@@ -244,20 +244,18 @@ impl<'a> HubView<'a> {
     /// O que um bot toca no canal de voz, em cima dos controles. `is_still`: há outro programa na frente.
     pub fn music(
         self,
-        by: &'a str,
         tuned: Tuned<'a>,
         volume: (u8, bool),
         is_still: bool,
     ) -> Element<'a, Message> {
         let tint = tuned.art.map(|it| it.tint);
-        let bar = responsive(move |size| self.music_line(by, tuned, volume, is_still, size.width));
+        let bar = responsive(move |size| self.music_line(tuned, volume, is_still, size.width));
         container(bar).height(BAR).width(Fill).style(theme::sleeve(tint)).into()
     }
 
     fn music_line(
         self,
-        by: &'a str,
-        Tuned { music, at, can_stop, art, bands, has_verses }: Tuned<'a>,
+        Tuned { music, by, at, can_stop, art, bands, has_verses }: Tuned<'a>,
         (volume, is_off): (u8, bool),
         is_still: bool,
         width: f32,

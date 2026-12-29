@@ -255,10 +255,6 @@ impl Radio {
         self.found.try_recv().ok()
     }
 
-    pub fn is_aloud(&self) -> bool {
-        self.is_aloud.load(Ordering::Relaxed)
-    }
-
     pub fn set_aloud(&self, on: bool) {
         self.is_aloud.store(on, Ordering::Relaxed);
     }
@@ -459,7 +455,8 @@ pub fn wish(text: &str) -> Option<Wish> {
     let text = text.trim().strip_prefix('!')?;
     let (command, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
     Some(match command.to_lowercase().as_str() {
-        "aeri" => Wish::Turn,
+        // O segundo é o da 0.31.0, para quem se acostumou.
+        "radio" | "rádio" | "aeri" => Wish::Turn,
         "parar" | "stop" | "detener" => Wish::Stop,
         "volume" => Wish::Volume(rest.trim().trim_end_matches('%').parse().ok()?).capped(),
         "join" => Wish::Join,

@@ -169,17 +169,6 @@ pub fn now() -> u64 {
     u64::try_from(now.as_millis()).unwrap_or_default()
 }
 
-/// O nome de uma música, em uma linha.
-fn clean_song(title: &str) -> String {
-    let title = clean_text(title).split_whitespace().collect::<Vec<_>>().join(" ");
-    title.chars().take(Music::LONGEST_TITLE).collect()
-}
-
-fn clean_queue(next: &[String]) -> Vec<String> {
-    let all = next.iter().map(|title| clean_song(title)).filter(|title| !title.is_empty());
-    all.take(Music::MOST_NEXT).collect()
-}
-
 /// A resposta a um pedido: o motivo da recusa, ou nada.
 type Answer = std::result::Result<(), Trouble>;
 
@@ -2544,9 +2533,8 @@ impl Hub {
             return Err(Trouble::TooBig);
         }
         drop(store);
-        let (title, next) = (clean_song(&music.title), clean_queue(&music.next));
         let (voice, at) = (music.voice, music.at.min(music.lasts));
-        let music = Music { by: key, title, next, at, ..music };
+        let music = Music { by: key, at, ..music }.tidy();
         lock(&self.musics).insert(voice, (music, Instant::now()));
         self.show_musics(|_| true);
         Ok(())
@@ -2558,7 +2546,8 @@ impl Hub {
             let mut all = lock(&self.musics);
             let music = all.get_mut(&voice).filter(|(it, _)| it.by == key);
             let (music, _) = music.ok_or(Trouble::Gone)?;
-            (music.next, music.skips) = (clean_queue(next), skips);
+            (music.next, music.skips) = (next.to_vec(), skips);
+            *music = music.clone().tidy();
         }
         self.show_musics(|_| true);
         Ok(())

@@ -146,6 +146,19 @@ pub struct Signed {
     pub signature: String,
 }
 
+/// A rádio que alguém liga em uma sala. O que ela toca só os programas entendem.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RadioNote {
+    /// O que aparece na barra.
+    Bill(String),
+    /// Um pedaço do som. Quem não acompanha perde alguns.
+    Sound(String),
+    /// Ela parou.
+    Over,
+    /// Para quem a ligou: quero pular esta música.
+    Skip,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Control {
     /// Hora de quem pergunta.
@@ -277,6 +290,8 @@ pub enum Control {
     Clipped(PeerId),
     /// O vídeo que se vê junto começou, mudou de ponto ou acabou. Desde a 0.24.0.
     Together(Option<Reel>),
+    /// Desde a 0.32.0.
+    Radio(RadioNote),
     /// Quem pode desenhar na tela de quem envia. Desde a 0.24.0, como a de baixo.
     Pens(Pens),
     Sketch(Sketch),

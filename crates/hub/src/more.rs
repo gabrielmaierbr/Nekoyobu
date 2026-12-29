@@ -2,11 +2,11 @@
 //! 0.22.0.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use nekoyobu_protocol::PublicKey;
+use nekoyobu_protocol::{PublicKey, clean_text};
 use serde::{Deserialize, Serialize};
 
 use crate::{Access, Key, Named};
@@ -156,6 +156,16 @@ pub type Stream = Arc<Mutex<VecDeque<Vec<u8>>>>;
 pub struct Piece(pub Vec<Vec<u8>>);
 
 impl Piece {
+    /// Pacotes à espera de quem os toque: oito segundos.
+    const MOST_HEARD: usize = 800;
+
+    pub fn pour(self, stream: &Stream) {
+        let mut stream = stream.lock().unwrap_or_else(PoisonError::into_inner);
+        stream.extend(self.0);
+        let extra = stream.len().saturating_sub(Self::MOST_HEARD);
+        stream.drain(..extra);
+    }
+
     /// Pacotes em um pedaço: meio segundo.
     pub const PACKETS: usize = 50;
     /// Escrito, com folga. O servidor não abre um pedaço: só confere o tamanho.
@@ -232,6 +242,23 @@ impl Music {
     pub const LONGEST_TITLE: usize = 100;
     /// Nomes na fila.
     pub const MOST_NEXT: usize = 50;
+
+    /// O nome e a fila sem nada que atrapalhe a barra.
+    #[must_use]
+    pub fn tidy(mut self) -> Self {
+        let clean = |title: &str| {
+            let title = clean_text(title).split_whitespace().collect::<Vec<_>>().join(" ");
+            title.chars().take(Self::LONGEST_TITLE).collect::<String>()
+        };
+        self.title = clean(&self.title);
+        self.next = clean_queue(&self.next, clean);
+        self
+    }
+}
+
+fn clean_queue(next: &[String], clean: impl Fn(&str) -> String) -> Vec<String> {
+    let all = next.iter().map(|title| clean(title)).filter(|title| !title.is_empty());
+    all.take(Music::MOST_NEXT).collect()
 }
 
 /// O que liga um bot: onde fica o servidor, a chave dele e o segredo do bot. O segredo é sorteado no

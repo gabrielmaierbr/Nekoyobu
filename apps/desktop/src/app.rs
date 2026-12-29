@@ -91,6 +91,7 @@ pub use guide::GuideMessage;
 pub use window_place::Seen;
 
 pub mod adult;
+mod air;
 pub mod alerts;
 pub mod backup;
 mod carry;
@@ -811,7 +812,11 @@ pub struct App {
     /// O que a rádio já leu, na chamada em que estou.
     radio_read: Option<station::Read>,
     /// Os comandos dos outros, em qualquer canal, com o servidor de cada um.
-    radio_inbox: Vec<(PublicKey, station::Line)>,
+    radio_inbox: Vec<(PublicKey, air::Line)>,
+    /// E os da sala em que estou.
+    radio_lines: Vec<air::Line>,
+    /// A rádio de alguém desta sala.
+    room_radio: Option<(PeerId, air::Air)>,
     /// A miniatura de alguém, ao lado de onde o mouse parou.
     peek: Option<crate::ui::peek::Peek>,
     /// De quem abrir a transmissão ao entrar, e em que canal de voz.
@@ -948,6 +953,8 @@ impl App {
             station: None,
             radio_read: None,
             radio_inbox: Vec::new(),
+            radio_lines: Vec::new(),
+            room_radio: None,
             peek: None,
             watching: None,
             moods: mood::Moods::default(),
@@ -2537,9 +2544,10 @@ impl App {
                     let name = to.map(|to| to.name).unwrap_or_default();
                     let mut looks = Task::none();
                     // Tudo vai como uma mensagem só, com o número do texto ou do primeiro arquivo.
-                    let mut number = 0;
+                    let (mut number, mut overheard) = (0, None);
                     if !text.is_empty() {
                         number = room.say(id, text.clone());
+                        overheard = id.is_none().then(|| text.clone());
                         let wants = self.settings.interface.link_previews;
                         if let Some(link) = preview::first(&text).filter(|_| wants) {
                             looks = in_background(move || preview::look(link)).map(move |found| {
@@ -2593,6 +2601,10 @@ impl App {
                     });
                     self.talk.chat.draft.clear();
                     sent.into_iter().for_each(|what| self.note(what));
+                    let me = self.identity.as_ref().map(|it| it.key());
+                    if let (Some(text), Some(me)) = (overheard, me) {
+                        self.overhear(me, &text);
+                    }
                     return Task::batch([looks, operation::focus(field), self.open_pictures()]);
                 }
                 return operation::focus(field);
@@ -3259,6 +3271,30 @@ impl App {
             (true, _) => Cue::FileOffer,
             (false, true) => Cue::MessagePrivate,
             (false, false) => Cue::MessageGroup,
+        });
+    }
+
+    /// Escreve a todos da sala em que estou, por mim.
+    fn say_in_room(&mut self, text: String) {
+        let Stage::Call(call) = &self.stage else { return };
+        if self.talking.is_some() {
+            return;
+        }
+        let number = call.room().say(None, text.clone());
+        self.talk.chat.add(Line {
+            author: Author::Me(number),
+            name: String::new(),
+            private: false,
+            text,
+            time: nekoyobu_window::local_time(),
+            since: None,
+            at: Instant::now(),
+            files: Vec::new(),
+            number,
+            preview: None,
+            waits_for: None,
+            letter: None,
+            seems_late: None,
         });
     }
 
@@ -4414,6 +4450,7 @@ impl App {
         self.follow_list();
         self.follow_voice();
         self.follow_radio();
+        self.follow_room_radio();
         self.follow_glimpses();
         self.follow_faces();
         self.talk.journal.stamp(false);
@@ -4682,6 +4719,11 @@ impl App {
             Event::Said { from, number, text, private, proof } => {
                 self.talk.chat.stop_writing(from);
                 self.note_said(from, private, text.clone(), proof);
+                if !private && let Stage::Call(call) = &self.stage {
+                    let person = call.snapshot.people.iter().find(|it| it.id == from);
+                    let who = air::voter(from, person.and_then(|it| it.identity));
+                    self.overhear(who, &text);
+                }
                 self.hear_message((from, number), text, private, None);
             }
             Event::Spoke { to, proof } => {
@@ -4693,6 +4735,7 @@ impl App {
                 }
             }
             Event::FileProven { proof, .. } => self.note(What::Proven(proof)),
+            Event::Radio(from, note) => self.heed_radio(from, note),
             Event::Previewed { from, number, mut preview } => {
                 let snapshot = match &self.stage {
                     Stage::Call(call) => Some(&call.snapshot),

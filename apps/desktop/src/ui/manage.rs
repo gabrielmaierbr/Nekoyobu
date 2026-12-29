@@ -2,7 +2,9 @@
 
 use iced::widget::{column, container, row, space, text};
 use iced::{Center, Element, Fill, Length, Padding};
-use nekoyobu_hub::{Access, Channel, Limits, Member, Mode, Mood, Phase, Power, Rest, Role, Sign};
+use nekoyobu_hub::{
+    Access, Channel, Limits, Member, Mode, Mood, Phase, Power, RadioRules, Rest, Role, Sign,
+};
 use nekoyobu_i18n::Texts;
 use nekoyobu_network::{PublicKey, shown_id};
 use nekoyobu_storage::SavedServer;
@@ -934,7 +936,72 @@ impl<'a> HubView<'a> {
             row![icons::icon(Icon::Music, 16.0, |c| c.secondary), text(t.radio_room).size(14)];
         let label = label.spacing(10).align_y(Center).width(Fill);
         let line = row![label, container(list).max_width(260)].spacing(16).align_y(Center);
-        Some(sheet(line).padding(16).max_width(ONE_COLUMN).into())
+        let rules = live.state.rules.as_ref().and_then(|it| it.radio_rules.as_ref());
+        let Some(rules) = rules else {
+            return Some(sheet(line).padding(16).max_width(ONE_COLUMN).into());
+        };
+        let set = |rules| {
+            let rules = crate::app::MoreMessage::RadioRules(Box::new(rules));
+            HubMessage::More(rules)
+        };
+        let start =
+            self.who_of(live, &rules.start, |start| set(RadioRules { start, ..rules.clone() }));
+        let asks = self.who_of(live, &rules.ask, |ask| set(RadioRules { ask, ..rules.clone() }));
+        // Quem a ligou sempre manda nela. Estes, também.
+        let only = Access::Only(Vec::new());
+        let mut control = self.who_of(live, rules.control.as_ref().unwrap_or(&only), |it| {
+            set(RadioRules { control: Some(it), ..rules.clone() })
+        });
+        control[1].1 &= rules.control.is_some();
+        let starter = set(RadioRules { control: None, ..rules.clone() });
+        control.insert(0, (t.radio_starter, rules.control.is_none(), starter));
+        let votes = option(t.radio_votes, "", rules.votes, |votes| {
+            send(set(RadioRules { votes, ..rules.clone() }))
+        });
+        let more = |message| send(HubMessage::More(message));
+        let typed = &self.hubs.more.radio_key;
+        let is_ready = !typed.trim().is_empty();
+        let key = input(t.radio_key, typed, move |it| more(crate::app::MoreMessage::RadioKey(it)));
+        let key = key.secure(true);
+        let using = action(t.radio_use, Kind::Secondary, theme::MEDIUM);
+        let using =
+            using.on_press_maybe(is_ready.then(|| more(crate::app::MoreMessage::UseRadioKey)));
+        let credit = button(caption(t.radio_credit)).kind(Kind::Quiet).padding([4, 0]);
+        let credit = credit.on_press(more(crate::app::MoreMessage::RadioCredit));
+        let content = column![
+            line,
+            field(t.radio_start, chips(start)),
+            field(t.radio_ask, chips(asks)),
+            field(t.radio_control, chips(control)),
+            votes,
+            row![key, using].spacing(8),
+            credit
+        ];
+        Some(sheet(content.spacing(16)).max_width(ONE_COLUMN).into())
+    }
+
+    /// Todos, só a administração, ou alguns cargos.
+    fn who_of(
+        self,
+        live: &'a HubLive,
+        now: &Access,
+        change: impl Fn(Access) -> HubMessage,
+    ) -> Vec<(&'a str, bool, HubMessage)> {
+        let t = &self.t.hub;
+        let some = match now {
+            Access::Everyone => &[][..],
+            Access::Only(some) => some,
+        };
+        let admin = Access::Only(Vec::new());
+        let first = [
+            (t.everyone, *now == Access::Everyone, change(Access::Everyone)),
+            (t.only_admin, *now == admin, change(admin.clone())),
+        ];
+        let grades = live.state.grades.iter().map(|grade| {
+            let next = change(Access::Only(toggled(some, grade.id)));
+            (grade.name.as_str(), some.contains(&grade.id), next)
+        });
+        first.into_iter().chain(grades).collect()
     }
 
     fn grade_page(self, live: &'a HubLive, room: Room) -> Element<'a, Message> {
