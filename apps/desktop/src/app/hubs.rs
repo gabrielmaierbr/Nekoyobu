@@ -379,6 +379,9 @@ pub struct Live {
     pub posted: HashSet<String>,
     /// E as que já disse que recebi, ou que não quero mais aqui.
     pub settled: HashSet<String>,
+    /// Deixei o meu cartão nesta ligação, e os que pedi.
+    pub(super) carded: bool,
+    pub(super) asked_cards: HashMap<PublicKey, Instant>,
     tickets: u64,
     /// O caminho até ele, se estiver no computador de alguém.
     pub way: Option<Way>,
@@ -599,6 +602,11 @@ impl Live {
         if let Some(client) = &self.client {
             client.ask(ask);
         }
+    }
+
+    /// O servidor guarda cartões, desde a 0.32.0.
+    pub(super) fn has_cards(&self) -> bool {
+        self.state.rules.as_ref().is_some_and(|it| it.radio_rules.is_some())
     }
 
     /// Para outra thread mandar por aqui.
@@ -2720,6 +2728,7 @@ mod tests {
         let by = music(&leo).unwrap().by;
         let bot = leo.hubs.lives[0].state.members.iter().find(|it| it.key == by).unwrap();
         assert!(bot.made && bot.name == "Utaneko" && bot.face.is_some());
+        until([&mut ana, &mut leo], "a foto dele", |_, leo| leo.portraits.of_member(by).is_some());
         assert_eq!(leo.home().voice_talk().map(|(.., it)| it), Some(0), "nada por ler");
         // O som chega aos dois, e quem toca o ouve pela barra como os outros.
         for app in [&ana, &leo] {
@@ -3923,6 +3932,78 @@ mod tests {
             })
         });
         (ana, leo, server, folder)
+    }
+
+    /// Ana escreve a Leo, que não é amigo e está com o programa fechado. Ele recebe ao voltar, e responde sem
+    /// aceitar o pedido.
+    #[test]
+    fn anyone_in_the_server_can_be_written_to_even_away() {
+        use crate::friends::Live as Talk;
+        use crate::ui::friends::FriendsMessage;
+        let (mut ana, mut leo, server, folder) = toca("escrever-fora");
+        let mut nobody = app("Ninguém");
+        let key = |app: &App| app.identity.as_ref().unwrap().key();
+        let (hers, his) = (key(&ana), key(&leo));
+        for app in [&mut ana, &mut leo] {
+            let _ = app.update(Message::Friends(FriendsMessage::Enable(true)));
+        }
+        until([&mut ana, &mut leo], "os cartões", |ana, leo| {
+            [ana, leo].iter().all(|it| it.circle.desk.is_some() && it.hubs.lives[0].carded)
+        });
+        // Dá tempo de o servidor guardar, e Leo fecha o programa.
+        until([&mut ana, &mut leo], "guardar", |ana, _| {
+            ana.hubs.lives[0].ask(Ask::CardOf(his));
+            ana.hubs.lives[0].state.cards.get(&his).is_some_and(|it| it.0.is_some())
+        });
+        leo.hubs.lives.clear();
+        leo.circle.desk = None;
+        let write = |app: &mut App, to, text: &str| {
+            for message in [ChatMessage::Draft(text.into()), ChatMessage::Send] {
+                let _ = app.update(Message::Friend(to, message));
+            }
+        };
+        let texts = |app: &App, with| -> Vec<String> {
+            let live: Option<&Talk> = app.circle.lives.get(&with);
+            live.map_or_else(Vec::new, |it| {
+                it.talk.chat.lines.iter().map(|line| line.text.clone()).collect()
+            })
+        };
+        let _ = ana.talk_to(his);
+        until([&mut ana, &mut nobody], "saber que chega", |ana, _| ana.circle.reaches == Some(his));
+        write(&mut ana, his, "oi, tudo bem?");
+        let left = |app: &App, with| {
+            let live: &Talk = &app.circle.lives[&with];
+            live.talk.chat.lines.last().is_some_and(|line| line.letter.is_some())
+        };
+        until([&mut ana, &mut nobody], "deixar no servidor", |ana, _| left(ana, his));
+
+        // De volta, a mensagem está lá, e Ana aparece como quem pediu.
+        let _ = leo.update(Message::Friends(FriendsMessage::Enable(true)));
+        until([&mut ana, &mut leo], "chegar", |_, leo| texts(leo, hers) == ["oi, tudo bem?"]);
+        let bond = |app: &App, with| {
+            let id = nekoyobu_network::code(with);
+            app.settings.friends.iter().find(|it| it.code == id).map(|it| it.bond)
+        };
+        assert_eq!(bond(&leo, hers), Some(nekoyobu_storage::Bond::Wants));
+        assert!(leo.circle.unread() > 0);
+        let _ = leo.talk_to(hers);
+        until([&mut ana, &mut leo], "poder responder", |_, leo| leo.circle.reaches == Some(hers));
+        write(&mut leo, hers, "tudo, e você?");
+        until([&mut ana, &mut leo], "a resposta", |ana, _| {
+            texts(ana, his) == ["oi, tudo bem?", "tudo, e você?"]
+        });
+        assert_eq!(bond(&leo, hers), Some(nekoyobu_storage::Bond::Wants), "responder não aceita");
+        assert_eq!(bond(&ana, his), Some(nekoyobu_storage::Bond::Asked));
+
+        // Recusado o pedido, o que ela escrever some, e não volta a pedir.
+        let id = nekoyobu_network::code(hers);
+        let _ = leo.update(Message::Friends(FriendsMessage::Answer(id, false)));
+        write(&mut ana, his, "ainda aí?");
+        until([&mut ana, &mut leo], "sumir", |ana, _| !left(ana, his));
+        assert!(texts(&leo, hers).is_empty());
+        assert_eq!(bond(&leo, hers), Some(nekoyobu_storage::Bond::Refused));
+        drop((ana, leo, nobody, server));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// O laptop é a mesma conta de Leo, com um perfil antigo. Cada um muda uma parte, e os dois ficam

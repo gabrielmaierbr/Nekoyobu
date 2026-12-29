@@ -12,9 +12,9 @@ use super::{Answer, Hub, broken, lock, now};
 use crate::rights::Rights;
 use crate::store::Standing;
 
-/// O nome e a foto dele, em qualquer servidor.
+/// O nome e a foto dele, em qualquer servidor. Os programas só abrem uma foto de perfil em JPEG.
 const NAME: &str = "Utaneko";
-const PHOTO: &[u8] = include_bytes!("../../assets/utaneko.png");
+const PHOTO: &[u8] = include_bytes!("../../assets/utaneko.jpg");
 /// O nome que os programas da 0.31.0 davam ao robô que criavam.
 const OLD_NAME: &str = "Aeri";
 /// A frase de um que cuida da rádio sozinho, como o de `bots/radio-vps`. A segunda é a da 0.31.0.
@@ -79,6 +79,13 @@ impl Hub {
     /// O robô, criado na primeira vez.
     fn some_radio_key(&self, by: PublicKey) -> Result<Key> {
         if let Some(key) = self.radio_key() {
+            let photo = sha256(PHOTO);
+            let members = lock(&self.store).members(false).map_err(broken)?;
+            let mine = members.iter().find(|it| it.key == key.public());
+            let face = mine.and_then(|it| it.face.as_ref());
+            if face.is_none_or(|it| it.still != photo) {
+                self.dress(key.public())?;
+            }
             return Ok(key);
         }
         let seed = Key::random_seed().map_err(|_| Trouble::Broken)?;

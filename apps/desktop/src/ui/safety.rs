@@ -330,7 +330,7 @@ fn marked<'a>(words: &'a str, size: f32) -> Element<'a, Message> {
 }
 
 /// Antes de usar pela primeira vez, e quando os termos mudam.
-pub fn terms(t: &Texts, _: bool) -> Element<'_, Message> {
+pub fn terms<'a>(t: &'a Texts, frost: Option<&'a Handle>) -> Element<'a, Message> {
     let view = responsive(move |space| {
         let is_wide = space.width >= TERMS_WIDE;
         let width = if is_wide { TERMS_CARD } else { TERMS_SLIM.min(space.width - 32.0) };
@@ -341,7 +341,7 @@ pub fn terms(t: &Texts, _: bool) -> Element<'_, Message> {
         let edge = super::shell::line;
         let card = column![terms_head(t, sides), edge(), body, edge(), terms_foot(t, sides)];
         let card = container(card).padding(1).width(width).style(theme::sheet);
-        dialog::over(None, card, None)
+        dialog::over(frost, card, None)
     });
     opaque(view)
 }

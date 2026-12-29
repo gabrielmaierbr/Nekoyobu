@@ -172,6 +172,8 @@ pub struct State {
     pub letters: Vec<Letter>,
     /// As que deixei aqui, e se já chegaram. `None` em um servidor de antes da 0.24.0.
     pub my_letters: Option<Vec<(String, bool)>>,
+    /// Os cartões que já perguntei, e quando. Ver [`Ask::CardOf`].
+    pub cards: HashMap<PublicKey, (Option<nekoyobu_protocol::Approach>, Instant)>,
 }
 
 impl State {
@@ -729,6 +731,9 @@ impl Worker {
             }
             Tell::Carried { channel, by, keep } => {
                 let _ = self.tells.send(Event::Carried(channel, by, keep));
+            }
+            Tell::CardOf { who, card } => {
+                state.cards.insert(who, (card, Instant::now()));
             }
             Tell::Radio { voice, why } => drop(self.tells.send(Event::Radio(voice, why))),
             Tell::Skipped { voice, by } => {

@@ -443,17 +443,17 @@ impl<'a> Profile<'a> {
     }
 
     pub fn view(self) -> Element<'a, Message> {
-        let corner = if self.is_me {
-            pencil(self.t, Message::OpenProfile)
-        } else {
-            let close = super::hubs::tool(Icon::Close, Kind::Secondary);
-            let close = close.on_press(send(ProfileMessage::Close));
-            super::call::hinted(close, self.t.actions.dismiss)
-        };
-        let head = self.head((WIDTH, FACE), (20.0, 18.0), (None, Some(corner)));
+        let corner = self.is_me.then(|| pencil(self.t, Message::OpenProfile));
+        let close = super::hubs::tool(Icon::Close, Kind::Secondary);
+        let close = close.on_press(send(ProfileMessage::Close));
+        // No canto de cima, e só com o mouse no cartão. Esc e clicar fora também o fecham.
+        let close = super::call::hinted(close, self.t.actions.close);
+        let close = container(close).padding(10).align_right(Fill);
+        let head = self.head((WIDTH, FACE), (20.0, 18.0), (None, corner));
         let body = container(self.body()).padding(Padding::new(PADDING).top(10));
         let content = rolling(column![head, super::halo::front(body)]).height(Shrink);
-        container(content).width(WIDTH).padding(1).style(theme::panel).into()
+        let card = container(content).width(WIDTH).padding(1).style(theme::panel);
+        super::reveal::reveal(card, close)
     }
 
     fn body(self) -> Element<'a, Message> {

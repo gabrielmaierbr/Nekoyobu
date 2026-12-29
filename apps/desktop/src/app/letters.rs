@@ -1,4 +1,4 @@
-//! Mensagens para um amigo que não está aqui, guardadas fechadas em um servidor dos dois.
+//! Mensagens para quem não está aqui, ou não é amigo ainda, guardadas fechadas em um servidor dos dois.
 //!
 //! O servidor não as abre. Quando os dois se ligam antes de ele entregar, elas vão direto.
 
@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use nekoyobu_audio::Cue;
 use nekoyobu_hub::{Ask, Letter, Phase};
 use nekoyobu_network::{
-    Content, Mailbox, Proof, PublicKey, close_letter, code, open_letter, sign_letter,
+    Contact, Content, Mailbox, Proof, PublicKey, close_letter, code, open_letter, read_card,
+    shown_id, sign_letter,
 };
 use nekoyobu_storage::{Bond, SavedLetter};
 
@@ -19,17 +20,68 @@ use crate::journal::{self, What, Who};
 
 /// Já ligados, é o tempo que o servidor tem para entregar antes de a mensagem ir direto.
 const PATIENCE: Duration = Duration::from_secs(20);
+/// De quanto em quanto se pergunta de novo por um cartão que não havia.
+const AGAIN: Duration = Duration::from_secs(60);
 
 fn is_ready(hub: &Hub) -> bool {
     hub.state.phase == Phase::Open && hub.state.my_letters.is_some()
 }
 
 impl App {
-    fn mailbox(&self, key: PublicKey) -> Option<Mailbox> {
+    /// Com que se escreve fechado a esta pessoa: a caixa que já se conhece ou, de quem não é amigo, a do
+    /// cartão que ela deixou neste servidor. `None`: perguntei agora. Vazio: ela ainda não deixou um.
+    fn mailbox(&mut self, key: PublicKey, index: usize) -> Option<Option<Mailbox>> {
         let id = code(key);
         let mut friends = self.settings.friends.iter();
-        let friend = friends.find(|it| it.code == id && it.bond == Bond::Friends)?;
-        Some((key, friend.mailbox.parse().ok()?))
+        let known = friends.find(|it| it.code == id).and_then(|it| it.mailbox.parse().ok());
+        if let Some(mailbox) = known {
+            return Some(Some((key, mailbox)));
+        }
+        let hub = &mut self.hubs.lives[index];
+        if !hub.has_cards() {
+            return Some(None);
+        }
+        match hub.state.cards.get(&key) {
+            Some((Some(card), _)) => return Some(read_card(card, key).map(|it| (key, it))),
+            // Pode ter deixado depois.
+            Some((None, at)) if at.elapsed() < AGAIN => return Some(None),
+            _ => {}
+        }
+        let is_early = hub.asked_cards.get(&key).is_some_and(|at| at.elapsed() < PATIENCE);
+        if !is_early {
+            hub.asked_cards.insert(key, Instant::now());
+            hub.ask(Ask::CardOf(key));
+        }
+        None
+    }
+
+    /// Deixa o meu cartão em cada servidor, uma vez por ligação.
+    fn leave_cards(&mut self) {
+        let Some(me) = &self.identity else { return };
+        for hub in &mut self.hubs.lives {
+            if hub.state.phase != Phase::Open {
+                hub.carded = false;
+            } else if !hub.carded && hub.has_cards() {
+                hub.carded = true;
+                hub.ask(Ask::MyCard(me.card()));
+            }
+        }
+    }
+
+    /// O servidor em que esta pessoa também está, para levar o que escrevo a ela.
+    fn hub_of(&self, key: PublicKey) -> Option<usize> {
+        self.hubs.lives.iter().position(|hub| {
+            let mut members = hub.state.members.iter();
+            is_ready(hub) && members.any(|member| member.key == key && !member.bot)
+        })
+    }
+
+    /// Se a conversa aberta chega à pessoa mesmo sem estarmos os dois ligados.
+    fn follow_open_talk(&mut self) {
+        let open = self.circle.open;
+        let place = open.and_then(|key| Some((key, self.hub_of(key)?)));
+        let mailbox = place.and_then(|(key, index)| self.mailbox(key, index).flatten());
+        self.circle.reaches = mailbox.map(|it| it.0);
     }
 
     /// Recebe, entrega e deixa mensagens. Roda com o resto dos amigos.
@@ -41,6 +93,8 @@ impl App {
             self.take_letters(index);
             self.follow_sent(index);
         }
+        self.leave_cards();
+        self.follow_open_talk();
         self.leave_letters();
         self.send_late_ones();
     }
@@ -56,22 +110,43 @@ impl App {
         if all.is_empty() {
             return;
         }
-        let marks: Vec<_> = all.iter().map(|it| it.mark.clone()).collect();
+        let mut marks = Vec::new();
         for letter in all {
-            let is_new = self.circle.took.insert(letter.mark.clone());
-            // De quem não é meu amigo, ou está bloqueado, ela só some.
+            // De quem está bloqueado, ou cujo pedido recusei, ela só some.
+            let id = code(letter.from);
+            let mut friends = self.settings.friends.iter();
+            let is_refused = friends.any(|it| it.code == id && it.bond == Bond::Refused);
             let is_blocked = self.blocked.iter().any(|(key, _)| *key == letter.from);
-            let from = self.mailbox(letter.from).filter(|_| is_new && !is_blocked);
+            // Falta saber com que a abrir: fica para a próxima volta.
+            let Some(from) = self.mailbox(letter.from, index) else { continue };
+            marks.push(letter.mark.clone());
+            let is_new = self.circle.took.insert(letter.mark.clone());
+            let from = from.filter(|_| is_new && !is_blocked && !is_refused);
             let proof = from
                 .zip(self.identity.as_ref())
                 .and_then(|(from, me)| open_letter(me, from, &letter.sealed));
-            if let Some(proof) = proof {
+            if let Some((proof, from)) = proof.zip(from)
+                && self.knows_writer(from)
+            {
                 self.receive_letter(letter.from, proof);
             }
+        }
+        if marks.is_empty() {
+            return;
         }
         let hub = &mut self.hubs.lives[index];
         hub.settled.extend(marks.iter().cloned());
         hub.ask(Ask::TookLetters(marks));
+    }
+
+    /// Quem escreveu está na lista. Alguém de fora entra nela como um pedido, até a pessoa responder a ele.
+    fn knows_writer(&mut self, (key, mailbox): Mailbox) -> bool {
+        if !self.circle.lives.contains_key(&key) {
+            let name = self.known_name(key).unwrap_or_else(|| shown_id(key));
+            self.wanted_by(&Contact { key, mailbox, name });
+            self.sync_friends();
+        }
+        self.circle.lives.contains_key(&key)
     }
 
     fn receive_letter(&mut self, key: PublicKey, proof: Proof) {
@@ -213,16 +288,10 @@ impl App {
         let absent: Vec<_> = absent.map(|(key, _)| *key).collect();
         let mut has_left = false;
         for key in absent {
-            let Some(to) = self.mailbox(key) else { continue };
-            let hubs = self.hubs.lives.iter_mut();
-            let hub = hubs.into_iter().find(|hub| {
-                let mut members = hub.state.members.iter();
-                is_ready(hub) && members.any(|member| member.key == key && !member.bot)
-            });
-            let Some((hub, server)) = hub.and_then(|hub| hub.state.key.map(|key| (hub, key)))
-            else {
-                continue;
-            };
+            let Some(index) = self.hub_of(key) else { continue };
+            let Some(to) = self.mailbox(key, index).flatten() else { continue };
+            let hub = &mut self.hubs.lives[index];
+            let Some(server) = hub.state.key else { continue };
             let Some(live) = self.circle.lives.get_mut(&key) else { continue };
             let hex = key.to_string();
             let mut friends = self.settings.friends.iter_mut();

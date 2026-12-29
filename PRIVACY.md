@@ -61,7 +61,7 @@ Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto, 
 - O que você escreve leva a sua assinatura, e o programa de quem lê a confere: quem hospeda não consegue trocar as suas palavras.
 - Ao editar uma mensagem, as versões anteriores continuam no servidor, e quem vê o canal pode lê-las. Apagar a mensagem apaga todas.
 - A prévia de um link é feita pelo seu computador, que abre a página, e fica salva no servidor com a mensagem. Quem lê não se conecta ao site. Dá para desligar nas Preferências.
-- **Uma mensagem particular a um amigo que está com o programa fechado** espera por ele em um servidor em que os dois estão, cifrada de um jeito que só ele abre. Quem hospeda vê de quem é, para quem e quando, e não o que ela diz. O conteúdo some do servidor quando ele a recebe, ou em 180 dias.
+- **Uma mensagem particular a quem está com o programa fechado** espera por essa pessoa em um servidor em que os dois estão, cifrada de um jeito que só ela abre. Vale para amigos e, desde a 0.32.0, para qualquer membro do servidor: para isso, ele guarda uma chave pública de cada um. De quem você bloqueou, ou cujo pedido recusou, nada chega. Quem hospeda vê de quem é, para quem e quando, e não o que ela diz. O conteúdo some do servidor quando a pessoa a recebe, ou em 180 dias.
 - Dois amigos no mesmo servidor também se acham por ele: o pedido de ligação passa cifrado, e nada disso fica salvo.
 - Ao sair, você escolhe entre deixar o que escreveu ou apagar tudo daquele servidor. Cópias de segurança de quem hospeda podem continuar existindo.
 - O servidor anota por 180 dias o que a administração faz e quem entra ou sai dele: nome, ID, ação e hora. Só a administração lê. O texto de uma mensagem apagada não fica.

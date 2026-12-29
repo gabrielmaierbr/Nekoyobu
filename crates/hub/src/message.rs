@@ -2,7 +2,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use nekoyobu_protocol::{Badge, Change, Mood, PublicKey, Roster};
+use nekoyobu_protocol::{Approach, Badge, Change, Mood, PublicKey, Roster};
 use serde::{Deserialize, Serialize};
 
 use crate::more::{Invitation, Music, RadioAct, RadioRules, Rest};
@@ -1268,6 +1268,10 @@ pub enum Ask {
     TookLetters(Vec<String>),
     /// Esquece estas, que eu deixei.
     DropLetters(Vec<String>),
+    /// O meu cartão, para quem não é meu amigo também poder me deixar uma. Desde a 0.32.0, como o de baixo.
+    MyCard(Approach),
+    /// O cartão desta pessoa.
+    CardOf(PublicKey),
     Ping,
 }
 
@@ -1359,6 +1363,11 @@ pub enum Tell {
     Rest(Option<Rest>),
     /// O que toca em cada canal de voz que a pessoa vê.
     Musics(Vec<Music>),
+    /// O cartão que se pediu. Quem recebe confere a assinatura.
+    CardOf {
+        who: PublicKey,
+        card: Option<Approach>,
+    },
     /// Só a quem pediu a rádio: por que não, ou nada, se ela é de quem pediu.
     Radio {
         voice: i64,

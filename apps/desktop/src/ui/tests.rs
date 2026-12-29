@@ -3489,9 +3489,9 @@ fn safety_dialogs_are_reachable() {
     for language in Language::ALL {
         let t = language.texts();
         for size in [SMALLEST, USUAL] {
-            let sent = click(safety::terms(t, true), size, t.safety.accept);
+            let sent = click(safety::terms(t, None), size, t.safety.accept);
             assert!(matches!(sent[..], [Message::Safety(Said::AcceptTerms)]), "{sent:?}");
-            let sent = click(safety::terms(t, true), size, t.safety.leave);
+            let sent = click(safety::terms(t, None), size, t.safety.leave);
             assert!(matches!(sent[..], [Message::Safety(Said::RefuseTerms)]), "{sent:?}");
             let sent = click(safety::report(t, &draft, None), size, t.safety.report_save);
             assert!(matches!(sent[..], [Message::Safety(Said::Save)]), "{sent:?}");
@@ -6948,10 +6948,10 @@ fn photos() {
     let draft = safety::Draft { log, about, blocks: true };
     photo("denuncia", true, USUAL, safety::report(pt, &draft, None));
     photo("denuncia-min-es", false, SMALLEST, safety::report(es, &draft, None));
-    photo("termos", true, USUAL, safety::terms(pt, true));
-    photo("termos-clara", false, USUAL, safety::terms(pt, false));
-    photo("termos-estreita", true, Size::new(860.0, 700.0), safety::terms(pt, true));
-    photo("termos-min-es", false, SMALLEST, safety::terms(es, false));
+    photo("termos", true, USUAL, safety::terms(pt, None));
+    photo("termos-clara", false, USUAL, safety::terms(pt, None));
+    photo("termos-estreita", true, Size::new(860.0, 700.0), safety::terms(pt, None));
+    photo("termos-min-es", false, SMALLEST, safety::terms(es, None));
     // Texto e imagens em uma mensagem só, e as que ainda não foram, à vista antes de enviar.
     let (mut group, transfers) = groups_chat();
     let grouped = Snapshot { transfers, ..room(4) };

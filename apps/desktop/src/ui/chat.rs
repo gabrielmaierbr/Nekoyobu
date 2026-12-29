@@ -34,6 +34,8 @@ use nekoyobu_audio::note::Recorder;
 pub const FIELD: &str = "mensagem";
 /// O começo do “link” de um spoiler tapado. Depois vem qual deles é.
 pub const HIDDEN: &str = "\0spoiler ";
+/// E de um comando, que Ctrl + clique deixa escrito.
+pub const COMMAND: &str = "\0comando ";
 /// O do “link” de uma marca. Depois vem a chave de quem é.
 const WHO: &str = "\0quem ";
 /// O da conversa com um amigo, que pode estar à vista ao lado da de um servidor.
@@ -419,8 +421,10 @@ impl<'a> ChatView<'a> {
         if is_command && !look.code {
             // Um sinal invisível depois do “!”: sem ele, a linha podia se partir ali, e quem desenha as
             // letras dava a uma palavra só o peso da vizinha.
+            let link = format!("{COMMAND}{words}");
             let words = format!("!\u{2060}{}", &words[1..]);
-            return span(words).font(fonts::BOLD).color(theme::command(self.dark));
+            let words = span(words).font(fonts::BOLD).color(theme::command(self.dark));
+            return words.link(link);
         }
         if look.code {
             let back = theme::code(self.dark);

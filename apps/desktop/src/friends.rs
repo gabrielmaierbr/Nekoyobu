@@ -207,6 +207,8 @@ pub struct Circle {
     pub erased: HashSet<PublicKey>,
     /// Alguém fora da lista com quem abri uma conversa. Só entra nela quando eu escrever.
     pub stranger: Option<(PublicKey, String)>,
+    /// A conversa aberta chega a esta pessoa por um servidor dos dois, mesmo com ela fora.
+    pub reaches: Option<PublicKey>,
     /// O ID que a pessoa está escrevendo.
     pub draft: String,
     pub trouble: Option<Trouble>,

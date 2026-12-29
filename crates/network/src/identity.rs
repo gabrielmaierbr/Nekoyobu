@@ -154,6 +154,11 @@ impl Identity {
         Approach { key: self.key(), mailbox, signature, call: String::new() }
     }
 
+    /// O que se deixa em um servidor, para qualquer membro dele poder me escrever fechado.
+    pub fn card(&self) -> Approach {
+        self.approach(CARD)
+    }
+
     /// Segredo que só eu e essa pessoa sabemos calcular.
     pub(crate) fn pair(&self, key: PublicKey, mailbox: PublicKey) -> Option<String> {
         let theirs = agreement::UnparsedPublicKey::new(&X25519, mailbox.0);
@@ -176,6 +181,14 @@ fn friendship(mailbox: PublicKey, to: &str) -> Vec<u8> {
 }
 
 /// A caixa é mesmo de quem tem esta chave, e a apresentação foi feita para este ID.
+/// A caixa de quem deixou este cartão. `None` se não foi essa conta: quem hospeda não consegue trocá-la.
+pub fn read_card(card: &Approach, of: PublicKey) -> Option<PublicKey> {
+    (card.key == of && is_mailbox_of(card, CARD)).then_some(card.mailbox)
+}
+
+/// No lugar de um ID: um cartão não serve em porta nenhuma.
+const CARD: &str = "cartao";
+
 pub fn is_mailbox_of(approach: &Approach, to: &str) -> bool {
     let Some(signature) = unhex(&approach.signature) else { return false };
     let signer = UnparsedPublicKey::new(&ED25519, approach.key.0);

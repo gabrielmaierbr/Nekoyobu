@@ -836,6 +836,10 @@ pub struct FriendTexts {
     pub accept_short: &'static str,
     pub shared: &'static str,
     pub expand: &'static str,
+    pub talk_left: fn(&str) -> String,
+    pub talk_reach: fn(&str) -> String,
+    pub talk_sent: fn(&str) -> String,
+    pub talk_back: fn(&str) -> String,
 }
 
 /// Servidores de grupo.

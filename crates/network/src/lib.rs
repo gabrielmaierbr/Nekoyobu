@@ -40,14 +40,14 @@ mod wire;
 pub use claim::{CLERK, Clerk, ask_medal, send_medal};
 pub use feed::{Each, Feed};
 pub use friends::{Book, Contact, Door, FriendEvent, Friends, hex, read_code, unhex};
-pub use identity::{Identity, code, shown_code, shown_id};
+pub use identity::{Identity, code, read_card, shown_code, shown_id};
 pub use letter::{Mailbox, close_letter, open_letter, sign_letter};
 pub use lock::{pin_fits, seal_pin};
 pub use luggage::{open_own, pack, seal_own, unpack};
 pub use meeting::{Online, check as check_meeting, gather_notes, is_open, leave_notes};
 pub use nekoyobu_domain::{Action, Role};
 pub use nekoyobu_protocol::{
-    Award, CHANGE_WAIT, Change, Codec, GAME_ICON, Invite, Keeping, Lent, License, Linked,
+    Approach, Award, CHANGE_WAIT, Change, Codec, GAME_ICON, Invite, Keeping, Lent, License, Linked,
     MAX_PHRASE, MAX_TEXT_LETTERS, Medals, Mint, Mood, Pair, PeerId, Pens, PublicKey, RadioNote,
     Reel, Refusal, Roster, Sketch, Stream, Ticket, Tidings, clean_name, clean_phrase, clean_text,
 };

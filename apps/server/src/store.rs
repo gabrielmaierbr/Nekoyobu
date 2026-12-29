@@ -8,7 +8,7 @@ use nekoyobu_hub::{
     LinkPreview, Member, Mode, Named, Penalty, Poll, Post, Reaction, Record, Reply, Report, Rest,
     Result, Role, Said, Sentence, Sieve, Sign, Sort, Sound, Tally, VoiceChannel, line_up,
 };
-use nekoyobu_protocol::{PublicKey, Roster};
+use nekoyobu_protocol::{Approach, PublicKey, Roster};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::rights::Door;
@@ -162,6 +162,7 @@ CREATE TABLE IF NOT EXISTS sentences (
     seen INTEGER NOT NULL, PRIMARY KEY (key, kind)) STRICT;
 CREATE TABLE IF NOT EXISTS agreed (
     key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE, hash TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS cards (key TEXT PRIMARY KEY, card TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS rosters (key TEXT PRIMARY KEY, roster TEXT NOT NULL) STRICT;
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5 (
     text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2');
@@ -371,6 +372,7 @@ impl Store {
 
     pub fn forget_member(&self, key: PublicKey) -> Answer<()> {
         self.drop_guard(key)?;
+        self.0.execute("DELETE FROM cards WHERE key = ?", [key.to_string()])?;
         self.0.execute("DELETE FROM members WHERE key = ?", [key.to_string()]).map(drop)
     }
 
@@ -1403,6 +1405,19 @@ impl Store {
         let query = "SELECT roster FROM rosters WHERE key = ?";
         let text = self.0.query_row(query, [key.to_string()], |row| row.get::<_, String>(0));
         Ok(text.optional()?.and_then(|text| serde_json::from_str(&text).ok()))
+    }
+
+    /// Com que se escreve fechado a esta pessoa, assinado por ela.
+    pub fn set_card(&self, card: &Approach) -> Answer<()> {
+        let text = serde_json::to_string(card).unwrap_or_default();
+        let query = "INSERT OR REPLACE INTO cards VALUES (?, ?)";
+        self.0.execute(query, params![card.key.to_string(), text]).map(drop)
+    }
+
+    pub fn card(&self, key: PublicKey) -> Answer<Option<Approach>> {
+        let query = "SELECT card FROM cards WHERE key = ?";
+        let card = self.0.query_row(query, [key.to_string()], |row| row.get::<_, String>(0));
+        Ok(card.optional()?.and_then(|card| serde_json::from_str(&card).ok()))
     }
 
     pub fn set_roster(&self, key: PublicKey, roster: &Roster) -> Answer<()> {

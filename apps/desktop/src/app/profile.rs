@@ -42,7 +42,8 @@ async fn pause(time: Duration) {
 impl App {
     /// Há um quadro por cima da tela.
     pub(super) fn has_dialog(&self) -> bool {
-        self.hubs.dialog.is_some()
+        self.settings.interface.terms < super::TERMS
+            || self.hubs.dialog.is_some()
             || self.profile.is_some()
             || self.report.is_some()
             || self.shows_calls
@@ -76,7 +77,11 @@ impl App {
             (self.frost, self.is_frosting) = (None, false);
             return Task::none();
         }
-        let Some(id) = self.main.filter(|_| !had && !self.away) else { return Task::none() };
+        // “Antes de usar” já está lá quando o programa abre.
+        let is_first = self.frosts == 0;
+        let Some(id) = self.main.filter(|_| (!had || is_first) && !self.away) else {
+            return Task::none();
+        };
         self.is_frosting = true;
         self.frosts += 1;
         let number = self.frosts;

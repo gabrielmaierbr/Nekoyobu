@@ -437,6 +437,17 @@ impl Chat {
     }
 
     /// O link desta mensagem, que passa a mostrar “Copiado”.
+    /// Deixa um comando escrito, pronto para mandar. O que a pessoa já escrevia fica, a não ser que também seja
+    /// só um comando. Os que pedem mais alguma coisa deixam o cursor depois de um espaço.
+    pub fn suggest(&mut self, command: &str) {
+        let takes_more = ["!tocar", "!play", "!buscar", "!search", "!volume"].contains(&command);
+        let command = if takes_more { format!("{command} ") } else { command.to_owned() };
+        let old = self.draft.trim().to_owned();
+        let is_command = old.starts_with('!') && !old.contains(char::is_whitespace);
+        let new = if old.is_empty() || is_command { command } else { format!("{old} {command}") };
+        self.write(&new);
+    }
+
     pub fn copied_link(&mut self, index: usize) {
         self.copied = self.lines.get(index).map(|line| (line.mark(), Instant::now()));
     }
@@ -492,6 +503,23 @@ mod tests {
     use super::*;
 
     /// Só o que a mesma pessoa diz logo em seguida, e para os mesmos.
+    #[test]
+    fn a_command_is_left_written_without_losing_the_rest() {
+        let mut chat = Chat::default();
+        let mut leave = |typed: Option<&str>, command: &str| {
+            if let Some(typed) = typed {
+                chat.write(typed);
+            }
+            chat.suggest(command);
+            chat.draft.to_string()
+        };
+        assert_eq!(leave(None, "!join"), "!join");
+        // Outro comando troca o que só foi sugerido, e os que pedem um nome deixam o espaço.
+        assert_eq!(leave(None, "!tocar"), "!tocar ");
+        assert_eq!(leave(None, "!fila"), "!fila");
+        assert_eq!(leave(Some("alguém quer"), "!pular"), "alguém quer !pular");
+    }
+
     #[test]
     fn what_is_said_at_once_stays_together() {
         let line = |author, since| Line {

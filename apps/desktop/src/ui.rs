@@ -55,6 +55,7 @@ pub mod reach;
 pub mod record;
 pub mod recovery;
 mod region;
+pub mod reveal;
 pub mod ring;
 pub mod safety;
 pub mod screen;

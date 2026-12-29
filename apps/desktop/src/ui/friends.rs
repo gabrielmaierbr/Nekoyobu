@@ -429,7 +429,11 @@ impl<'a> FriendsView<'a> {
         let who = row![
             avatar(&friend.name, index + 1, FACE, Voice::Quiet, None),
             words.spacing(2).width(Fill)
-        ];
+        ]
+        .push(self.live(friend).map(|(key, live)| {
+            let count = super::widgets::count(live.talk.chat.unread);
+            row![self.talk_with(key)].push(count).spacing(4).align_y(Center)
+        }));
         let buttons = footer(
             small(t.refuse, Kind::Secondary, ANSWER).on_press(answer(false)),
             small(t.accept, Kind::Primary, ANSWER).on_press(answer(true)),
@@ -598,9 +602,15 @@ impl<'a> FriendsView<'a> {
         let stranger = self.circle.stranger.as_ref().map_or("", |(_, name)| name.as_str());
         let name = friend.map_or(stranger, |friend| friend.name.as_str());
         let is_online = live.is_online();
+        let reaches = self.circle.reaches == Some(key);
         let (away, later) = match friend.map(|friend| friend.bond) {
+            Some(Bond::Friends) if reaches => (t.offline, t.talk_left),
             Some(Bond::Friends) => (t.offline, t.talk_offline),
+            Some(Bond::Asked) if reaches => (t.waiting_answer, t.talk_sent),
             Some(Bond::Asked) => (t.waiting_answer, t.talk_asked),
+            Some(Bond::Wants) if reaches => (t.wants, t.talk_back),
+            Some(Bond::Wants) => (t.wants, t.talk_offline),
+            _ if reaches => (t.stranger, t.talk_reach),
             _ => (t.stranger, t.talk_stranger),
         };
         let mood = live.mood().filter(|mood| mood.is_visible());

@@ -57,7 +57,7 @@ use crate::stickers::{self, Sticker};
 use crate::tray;
 use crate::ui::call::{CallView, Side};
 use crate::ui::camera::{CameraMessage, CameraPage, explain, quality};
-use crate::ui::chat::{FIELD, HIDDEN, TO_FRIEND};
+use crate::ui::chat::{COMMAND, FIELD, HIDDEN, TO_FRIEND};
 use crate::ui::crop;
 use crate::ui::float::{self, Float, FloatMessage};
 use crate::ui::frame::{self, FrameMessage};
@@ -2635,6 +2635,15 @@ impl App {
                 let line = self.talk.chat.lines.get(index).map(|line| line.at);
                 self.talk.chat.revealed.extend(line.zip(which));
             }
+            // Um comando em destaque: com Ctrl, fica escrito, e falta só o Enter. Sem ele, é um clique no
+            // balão, que copia a mensagem.
+            ChatMessage::Link(index, link) if link.starts_with(COMMAND) => {
+                if !self.ctrl {
+                    return self.write(ChatMessage::Copy(index));
+                }
+                self.talk.chat.suggest(&link[COMMAND.len()..]);
+                return operation::focus(field);
+            }
             ChatMessage::Link(_, link) if self.ctrl => {
                 nekoyobu_window::open_link(&link);
             }
@@ -5096,7 +5105,7 @@ impl App {
         let frost = self.frost.as_ref();
         // Uma de cada vez, da mais urgente à menos.
         let above = if needs_terms {
-            Some(safety::terms(self.t(), self.tone().is_dark()))
+            Some(safety::terms(self.t(), frost))
         } else if let Some(form) = &self.vault_form {
             Some(crate::ui::vault::form(self.t(), form, frost))
         } else if let Some(draft) = &self.report {
@@ -5121,7 +5130,9 @@ impl App {
             let making = (self.image_for == ImageFor::Sticker).then_some(&self.making);
             crop.map(|(draft, cut)| crop::view(self.t(), (draft, *cut), (channel(), making), frost))
         };
-        let above = above.filter(|_| needs_terms || self.is_dialog_ready());
+        // O primeiro quadro, ao abrir o programa, também espera a foto da tela.
+        let is_early = needs_terms && self.frosts == 0 && !cfg!(test);
+        let above = above.filter(|_| self.is_dialog_ready() && !is_early);
         // Em tela cheia, nada tapa o que se assiste.
         let toasts = self.full_screen.is_none() && above.is_none();
         let toasts = toasts.then(|| toast::view(self.toasts(), &self.leaving.toasts)).flatten();

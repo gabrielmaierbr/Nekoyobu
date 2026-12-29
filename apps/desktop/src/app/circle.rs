@@ -209,8 +209,9 @@ impl App {
             blocked: self.blocked.iter().map(|(key, _)| *key).collect(),
             friends: friends.clone(),
         };
-        // Também quem ainda não aceitou, e quem só está com a conversa aberta.
-        let asked = all.iter().filter(|friend| friend.bond == Bond::Asked).filter_map(key_of);
+        // Também quem ainda não aceitou, quem pediu e quem só está com a conversa aberta.
+        let is_near = |friend: &&Friend| matches!(friend.bond, Bond::Asked | Bond::Wants);
+        let asked = all.iter().filter(is_near).filter_map(key_of);
         let stranger = self.circle.stranger.as_ref().map(|(key, _)| *key);
         let keys: Vec<_> =
             friends.iter().map(|(key, _)| *key).chain(asked).chain(stranger).collect();
@@ -504,7 +505,7 @@ impl App {
             let mut all = app.settings.friends.iter();
             all.find(|friend| friend.code == id).map(|friend| friend.bond)
         };
-        if !matches!(bond(self), Some(Bond::Friends | Bond::Asked)) {
+        if !matches!(bond(self), Some(Bond::Friends | Bond::Asked | Bond::Wants)) {
             if let Some(Trouble::Full) = self.ask_friend(id.clone()) {
                 self.news = Topic::Trouble.tell(self.t().friends.full);
                 return Task::none();
@@ -562,7 +563,7 @@ impl App {
         }
     }
 
-    fn wanted_by(&mut self, contact: &Contact) {
+    pub(super) fn wanted_by(&mut self, contact: &Contact) {
         let code = code(contact.key);
         let all = &self.settings.friends;
         let wants = all.iter().filter(|friend| friend.bond == Bond::Wants).count();

@@ -167,9 +167,9 @@ pub(crate) static TEXTS: Texts = Texts {
             )
         },
         unproven_short: "Não provou quem é",
-        checked: "ID conferido",
-        check: "Marcar ID como conferido",
-        uncheck: "Desfazer ID conferido",
+        checked: "Usuário de confiança",
+        check: "Confiar no usuário",
+        uncheck: "Deixar de confiar",
         strange_host: |a0, a1| {
             format!("Desta vez, a sala foi aberta por {a0}, que você não conhece. Código: {a1}")
         },
@@ -776,6 +776,14 @@ pub(crate) static TEXTS: Texts = Texts {
         accept_short: "Aceitar pedido",
         shared: "Servidores em comum",
         expand: "Ver perfil",
+        talk_left: |a0| format!("{a0} está offline e recebe a mensagem ao voltar."),
+        talk_reach: |a0| {
+            format!(
+                "{a0} recebe a mensagem mesmo sem estar nos seus amigos, e também um pedido de amizade."
+            )
+        },
+        talk_sent: |a0| format!("{a0} recebe as suas mensagens mesmo sem ter aceitado o pedido."),
+        talk_back: |a0| format!("{a0} recebe a resposta mesmo sem vocês serem amigos."),
     },
     hub: HubTexts {
         title: "Servidores",

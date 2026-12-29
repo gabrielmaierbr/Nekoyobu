@@ -1823,6 +1823,19 @@ impl Hub {
             }
             Ask::TookLetters(marks) => self.took_letters(key, &marks)?,
             Ask::DropLetters(marks) => self.drop_letters(key, &marks)?,
+            Ask::MyCard(card) => {
+                // Quem o usa confere a assinatura. Aqui, só o tamanho, e que é da conta certa.
+                let is_small = card.signature.len() == 128 && card.call.is_empty();
+                if card.key != key || !is_small {
+                    return Err(Trouble::NotAllowed);
+                }
+                lock(&self.store).set_card(&card).map_err(broken)?;
+            }
+            Ask::CardOf(who) => {
+                self.rights_of(who).ok_or(Trouble::Gone)?;
+                let card = lock(&self.store).card(who).map_err(broken)?;
+                reply(Tell::CardOf { who, card });
+            }
             Ask::Name(name) => {
                 let name = clean_name(&name);
                 if !name.is_empty() && !self.is_made(key) {

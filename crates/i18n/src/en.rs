@@ -167,9 +167,9 @@ pub(crate) static TEXTS: Texts = Texts {
             )
         },
         unproven_short: "Did not prove who they are",
-        checked: "ID verified",
-        check: "Mark ID as verified",
-        uncheck: "Undo verified ID",
+        checked: "Trusted user",
+        check: "Trust this user",
+        uncheck: "Stop trusting",
         strange_host: |a0, a1| {
             format!("This time, the room was opened by {a0}, whom you do not know. Code: {a1}")
         },
@@ -770,6 +770,14 @@ pub(crate) static TEXTS: Texts = Texts {
         accept_short: "Accept request",
         shared: "Servers in common",
         expand: "View profile",
+        talk_left: |a0| format!("{a0} is offline and gets the message when they are back."),
+        talk_reach: |a0| {
+            format!(
+                "{a0} gets the message without being on your friends list, along with a friend request."
+            )
+        },
+        talk_sent: |a0| format!("{a0} gets your messages even without accepting your request."),
+        talk_back: |a0| format!("{a0} gets your reply even though you are not friends."),
     },
     hub: HubTexts {
         title: "Servers",
