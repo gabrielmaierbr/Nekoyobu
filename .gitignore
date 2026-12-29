@@ -31,6 +31,8 @@ __pycache__/
 # Ferramentas de quem lança e prova o programa. Ficam no repositório só as que o GitHub usa.
 /tools/*
 !/tools/aeri.py
+!/tools/android-emulator.sh
+!/tools/android-run.sh
 !/tools/appimage.sh
 !/tools/appimage-test.sh
 !/tools/mac-app.sh

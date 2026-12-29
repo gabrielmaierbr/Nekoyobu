@@ -1,0 +1,21 @@
+#!/bin/sh
+# Cria e liga um celular simulado, sem tela, com as ferramentas que a máquina do GitHub já tem.
+# Uso: tools/android-emulator.sh <nível do Android>
+set -eu
+image="system-images;android-$1;default;x86_64"
+tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+sudo udevadm control --reload-rules
+sudo udevadm trigger --name-match=kvm
+yes | "$tools/sdkmanager" --licenses > /dev/null 2>&1 || true
+"$tools/sdkmanager" emulator platform-tools "$image" > /dev/null
+echo no | "$tools/avdmanager" create avd --force --name prova --package "$image" --device pixel_5
+nohup "$ANDROID_HOME/emulator/emulator" -avd prova -no-window -no-audio -no-boot-anim -no-snapshot \
+    -gpu swiftshader_indirect -memory 3072 -partition-size 4096 > emulador.txt 2>&1 &
+adb="$ANDROID_HOME/platform-tools/adb"
+for _ in $(seq 90); do
+    [ "$("$adb" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ] && break
+    sleep 2
+done
+[ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ] || { tail -40 emulador.txt; exit 1; }
+"$adb" shell 'getprop ro.build.version.release; nproc; df /data | tail -1'

@@ -1,0 +1,60 @@
+# A base do programa no Android, sem telas ainda: compila para um celular de verdade e roda as provas em
+# um simulado. Nada aqui precisa do Android Studio.
+name: Android
+
+on:
+  push:
+    branches: [main, linux, android]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.sha }}
+  cancel-in-progress: true
+
+env:
+  # Android 10, o mais antigo que aceitamos.
+  LEVEL: 29
+  BASE: >-
+    -p brand -p moment -p nekoyobu-clock -p nekoyobu-domain -p nekoyobu-hub -p nekoyobu-i18n
+    -p nekoyobu-links -p nekoyobu-meeting-point -p nekoyobu-network -p nekoyobu-patience
+    -p nekoyobu-protocol -p nekoyobu-session -p nekoyobu-storage -p nekoyobu-transfer
+
+jobs:
+  celular:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup toolchain install stable --profile minimal -c clippy -t aarch64-linux-android && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+      - run: cargo install cargo-ndk --locked
+      - name: Exame do código
+        run: cargo ndk -t arm64-v8a -P $LEVEL clippy --locked $BASE -- -D warnings
+      - name: Compila
+        if: success() || failure()
+        run: cargo ndk -t arm64-v8a -P $LEVEL build --release --locked $BASE
+
+  simulado:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup toolchain install stable --profile minimal -t x86_64-linux-android && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+      - run: cargo install cargo-ndk --locked
+      - name: Compila as provas
+        run: cargo ndk -t x86_64 -P $LEVEL test --no-run --release --locked $BASE
+      - name: Liga o celular
+        run: tools/android-emulator.sh $LEVEL
+      - name: Provas
+        env:
+          CARGO_TARGET_X86_64_LINUX_ANDROID_RUNNER: ${{ github.workspace }}/tools/android-run.sh
+        # Medem tempo: um por vez.
+        run: cargo ndk -t x86_64 -P $LEVEL test --release --locked --no-fail-fast --lib --bins --tests $BASE -- --test-threads 1
