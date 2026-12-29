@@ -125,6 +125,13 @@ impl Files {
         Ok(true)
     }
 
+    /// Um pequeno, que já está inteiro aqui.
+    pub fn put(&self, sha256: &str, content: &[u8]) -> io::Result<()> {
+        let place = self.place(sha256);
+        fs::create_dir_all(place.parent().unwrap_or(&self.kept))?;
+        fs::write(place, content)
+    }
+
     pub fn delete(&self, sha256: &str) {
         let _ = fs::remove_file(self.place(sha256));
     }

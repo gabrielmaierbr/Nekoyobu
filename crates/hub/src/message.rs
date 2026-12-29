@@ -5,7 +5,7 @@ use base64::engine::general_purpose::STANDARD;
 use nekoyobu_protocol::{Badge, Mood, PublicKey, Roster};
 use serde::{Deserialize, Serialize};
 
-use crate::more::{Invitation, Music, Rest};
+use crate::more::{Invitation, Music, RadioAct, RadioRules, Rest};
 
 use crate::doors::Circles;
 use crate::extra::Category;
@@ -637,6 +637,10 @@ pub struct Rules {
     /// pessoa vê. `None` em um servidor de antes da 0.32.0, como o de baixo.
     pub adult: Option<Vec<Sign>>,
     pub space: Option<Space>,
+    /// Quem usa a rádio. `None` em um servidor de antes da 0.32.0, que não guarda o robô dela.
+    pub radio_rules: Option<RadioRules>,
+    /// O robô dela, depois da primeira vez.
+    pub radio_bot: Option<PublicKey>,
 }
 
 /// O lugar dos arquivos.
@@ -857,6 +861,8 @@ pub enum Deed {
         file: u64,
         total: u64,
     },
+    /// Mudou quem usa a rádio, ou o robô dela.
+    RadioRules,
     /// Mudou as regras do servidor.
     Ordered,
     /// De um servidor mais novo que este programa.
@@ -1074,6 +1080,16 @@ pub enum Ask {
     Strict(bool),
     /// Em que canal de texto a rádio atende. `None`: em qualquer um. Desde a 0.31.0.
     RadioRoom(Option<i64>),
+    /// Toca pelo robô da rádio, neste canal de voz. Desde a 0.32.0, como os de baixo.
+    Radio {
+        voice: i64,
+        act: RadioAct,
+    },
+    RadioRules(RadioRules),
+    /// O robô da rádio passa a ser este bot, que é daqui: o segredo dele, em hexadecimal.
+    RadioKey(String),
+    /// Dispensa um robô que o meu programa criou na 0.31.0, com o segredo dele.
+    RadioRetire(String),
     /// O conteúdo daqui pode ser impróprio para menores, ou deixou de ser. Desde a 0.32.0, como o de
     /// baixo.
     Adult {
@@ -1340,6 +1356,11 @@ pub enum Tell {
     Rest(Option<Rest>),
     /// O que toca em cada canal de voz que a pessoa vê.
     Musics(Vec<Music>),
+    /// Só a quem pediu a rádio: por que não, ou nada, se ela é de quem pediu.
+    Radio {
+        voice: i64,
+        why: Option<Trouble>,
+    },
     /// Ao bot: esta pessoa quer a próxima. Só para programas de nível 8.
     Skipped {
         voice: i64,

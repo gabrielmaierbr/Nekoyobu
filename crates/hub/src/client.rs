@@ -302,6 +302,8 @@ pub enum Event {
     Played(i64, PublicKey),
     /// A um bot: esta pessoa quer pular o que ele toca neste canal.
     Skipped(i64, PublicKey),
+    /// O robô da rádio é meu neste canal, ou por que não.
+    Radio(i64, Option<Trouble>),
     /// Um recado fechado de um amigo.
     Whispered(PublicKey, String),
     /// Uma denúncia nova, de alguém sobre alguém.
@@ -717,6 +719,7 @@ impl Worker {
             Tell::Carried { channel, by, keep } => {
                 let _ = self.tells.send(Event::Carried(channel, by, keep));
             }
+            Tell::Radio { voice, why } => drop(self.tells.send(Event::Radio(voice, why))),
             Tell::Skipped { voice, by } => {
                 let _ = self.tells.send(Event::Skipped(voice, by));
             }

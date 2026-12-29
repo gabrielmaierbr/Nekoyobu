@@ -9,8 +9,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use nekoyobu_hub::{
     Access, Address, Ask, Attached, BotKey, Channel, Client, Deed, Doing, Edit, Event, Face, Grade,
     Guard, Hello, Key, Likeness, Limits, LinkPreview, Mode, Mood, Music, Packet, Penalty, Phase,
-    Piece, Poll, Post, Power, Purpose, Refusal, Rest, Role, Said, Setup, Sign, Sound, State, Tell,
-    Trouble, VERSION, connect, download, fetch, upload, upload_bytes,
+    Piece, Poll, Post, Power, Purpose, RadioAct, RadioRules, Refusal, Rest, Role, Said, Setup,
+    Sign, Sound, State, Tell, Trouble, VERSION, connect, download, fetch, upload, upload_bytes,
 };
 use nekoyobu_protocol::{Linked, Pair, READY_WORD, Roster, Ticket, wrap_relayed};
 use nekoyobu_server::Server;
@@ -3052,4 +3052,125 @@ fn a_mark_of_adults_only_reaches_who_sees_the_channel() {
     until(&bia, "valer para a voz", |it| is_adult(it, Sign::Voice(1)));
     ana.ask(Ask::Adult { of: Sign::Server, on: false });
     until(&bia, "voltar", |it| !is_adult(it, Sign::Voice(1)));
+}
+
+/// O robô da rádio é do servidor: quem a liga toca por ele, e ninguém recebe a chave.
+#[test]
+fn the_radio_has_one_bot_lent_to_who_plays() {
+    let place = Place::new("radio");
+    let (_server, [ana, bia, leo]) = three(&place);
+    let voice = ana.with(|it| it.voices[0].id);
+    let radio = |client: &Client, act| client.ask(Ask::Radio { voice, act });
+    let answer = |client: &Client| {
+        let start = Instant::now();
+        loop {
+            while let Some(event) = client.poll() {
+                if let Event::Radio(at, why) = event {
+                    assert_eq!(at, voice);
+                    return why;
+                }
+            }
+            assert!(start.elapsed() < Duration::from_secs(5), "sem resposta");
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let enter = |client: &Client| {
+        let doing = Doing::default();
+        client.ask(Ask::Voice { channel: Some(voice), ticket: String::new(), doing });
+    };
+    radio(&bia, RadioAct::Take);
+    assert_eq!(answer(&bia), Some(Trouble::Gone), "só quem está no canal");
+    enter(&bia);
+    enter(&leo);
+    until(&bia, "os dois na voz", |it| it.voices[0].people.len() == 2);
+    // Quem não é da administração também liga, e o robô nasce ali.
+    radio(&bia, RadioAct::Take);
+    assert_eq!(answer(&bia), None);
+    let robot = |it: &State| it.rules.as_ref().and_then(|it| it.radio_bot);
+    until(&leo, "ver o robô", |it| {
+        let bot = robot(it).and_then(|bot| it.members.iter().find(|one| one.key == bot));
+        bot.is_some_and(|it| it.made && it.online && it.name == "Utaneko" && it.face.is_some())
+    });
+    radio(&leo, RadioAct::Take);
+    assert_eq!(answer(&leo), Some(Trouble::Full), "uma por canal");
+    let bot = leo.with(robot).unwrap();
+    let music = Music {
+        voice: 99,
+        by: key(2).public(),
+        title: "Samba".into(),
+        sha256: String::new(),
+        size: 0,
+        lasts: 0,
+        at: 0,
+        live: false,
+        next: vec!["Choro".into()],
+        skips: true,
+        sleeve: None,
+    };
+    radio(&bia, RadioAct::Play(Box::new(music)));
+    until(&leo, "a barra", |it| {
+        it.music(voice).is_some_and(|(it, _)| it.title == "Samba" && it.live && it.by == bot)
+    });
+    let piece = Piece(vec![vec![1; 20]; 3]);
+    radio(&bia, RadioAct::Sound(piece.write()));
+    until(&leo, "o som", |it| it.streams[&voice].lock().unwrap().len() == 3);
+    radio(&leo, RadioAct::Sound(piece.write()));
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    radio(&bia, RadioAct::Say { channel: 1, text: "Na fila".into() });
+    until(&leo, "a voz dele", |it| texts(it, 1) == ["Na fila"]);
+    let said = leo.with(|it| it.pages[&1].all[0].clone());
+    assert!(said.author == bot && said.name == "Utaneko");
+
+    // Pular chega a quem toca, enquanto as regras deixam.
+    leo.ask(Ask::Skip { voice });
+    let start = Instant::now();
+    let by = loop {
+        if let Some(Event::Skipped(_, by)) = bia.poll() {
+            break by;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5));
+    };
+    assert_eq!(by, key(3).public());
+    let only_staff = Access::Only(Vec::new());
+    let rules = RadioRules { start: only_staff.clone(), ask: only_staff, ..RadioRules::default() };
+    bia.ask(Ask::RadioRules(rules.clone()));
+    assert_eq!(trouble(&bia), Trouble::NotAllowed);
+    ana.ask(Ask::RadioRules(rules.clone()));
+    until(&leo, "as regras", |it| {
+        it.rules.as_ref().is_some_and(|it| it.radio_rules == Some(rules.clone()))
+    });
+    leo.ask(Ask::Skip { voice });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+
+    // Sair do canal devolve o robô, e ele some da lista de quem está.
+    bia.ask(Ask::Voice { channel: None, ticket: String::new(), doing: Doing::default() });
+    until(&leo, "parar", |it| {
+        it.music(voice).is_none() && it.members.iter().any(|it| it.key == bot && !it.online)
+    });
+    radio(&leo, RadioAct::Take);
+    assert_eq!(answer(&leo), Some(Trouble::NotAllowed));
+
+    // Um bot feito à mão toma o lugar dele, com o nome e a foto. O que alguém criou antes sai a pedido
+    // de quem tem a chave, e o da rádio não.
+    let hex = |seed: [u8; 32]| seed.iter().map(|it| format!("{it:02x}")).collect::<String>();
+    let made = |number: u8| {
+        let key = Key::from_seed([number; 32]).unwrap().public();
+        ana.ask(Ask::NewBot { key, name: "Aeri".into(), grades: Vec::new() });
+        until(&ana, "criar", |it| it.members.iter().any(|it| it.key == key));
+        key
+    };
+    let (mine, old) = (made(71), made(72));
+    ana.ask(Ask::RadioKey(hex([71; 32])));
+    until(&leo, "trocar", |it| {
+        let named = it.members.iter().find(|it| it.key == mine).map(|it| it.name.as_str());
+        robot(it) == Some(mine)
+            && named == Some("Utaneko")
+            && it.members.iter().all(|it| it.key != bot)
+    });
+    leo.ask(Ask::RadioRetire(hex([72; 32])));
+    until(&leo, "dispensar", |it| it.members.iter().all(|it| it.key != old));
+    leo.ask(Ask::RadioRetire(hex([71; 32])));
+    leo.ask(Ask::Phrase("oi".into()));
+    until(&ana, "continuar", |it| it.members.iter().any(|it| it.phrase == "oi"));
+    assert!(ana.with(|it| it.members.iter().any(|it| it.key == mine)));
 }

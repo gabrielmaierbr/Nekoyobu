@@ -23,6 +23,7 @@ use nekoyobu_protocol::{
 };
 
 mod justice;
+mod radio;
 
 use crate::Flag;
 use crate::files::{Files, is_hash};
@@ -128,6 +129,8 @@ pub struct Hub {
     knocks: Mutex<HashMap<Knock, (u32, Instant)>>,
     /// O que toca em cada canal de voz, e desde quando.
     musics: Mutex<HashMap<i64, (Music, Instant)>>,
+    /// Quem toca pelo robô da rádio, em cada canal de voz: o lugar dela aqui.
+    booths: Mutex<HashMap<i64, u64>>,
     /// O que cada um transmite, em uma imagem parada, e desde quando.
     glimpses: Mutex<HashMap<PublicKey, (Glimpse, Instant)>>,
     seats: Mutex<HashMap<u64, Seat>>,
@@ -234,6 +237,7 @@ impl Hub {
             tries: Mutex::default(),
             knocks: Mutex::default(),
             musics: Mutex::default(),
+            booths: Mutex::default(),
             glimpses: Mutex::default(),
             seats: Mutex::default(),
             past: Mutex::default(),
@@ -650,6 +654,7 @@ impl Hub {
 
     pub fn stand(&self, id: u64) {
         let seat = lock(&self.seats).remove(&id);
+        self.end_radio(|_, it| it == id);
         if let Some(seat) = seat {
             let is_gone = lock(&self.seats).values().all(|it| it.key != seat.key);
             // Sem o bot, ninguém mais poderia parar a música dele.
@@ -767,6 +772,9 @@ impl Hub {
             .filter(|seat| seat.mood.is_visible())
             .map(|seat| (seat.key, (seat.mood, seat.phrase.clone())))
             .collect();
+        // O robô da rádio não se liga ao servidor: está aqui enquanto alguém toca por ele.
+        let radio = self.radio_bot().filter(|_| self.radio_is_on());
+        online.extend(radio.map(|bot| (bot, Default::default())));
         let hears: Vec<_> =
             lock(&self.seats).values().filter(|seat| seat.level > 7).map(|seat| seat.key).collect();
         // Com a conta em dois computadores, o que ficou parado não faz a pessoa parecer ausente.
@@ -901,6 +909,7 @@ impl Hub {
         let adult = self.adult();
         let (limits, free) = (self.limits(), self.files.free());
         let rights = self.rights();
+        let (radio_rules, radio_bot) = (self.radio_rules(), self.radio_bot());
         for (key, _) in self.inside().into_iter().filter(|(key, _)| wants(*key)) {
             for knows in [true, false] {
                 // Com o repasse, ninguém vê o IP de ninguém. Não é uma escolha: quem pudesse desligar
@@ -928,6 +937,8 @@ impl Hub {
                         most: is_owner.then(|| self.most_space(limits.used, free)),
                         free: free.filter(|_| is_owner),
                     }),
+                    radio_rules: Some(radio_rules.clone()),
+                    radio_bot,
                 };
                 self.tell_seats(&Tell::Rules(rules), |seat| {
                     seat.key == key && (seat.level > 5) == knows
@@ -1160,6 +1171,7 @@ impl Hub {
             seat.voice = channel;
             seat.doing = doing;
         }
+        self.end_radio(|voice, it| it == id && channel != Some(voice));
         self.forget_glimpses();
         self.show_voices(|_| true);
         Ok(())
@@ -1888,16 +1900,10 @@ impl Hub {
                 if !self.is_made(bot) {
                     return Err(Trouble::Gone);
                 }
-                let who = self.named(bot);
-                let store = lock(&self.store);
-                store.forget_member(bot).map_err(broken)?;
-                store.retire_bot(bot).map_err(broken)?;
-                drop(store);
-                self.note(key, &Deed::BotGone { who });
-                self.tell(&Tell::Refused(Refusal::No), |it| it == bot);
-                self.reseat(bot);
-                self.shut_out(bot);
-                self.show_members();
+                if self.radio_bot() == Some(bot) {
+                    self.end_radio(|_, _| true);
+                }
+                self.drop_bot(key, bot)?;
             }
             Ask::Play(music) => {
                 sees(Kind::Voice, music.voice)?;
@@ -1922,6 +1928,7 @@ impl Hub {
                 if let Some(seat) = lock(&self.seats).get_mut(&seat) {
                     seat.phrase = clean_phrase(&phrase);
                 }
+                self.greet_keeper(key, &phrase);
                 self.show_members();
             }
             Ask::Expel(other) => {
@@ -2271,6 +2278,19 @@ impl Hub {
                 self.note(key, &Deed::RadioRoom { place });
                 self.show_rules(|_| true);
             }
+            Ask::Radio { voice, act } => {
+                sees(Kind::Voice, voice)?;
+                self.radio((seat, &rights), voice, act, reply)?;
+            }
+            Ask::RadioRules(rules) => {
+                needs(Role::Admin)?;
+                self.set_radio_rules(key, &rules)?;
+            }
+            Ask::RadioKey(seed) => {
+                needs(Role::Admin)?;
+                self.use_radio_key(key, &seed)?;
+            }
+            Ask::RadioRetire(seed) => self.retire_radio(key, &seed)?,
             Ask::Adult { of, on } => {
                 match of {
                     Sign::Server => needs(Role::Admin)?,
@@ -2338,6 +2358,20 @@ impl Hub {
 
     fn is_made(&self, key: PublicKey) -> bool {
         lock(&self.store).is_made(key).unwrap_or(false)
+    }
+
+    fn drop_bot(&self, by: PublicKey, bot: PublicKey) -> Answer {
+        let who = self.named(bot);
+        let store = lock(&self.store);
+        store.forget_member(bot).map_err(broken)?;
+        store.retire_bot(bot).map_err(broken)?;
+        drop(store);
+        self.note(by, &Deed::BotGone { who });
+        self.tell(&Tell::Refused(Refusal::No), |it| it == bot);
+        self.reseat(bot);
+        self.shut_out(bot);
+        self.show_members();
+        Ok(())
     }
 
     /// Um convite deixa entrar sem ninguém aceitar. Quem só cuida das pessoas não dá por ele um cargo
@@ -2535,10 +2569,27 @@ impl Hub {
         let music = lock(&self.musics).get(&voice).map(|(it, _)| (it.by, it.skips));
         let (by, skips) = music.ok_or(Trouble::Gone)?;
         let is_here = lock(&self.seats).get(&id).is_some_and(|seat| seat.voice == Some(voice));
+        let booth = lock(&self.booths).get(&voice).copied();
+        if booth.is_some() {
+            let rules = self.radio_rules();
+            let mine = self.rights_of(key).ok_or(Trouble::NotAllowed)?;
+            if !mine.fits(&rules.ask) && !rules.control.is_some_and(|it| mine.fits(&it)) {
+                return Err(Trouble::NotAllowed);
+            }
+        }
         if !skips || !is_here {
             return Err(Trouble::NotAllowed);
         }
-        self.tell_seats(&Tell::Skipped { voice, by: key }, |seat| seat.key == by && seat.level > 7);
+        let skipped = Tell::Skipped { voice, by: key };
+        let Some(booth) = booth else {
+            self.tell_seats(&skipped, |seat| seat.key == by && seat.level > 7);
+            return Ok(());
+        };
+        // Pelo robô do servidor, quem toca é o programa de alguém.
+        if let Some(seat) = lock(&self.seats).get(&booth) {
+            let _ = seat.out.try_send(skipped);
+            seat.bell.ring();
+        }
         Ok(())
     }
 

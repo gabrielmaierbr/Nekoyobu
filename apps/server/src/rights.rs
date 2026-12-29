@@ -30,6 +30,11 @@ impl Rights {
         Self { key: member.key, role: member.role, grades: member.grades.clone(), powers }
     }
 
+    /// Está entre estas pessoas.
+    pub fn fits(&self, access: &Access) -> bool {
+        access.lets(self.role, &self.grades)
+    }
+
     pub fn can(&self, power: Power) -> bool {
         self.role >= Role::Admin || self.powers.contains(&power)
     }

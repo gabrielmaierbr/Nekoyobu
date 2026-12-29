@@ -9,7 +9,7 @@ use base64::engine::general_purpose::STANDARD;
 use nekoyobu_protocol::PublicKey;
 use serde::{Deserialize, Serialize};
 
-use crate::{Key, Named};
+use crate::{Access, Key, Named};
 
 /// Deixa entrar sem ninguém aceitar, até o prazo ou até acabarem os usos.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,6 +187,44 @@ impl Piece {
         }
         (rest.is_empty() && !packets.is_empty()).then_some(Self(packets))
     }
+}
+
+/// Quem usa a rádio, e como.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RadioRules {
+    /// Quem pode ligá-la.
+    pub start: Access,
+    /// Quem pede músicas e vota.
+    pub ask: Access,
+    /// Quem, além de quem ligou, muda o volume, pausa e desliga. `None`: ninguém mais.
+    pub control: Option<Access>,
+    /// Pular é por votação. Sem isto, quem a controla pula na hora, e os outros não pulam.
+    pub votes: bool,
+}
+
+impl Default for RadioRules {
+    fn default() -> Self {
+        Self { start: Access::Everyone, ask: Access::Everyone, control: None, votes: true }
+    }
+}
+
+/// O que se faz pelo robô da rádio, que é do servidor. Desde a 0.32.0.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RadioAct {
+    /// Pega a vez. A resposta é um [`crate::Tell::Radio`]. Sair do canal a devolve.
+    Take,
+    Leave,
+    /// O que aparece na barra.
+    Play(Box<Music>),
+    Stop,
+    /// Um [`Piece`] escrito.
+    Sound(String),
+    Say {
+        channel: i64,
+        text: String,
+    },
 }
 
 impl Music {
