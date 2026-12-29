@@ -33,7 +33,8 @@ pub struct Traversal {
     pub public: Option<SocketAddr>,
 }
 
-fn resolve(server: &str) -> Option<SocketAddr> {
+/// Pode demorar: pergunta o endereço ao sistema.
+pub fn resolve(server: &str) -> Option<SocketAddr> {
     server.to_socket_addrs().ok()?.find(SocketAddr::is_ipv4)
 }
 
@@ -84,7 +85,14 @@ fn address(value: &[u8], mark: Mark) -> Option<SocketAddr> {
 impl Traversal {
     /// `None` quando o servidor não existe.
     pub fn open(local: SocketAddr, server: &str) -> Option<Self> {
-        let server = resolve(server).filter(|_| local.is_ipv4())?;
+        Self::at(local, resolve(server).filter(|_| local.is_ipv4())?)
+    }
+
+    /// O mesmo, já sabendo onde o servidor está.
+    pub fn at(local: SocketAddr, server: SocketAddr) -> Option<Self> {
+        if !local.is_ipv4() {
+            return None;
+        }
         let mut mark = Mark::default();
         aws_lc_rs::rand::fill(&mut mark).ok()?;
         Some(Self { server, mark, asked: false, asked_at: Instant::now(), public: None })

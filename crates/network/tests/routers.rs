@@ -371,84 +371,111 @@ fn hidden_people_never_touch_each_other() {
     assert!(run([true, false], false) < 40);
 }
 
+/// Dois em um lugar em que ninguém vê o endereço de ninguém. Devolve quantos pacotes foram de uma casa
+/// para a outra. `late`: só se escolhem no meio da conversa, e entraram sem ter ninguém próximo.
+fn close_ones(close: [bool; 2], kinds: [Kind; 2], seed: u64, late: bool) -> u32 {
+    let tickets = [Ticket::random().unwrap(), Ticket::random().unwrap()];
+    let world = World::start(kinds, seed, tickets);
+    let meeting = meeting_point::Server::start();
+    let who = [1, 2].map(|seed| Arc::new(Identity::from_seed(&[seed; 32]).unwrap()));
+    let network = |at: usize| Network {
+        identity: Some(who[at].clone()),
+        close: if close[at] && !late { vec![who[1 - at].key()] } else { Vec::new() },
+        meeting: vec![meeting.address.clone()],
+        stun: OUTSIDE.map(str::to_owned).to_vec(),
+        gateway: Some(world.doors[at]),
+        relay: Some(RelayPass {
+            server: RELAY.into(),
+            ticket: tickets[at],
+            lent: None,
+            is_ample: true,
+        }),
+        hidden: true,
+        ..Network::default()
+    };
+    let heard = Arc::new(AtomicU32::new(0));
+    let sinks = || {
+        let heard = heard.clone();
+        Box::new(move |_| Box::new(Counter(heard.clone())) as Box<dyn Sink>)
+    };
+    let host = Room::host("Ana", "Sala", (false, false), network(0), sinks()).unwrap();
+    let limit = Instant::now() + Duration::from_secs(40);
+    let invite = loop {
+        assert!(Instant::now() < limit, "sem convite");
+        match host.snapshot().invite {
+            Some(invite) => break invite,
+            None => thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    let started = Instant::now();
+    let guest = Room::join(invite, "Leo", (false, false), network(1), sinks());
+    let (mut first, mut sent) = (None, 0);
+    let is_mutual = close == [true; 2];
+    let mut has_chosen = !late;
+    let direct = loop {
+        assert!(Instant::now() < limit, "{:?}", guest.snapshot());
+        guest.media().voice(nekoyobu_clock::now(), &[1; 40]);
+        sent += 1;
+        thread::sleep(Duration::from_millis(15));
+        if first.is_none() && heard.load(Ordering::Relaxed) > 0 {
+            first = Some(started.elapsed());
+        }
+        if !has_chosen && heard.load(Ordering::Relaxed) > 60 {
+            has_chosen = true;
+            assert_eq!(world.crossed.load(Ordering::Relaxed), 0, "antes de se escolherem");
+            for (at, room) in [&host, &guest].into_iter().enumerate() {
+                if close[at] {
+                    room.set_close(vec![who[1 - at].key()]);
+                }
+            }
+        }
+        let paths =
+            [&host, &guest].map(|it| it.snapshot().people.first().and_then(|person| person.path));
+        // Em um computador ocupado, o caminho direto pode ser visto antes da primeira voz.
+        if paths == [Some(Path::Internet); 2] && first.is_some() {
+            break Some(started.elapsed());
+        }
+        // Tempo de sobra para irem direto, se fossem.
+        if !is_mutual && heard.load(Ordering::Relaxed) > 300 {
+            assert_eq!(paths, [Some(Path::Relayed); 2]);
+            break None;
+        }
+    };
+    let crossed = world.crossed.load(Ordering::Relaxed);
+    let lost = sent - heard.load(Ordering::Relaxed).min(sent);
+    println!("{close:?} {kinds:?}: voz em {first:?}, direto em {direct:?}, {lost} sem chegar");
+    guest.leave();
+    host.close();
+    assert!(first.unwrap() < Duration::from_secs(4) * SLACK);
+    assert_eq!(direct.is_some(), is_mutual);
+    crossed
+}
+
 /// Onde ninguém vê o endereço de ninguém, só vão direto dois que se escolheram. Com um só querendo,
 /// nenhum pacote sai de uma casa para a outra: nem para dizer que queria.
 #[test]
 fn only_two_who_chose_each_other_go_direct() {
-    let run = |close: [bool; 2], kinds: [Kind; 2], seed: u64| {
-        let tickets = [Ticket::random().unwrap(), Ticket::random().unwrap()];
-        let world = World::start(kinds, seed, tickets);
-        let meeting = meeting_point::Server::start();
-        let who = [1, 2].map(|seed| Arc::new(Identity::from_seed(&[seed; 32]).unwrap()));
-        let network = |at: usize| Network {
-            identity: Some(who[at].clone()),
-            close: if close[at] { vec![who[1 - at].key()] } else { Vec::new() },
-            meeting: vec![meeting.address.clone()],
-            stun: OUTSIDE.map(str::to_owned).to_vec(),
-            gateway: Some(world.doors[at]),
-            relay: Some(RelayPass {
-                server: RELAY.into(),
-                ticket: tickets[at],
-                lent: None,
-                is_ample: true,
-            }),
-            hidden: true,
-            ..Network::default()
-        };
-        let heard = Arc::new(AtomicU32::new(0));
-        let sinks = || {
-            let heard = heard.clone();
-            Box::new(move |_| Box::new(Counter(heard.clone())) as Box<dyn Sink>)
-        };
-        let host = Room::host("Ana", "Sala", (false, false), network(0), sinks()).unwrap();
-        let limit = Instant::now() + Duration::from_secs(40);
-        let invite = loop {
-            assert!(Instant::now() < limit, "sem convite");
-            match host.snapshot().invite {
-                Some(invite) => break invite,
-                None => thread::sleep(Duration::from_millis(20)),
-            }
-        };
-        let started = Instant::now();
-        let guest = Room::join(invite, "Leo", (false, false), network(1), sinks());
-        let (mut first, mut sent) = (None, 0);
-        let is_mutual = close == [true; 2];
-        let direct = loop {
-            assert!(Instant::now() < limit, "{:?}", guest.snapshot());
-            guest.media().voice(nekoyobu_clock::now(), &[1; 40]);
-            sent += 1;
-            thread::sleep(Duration::from_millis(15));
-            if first.is_none() && heard.load(Ordering::Relaxed) > 0 {
-                first = Some(started.elapsed());
-            }
-            let paths = [&host, &guest]
-                .map(|it| it.snapshot().people.first().and_then(|person| person.path));
-            // Em um computador ocupado, o caminho direto pode ser visto antes da primeira voz.
-            if paths == [Some(Path::Internet); 2] && first.is_some() {
-                break Some(started.elapsed());
-            }
-            // Tempo de sobra para irem direto, se fossem.
-            if !is_mutual && heard.load(Ordering::Relaxed) > 300 {
-                assert_eq!(paths, [Some(Path::Relayed); 2]);
-                break None;
-            }
-        };
-        let crossed = world.crossed.load(Ordering::Relaxed);
-        let lost = sent - heard.load(Ordering::Relaxed).min(sent);
-        println!("{close:?} {kinds:?}: voz em {first:?}, direto em {direct:?}, {lost} sem chegar");
-        guest.leave();
-        host.close();
-        assert!(first.unwrap() < Duration::from_secs(4) * SLACK);
-        assert_eq!(direct.is_some(), is_mutual);
-        crossed
-    };
     let steady = [Kind::Steady; 2];
     for close in [[true, false], [false, true], [false; 2]] {
-        assert_eq!(run(close, steady, 31), 0, "{close:?}: um endereço escapou");
+        assert_eq!(close_ones(close, steady, 31, false), 0, "{close:?}: um endereço escapou");
     }
-    assert!(run([true; 2], steady, 31) > 0);
+    assert!(close_ones([true; 2], steady, 31, false) > 0);
     // Uma das redes troca de porta a cada destino: a procura também funciona aqui.
-    assert!(run([true; 2], [Kind::Steady, Kind::Shifty(6000)], 29) > 0);
+    assert!(close_ones([true; 2], [Kind::Steady, Kind::Shifty(6000)], 29, false) > 0);
+}
+
+/// Marcar um ao outro no meio da conversa vale na hora, mesmo para quem entrou nela sem conhecer
+/// ninguém e nem tinha perguntado como é visto de fora.
+#[test]
+fn choosing_each_other_in_the_middle_goes_direct() {
+    assert!(close_ones([true; 2], [Kind::Steady; 2], 33, true) > 0);
+    // Só um escolhe: nada sai de uma casa para a outra.
+    assert_eq!(close_ones([true, false], [Kind::Steady; 2], 35, true), 0);
+}
+
+#[test]
+fn choosing_each_other_works_behind_a_shifty_router() {
+    assert!(close_ones([true; 2], [Kind::Steady, Kind::Shifty(6000)], 29, true) > 0);
 }
 
 /// Com ele a voz começa logo, e passa a ir direto quando dá.

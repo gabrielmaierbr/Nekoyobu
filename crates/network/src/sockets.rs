@@ -50,6 +50,8 @@ pub struct Sockets {
     /// Quem acertou qual, ainda sem contar à conexão.
     hits: Vec<(SocketAddr, IpAddr)>,
     commands: Option<Sender<Command>>,
+    /// Quando comecei a perguntar lá fora, já com a conversa em andamento.
+    looking: Option<Instant>,
     gateway: Option<SocketAddr>,
     /// Simula o cabo fora do lugar.
     pub unplugged: bool,
@@ -82,6 +84,9 @@ fn addresses() -> io::Result<Vec<IpAddr>> {
     Ok(found)
 }
 
+/// Por quanto tempo se insiste em saber como sou visto, no meio de uma conversa.
+const LOOKS: Duration = Duration::from_secs(8);
+
 /// Um IPv4 público em uma placa que não é a principal, quando a principal está atrás de um
 /// roteador. Costuma ser uma placa virtual com um endereço emprestado, que não leva a lugar nenhum.
 fn is_odd(address: SocketAddr, main: SocketAddr) -> bool {
@@ -98,8 +103,6 @@ impl Sockets {
         let mut failure = ErrorKind::AddrNotAvailable.into();
         let ips = match &network.relay {
             _ if gateway.is_some() => vec![Ipv4Addr::LOCALHOST.into()],
-            // Só fala com o servidor: basta a placa que leva a ele.
-            Some(pass) if network.hidden && network.close.is_empty() => vec![pass.nearest()?],
             _ => addresses()?,
         };
         // O servidor pode estar neste computador, no fim de um túnel, ou depois de outra placa.
@@ -133,9 +136,35 @@ impl Sockets {
             found: HashMap::new(),
             hits: Vec::new(),
             commands: None,
+            looking: None,
             gateway,
             unplugged: false,
         })
+    }
+
+    /// Alguém ficou próximo no meio da conversa, e entrei nela sem perguntar a ninguém como sou visto.
+    /// Os nomes dos servidores são procurados à parte: a voz não espera por isso.
+    pub fn look_outside(&mut self, stun: &[String]) {
+        if !self.outside.is_empty() || self.looking.is_some() {
+            return;
+        }
+        let Some(commands) = self.commands.clone() else { return };
+        self.looking = Some(Instant::now());
+        let stun = stun.to_vec();
+        thread::spawn(move || {
+            let found = stun.iter().filter_map(|it| crate::traversal::resolve(it)).collect();
+            let _ = commands.send(Command::Outside(found));
+        });
+    }
+
+    /// Os servidores a quem perguntar. As respostas chegam como qualquer outro datagrama.
+    pub fn ask_outside(&mut self, servers: &[SocketAddr]) {
+        self.looking = Some(Instant::now());
+        self.outside = servers.iter().filter_map(|it| Traversal::at(self.main, *it)).collect();
+        let others = self.sockets.keys().filter(|it| **it != self.main && !it.ip().is_loopback());
+        let open = |local: &SocketAddr| Some((*local, Traversal::at(*local, *servers.first()?)?));
+        self.aside = others.filter_map(open).collect();
+        self.keep_open();
     }
 
     /// Pergunta a servidores de fora como sair da rede. Pode levar alguns segundos, e roda
@@ -269,7 +298,9 @@ impl Sockets {
 
     /// Por onde me alcançam sem o servidor. Só para quem é próximo e me quer por perto também.
     pub fn ways(&self) -> Ways {
-        let own = self.sockets.keys().copied().filter(|it| self.is_offered(*it)).collect();
+        let own = self.sockets.keys().copied().filter(|it| self.is_offered(*it));
+        let mut own: Vec<_> = own.collect();
+        own.sort();
         let aside = self
             .aside
             .iter()
@@ -345,8 +376,16 @@ impl Sockets {
         {
             outside.keep(wire);
         }
+        // Logo depois de perguntar, insiste: um pacote pode se perder.
+        let insists = self.looking.is_some_and(|at| at.elapsed() < LOOKS) && !self.unplugged;
+        if insists && let Some(wire) = self.sockets.get(&self.main) {
+            self.outside.iter_mut().for_each(|it| it.insist(wire));
+        }
         if !self.unplugged {
             for (local, traversal) in &mut self.aside {
+                if insists {
+                    traversal.insist(&self.sockets[local]);
+                }
                 traversal.keep(&self.sockets[local]);
             }
         }

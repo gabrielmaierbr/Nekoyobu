@@ -51,6 +51,17 @@ const STATS_EVERY: Duration = Duration::from_millis(500);
 const SILENCE_LIMIT: Duration = Duration::from_secs(3);
 /// Espera pela conexão direta.
 const CONNECT_LIMIT: Duration = Duration::from_secs(15);
+/// De quanto em quanto tempo se olha se mudou como sou visto.
+const NEWS: Duration = Duration::from_millis(500);
+/// Quando se tenta ir direto de novo, contando da primeira vez.
+const INSISTS: [Duration; 4] = [
+    Duration::from_secs(60),
+    Duration::from_secs(300),
+    Duration::from_secs(900),
+    Duration::from_secs(3600),
+];
+/// Quantas vezes se ouve por onde alguém é alcançado, na mesma ligação.
+const MOST_WAYS: u32 = 24;
 /// O mesmo, quando é preciso procurar uma porta. Ver [`crate::holes`].
 const SEARCH_LIMIT: Duration = Duration::from_secs(22);
 /// O que as imagens usam da rede de quem hospeda, quando passam por lá. A central corta acima de
@@ -201,6 +212,12 @@ pub struct Peer {
     is_near: bool,
     /// Eu disse que por mim podia, e ela disse que por ela também.
     near: (bool, bool),
+    /// O que contei a ela por último, e quando. Enquanto passar pelo servidor, conto de novo.
+    told: Option<(Ways, Instant)>,
+    /// Desde quando os dois se querem direto, quantas vezes já insisti e quantas ela contou.
+    since_near: Instant,
+    insisted: usize,
+    heard_ways: u32,
     is_ample: bool,
     /// Quanto da minha imagem cabia, da última vez que anotei.
     noted_fit: u32,
@@ -312,6 +329,10 @@ impl Peer {
             rtc,
             is_hidden: sockets.hidden,
             is_near: false,
+            told: None,
+            since_near: now,
+            insisted: 0,
+            heard_ways: 0,
             near: (false, false),
             is_ample: sockets.is_ample,
             noted_fit: 0,
@@ -430,6 +451,7 @@ impl Peer {
         if is_done || now.duration_since(self.digs_since) > SEARCH_LIMIT {
             self.dig = None;
         }
+        self.insist(sockets, now);
         let (wake, found) = self.dig.as_mut()?.work(sockets, now);
         for local in found {
             if let Ok(candidate) = Candidate::host(local, "udp") {
@@ -658,17 +680,43 @@ impl Peer {
         if !self.near.1 {
             return;
         }
-        self.is_near = true;
-        let ways = sockets.ways();
+        (self.is_near, self.since_near) = (true, Instant::now());
+        note(format_args!("{}: os dois se conhecem, tenta direto", self.tag()));
+        self.tell_ways(sockets.ways());
+    }
+
+    /// Conta por onde ela me alcança.
+    fn tell_ways(&mut self, ways: Ways) {
         for local in &ways.own {
             if let Ok(candidate) = Candidate::host(*local, "udp") {
                 self.rtc.add_local_candidate(candidate);
             }
         }
         self.ways.0.clone_from(&ways.seen);
-        self.send(&Control::Ways(ways));
-        self.timeout = Instant::now();
-        note(format_args!("{}: os dois se conhecem, tenta direto", self.tag()));
+        self.send(&Control::Ways(ways.clone()));
+        let now = Instant::now();
+        (self.told, self.timeout) = (Some((ways, now)), now);
+    }
+
+    /// Os dois se querem direto, e ainda passa pelo servidor. Conta de novo quando mudou como sou visto
+    /// e, de tempos em tempos, mesmo sem mudar: a rede de um dos dois pode ter melhorado. Um programa
+    /// até a 0.31.0 só ouve a primeira vez.
+    fn insist(&mut self, sockets: &Sockets, now: Instant) {
+        if !self.is_near || !self.connected || self.path != Some(Path::Relayed) {
+            return;
+        }
+        let Some((told, at)) = &self.told else { return };
+        if now.duration_since(*at) < NEWS {
+            return;
+        }
+        let is_due = INSISTS
+            .get(self.insisted)
+            .is_some_and(|after| now.duration_since(self.since_near) >= *after);
+        self.insisted += usize::from(is_due);
+        let ways = sockets.ways();
+        if is_due || ways != *told {
+            self.tell_ways(ways);
+        }
     }
 
     /// Se está entre os que podem receber a minha tela.
@@ -681,10 +729,16 @@ impl Peer {
         self.near.1 = true;
     }
 
-    /// Por onde ela é alcançada. Só vale se eu também contei.
-    pub fn come_near(&mut self, mut ways: Ways) {
-        if !self.is_near || !self.ways.1.is_empty() {
+    /// Por onde ela é alcançada. Só vale se eu também contei, e enquanto não vamos direto.
+    pub fn come_near(&mut self, mut ways: Ways, sockets: &Sockets) {
+        let is_direct = self.path.is_some_and(|path| path != Path::Relayed);
+        if !self.is_near || is_direct || self.heard_ways >= MOST_WAYS {
             return;
+        }
+        self.heard_ways += 1;
+        // Ela insistiu: conto de novo também, para as duas redes se abrirem ao mesmo tempo.
+        if self.told.as_ref().is_none_or(|(_, at)| at.elapsed() > SEARCH_LIMIT) {
+            self.tell_ways(sockets.ways());
         }
         for all in [&mut ways.own, &mut ways.seen, &mut ways.aside] {
             all.truncate(Ways::MOST);
@@ -703,6 +757,13 @@ impl Peer {
         }
         let now = Instant::now();
         self.ways.1 = ways.seen;
+        note(format_args!(
+            "{}: tentativa {}: eu sou visto como {}, e o outro como {}",
+            self.tag(),
+            self.heard_ways,
+            halves(&self.ways.0),
+            halves(&self.ways.1)
+        ));
         self.dig = Dig::new(&self.ways.0, &self.ways.1, now);
         (self.digs_since, self.timeout) = (now, now);
     }
@@ -737,6 +798,11 @@ impl Peer {
             note_once(key, format_args!("{}: chegou {kind} de {from} em {to}{age}", self.tag()));
         }
         self.last_heard = now;
+        if self.connected && self.path != Some(path) {
+            let by = if path == Path::Relayed { "pelo servidor" } else { "direto" };
+            let key = format!("{} {by} {}", self.tag(), self.heard_ways);
+            note_once(key, format_args!("{}: agora {by}{}", self.tag(), self.age()));
+        }
         self.path = Some(path);
         self.address = Some(from);
         // Um erro aqui aparece como conexão encerrada na próxima volta.

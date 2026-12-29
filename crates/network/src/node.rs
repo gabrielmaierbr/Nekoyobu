@@ -71,6 +71,8 @@ pub enum Command {
         data: Vec<u8>,
     },
     Knock(Box<Knock>),
+    /// Onde estão os servidores que contam como sou visto.
+    Outside(Vec<SocketAddr>),
     /// De quem a voz deve ser descartada.
     Unheard(HashSet<PeerId>),
     /// Comecei ou parei de falar.
@@ -591,8 +593,9 @@ impl Node {
                 self.draw_near(from);
             }
             Control::Ways(ways) => {
-                if let Some(peer) = self.peer(from) {
-                    peer.come_near(ways);
+                let mut peers = self.peers.iter_mut();
+                if let Some(peer) = peers.find(|peer| peer.member.id == from) {
+                    peer.come_near(ways, &self.sockets);
                 }
             }
             Control::Clipped(of) => {
@@ -956,9 +959,13 @@ impl Node {
             Command::Known(known) => self.network.known = known,
             Command::Closest(close) => {
                 self.network.close = close;
+                if !self.network.close.is_empty() {
+                    self.sockets.look_outside(&self.network.stun);
+                }
                 let ids: Vec<_> = self.peers.iter().map(|peer| peer.member.id).collect();
                 ids.into_iter().for_each(|id| self.draw_near(id));
             }
+            Command::Outside(servers) => self.sockets.ask_outside(&servers),
             Command::Only(all, secret) => {
                 self.network.only = Some(all);
                 self.use_secret(secret);
