@@ -37,9 +37,9 @@ use super::widgets::{
     select, shorten, slide, slide_between, small, volume, with_icon,
 };
 use crate::app::{
-    Carry, CarryMessage, Computers, DeviceChoice, GameMessage, HubMessage, Hubs, MedalMessage,
-    Message, Out, OverlayMessage, OwnSound, PhotoMessage, PinForm, PinMessage, RecoveryMessage,
-    VaultMessage, VaultState,
+    Carry, CarryMessage, Computers, DeviceChoice, DressMessage, FLAVORS, GameMessage, HubMessage,
+    Hubs, MedalMessage, Message, OWN, Out, OverlayMessage, OwnSound, PhotoMessage, PinForm,
+    PinMessage, RecoveryMessage, VaultMessage, VaultState,
 };
 use crate::effect::Ready;
 use crate::portraits::{Portraits, Shape};
@@ -271,7 +271,12 @@ pub struct Preferences<'a> {
     pub t: &'a Texts,
     pub tab: Tab,
     pub language: Language,
-    pub theme: ThemeChoice,
+    /// `None` quando são outras cores.
+    pub theme: Option<ThemeChoice>,
+    pub palette: Option<Tone>,
+    /// As cores que a pessoa trouxe.
+    pub scheme: Option<&'a super::scheme::Scheme>,
+    pub font: &'a str,
     pub nickname: &'a str,
     pub portraits: &'a Portraits,
     /// A última imagem escolhida não abriu.
@@ -1513,7 +1518,12 @@ impl<'a> Preferences<'a> {
             (ThemeChoice::Contrast, t.contrast),
             (ThemeChoice::System, t.system),
         ];
-        let themes = themes.map(|(choice, name)| swatch(choice, name, choice == self.theme));
+        let themes = themes.map(|(choice, name)| {
+            let tone = tone_of(choice);
+            let left = if choice == ThemeChoice::System { Tone::Light } else { tone };
+            let is_chosen = Some(choice) == self.theme;
+            swatch((left, tone), name, is_chosen, Message::Theme(choice))
+        });
         let themes = iced::widget::grid(themes)
             .columns(3)
             .spacing(10)
@@ -1522,6 +1532,8 @@ impl<'a> Preferences<'a> {
             head(Icon::Palette, p.personal),
             field(t.language, languages),
             column![caption(t.theme), themes].spacing(10),
+            self.palettes(),
+            field(p.font, self.fonts()),
         ];
         let tray = &self.t.tray;
         let starts = option(tray.starts, tray.starts_hint, self.starts, Message::StartWithSystem);
@@ -1534,6 +1546,71 @@ impl<'a> Preferences<'a> {
         let home = column![head(Icon::Home, p.home), friends].spacing(16);
         let right = vec![sheet(starting).into(), sheet(home).into()];
         columns(is_wide, (1, 1), [vec![sheet(looks.spacing(18)).into()], right])
+    }
+}
+
+impl<'a> Preferences<'a> {
+    /// O Catppuccin, e as cores de um arquivo.
+    fn palettes(self) -> Element<'a, Message> {
+        let p = &self.t.prefs;
+        let wear = |name| Message::Dress(DressMessage::Palette(name));
+        let grid = |all: Vec<Element<'a, Message>>| {
+            let grid = iced::widget::grid(all).columns(4).spacing(10);
+            grid.height(iced::widget::grid::Sizing::EvenlyDistribute(iced::Shrink))
+        };
+        let flavors = FLAVORS.map(|(tone, id, name)| {
+            swatch((tone, tone), name, self.palette == Some(tone), wear(id))
+        });
+        let own = self.scheme.map(|scheme| {
+            let name = if scheme.name.is_empty() { p.own_colors } else { &scheme.name };
+            let is_chosen = self.palette == Some(Tone::Own);
+            container(swatch((Tone::Own, Tone::Own), name, is_chosen, wear(OWN))).width(130)
+        });
+        let file = |label, message| {
+            let file = small(label, Kind::Secondary, 0.0).width(Fill);
+            file.on_press(Message::Dress(message))
+        };
+        let files =
+            column![file(p.scheme_in, DressMessage::Bring), file(p.scheme_out, DressMessage::Save)];
+        let line = row![].push(own).push(files.spacing(8).width(Fill)).spacing(10);
+        column![
+            caption("Catppuccin"),
+            grid(flavors.into()),
+            caption(p.own_colors),
+            line.align_y(Center)
+        ]
+        .spacing(10)
+        .into()
+    }
+
+    fn fonts(self) -> Element<'a, Message> {
+        let ours = Letter(String::new(), self.t.prefs.font_ours);
+        let mut all = vec![ours];
+        all.extend(fonts::installed().iter().map(|name| Letter(name.clone(), "")));
+        // A que saiu do computador não aparece: vale a do programa.
+        let now = all.iter().find(|it| it.0 == self.font).or(all.first()).cloned();
+        super::widgets::long_select(all, now, |Letter(name, _)| {
+            Message::Dress(DressMessage::Font(name))
+        })
+    }
+}
+
+/// Uma letra na lista, pelo nome dela. A do programa não tem nome salvo.
+#[derive(Debug, Clone, PartialEq)]
+struct Letter(String, &'static str);
+
+impl std::fmt::Display for Letter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_empty() { self.1 } else { &self.0 })
+    }
+}
+
+const fn tone_of(choice: ThemeChoice) -> Tone {
+    match choice {
+        ThemeChoice::Dark | ThemeChoice::System => Tone::Dark,
+        ThemeChoice::Light => Tone::Light,
+        ThemeChoice::Oled => Tone::Oled,
+        ThemeChoice::Contrast => Tone::Contrast,
     }
 }
 
@@ -1578,13 +1655,12 @@ fn meter<'a>(level: f32, limit: Option<f32>) -> Element<'a, Message> {
 }
 
 /// Um tema, em uma miniatura com as cores dele.
-fn swatch<'a>(choice: ThemeChoice, name: &'a str, is_chosen: bool) -> Element<'a, Message> {
-    let tone = match choice {
-        ThemeChoice::Dark | ThemeChoice::System => Tone::Dark,
-        ThemeChoice::Light => Tone::Light,
-        ThemeChoice::Oled => Tone::Oled,
-        ThemeChoice::Contrast => Tone::Contrast,
-    };
+fn swatch<'a>(
+    (side, tone): (Tone, Tone),
+    name: &'a str,
+    is_chosen: bool,
+    message: Message,
+) -> Element<'a, Message> {
     let bar = |width: f32, height: f32, color: iced::Color| {
         let bar = container(space()).width(width).height(height);
         bar.style(move |_: &iced::Theme| container::background(color))
@@ -1599,7 +1675,6 @@ fn swatch<'a>(choice: ThemeChoice, name: &'a str, is_chosen: bool) -> Element<'a
             },
         )
     };
-    let side = if choice == ThemeChoice::System { Tone::Light } else { tone };
     let (left, right) = (theme::colors_of(side), theme::colors_of(tone));
     let menu = half(side, bar(18.0, 5.0, left.accent).into(), iced::Length::FillPortion(1));
     let lines = column![
@@ -1609,7 +1684,7 @@ fn swatch<'a>(choice: ThemeChoice, name: &'a str, is_chosen: bool) -> Element<'a
     ];
     let page = half(tone, lines.spacing(6).into(), iced::Length::FillPortion(3));
     let mini = container(row![menu, page].spacing(6)).padding(8).width(Fill).height(68);
-    let back = if choice == ThemeChoice::System { left.edge } else { right.background };
+    let back = if side != tone { left.edge } else { right.background };
     let mini = mini.style(move |_: &iced::Theme| container::Style {
         border: iced::border::rounded(theme::SMALL_RADIUS),
         ..container::background(back)
@@ -1627,5 +1702,5 @@ fn swatch<'a>(choice: ThemeChoice, name: &'a str, is_chosen: bool) -> Element<'a
     let content = column![iced::widget::stack![mini].push(check), name].spacing(8).align_x(Center);
     let kind = if is_chosen { Kind::Selected } else { Kind::Secondary };
     let content = container(content).width(Fill).padding(Padding::from([7, 7]).bottom(10));
-    button(content).kind(kind).padding(0).width(Fill).on_press(Message::Theme(choice)).into()
+    button(content).kind(kind).padding(0).width(Fill).on_press(message).into()
 }

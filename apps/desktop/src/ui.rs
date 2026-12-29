@@ -58,6 +58,7 @@ mod region;
 pub mod reveal;
 pub mod ring;
 pub mod safety;
+pub mod scheme;
 pub mod screen;
 pub mod share;
 pub mod sheet;

@@ -61,6 +61,7 @@ const USUAL: Size = Size::new(1280.0, 800.0);
 const WIDE: Size = Size::new(2048.0, 1104.0);
 
 fn simulate(element: Element<'_, Message>, size: Size) -> Simulator<'_, Message> {
+    fonts::begin();
     let settings = Settings {
         fonts: fonts::FILES.iter().map(|file| (*file).into()).collect(),
         default_font: fonts::REGULAR,
@@ -3606,7 +3607,10 @@ fn preferences<'a>(
         t,
         tab,
         language: Language::Spanish,
-        theme: ThemeChoice::Dark,
+        theme: Some(ThemeChoice::Dark),
+        palette: None,
+        scheme: None,
+        font: "",
         nickname: "Gabriel",
         portraits: portraits(),
         bad_photo: false,
@@ -4783,7 +4787,7 @@ fn photos() {
                 .action(pt.room.accept, Kind::Primary, Message::DismissNotice),
             Topic::Trouble.toast(pt.end.no_path).close(Message::DismissNotice),
             Topic::Update
-                .toast((pt.update.ready)("0.11.0"))
+                .toast((pt.update.ready_note)("0.11.0"))
                 .action(pt.update.install, Kind::Primary, Message::InstallUpdate)
                 .close(Message::DismissNotice),
         ]
@@ -4805,17 +4809,27 @@ fn photos() {
             false,
             [
                 Topic::Call.toast((pt.friends.missed)("Bia")),
-                Topic::Message.toast((h.marked)("Ana", "#jogos")),
-                Topic::Reminder.toast((pt.chat.reminded)("Ana: sábado às nove")),
+                Topic::Message
+                    .toast((h.marked)("Ana", "#jogos") + " · Somente os de verdade")
+                    .press(Message::Tick)
+                    .lasting(std::time::Instant::now(), std::time::Duration::from_secs(8)),
+                Topic::Reminder.toast((pt.chat.reminded)("Ana · Sábado às nove")),
             ],
         ),
         (
             "avisos-programa",
             true,
             [
-                Topic::Update.toast((pt.update.ready)("0.22.0")),
+                Topic::Update.toast((pt.update.ready_note)("0.33.0")).action(
+                    pt.update.install,
+                    Kind::Primary,
+                    Message::InstallUpdate,
+                ),
                 Topic::Done.toast(h.invite_copied),
-                Topic::Fault.toast(pt.room.missing_title),
+                Topic::Fault
+                    .toast(format!("{}\n{}", pt.room.missing_title, pt.room.missing_text))
+                    .icon(super::icons::Icon::MicOff)
+                    .action(pt.room.choose_other, Kind::Secondary, Message::OpenVoice),
             ],
         ),
     ] {
@@ -4868,9 +4882,10 @@ fn photos() {
     // Quem chega sem ser conhecido, e uma sala salva que outra pessoa abriu.
     let doubts = |t: &'static Texts| {
         let id = "K7QW-MRT4-XH2P";
-        let words = format!("{} {}.", (t.room.wants_in)("Leo"), (t.room.their_code)(id));
+        let (who, code) = ((t.room.wants_in)("Leo"), (t.room.their_code)(id));
+        let words = format!("{who}\n{}\n{code}", t.room.namesake);
         vec![
-            Toast::new(|c| c.warning, format!("{words} {}", t.room.namesake))
+            Toast::new(|c| c.warning, words)
                 .icon(super::icons::Icon::Enter)
                 .action(t.room.refuse, Kind::Secondary, Message::DismissNotice)
                 .action(t.room.accept, Kind::Primary, Message::DismissNotice),
@@ -5992,7 +6007,7 @@ fn photos() {
     };
     photo("perfis", true, USUAL, super::gate::view(pt, true, &gate));
     for (name, t, size) in [("perfis-versao", pt, USUAL), ("perfis-versao-min-es", es, SMALLEST)] {
-        let toast = Topic::Update.toast((t.update.ready)("0.21.0"));
+        let toast = Topic::Update.toast((t.update.ready_note)("0.21.0"));
         let toast = toast.icon(super::icons::Icon::Refresh).close(Message::DismissNotice);
         let toast =
             toast.action(t.update.install, super::theme::Kind::Primary, Message::InstallUpdate);
@@ -7698,6 +7713,42 @@ fn what_closes_leaves_softly_and_out_of_the_way() {
         assert!(matches!(open.into_messages().collect::<Vec<_>>()[..], [Message::Back]));
     }
     enable(false);
+}
+
+/// A tela de aparência, a inicial e uma conversa em cada tema novo, e com outra letra.
+#[test]
+#[ignore = "muda a letra do programa inteiro: rodar sozinho"]
+fn photos_of_other_looks() {
+    let t = Language::PortugueseBrazil.texts();
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (servers, hubs) = lively_hub();
+    let keep = |name: &str, element: Element<'_, Message>, tone, size| {
+        real_shot(element, size, tone, 1.25).save(folder.join(format!("{name}.png"))).unwrap();
+    };
+    let (sounds, devices) = (Sounds::default(), Vec::new());
+    let scheme = super::scheme::read(r##"{"name":"Meu tema","colors":{}}"##).unwrap();
+    for (tone, name) in super::scheme::NAMES.into_iter().skip(4) {
+        theme::wear(tone);
+        let dark = tone.is_dark();
+        keep(&format!("cores-{name}"), Home { dark, ..home(t) }.view(), tone, USUAL);
+        let talk = hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
+        keep(&format!("cores-conversa-{name}"), talk, tone, USUAL);
+        let look = Preferences {
+            theme: None,
+            palette: Some(tone),
+            scheme: Some(&scheme),
+            ..preferences(t, Tab::Look, &sounds, &devices)
+        };
+        keep(&format!("cores-pref-{name}"), look.view(), tone, Size::new(1280.0, 900.0));
+    }
+    let other = fonts::installed().iter().find(|it| ["Segoe UI", "DejaVu Sans"].contains(&&***it));
+    if let Some(other) = other {
+        fonts::wear(other);
+        keep("letra-outra", home(t).view(), Tone::Dark, USUAL);
+        fonts::wear("");
+    }
+    keep("letra-nossa", home(t).view(), Tone::Dark, USUAL);
 }
 
 /// Amplia as letras como elas ficam em uma tela a 125%. O teste desenha a 200%.

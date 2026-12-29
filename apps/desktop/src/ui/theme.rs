@@ -2,6 +2,8 @@
 //!
 //! Passar o mouse só muda cor e borda. Nenhum estado muda o tamanho de um controle.
 
+use std::sync::{PoisonError, RwLock};
+
 use super::motion::mix;
 use iced::widget::{checkbox, container, pick_list, progress_bar, radio, scrollable, slider, svg};
 use iced::widget::{overlay::menu, text, text_input};
@@ -32,7 +34,7 @@ pub const SHARE_NARROW: f32 = 138.0;
 /// Espaço de cada lado do texto de um botão.
 pub const BUTTON_PADDING: u16 = 8;
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Colors {
     pub background: Color,
     pub subtle: Color,
@@ -208,6 +210,177 @@ static CONTRAST: Colors = Colors {
     ],
 };
 
+/// Uma mistura das duas, para montar um tema a partir de poucas cores.
+const fn blend(a: Color, b: Color, part: f32) -> Color {
+    Color {
+        r: a.r + (b.r - a.r) * part,
+        g: a.g + (b.g - a.g) * part,
+        b: a.b + (b.b - a.b) * part,
+        a: 1.0,
+    }
+}
+
+/// O que se usa de um sabor do Catppuccin (MIT, <https://catppuccin.com/palette>).
+struct Flavor {
+    /// Do fundo mais escuro ao realce mais claro.
+    crust: u32,
+    mantle: u32,
+    base: u32,
+    surfaces: [u32; 3],
+    overlays: [u32; 2],
+    subtext: u32,
+    text: u32,
+    pink: u32,
+    mauve: u32,
+    red: u32,
+    maroon: u32,
+    peach: u32,
+    yellow: u32,
+    green: u32,
+    sky: u32,
+    blue: u32,
+}
+
+/// O rosa dele fica no lugar do nosso: a cor que chama continua a mesma família.
+const fn dark_flavor(it: &Flavor) -> Colors {
+    let (base, text) = (hex(it.base), hex(it.text));
+    Colors {
+        background: hex(it.crust),
+        subtle: hex(it.mantle),
+        surface: base,
+        elevated: blend(base, hex(it.surfaces[0]), 0.45),
+        hover: hex(it.surfaces[0]),
+        pressed: hex(it.surfaces[1]),
+        inset: hex(it.crust),
+        text,
+        secondary: hex(it.subtext),
+        muted: hex(it.overlays[1]),
+        edge: hex(it.surfaces[0]),
+        strong_edge: hex(it.surfaces[1]),
+        rail: hex(it.surfaces[2]),
+        switch_off: hex(it.overlays[0]),
+        switch_on: hex(it.pink),
+        accent: hex(it.pink),
+        accent_hover: blend(hex(it.pink), text, 0.4),
+        on_accent: hex(it.crust),
+        success: hex(it.green),
+        warning: hex(it.peach),
+        danger: hex(it.red),
+        danger_hover: hex(it.maroon),
+        on_danger: hex(it.crust),
+        info: hex(it.blue),
+        hushed: hex(it.mauve),
+        fresh: blend(hex(it.green), hex(it.yellow), 0.4),
+        notice: hex(it.yellow),
+        on_notice: hex(it.crust),
+        focus: text,
+        avatars: [
+            (blend(hex(it.mantle), hex(it.mauve), 0.14), hex(it.mauve)),
+            (blend(hex(it.mantle), hex(it.sky), 0.14), hex(it.sky)),
+            (blend(hex(it.mantle), hex(it.yellow), 0.14), hex(it.yellow)),
+            (blend(hex(it.mantle), hex(it.green), 0.14), hex(it.green)),
+            (blend(hex(it.mantle), hex(it.maroon), 0.14), hex(it.maroon)),
+        ],
+    }
+}
+
+static FRAPPE: Colors = dark_flavor(&Flavor {
+    crust: 0x23_2634,
+    mantle: 0x29_2C3C,
+    base: 0x30_3446,
+    surfaces: [0x41_4559, 0x51_576D, 0x62_6880],
+    overlays: [0x73_7994, 0x83_8BA7],
+    subtext: 0xB5_BFE2,
+    text: 0xC6_D0F5,
+    pink: 0xF4_B8E4,
+    mauve: 0xCA_9EE6,
+    red: 0xE7_8284,
+    maroon: 0xEA_999C,
+    peach: 0xEF_9F76,
+    yellow: 0xE5_C890,
+    green: 0xA6_D189,
+    sky: 0x99_D1DB,
+    blue: 0x8C_AAEE,
+});
+
+static MACCHIATO: Colors = dark_flavor(&Flavor {
+    crust: 0x18_1926,
+    mantle: 0x1E_2030,
+    base: 0x24_273A,
+    surfaces: [0x36_3A4F, 0x49_4D64, 0x5B_6078],
+    overlays: [0x6E_738D, 0x80_87A2],
+    subtext: 0xB8_C0E0,
+    text: 0xCA_D3F5,
+    pink: 0xF5_BDE6,
+    mauve: 0xC6_A0F6,
+    red: 0xED_8796,
+    maroon: 0xEE_99A0,
+    peach: 0xF5_A97F,
+    yellow: 0xEE_D49F,
+    green: 0xA6_DA95,
+    sky: 0x91_D7E3,
+    blue: 0x8A_ADF4,
+});
+
+static MOCHA: Colors = dark_flavor(&Flavor {
+    crust: 0x11_111B,
+    mantle: 0x18_1825,
+    base: 0x1E_1E2E,
+    surfaces: [0x31_3244, 0x45_475A, 0x58_5B70],
+    overlays: [0x6C_7086, 0x7F_849C],
+    subtext: 0xBA_C2DE,
+    text: 0xCD_D6F4,
+    pink: 0xF5_C2E7,
+    mauve: 0xCB_A6F7,
+    red: 0xF3_8BA8,
+    maroon: 0xEB_A0AC,
+    peach: 0xFA_B387,
+    yellow: 0xF9_E2AF,
+    green: 0xA6_E3A1,
+    sky: 0x89_DCEB,
+    blue: 0x89_B4FA,
+});
+
+/// O claro. As cores vivas dele ficam mais escuras aqui: em textos pequenos, as originais não se leem.
+static LATTE: Colors = Colors {
+    background: hex(0xE6_E9EF),
+    subtle: hex(0xDC_E0E8),
+    surface: hex(0xEF_F1F5),
+    elevated: hex(0xF6_F7FA),
+    hover: hex(0xDC_E0E8),
+    pressed: hex(0xCC_D0DA),
+    inset: hex(0xDC_E0E8),
+    text: hex(0x36_394F),
+    secondary: hex(0x55_586F),
+    muted: hex(0x6C_6F85),
+    edge: hex(0xCC_D0DA),
+    strong_edge: hex(0xAC_B0BE),
+    rail: hex(0xBC_C0CC),
+    switch_off: hex(0x8C_8FA1),
+    switch_on: hex(0xB0_2F8C),
+    accent: hex(0xB0_2F8C),
+    accent_hover: hex(0x93_2474),
+    on_accent: hex(0xFF_FFFF),
+    success: hex(0x2C_7A1C),
+    warning: hex(0xA8_5400),
+    danger: hex(0xC4_0D35),
+    danger_hover: hex(0xA5_0A2C),
+    on_danger: hex(0xFF_FFFF),
+    info: hex(0x18_58D6),
+    hushed: hex(0x76_2BDD),
+    fresh: hex(0x3F_6A00),
+    notice: hex(0xF0_A92E),
+    on_notice: hex(0x11_111B),
+    focus: hex(0x36_394F),
+    avatars: [
+        (hex(0xE3_DAF6), hex(0x6B_24CC)),
+        (hex(0xD3_E9F3), hex(0x06_5F84)),
+        (hex(0xF4_E6CC), hex(0x7E_4D00)),
+        (hex(0xD9_EBD5), hex(0x25_6717)),
+        (hex(0xF6_DADF), hex(0xA2_1F33)),
+    ],
+};
+
 /// Qual conjunto de cores está em uso.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
@@ -215,46 +388,91 @@ pub enum Tone {
     Light,
     Oled,
     Contrast,
+    Latte,
+    Frappe,
+    Macchiato,
+    Mocha,
+    /// As que a pessoa trouxe.
+    Own,
+}
+
+/// As cores que a pessoa trouxe, e as que estão em uso agora.
+static OWN: RwLock<Option<&'static Colors>> = RwLock::new(None);
+static NOW: RwLock<Option<&'static Colors>> = RwLock::new(None);
+
+fn kept(place: &RwLock<Option<&'static Colors>>) -> Option<&'static Colors> {
+    *place.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Troca as cores da pessoa. Ela faz isso poucas vezes: o que cada troca ocupa fica até o programa fechar.
+pub fn bring(colors: Option<&Colors>) {
+    let colors = colors.map(|it| &*Box::leak(Box::new(it.clone())));
+    *OWN.write().unwrap_or_else(PoisonError::into_inner) = colors;
+}
+
+/// O tema em uso, para quem não recebe o tema ao desenhar.
+pub fn wear(tone: Tone) {
+    *NOW.write().unwrap_or_else(PoisonError::into_inner) = Some(colors_of(tone));
+}
+
+/// As de agora, se são do lado escuro ou claro pedido.
+fn now(dark: bool) -> &'static Colors {
+    let usual = if dark { &DARK } else { &LIGHT };
+    kept(&NOW).filter(|it| it.is_dark() == dark).unwrap_or(usual)
+}
+
+impl Colors {
+    pub fn is_dark(&self) -> bool {
+        self.background.relative_luminance() < 0.3
+    }
 }
 
 /// As cores de cada conjunto, para as miniaturas da escolha do tema.
-pub const fn colors_of(tone: Tone) -> &'static Colors {
+pub fn colors_of(tone: Tone) -> &'static Colors {
     match tone {
         Tone::Dark => &DARK,
         Tone::Light => &LIGHT,
         Tone::Oled => &OLED,
         Tone::Contrast => &CONTRAST,
+        Tone::Latte => &LATTE,
+        Tone::Frappe => &FRAPPE,
+        Tone::Macchiato => &MACCHIATO,
+        Tone::Mocha => &MOCHA,
+        Tone::Own => kept(&OWN).unwrap_or(&DARK),
     }
 }
 
 impl Tone {
-    pub const fn is_dark(self) -> bool {
-        !matches!(self, Self::Light)
+    pub fn is_dark(self) -> bool {
+        colors_of(self).is_dark()
     }
 }
 
 pub fn colors(theme: &Theme) -> &'static Colors {
     let theme::Palette { background, primary, .. } = theme.palette();
-    // Os dois de fundo preto se separam pela cor de destaque.
-    if background == CONTRAST.background {
-        if primary == CONTRAST.accent { &CONTRAST } else { &OLED }
-    } else if background == LIGHT.background {
-        &LIGHT
-    } else {
-        &DARK
-    }
+    // Os que têm o mesmo fundo se separam pela cor de destaque.
+    let is_it = |it: &&Colors| it.background == background && it.accent == primary;
+    let own = kept(&OWN).filter(is_it);
+    let ours = [&DARK, &LIGHT, &OLED, &CONTRAST, &LATTE, &FRAPPE, &MACCHIATO, &MOCHA];
+    own.or_else(|| ours.into_iter().find(is_it)).unwrap_or(&DARK)
 }
 
 /// Cor escolhida depois de saber o tema.
 pub type Pick = fn(&Colors) -> Color;
 
 pub fn new(tone: Tone) -> Theme {
-    let (name, c) = match tone {
-        Tone::Dark => ("Gato Ninja", &DARK),
-        Tone::Light => ("Gato Ninja claro", &LIGHT),
-        Tone::Oled => ("Gato Ninja OLED", &OLED),
-        Tone::Contrast => ("Gato Ninja alto contraste", &CONTRAST),
+    let name = match tone {
+        Tone::Dark => "Gato Ninja",
+        Tone::Light => "Gato Ninja claro",
+        Tone::Oled => "Gato Ninja OLED",
+        Tone::Contrast => "Gato Ninja alto contraste",
+        Tone::Latte => "Catppuccin Latte",
+        Tone::Frappe => "Catppuccin Frappé",
+        Tone::Macchiato => "Catppuccin Macchiato",
+        Tone::Mocha => "Catppuccin Mocha",
+        Tone::Own => "Da pessoa",
     };
+    let c = colors_of(tone);
     let palette = theme::Palette {
         background: c.background,
         text: c.text,
@@ -579,8 +797,8 @@ pub fn bubble(whose: Whose, is_mine: bool, is_last: bool) -> impl Fn(&Theme) -> 
 }
 
 /// Um comando que se escreve no chat, dito por um bot.
-pub const fn command(dark: bool) -> Color {
-    if dark { DARK.info } else { LIGHT.info }
+pub fn command(dark: bool) -> Color {
+    now(dark).info
 }
 
 /// O campo de escrever, com os botões dele dentro.
@@ -726,18 +944,18 @@ pub fn dot_alone(mood: Option<Mood>) -> impl Fn(&Theme) -> container::Style {
 }
 
 /// A cor de destaque, para quem não recebe o tema ao desenhar.
-pub const fn accent(dark: bool) -> Color {
-    if dark { DARK.accent } else { LIGHT.accent }
+pub fn accent(dark: bool) -> Color {
+    now(dark).accent
 }
 
 /// Atrás de um pedaço de código.
 pub fn code(dark: bool) -> Color {
-    if dark { DARK.strong_edge.scale_alpha(0.55) } else { LIGHT.strong_edge.scale_alpha(0.45) }
+    now(dark).strong_edge.scale_alpha(if dark { 0.55 } else { 0.45 })
 }
 
 /// O que tapa um spoiler.
-pub const fn lid(dark: bool) -> Color {
-    if dark { DARK.secondary } else { LIGHT.secondary }
+pub fn lid(dark: bool) -> Color {
+    now(dark).secondary
 }
 
 /// A cor de cada status.
@@ -829,15 +1047,28 @@ pub fn avatar(index: usize, voice: Voice) -> impl Fn(&Theme) -> container::Style
 }
 
 /// Aviso pequeno, por cima do que estiver na tela.
-pub fn toast(pick: Pick) -> impl Fn(&Theme) -> container::Style {
+pub fn toast(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    let border = border::rounded(RADIUS + 2.0).width(EDGE).color(c.strong_edge);
+    let fill = container::background(c.surface);
+    container::Style { text_color: Some(c.text), border, ..fill }
+}
+
+/// Alguém chamando: o mesmo quadro, com um toque de verde.
+pub fn ringing(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    let border = border::rounded(RADIUS + 2.0).width(EDGE);
+    let border = border.color(mix(c.strong_edge, c.success, 0.45));
+    container::Style { border, ..toast(theme) }
+}
+
+/// O quadro do ícone de um aviso, da cor do assunto.
+pub fn sign_tile(pick: Pick) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
         let c = colors(theme);
-        let edge = mix(c.strong_edge, pick(c), 0.55);
-        container::Style {
-            text_color: Some(c.text),
-            border: frame(edge),
-            ..container::background(c.elevated)
-        }
+        let (fill, edge) = (mix(c.surface, pick(c), 0.16), mix(c.surface, pick(c), 0.34));
+        let border = border::rounded(RADIUS - 2.0).width(1).color(edge);
+        container::Style { border, ..container::background(fill) }
     }
 }
 
@@ -1015,6 +1246,10 @@ mod tests {
             (Tone::Light, &LIGHT, 4.5),
             (Tone::Oled, &OLED, 4.5),
             (Tone::Contrast, &CONTRAST, 7.0),
+            (Tone::Latte, &LATTE, 4.5),
+            (Tone::Frappe, &FRAPPE, 4.5),
+            (Tone::Macchiato, &MACCHIATO, 4.5),
+            (Tone::Mocha, &MOCHA, 4.5),
         ] {
             let mut pairs = vec![
                 (c.on_accent, c.accent),

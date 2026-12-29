@@ -947,7 +947,9 @@ impl App {
                 let place = live.channel_name(channel).filter(|_| calls_me);
                 let answers = said.quoted.as_ref().is_some_and(|it| Some(it.author) == me);
                 let words = if answers { t.replied_you } else { t.marked };
-                let words = place.map(|place| words(&shorten(&said.name, 20), &place));
+                let server = shorten(&live.state.server, 28);
+                let words = place
+                    .map(|place| format!("{} · {server}", words(&shorten(&said.name, 20), &place)));
                 self.is_calling |= !self.focused;
                 self.shine(glow::Place::Hub(key, Some(channel)));
                 self.play(if calls_me { Cue::MessagePrivate } else { Cue::MessageGroup });
@@ -3156,7 +3158,7 @@ mod tests {
         });
         let answer = last(&leo).unwrap();
         assert_eq!(answer.quoted.as_ref().unwrap().text(), "sábado às nove?");
-        let words = (ana.t().hub.replied_you)("Leo", "# geral");
+        let words = (ana.t().hub.replied_you)("Leo", "# geral") + " · Toca";
         assert_eq!(ana.news.as_ref().unwrap().0, words);
         let channel = answer.post.channel;
         let marks = ana.hubs.lives[0].marks(

@@ -422,6 +422,7 @@ pub struct SettingsTexts {
     pub use_other: &'static str,
     pub keep_this: &'static str,
     pub not_saved: &'static str,
+    pub firewall_note: &'static str,
 }
 
 /// A cópia do perfil que volta com o código de recuperação.
@@ -480,6 +481,8 @@ pub struct UpdateTexts {
     pub news: &'static str,
     pub news_hint: &'static str,
     pub see_news: &'static str,
+    pub found_note: fn(&str) -> String,
+    pub ready_note: fn(&str) -> String,
 }
 
 /// Sobre o programa.
@@ -1724,6 +1727,16 @@ pub struct PrefsTexts {
     pub support: &'static str,
     pub report: &'static str,
     pub law: &'static str,
+    pub font: &'static str,
+    pub font_ours: &'static str,
+    pub own_colors: &'static str,
+    pub scheme_in: &'static str,
+    pub scheme_out: &'static str,
+    pub scheme_not: &'static str,
+    pub scheme_key: fn(&str) -> String,
+    pub scheme_hard: &'static str,
+    pub scheme_saved: &'static str,
+    pub scheme_unsaved: &'static str,
 }
 
 /// Nome de cada som, em Preferências.

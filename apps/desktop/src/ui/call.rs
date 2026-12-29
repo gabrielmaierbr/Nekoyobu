@@ -268,8 +268,8 @@ impl<'a> CallView<'a> {
 
     /// O palco, o que está aberto ao lado e a barra de controles.
     fn page(self, size: Size) -> Element<'a, Message> {
-        let told = self.chat.preview().map(preview);
-        let old = || self.leaving?.preview.as_ref().map(|(who, words)| preview((who, words)));
+        let told = self.chat.preview().map(|told| preview(told, self.chat.preview_time()));
+        let old = || self.leaving?.preview.as_ref().map(|(who, words)| preview((who, words), None));
         let middle = stack![self.middle(size)].push(passing(told, old));
         // Só com o mouse sobre a chamada, ou com o teclado nele.
         let small = tool(Icon::Minimize, Kind::Secondary);
@@ -1303,16 +1303,28 @@ fn ends(code: &str, most: usize) -> String {
     format!("{start}…{}", code.chars().skip(count - last).collect::<String>())
 }
 
-fn preview<'a>((who, words): (&'a str, &'a str)) -> Element<'a, Message> {
-    let who = row![
-        icons::icon(Icon::Chat, 14.0, |c| c.info),
-        text(who).size(12).font(fonts::BOLD).wrapping(text::Wrapping::None)
-    ]
-    .spacing(6)
-    .align_y(Center);
+fn preview<'a>(
+    (who, words): (&'a str, &'a str),
+    lasts: Option<(std::time::Instant, std::time::Duration)>,
+) -> Element<'a, Message> {
+    const COLOR: Pick = |c| c.avatars[1].1;
+    let icon = icons::icon(Icon::Chat, 16.0, COLOR);
+    let icon = container(icon).center(32).style(theme::sign_tile(COLOR));
+    let who = text(super::widgets::shorten(who, 26))
+        .size(13)
+        .font(fonts::BOLD)
+        .wrapping(text::Wrapping::None);
+    let who = row![who, icons::icon(Icon::Forward, 12.0, |c| c.secondary)].spacing(6);
     let words = text(words).size(13).wrapping(text::Wrapping::WordOrGlyph);
-    let note = container(column![who, words].spacing(3)).padding([10, 12]).width(PANEL).clip(true);
-    let note = mouse_area(note.style(theme::panel))
+    let words = words.style(theme::tinted(|c| c.secondary));
+    let note = row![icon, column![who.align_y(Center), words].spacing(1).width(Fill)].spacing(12);
+    let note = container(note).padding(13).width(PANEL).clip(true);
+    let rest = lasts.map(|(since, time)| {
+        let line = Element::new(super::toast::Rest { since, time, color: COLOR });
+        container(line).padding([0, 13]).align_bottom(Fill)
+    });
+    let note = container(stack![note].push(rest));
+    let note = mouse_area(note.style(theme::toast))
         .on_press(Message::ToggleSide(Side::Chat))
         .interaction(iced::mouse::Interaction::Pointer);
     let note = opaque(unfold(1.0, note));

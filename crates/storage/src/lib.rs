@@ -40,6 +40,12 @@ pub struct Interface {
     /// `None` segue o idioma do sistema.
     pub language: Option<String>,
     pub theme: ThemeChoice,
+    /// Outras cores, no lugar do tema: um dos sabores do Catppuccin, ou `own`. Vazio, vale o tema.
+    pub palette: String,
+    /// As cores que a pessoa trouxe, como estavam no arquivo dela.
+    pub scheme: String,
+    /// A letra do programa, pelo nome. Vazio, a que vem com ele.
+    pub font: String,
     /// Baixa versões novas sem perguntar.
     pub auto_update: bool,
     /// Última pasta em que um arquivo recebido foi guardado. `None` usa a de downloads.
@@ -141,6 +147,9 @@ impl Default for Interface {
             nickname,
             language,
             theme,
+            palette: String::new(),
+            scheme: String::new(),
+            font: String::new(),
             auto_update: true,
             download_folder: None,
             close_to_tray: true,

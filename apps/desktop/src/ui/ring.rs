@@ -8,9 +8,10 @@ use nekoyobu_network::PublicKey;
 use nekoyobu_storage::Friend;
 
 use super::fonts;
+use super::icons::Icon;
 use super::motion::unfold;
 use super::theme::{self, Kind, Voice};
-use super::widgets::{action, avatar, caption, shorten};
+use super::widgets::{avatar, caption, shorten, with_icon};
 use crate::app::{Called, Message};
 
 const WIDTH: f32 = 340.0;
@@ -53,19 +54,24 @@ impl<'a> Ring<'a> {
         let head = row![
             avatar(&self.called.name, self.index, FACE, Voice::Speaking, self.photo),
             words.spacing(3).width(Fill),
+            super::icons::icon(Icon::Wave, 24.0, |c| c.success),
         ];
-        let answer = |label, kind, yes| {
-            action(label, kind, 0.0).width(Fill).on_press(Message::AnswerCall(key, yes))
+        let answer = |icon, label, kind, yes| {
+            with_icon(icon, label, (14.0, 8.0), kind, (0.0, theme::CONTROL))
+                .width(Fill)
+                .on_press(Message::AnswerCall(key, yes))
         };
-        let buttons =
-            row![answer(f.refuse, Kind::Danger, false), answer(f.answer, Kind::Open, true)];
+        let buttons = row![
+            answer(Icon::HangUp, f.refuse, Kind::Danger, false),
+            answer(Icon::Phone, f.answer, Kind::Open, true)
+        ];
         let content = column![head.spacing(12).align_y(Center), buttons.spacing(8)];
         container(content.spacing(GAP)).padding(PADDING).width(WIDTH).into()
     }
 
     /// Por cima da nossa janela. O resto da tela continua valendo cliques.
     pub fn over(self) -> Element<'a, Message> {
-        let card = container(self.content()).style(theme::panel);
+        let card = container(self.content()).style(theme::ringing);
         let place = container(opaque(unfold(0.0, card))).center_x(Fill);
         place.padding(Padding::ZERO.top(62)).into()
     }

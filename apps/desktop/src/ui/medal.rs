@@ -46,7 +46,7 @@ macro_rules! art {
 
 /// Tons mais escuros para o ícone e o nome no tema claro.
 fn ink(c: &theme::Colors, dark: Color, light: Color) -> Color {
-    if c.background == theme::colors_of(theme::Tone::Light).background { light } else { dark }
+    if c.is_dark() { dark } else { light }
 }
 
 /// Todas, na ordem em que aparecem para quem as dá.

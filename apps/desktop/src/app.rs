@@ -102,6 +102,7 @@ mod clips;
 mod computers;
 mod doors;
 mod drawing;
+mod dress;
 pub mod extra;
 mod faces;
 mod games;
@@ -153,6 +154,7 @@ pub use circle::{to_friend, to_other};
 pub use computers::Shown as Computers;
 pub use doors::DoorMessage;
 pub use drawing::{Drawing, DrawingMessage};
+pub use dress::{DressMessage, FLAVORS, OWN};
 use faces::Faces;
 pub use hosting::{Broken, Hosted, read_place};
 #[cfg(test)]
@@ -401,6 +403,8 @@ pub enum Message {
     },
     Language(Language),
     Theme(ThemeChoice),
+    /// Outras cores, e a letra.
+    Dress(DressMessage),
     SystemTheme(Mode),
     SoundsEnabled(bool),
     SoundsVolume(u8),
@@ -666,6 +670,8 @@ pub struct App {
     firewall_watch: Option<Instant>,
     /// Aberta para o Windows perguntar, e desde quando.
     firewall_ask: Option<(TcpListener, Instant)>,
+    /// As cores e a letra em uso.
+    dressed: dress::Dressed,
     speaking: Vec<PeerId>,
     /// Quem está na chamada e eu silenciei, só para mim.
     silenced: Vec<PeerId>,
@@ -1096,6 +1102,7 @@ impl App {
             keeping: vault::Keeping::default(),
             cinema: cinema::Cinema::default(),
             drawing: Drawing::default(),
+            dressed: dress::Dressed::default(),
             reach: Default::default(),
             code_offered: false,
             invites_vault: false,
@@ -1147,7 +1154,10 @@ impl App {
         }
     }
 
-    const fn tone(&self) -> Tone {
+    fn tone(&self) -> Tone {
+        if let Some(tone) = self.palette() {
+            return tone;
+        }
         match self.settings.interface.theme {
             ThemeChoice::Dark => Tone::Dark,
             ThemeChoice::Light => Tone::Light,
@@ -1160,6 +1170,7 @@ impl App {
     }
 
     pub fn theme(&self, _: window::Id) -> Theme {
+        theme::wear(self.tone());
         theme::new(self.tone())
     }
 
@@ -1185,6 +1196,7 @@ impl App {
         #[cfg(windows)]
         self.follow_bubble();
         self.follow_tray();
+        self.follow_dress();
         // A flutuante só existe durante a chamada.
         if !matches!(self.stage, Stage::Call(_))
             && let Some(float) = self.float.take()
@@ -1806,8 +1818,10 @@ impl App {
             }
             Message::Theme(theme) => {
                 self.settings.interface.theme = theme;
+                self.settings.interface.palette.clear();
                 self.persist();
             }
+            Message::Dress(message) => return self.change_look(message),
             Message::SystemTheme(mode) => self.system_dark = mode != Mode::Light,
             Message::SoundsEnabled(on) => {
                 self.settings.sounds.enabled = on;
@@ -5066,7 +5080,7 @@ impl App {
 
     /// O que cada janela mostra.
     pub fn window(&self, id: window::Id) -> Element<'_, Message> {
-        frame::settled(match &self.stage {
+        crate::ui::fonts::fresh(frame::settled(match &self.stage {
             Stage::Call(call) if self.float == Some(id) => Float {
                 nickname: &self.settings.interface.nickname,
                 portraits: &self.portraits,
@@ -5088,7 +5102,7 @@ impl App {
             // Está fechando.
             _ if self.main != Some(id) => iced::widget::space().into(),
             _ => self.view(),
-        })
+        }))
     }
 
     pub fn view(&self) -> Element<'_, Message> {
@@ -5227,7 +5241,10 @@ impl App {
                 t,
                 tab,
                 language: self.language,
-                theme: self.settings.interface.theme,
+                theme: self.palette().is_none().then_some(self.settings.interface.theme),
+                palette: self.palette(),
+                scheme: self.dressed.scheme.as_ref(),
+                font: &self.settings.interface.font,
                 nickname: &self.settings.interface.nickname,
                 portraits: &self.portraits,
                 bad_photo: self.bad_photo,
@@ -5483,6 +5500,7 @@ pub mod tests {
     use crate::chat::Recipient;
 
     pub fn app(name: &str) -> App {
+        crate::ui::fonts::begin();
         let mut settings = Settings::default();
         settings.interface.nickname = name.to_owned();
         settings.interface.terms = TERMS;

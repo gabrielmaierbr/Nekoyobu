@@ -114,7 +114,9 @@ impl Recent {
         all.sort_unstable();
         // Um quadro com a hora errada não pode levar todos os outros junto.
         let shift = *all.get(all.len() / 10)?;
-        let shown = |it: &Picture| u64::try_from(i128::from(it.captured_at) + shift).unwrap_or(0);
+        // Nenhum aparece depois do fim.
+        let shown =
+            |it: &Picture| u64::try_from(i128::from(it.captured_at) + shift).unwrap_or(0).min(now);
         // Se o tamanho da imagem mudou no meio, o vídeo começa daí: ele só tem um.
         let head = |it: &Picture| film::head(codec, &it.data);
         let last = self.pictures.iter().rev().find(|it| it.is_keyframe).and_then(head)?;

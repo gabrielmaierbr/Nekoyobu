@@ -10,6 +10,7 @@ const ICON: &[u8] = include_bytes!("../../../assets/brand/icone-64.png");
 
 pub fn run() -> iced::Result {
     motion::enable(nekoyobu_window::wants_animations());
+    fonts::wear("");
     let mut application = iced::daemon(App::open, App::handle, App::window)
         .title(App::title)
         .theme(App::theme)

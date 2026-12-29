@@ -137,6 +137,32 @@ where
     T: ToString + PartialEq + Clone + 'a,
     Message: Clone + 'a,
 {
+    choice(options, selected, iced::Shrink, on_select)
+}
+
+/// Com opções demais para a tela: a lista rola.
+pub fn long_select<'a, T, Message>(
+    options: Vec<T>,
+    selected: Option<T>,
+    on_select: impl Fn(T) -> Message + 'a,
+) -> Element<'a, Message>
+where
+    T: ToString + PartialEq + Clone + 'a,
+    Message: Clone + 'a,
+{
+    choice(options, selected, 320.into(), on_select)
+}
+
+fn choice<'a, T, Message>(
+    options: Vec<T>,
+    selected: Option<T>,
+    height: iced::Length,
+    on_select: impl Fn(T) -> Message + 'a,
+) -> Element<'a, Message>
+where
+    T: ToString + PartialEq + Clone + 'a,
+    Message: Clone + 'a,
+{
     let now = options.iter().position(|option| Some(option) == selected.as_ref());
     let all = options.clone();
     let on_select = std::rc::Rc::new(on_select);
@@ -144,6 +170,7 @@ where
     let list = pick_list(options, selected, move |option| pick(option))
         .style(theme::select)
         .menu_style(theme::menu)
+        .menu_height(height)
         .text_size(14)
         .padding(FIELD)
         .handle(pick_list::Handle::None)

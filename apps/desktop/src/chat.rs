@@ -424,6 +424,11 @@ impl Chat {
         (at.elapsed() < SHOWN).then_some((who, text))
     }
 
+    /// Desde quando ela está à vista, e por quanto tempo fica.
+    pub fn preview_time(&self) -> Option<(Instant, Duration)> {
+        self.preview.as_ref().map(|(.., at)| (*at, SHOWN))
+    }
+
     /// O painel abriu.
     pub fn read(&mut self) {
         (self.unread, self.preview) = (0, None);
