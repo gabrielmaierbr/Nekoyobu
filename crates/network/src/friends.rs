@@ -34,7 +34,7 @@ const TICK: Duration = Duration::from_millis(500);
 const BURST: f32 = 24.0;
 const PER_SECOND: f32 = 0.5;
 /// Consultas ao mesmo tempo.
-const MOST_ASKING: usize = 4;
+const MOST_ASKING: usize = 8;
 /// De quanto em quanto tempo procurar quem não respondeu. Quem chega avisa, então isto é só para
 /// o caso de um aviso se perder. Cada olhada gasta a cota do ponto de encontro.
 const LOOK_AGAIN: Duration = Duration::from_secs(2 * 60 * 60);

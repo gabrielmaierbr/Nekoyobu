@@ -698,7 +698,25 @@ impl Node {
                     if self.is_host() && self.network.refuses(key) {
                         self.turn_away(from);
                     }
+                    if let Some((hash, _)) = self.network.motions.of(key) {
+                        self.send(from, &Control::Have(hash));
+                    }
                     self.draw_near(from);
+                }
+            }
+            Control::Have(hash) => {
+                // Se ainda é a mesma, o que falta dela não precisa ir.
+                if self.network.motion.as_deref().is_some_and(|it| photo::hash(it) == hash)
+                    && let Some(peer) = self.peer(from)
+                {
+                    peer.leave_later(Vec::new(), photo::Kind::Photo);
+                    peer.send(&Control::Same);
+                }
+            }
+            Control::Same => {
+                let known = self.peer(from)?.identity.and_then(|key| self.network.motions.of(key));
+                if let (Some(peer), Some((_, motion))) = (self.peer(from), known) {
+                    (peer.motion, peer.arriving) = (Some(motion), photo::Arriving::default());
                 }
             }
             Control::Badge(badge) => {

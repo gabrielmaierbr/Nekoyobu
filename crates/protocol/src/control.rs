@@ -314,6 +314,10 @@ pub enum Control {
     Unlinked(Roster),
     /// Alguém pediu uma guardiã nova para a conta de quem recebe, ou desistiu. Desde a 0.32.0.
     Changing(Box<Change>),
+    /// Quem envia já tem esta foto animada, pelo resumo, de quem recebe. Desde a 0.33.0, como a de baixo.
+    Have(String),
+    /// Em resposta: ela ainda é a mesma, e não vai de novo.
+    Same,
     /// Sou o dono da sala e quero ser o anfitrião.
     Claim,
     /// O anfitrião vai passar a sala para `to`.
@@ -399,6 +403,8 @@ mod tests {
             Control::Identity { key: PublicKey([1; 32]), proof: vec![2; 64] },
             Control::Claim,
             Control::Near,
+            Control::Have("ab".repeat(32)),
+            Control::Same,
             Control::Ways(Ways { own: vec!["192.168.0.2:5".parse().unwrap()], ..Ways::default() }),
             Control::File(FileNote::Digest { number: 1, digest: [255; 32], signed: None }),
             Control::Camera(None),

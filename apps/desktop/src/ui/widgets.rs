@@ -437,6 +437,34 @@ pub fn scroll_list<'a, Message: 'a>(
     super::motion::glide(bar.width(Fill).height(Fill))
 }
 
+/// O texto que cabe nesta largura, medido com a letra de verdade, com reticências se faltar lugar.
+pub fn fitted(words: &str, (size, font): (f32, iced::Font), width: f32) -> String {
+    use iced::advanced::text::{self, Paragraph as _};
+    type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
+    let long = |words: &str| {
+        let line = Paragraph::with_text(text::Text {
+            content: words,
+            bounds: iced::Size::INFINITE,
+            size: size.into(),
+            line_height: text::LineHeight::default(),
+            font,
+            align_x: text::Alignment::Left,
+            align_y: iced::alignment::Vertical::Top,
+            shaping: text::Shaping::default(),
+            wrapping: Wrapping::None,
+        });
+        line.min_bounds().width
+    };
+    if long(words) <= width {
+        return words.to_owned();
+    }
+    // Metade a metade: um convite tem umas cem letras, e bastam sete medidas.
+    let ends: Vec<_> = words.char_indices().map(|(at, _)| at).collect();
+    let fits = |count: &usize| long(&format!("{}…", &words[..*count])) <= width;
+    let count = ends.partition_point(fits);
+    format!("{}…", &words[..ends[count.saturating_sub(1)]])
+}
+
 /// Até duas iniciais do nome.
 /// Contorno de quem fala, em volta das iniciais ou da foto.
 const EDGE: f32 = 2.0;

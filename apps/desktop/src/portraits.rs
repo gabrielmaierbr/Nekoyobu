@@ -119,6 +119,8 @@ pub struct Portraits {
     all: HashMap<Option<PeerId>, Portrait>,
     /// As dos membros dos servidores.
     members: HashMap<PublicKey, Portrait>,
+    /// As dos amigos, salvas da última vez. Paradas.
+    friends: HashMap<PublicKey, Portrait>,
     /// As imagens largas: sem chave, a minha. As outras, só enquanto o perfil está aberto.
     banners: HashMap<Option<PublicKey>, Portrait>,
     /// O efeito em volta da foto: de quem está na sala e, sem `PeerId`, o meu.
@@ -353,6 +355,15 @@ impl Portraits {
 
     pub fn set_member(&mut self, key: PublicKey, photo: Photo, motion: Photo) {
         put(&mut self.members, key, photo, motion, Shape::Square, self.is_resting);
+    }
+
+    pub fn set_friend(&mut self, key: PublicKey, photo: Photo) {
+        put(&mut self.friends, key, photo, None, Shape::Square, self.is_resting);
+    }
+
+    /// A última que se viu de um amigo.
+    pub fn of_friend(&self, key: PublicKey) -> Option<&Handle> {
+        self.friends.get(&key)?.shown.as_ref()
     }
 
     pub fn keep_members(&mut self, wants: impl Fn(&PublicKey) -> bool) {

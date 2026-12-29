@@ -4,7 +4,8 @@
 //! computadores, sem passar por ele. Se ele sair ou cair, outra pessoa assume. Uma única
 //! thread cuida de todas as conexões.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 mod band;
 mod claim;
@@ -190,6 +191,43 @@ pub struct Network {
     pub phrase: String,
     /// As insígnias que conheço, minhas e dos outros.
     pub medals: Medals,
+    /// As fotos animadas que já tenho de cada pessoa: ela não precisa mandar de novo.
+    pub motions: Motions,
+}
+
+/// Fotos animadas já conhecidas, pelo resumo de cada uma. Clonar compartilha a mesma lista.
+#[derive(Clone, Default)]
+pub struct Motions(Arc<Mutex<HashMap<PublicKey, Known>>>);
+
+/// O resumo e o arquivo.
+type Known = (String, Arc<[u8]>);
+
+impl std::fmt::Debug for Motions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Motions")
+    }
+}
+
+impl Motions {
+    fn all(&self) -> MutexGuard<'_, HashMap<PublicKey, Known>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn keep(&self, key: PublicKey, hash: String, motion: Arc<[u8]>) {
+        self.all().insert(key, (hash, motion));
+    }
+
+    pub fn forget(&self, key: PublicKey) {
+        self.all().remove(&key);
+    }
+
+    pub fn clear(&self) {
+        self.all().clear();
+    }
+
+    pub(crate) fn of(&self, key: PublicKey) -> Option<Known> {
+        self.all().get(&key).cloned()
+    }
 }
 
 impl Network {

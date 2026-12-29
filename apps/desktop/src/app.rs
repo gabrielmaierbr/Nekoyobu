@@ -117,6 +117,7 @@ mod keeper;
 pub use keeper::Waiting as NewCode;
 mod leaving;
 mod letters;
+mod likeness;
 mod lock;
 mod looks;
 mod managing;
@@ -672,6 +673,7 @@ pub struct App {
     firewall_ask: Option<(TcpListener, Instant)>,
     /// As cores e a letra em uso.
     dressed: dress::Dressed,
+    likenesses: likeness::Likenesses,
     speaking: Vec<PeerId>,
     /// Quem está na chamada e eu silenciei, só para mim.
     silenced: Vec<PeerId>,
@@ -1106,6 +1108,7 @@ impl App {
             cinema: cinema::Cinema::default(),
             drawing: Drawing::default(),
             dressed: dress::Dressed::default(),
+            likenesses: likeness::Likenesses::default(),
             reach: Default::default(),
             code_offered: false,
             invites_vault: false,
@@ -3674,6 +3677,7 @@ impl App {
             medals: self.portraits.medals.clone(),
             linked: self.computers.linked(),
             rosters: self.computers.rosters(),
+            motions: self.likenesses.motions.clone(),
         }
     }
 
@@ -4510,6 +4514,7 @@ impl App {
         self.follow_microphone();
         self.follow_glimpses();
         self.follow_faces();
+        self.follow_likenesses();
         self.talk.journal.stamp(false);
         self.circle.lives.values().for_each(|live| live.talk.journal.stamp(false));
         self.follow_portraits();

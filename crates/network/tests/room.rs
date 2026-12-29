@@ -1037,6 +1037,46 @@ fn person() -> Arc<Identity> {
     Arc::new(Identity::from_seed(&Identity::new_seed().unwrap()).unwrap())
 }
 
+/// Quem já tem a foto animada de alguém não a recebe de novo, a não ser que ela tenha mudado.
+#[test]
+fn a_moving_picture_already_known_does_not_travel_again() {
+    use aws_lc_rs::digest::{SHA256, digest};
+    let (leo, ana, bia) = (person(), person(), person());
+    let motion: Arc<[u8]> = vec![9; MOST_MOTION].into();
+    let hash: String =
+        digest(&SHA256, &motion).as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
+    let me = |who: &Arc<Identity>| Network { identity: Some(who.clone()), ..network() };
+    let his = Network {
+        photo: Some([0xFF, 0xD8, 0xFF, 1].into()),
+        motion: Some(motion.clone()),
+        ..me(&leo)
+    };
+    let host = Friend::new(|sinks| Room::host("Leo", "Sala", (false, false), his, sinks).unwrap());
+    // O arquivo de mentira mostra que foi o dela que valeu, e não um que veio pela rede.
+    let (hers, old): (Arc<[u8]>, Arc<[u8]>) = (vec![1; 9].into(), vec![2; 9].into());
+    let knows = |who, hash: &str, data: &Arc<[u8]>| {
+        let network = me(who);
+        network.motions.keep(leo.key(), hash.to_owned(), data.clone());
+        network
+    };
+    let join = |name: &'static str, network| {
+        let invite = host.invite();
+        Friend::new(|sinks| Room::join(invite, name, (false, false), network, sinks))
+    };
+    let sees = |friend: &Friend| {
+        until("foto animada", || {
+            let people = friend.room.snapshot().people;
+            people.iter().find(|it| it.name == "Leo")?.motion.clone()
+        })
+    };
+    let ana = join("Ana", knows(&ana, &hash, &hers));
+    assert_eq!(sees(&ana), hers);
+    let bia = join("Bia", knows(&bia, &"ab".repeat(32), &old));
+    assert_eq!(sees(&bia), motion, "a que ela tinha é velha");
+    thread::sleep(Duration::from_millis(800));
+    assert_eq!(sees(&ana), hers, "nada chega depois por cima");
+}
+
 /// Com a aprovação ligada, só espera quem o anfitrião não conhece.
 #[test]
 fn known_people_come_in_and_strangers_wait() {

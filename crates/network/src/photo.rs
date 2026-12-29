@@ -86,6 +86,12 @@ impl Arriving {
     }
 }
 
+/// O resumo de um arquivo.
+pub fn hash(data: &[u8]) -> String {
+    let hash = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, data);
+    hash.as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// Vazio quando não há, ou passa do tamanho.
 pub fn write(photo: &Photo, most: usize) -> String {
     let photo = photo.as_ref().filter(|photo| photo.len() <= most);
