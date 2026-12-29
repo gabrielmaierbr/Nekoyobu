@@ -285,6 +285,30 @@ fn an_unlinked_computer_is_nobody_to_the_friends() {
     until(&mut [&mut main, &mut leo], "o principal continua", together);
 }
 
+/// Retomar a conta antes de saber que a conversa antiga acabou: o amigo é procurado assim que ela cai.
+#[test]
+fn taking_back_the_account_right_away_finds_the_friends() {
+    let server = Server::start();
+    let (mut main, mut leo) = pair(&[&server]);
+    let mut other = Friend::new("Ana", &[&server]);
+    other.quit(false);
+    other.identity = main.identity.clone();
+    other.book.clone_from(&main.book);
+    other.open();
+    until(&mut [&mut other, &mut leo], "no outro", together);
+    // O fim da conversa já chegou, mas este computador ainda não o leu.
+    main.desk.as_ref().unwrap().claim();
+    let limit = Instant::now() + Duration::from_secs(20);
+    while !other.elsewhere {
+        assert!(Instant::now() < limit, "o outro não soube");
+        other.follow();
+        leo.follow();
+        thread::sleep(Duration::from_millis(10));
+    }
+    thread::sleep(Duration::from_secs(1));
+    until(&mut [&mut main, &mut leo, &mut other], "de volta", together);
+}
+
 /// O pedido espera por quem está fora, chega uma vez só, e a resposta também.
 #[test]
 fn a_request_waits_for_whoever_is_away() {

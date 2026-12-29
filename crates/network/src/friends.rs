@@ -298,6 +298,7 @@ impl Friends {
             absent: HashMap::new(),
             links: HashMap::new(),
             last_link: 0,
+            stale: 0,
             asking: 0,
             allowance: (BURST, Instant::now()),
             swept: None,
@@ -394,6 +395,9 @@ struct Desk {
     absent: HashMap<PublicKey, usize>,
     links: HashMap<PublicKey, Link>,
     last_link: u64,
+    /// A última conversa de antes de eu tomar a conta de volta. O amigo já pode tê-la trocado pela
+    /// do outro computador, e o fim dela ainda não ter chegado aqui.
+    stale: u64,
     asking: usize,
     /// Consultas que ainda cabem, e quando a conta foi feita.
     allowance: (f32, Instant),
@@ -479,6 +483,7 @@ impl Desk {
                 // O relógio do outro computador pode estar adiantado.
                 self.epoch = newest_epoch().max(self.epoch + 3600);
                 (self.reopen, self.swept) = (None, None);
+                self.stale = self.last_link;
                 if std::mem::take(&mut self.is_elsewhere) {
                     let _ = self.events.send(FriendEvent::Elsewhere(false));
                 }
@@ -493,7 +498,11 @@ impl Desk {
                 if connected || farewell {
                     self.falls.remove(&key);
                 }
-                let wait = if farewell { LOOK_AGAIN } else { self.fall(key) };
+                let wait = match farewell {
+                    true if link <= self.stale => Duration::ZERO,
+                    true => LOOK_AGAIN,
+                    false => self.fall(key),
+                };
                 if self.is_friend(key) {
                     self.due.insert(Target::Friend(key), now + wait);
                 }
