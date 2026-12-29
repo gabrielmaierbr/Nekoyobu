@@ -6514,6 +6514,9 @@ fn photos() {
     let (main, guest) = (computers(true), computers(false));
     let of = |t, computers| Preferences { computers, ..page(t, &Carry::Idle) };
     photo("computadores", true, TALL, of(pt, &main).view());
+    let waiting = crate::app::NewCode { days: 6, is_mine: true, is_doubtful: false };
+    let asked = crate::app::Computers { waiting: Some(waiting), ..main.clone() };
+    photo("computadores-codigo-novo", true, TALL, of(pt, &asked).view());
     photo("computadores-outro-es", false, TALL, of(es, &guest).view());
     let over = Some((nekoyobu_window::Corner::TopRight, 70));
     for (name, t, size) in [

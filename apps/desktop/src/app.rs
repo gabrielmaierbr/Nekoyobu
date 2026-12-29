@@ -112,6 +112,8 @@ mod hosting;
 mod hubs;
 pub mod justice;
 mod keeper;
+#[cfg(test)]
+pub use keeper::Waiting as NewCode;
 mod leaving;
 mod letters;
 mod lock;
