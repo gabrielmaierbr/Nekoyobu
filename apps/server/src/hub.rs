@@ -15,7 +15,7 @@ use nekoyobu_hub::{
     Apart, Ask, Bell, Category, Channel, Circles, Deed, Doing, Edit, Face, Glimpse, Grade, Guard,
     Invitation, Letter, Likeness, Limits, LinkPreview, MOST_COUNTED, Mode, Music, Named, Penalty,
     Piece, Poll, Post, Power, Proposal, Reaction, Refusal, Report, Result, Role, Rules, Said,
-    Setup, Sign, Sound, Switch, Tell, Trouble, VoiceChannel, clean_title, is_pin, sha256,
+    Setup, Sign, Sound, Space, Switch, Tell, Trouble, VoiceChannel, clean_title, is_pin, sha256,
 };
 use nekoyobu_protocol::{
     Badge, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text, group_letters,
@@ -31,7 +31,6 @@ use crate::store::{CircleWish, Gone, Kind, Standing, Store};
 
 /// Um arquivo mandado e ainda não citado espera por este tempo.
 const PATIENCE: u64 = 3600 * 1000;
-const MOST_CHANNELS: usize = 50;
 /// Quantos podem esperar ao mesmo tempo. Sem limite, um estranho encheria o banco.
 const MOST_WAITING: usize = 100;
 /// Diferença aceita entre o relógio de quem escreve e o do servidor.
@@ -42,6 +41,12 @@ const CODE: &str = "codigo";
 /// "1" quando os poderes só valem com a segunda verificação.
 const STRICT: &str = "exigir-verificacao";
 const RADIO: &str = "radio";
+/// O que está marcado como +18, e o que o dono escolheu para os arquivos, em bytes.
+const ADULT: &str = "adultos";
+const MOST_FILE: &str = "arquivo";
+const MOST_TOTAL: &str = "espaco";
+/// O menor limite: 1 MB. Com menos, nem uma foto caberia.
+const LEAST_SPACE: u64 = 1 << 20;
 /// "1" quando é preciso aceitar quem chega. Sem isto, vale o que está em `servidor.toml`.
 const APPROVAL: &str = "aprovacao";
 
@@ -52,13 +57,10 @@ const PIN_ROUNDS: NonZeroU32 = NonZeroU32::new(200_000).unwrap();
 const LOCKED: Duration = Duration::from_secs(15 * 60);
 const SPARE: usize = 8;
 
-const MOST_VOICES: usize = 20;
 /// Por canal.
 const MOST_PINS: usize = 50;
 /// Entre dois sons do grupo, da mesma pessoa.
 const BETWEEN_SOUNDS: Duration = Duration::from_millis(1500);
-const MOST_GRADES: usize = 30;
-const MOST_BOTS: usize = 20;
 /// Seis horas, em milésimos.
 const LONGEST_MUSIC: u64 = 6 * 3600 * 1000;
 /// Entre duas imagens paradas da mesma transmissão. O programa manda bem menos que isto.
@@ -103,7 +105,8 @@ pub struct Hub {
     pub store: Mutex<Store>,
     pub files: Files,
     pub key: PublicKey,
-    pub limits: Limits,
+    /// O que quem hospeda escreveu em `servidor.toml`.
+    setup: Setup,
     /// O que ainda está chegando, para dois arquivos não passarem juntos do limite.
     pub arriving: Mutex<u64>,
     pub is_closed: Flag,
@@ -219,7 +222,7 @@ impl Hub {
             store: Mutex::new(store),
             files: Files::open(folder)?,
             key: setup.key().ok_or("sem chave")?.public(),
-            limits: setup.limits(),
+            setup: setup.clone(),
             arriving: Mutex::new(0),
             is_closed: Flag::new(false),
             approval: setup.approval,
@@ -335,6 +338,94 @@ impl Hub {
         let chosen = store.fact(RADIO).ok().flatten().and_then(|it| it.parse().ok());
         let exists = |id: &i64| store.channels().is_ok_and(|all| all.iter().any(|it| it.id == *id));
         chosen.filter(exists).unwrap_or(0)
+    }
+
+    pub const fn most_people(&self) -> usize {
+        self.setup.most_people
+    }
+
+    /// Um que o programa hospeda, no computador do próprio dono: ninguém mais põe limites nele.
+    fn is_mine(&self) -> bool {
+        self.is_inside && self.setup.home != Some(false)
+    }
+
+    /// Até onde o dono pode ir com o espaço. No computador de alguém, até onde o disco der: o que já se
+    /// usou, e o que está livre.
+    fn most_space(&self, used: u64, free: Option<u64>) -> Limits {
+        let setup = self.setup.limits();
+        if !self.is_mine() {
+            return setup;
+        }
+        let total = free.map_or(u64::MAX, |free| used.saturating_add(free)).max(setup.total);
+        Limits { file: total, total, used }
+    }
+
+    /// O espaço dos arquivos, como está agora.
+    pub fn limits(&self) -> Limits {
+        let store = lock(&self.store);
+        let setup = self.setup.limits();
+        let chosen = |name| store.fact(name).ok().flatten().and_then(|it| it.parse::<u64>().ok());
+        let (mut file, mut total) =
+            (chosen(MOST_FILE).unwrap_or(setup.file), chosen(MOST_TOTAL).unwrap_or(setup.total));
+        if !self.is_mine() {
+            // Quem hospeda pode ter diminuído depois.
+            (file, total) = (file.min(setup.file), total.min(setup.total));
+        }
+        Limits { file, total, used: store.used().unwrap_or(0) }
+    }
+
+    fn set_limits(&self, key: PublicKey, limits: Limits) -> Answer {
+        let used = lock(&self.store).used().map_err(broken)?;
+        let most = self.most_space(used, self.files.free());
+        let total = limits.total.clamp(LEAST_SPACE, most.total.max(LEAST_SPACE));
+        let file = limits.file.clamp(LEAST_SPACE, most.file.max(LEAST_SPACE)).min(total);
+        let store = lock(&self.store);
+        store.set_fact(MOST_FILE, &file.to_string()).map_err(broken)?;
+        store.set_fact(MOST_TOTAL, &total.to_string()).map_err(broken)?;
+        drop(store);
+        self.note(key, &Deed::Limited { file, total });
+        self.show_rules(|_| true);
+        Ok(())
+    }
+
+    /// O que está marcado como +18, com quem pode ver cada um. O que foi apagado não conta.
+    fn adult(&self) -> Vec<(Sign, Option<Door>)> {
+        let store = lock(&self.store);
+        let all = store.fact(ADULT).ok().flatten();
+        let all: Vec<Sign> = all.and_then(|it| serde_json::from_str(&it).ok()).unwrap_or_default();
+        let texts = store.channels().unwrap_or_default();
+        let voices = store.voices().unwrap_or_default();
+        let door = |of: Sign| match of {
+            Sign::Server => Some((of, None)),
+            Sign::Text(id) => {
+                texts.iter().find(|it| it.id == id)?;
+                Some((of, Some(store.door(Kind::Text, id).ok()?)))
+            }
+            Sign::Voice(id) => {
+                voices.iter().find(|it| it.id == id)?;
+                Some((of, Some(store.door(Kind::Voice, id).ok()?)))
+            }
+        };
+        all.into_iter().filter_map(door).collect()
+    }
+
+    fn mark_adult(&self, key: PublicKey, of: Sign, on: bool) -> Answer {
+        let mut all: Vec<_> = self.adult().into_iter().map(|it| it.0).collect();
+        if all.contains(&of) == on {
+            return Ok(());
+        }
+        all.retain(|it| *it != of);
+        all.extend(on.then_some(of));
+        let all = serde_json::to_string(&all).map_err(|_| Trouble::Broken)?;
+        lock(&self.store).set_fact(ADULT, &all).map_err(broken)?;
+        let place = match of {
+            Sign::Server => None,
+            Sign::Text(id) => Some(self.place(id)),
+            Sign::Voice(id) => Some(self.voice_name(id)),
+        };
+        self.note(key, &Deed::Adult { place, on });
+        self.show_rules(|_| true);
+        Ok(())
     }
 
     pub fn is_guarded(&self, key: PublicKey) -> bool {
@@ -807,6 +898,9 @@ impl Hub {
         let (relay, strict) = (self.switch.is_some(), self.is_strict());
         let guarded = lock(&self.store).guarded().unwrap_or_default();
         let radio = Some(self.radio_room());
+        let adult = self.adult();
+        let (limits, free) = (self.limits(), self.files.free());
+        let rights = self.rights();
         for (key, _) in self.inside().into_iter().filter(|(key, _)| wants(*key)) {
             for knows in [true, false] {
                 // Com o repasse, ninguém vê o IP de ninguém. Não é uma escolha: quem pudesse desligar
@@ -814,7 +908,27 @@ impl Hub {
                 // reserva. Um programa de antes da 0.21.0 não prometeu isso a quem o usa: continua
                 // escondido.
                 let hidden = relay && !(self.is_home && knows);
-                let rules = Rules { relay, hidden, strict, guarded: guarded.contains(&key), radio };
+                let mine = rights.iter().find(|it| it.key == key);
+                let sees = |door: &Option<Door>| {
+                    let is_seen = |it: &Rights| door.as_ref().is_none_or(|door| it.sees(door));
+                    mine.is_some_and(is_seen)
+                };
+                let is_owner = mine.is_some_and(|it| it.role == Role::Owner);
+                let rules = Rules {
+                    relay,
+                    hidden,
+                    strict,
+                    guarded: guarded.contains(&key),
+                    radio,
+                    adult: Some(
+                        adult.iter().filter(|(_, door)| sees(door)).map(|(of, _)| *of).collect(),
+                    ),
+                    space: Some(Space {
+                        limits,
+                        most: is_owner.then(|| self.most_space(limits.used, free)),
+                        free: free.filter(|_| is_owner),
+                    }),
+                };
                 self.tell_seats(&Tell::Rules(rules), |seat| {
                     seat.key == key && (seat.level > 5) == knows
                 });
@@ -871,14 +985,13 @@ impl Hub {
         let server = self.name();
         let rights = self.rights_of(key).ok_or(Trouble::NotAllowed)?;
         let channels = self.channels_of(&rights, knows)?;
-        let used = lock(&self.store).used().map_err(broken)?;
-        let (role, limits) = (rights.role, Limits { used, ..self.limits });
+        let (role, limits) = (rights.role, self.limits());
         let version = env!("CARGO_PKG_VERSION").to_owned();
         Ok(Tell::Welcome { server, role, limits, channels, version })
     }
 
     fn show_channels(&self) -> Answer {
-        let _turn = lock(&self.turn);
+        let turn = lock(&self.turn);
         for rights in self.rights() {
             for knows in [true, false] {
                 let tell = Tell::Channels(self.channels_of(&rights, knows)?);
@@ -886,6 +999,9 @@ impl Hub {
             }
         }
         self.show_circles();
+        drop(turn);
+        // Quem passou a ver um canal também fica sabendo se ele é +18.
+        self.show_rules(|_| true);
         Ok(())
     }
 
@@ -1751,7 +1867,7 @@ impl Hub {
                 let name = title(&name)?;
                 let store = lock(&self.store);
                 let bots = store.members(false).map_err(broken)?;
-                if bots.iter().filter(|it| it.made).count() >= MOST_BOTS {
+                if bots.iter().filter(|it| it.made).count() >= self.setup.most_bots {
                     return Err(Trouble::Full);
                 }
                 if store.standing(bot).map_err(broken)?.is_some() {
@@ -1877,7 +1993,7 @@ impl Hub {
                 can(Power::Channels)?;
                 let name = title(&name)?;
                 let store = lock(&self.store);
-                if store.channels().map_err(broken)?.len() >= MOST_CHANNELS {
+                if store.channels().map_err(broken)?.len() >= self.setup.most_channels {
                     return Err(Trouble::Full);
                 }
                 store.add_channel(&name).map_err(broken)?;
@@ -1937,7 +2053,6 @@ impl Hub {
                 self.note(key, &Deed::ChannelGone { place });
                 self.show_signs(|_| true);
                 self.show_channels()?;
-                self.show_rules(|_| true);
                 self.drop_loose();
             }
             Ask::MoveChannel { id, before } => {
@@ -1998,7 +2113,7 @@ impl Hub {
                 can(Power::Channels)?;
                 let name = title(&name)?;
                 let store = lock(&self.store);
-                if store.voices().map_err(broken)?.len() >= MOST_VOICES {
+                if store.voices().map_err(broken)?.len() >= self.setup.most_voices {
                     return Err(Trouble::Full);
                 }
                 let secret = || random_secret().map_err(|_| Trouble::Broken);
@@ -2031,7 +2146,7 @@ impl Hub {
                 let name = title(&name)?;
                 let store = lock(&self.store);
                 let known = store.grades().map_err(broken)?.len();
-                if known >= MOST_GRADES {
+                if known >= self.setup.most_grades {
                     return Err(Trouble::Full);
                 }
                 let color = u8::try_from(known).unwrap_or(0) % Grade::COLORS;
@@ -2155,6 +2270,26 @@ impl Hub {
                 lock(&self.store).set_fact(RADIO, &chosen).map_err(broken)?;
                 self.note(key, &Deed::RadioRoom { place });
                 self.show_rules(|_| true);
+            }
+            Ask::Adult { of, on } => {
+                match of {
+                    Sign::Server => needs(Role::Admin)?,
+                    Sign::Text(id) | Sign::Voice(id) => {
+                        can(Power::Channels)?;
+                        let is_text = matches!(of, Sign::Text(_));
+                        let kind = if is_text { Kind::Text } else { Kind::Voice };
+                        sees(kind, id)?;
+                        self.has_channel(kind, id)?;
+                    }
+                }
+                self.mark_adult(key, of, on)?;
+            }
+            Ask::Space(limits) => {
+                needs(Role::Owner)?;
+                match limits {
+                    Some(limits) => self.set_limits(key, limits)?,
+                    None => self.show_rules(|it| it == key),
+                }
             }
             Ask::Guard { secret, code } => {
                 let device = lock(&self.seats).get(&seat).map(|seat| seat.device.clone());

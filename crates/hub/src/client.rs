@@ -698,7 +698,12 @@ impl Worker {
             Tell::Signs(signs) => state.signs = signs,
             Tell::Banned(banned) => state.banned = banned,
             Tell::Approval(on) => state.approval = Some(on),
-            Tell::Rules(rules) => state.rules = Some(rules),
+            Tell::Rules(rules) => {
+                if let Some(space) = &rules.space {
+                    state.limits = Some(space.limits);
+                }
+                state.rules = Some(rules);
+            }
             Tell::Guarded { server } => (state.phase, state.server) = (Phase::Guarded, server),
             Tell::Spare(spare) => state.spare = spare,
             Tell::Log { all, more } => {

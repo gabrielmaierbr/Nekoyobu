@@ -7,6 +7,8 @@ mod names;
 mod outgoing;
 mod space;
 
+pub use space::free as free_space;
+
 use std::fmt;
 
 pub use incoming::{Progress, Writer};

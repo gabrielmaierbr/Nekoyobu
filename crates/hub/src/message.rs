@@ -618,7 +618,7 @@ impl Said {
 }
 
 /// O que vale no servidor, para esta pessoa.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Rules {
     /// O servidor consegue levar a voz.
@@ -633,9 +633,28 @@ pub struct Rules {
     /// O único canal de texto em que a rádio atende. Zero: qualquer um. `None` em um servidor de antes
     /// da 0.31.0, que não deixa escolher.
     pub radio: Option<i64>,
+    /// O que pode ser impróprio para menores: o servidor inteiro, ou estes canais. Só vêm os que esta
+    /// pessoa vê. `None` em um servidor de antes da 0.32.0, como o de baixo.
+    pub adult: Option<Vec<Sign>>,
+    pub space: Option<Space>,
+}
+
+/// O lugar dos arquivos.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Space {
+    pub limits: Limits,
+    /// Até onde o dono pode ir. Só ele fica sabendo disto, como do de baixo.
+    pub most: Option<Limits>,
+    /// Quanto o disco ainda tem livre.
+    pub free: Option<u64>,
 }
 
 impl Rules {
+    /// Se isto, ou o servidor inteiro, pode ser impróprio para menores.
+    pub fn is_adult(&self, of: Sign) -> bool {
+        self.adult.as_ref().is_some_and(|all| all.contains(&of) || all.contains(&Sign::Server))
+    }
+
     /// O canal da rádio, se alguém escolheu um.
     pub fn radio_room(&self) -> Option<i64> {
         self.radio.filter(|id| *id != 0)
@@ -827,6 +846,16 @@ pub enum Deed {
     /// O canal em que a rádio atende. `None`: qualquer um.
     RadioRoom {
         place: Option<String>,
+    },
+    /// Marcou um canal, ou o servidor inteiro, como +18, ou tirou a marca.
+    Adult {
+        place: Option<String>,
+        on: bool,
+    },
+    /// O espaço dos arquivos, em bytes.
+    Limited {
+        file: u64,
+        total: u64,
     },
     /// Mudou as regras do servidor.
     Ordered,
@@ -1045,6 +1074,14 @@ pub enum Ask {
     Strict(bool),
     /// Em que canal de texto a rádio atende. `None`: em qualquer um. Desde a 0.31.0.
     RadioRoom(Option<i64>),
+    /// O conteúdo daqui pode ser impróprio para menores, ou deixou de ser. Desde a 0.32.0, como o de
+    /// baixo.
+    Adult {
+        of: Sign,
+        on: bool,
+    },
+    /// O espaço dos arquivos, em bytes. Só o dono. Sem nada, só conta de novo quanto já se usou.
+    Space(Option<Limits>),
     /// Liga a minha segunda verificação: o segredo, e um código que prova que o autenticador o tem.
     Guard {
         secret: String,
@@ -1218,7 +1255,7 @@ pub enum Ask {
 }
 
 /// O que cabe neste servidor, em bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Limits {
     pub file: u64,
     pub total: u64,

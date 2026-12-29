@@ -2982,6 +2982,7 @@ dependencies = [
  "brand",
  "nekoyobu-hub",
  "nekoyobu-protocol",
+ "nekoyobu-transfer",
  "nekoyobu-updater",
  "ogg",
  "rusqlite",

@@ -31,7 +31,7 @@ pub use line::{Bell, Line, Packet, accept, connect};
 pub use message::{
     Access, Ask, Attached, Channel, Deed, Doing, Edit, Face, Glimpse, Grade, Hello, Letter,
     Likeness, Limits, LinkPreview, MOST_COUNTED, Member, Mode, Named, Post, Power, Purpose, Record,
-    Refusal, Role, Rules, Said, Sign, Tell, Trouble, VERSION, VoiceChannel, clean_title,
+    Refusal, Role, Rules, Said, Sign, Space, Tell, Trouble, VERSION, VoiceChannel, clean_title,
 };
 
 pub use more::{BotKey, Invitation, Music, Piece, Rest, Sleeve, Stream, Verse};

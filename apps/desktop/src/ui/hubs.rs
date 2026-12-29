@@ -393,7 +393,8 @@ pub fn text_room<'a>(
     let hushed = is_quiet.then(|| super::icons::icon(Icon::BellOff, 13.0, |c| c.secondary));
     let line = row![].push(grip(is_free));
     let line = line.push(name.wrapping(text::Wrapping::None).width(Fill));
-    let line = line.push(mode).push(lock).push(hushed).spacing(6);
+    let age = super::adult::tag(super::adult::is_marked(live, Sign::Text(channel.id)));
+    let line = line.push(age).push(mode).push(lock).push(hushed).spacing(6);
     let of = Sign::Text(channel.id);
     let row = view.entry(live, of, line.align_y(Center), is_shown);
     let open = send(HubMessage::OpenChannel(index, channel.id));
@@ -479,6 +480,7 @@ impl<'a> HubView<'a> {
             HubDialog::Restore => self.restore(),
             HubDialog::Report(id) => self.report(id),
             HubDialog::Pin(index, of) => self.pin_dialog(index, of),
+            HubDialog::Adult(index, of, voice) => self.age_dialog(index, of, voice),
             HubDialog::Circle(of) => self.circle_dialog(of),
             HubDialog::Invite => self.invite_dialog(),
             HubDialog::Bot => self.bot_dialog(),
@@ -541,8 +543,23 @@ impl<'a> HubView<'a> {
         let choose = choose.on_press(send(HubMessage::ChooseFolder));
         let ready = action(t.use_folder, Kind::Primary, theme::LARGE)
             .on_press_maybe(folder.map(|_| send(HubMessage::Host)));
-        let fields = column![place, choose, caption(t.folder_note)].spacing(10);
+        let space = self.host_space();
+        let fields = column![place, choose, caption(t.folder_note)].push(space).spacing(10);
         column![title(t.host_where), fields, footer(self.cancel(), ready)].spacing(20).into()
+    }
+
+    /// Quanto um servidor que vai começar aqui pode ocupar. Os que já têm dados mudam em Gerenciar.
+    fn host_space(self) -> Option<Element<'a, Message>> {
+        const ALL: [u64; 8] = [5, 10, 20, 50, 100, 200, 500, 1000];
+        let Some(HubPage::Talk(index) | HubPage::Manage(index)) = self.hubs.page else {
+            return None;
+        };
+        self.servers.get(index).filter(|it| it.folder.is_none())?;
+        let now = self.hubs.host_space.unwrap_or(nekoyobu_hub::Setup::default().total_gb);
+        let name = |it: &u64| super::files::round_size(it << 30, self.t);
+        let pick = |it| send(HubMessage::HostSpace(Some(it)));
+        let list = super::manage::choose(ALL, now, name, pick);
+        Some(field(self.t.hub.space_total, list).into())
     }
 
     fn enter(self) -> Element<'a, Message> {
@@ -804,6 +821,8 @@ impl<'a> HubView<'a> {
         let photo = live.state.key.and_then(|key| self.portraits.of_member(key));
         let face = avatar(&saved.name, index + 1, 32.0, Voice::Quiet, photo);
         let edge = container(space()).width(1).height(30).style(theme::plain(|c| c.strong_edge));
+        let age = super::adult::tag(super::adult::is_marked(live, Sign::Server));
+        let name = row![name].push(age).spacing(8).align_y(Center);
         let words = column![name, below.wrapping(text::Wrapping::None)];
         who_block(row![edge, face, words].spacing(12))
     }
@@ -906,7 +925,9 @@ impl<'a> HubView<'a> {
         let channel = live.channel.and_then(|id| live.state.channel(id));
         let name = channel.map(|channel| self.room_head(live, channel, is_roomy));
         let locked = channel.filter(|it| it.locked == Some(true) && live.state.found.is_none());
-        let words = match locked.and_then(|it| self.pin_page(live, it.id)) {
+        let age = channel.filter(|_| live.state.found.is_none());
+        let age = age.and_then(|it| self.age_page(saved, live, Sign::Text(it.id)));
+        let words = match age.or_else(|| locked.and_then(|it| self.pin_page(live, it.id))) {
             Some(page) => block(column![].push(name).push(page)),
             None => {
                 // Trocar de canal troca só a conversa: o campo de escrever não se mexe.
@@ -1229,7 +1250,9 @@ impl<'a> HubView<'a> {
         let line = row![].push(grip(is_free)).spacing(6);
         let line = line.push(super::icons::icon(Icon::Sound, 14.0, color)).push(name);
         let lock = lock(voice.access.as_ref(), voice.circle.as_ref(), voice.locked);
-        let line = line.push(lock);
+        let live = self.hubs.lives.get(index);
+        let age = live.is_some_and(|live| super::adult::is_marked(live, Sign::Voice(voice.id)));
+        let line = line.push(super::adult::tag(age)).push(lock);
         let talk = voice.talk.as_ref();
         let known = self.servers.get(index).zip(self.hubs.lives.get(index));
         let count = talk.zip(known).map_or((0, 0), |(talk, (saved, live))| {
@@ -1470,7 +1493,11 @@ impl<'a> HubView<'a> {
             if self.hubs.sifting.gallery.is_some() {
                 return self.gallery(live);
             }
-            let rows = found.iter().enumerate().map(|(at, said)| {
+            // O que ainda não confirmei poder ver também não aparece na busca.
+            let is_seen = |said: &&Said| {
+                crate::app::adult::missing(saved, live, Sign::Text(said.post.channel)).is_none()
+            };
+            let rows = found.iter().filter(is_seen).enumerate().map(|(at, said)| {
                 let channel = live.state.channel(said.post.channel);
                 let turn =
                     Turn { follows: false, is_last: true, widest: chat::widest(chat::WIDEST) };

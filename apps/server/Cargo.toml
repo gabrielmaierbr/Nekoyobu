@@ -18,6 +18,7 @@ brand = { path = "../../crates/brand" }
 aws-lc-rs = { version = "1", default-features = false }
 nekoyobu-hub = { path = "../../crates/hub" }
 nekoyobu-protocol = { path = "../../crates/protocol" }
+nekoyobu-transfer = { path = "../../crates/transfer" }
 nekoyobu-updater = { path = "../../crates/updater" }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 ogg = { path = "../../crates/ogg" }

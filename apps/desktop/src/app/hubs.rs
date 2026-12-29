@@ -56,6 +56,12 @@ const UPDATE_BAT: &str = include_str!("../../../server/docker/atualizar.bat");
 pub enum HubMessage {
     /// Vai para esta página, ou de volta ao início.
     Go(Option<HubPage>),
+    /// O que é +18.
+    Adult(super::adult::AdultMessage),
+    /// O espaço dos arquivos do servidor à vista. Sem nada, só pergunta de novo quanto se usou.
+    Space(Option<nekoyobu_hub::Limits>),
+    /// E de um que vai começar aqui, em GB.
+    HostSpace(Option<u64>),
     /// Abre ou fecha a busca da conversa, dos canais e dos membros.
     Searches(bool),
     SeekRoom(Option<String>),
@@ -282,6 +288,8 @@ pub enum HubDialog {
     CarryLive(usize, PublicKey, i64),
     /// O PIN deste canal, para entrar nele.
     Pin(usize, Sign),
+    /// O que há aqui é +18: confirma, e entra neste canal de voz.
+    Adult(usize, Sign, i64),
     /// Quem vai ver este canal do servidor à vista.
     Circle(Sign),
     /// Um convite novo, e um bot novo, no servidor à vista.
@@ -413,6 +421,8 @@ pub struct Guarding {
 pub struct Hubs {
     /// Na mesma ordem da lista salva.
     pub lives: Vec<Live>,
+    /// O espaço escolhido para um servidor que vai começar aqui, em GB.
+    pub host_space: Option<u64>,
     pub glimpses: super::glimpses::Glimpses,
     pub justice: super::justice::Justice,
     pub page: Option<HubPage>,
@@ -1074,6 +1084,7 @@ impl App {
                     // Com a pasta sumida, a certa é a pessoa que sabe.
                     let saved = saved.filter(|it| !self.hubs.broken.contains_key(&it.key));
                     self.hubs.folder = saved.and_then(|saved| self.folder_for(saved, None));
+                    self.hubs.host_space = None;
                 } else if before != Some(HubDialog::Host) {
                     (self.hubs.name, self.hubs.address) = Default::default();
                     self.hubs.code.clear();
@@ -1101,6 +1112,9 @@ impl App {
                     _ => {}
                 }
             }
+            HubMessage::Adult(message) => return self.adult(message),
+            HubMessage::Space(limits) => ask(self, Ask::Space(limits)),
+            HubMessage::HostSpace(gigas) => self.hubs.host_space = gigas,
             HubMessage::Go(page) => {
                 self.hubs.dialog = None;
                 // Para ver outra coisa, a chamada dá lugar. Em cima da conversa, só se a pessoa puser.
@@ -1237,6 +1251,15 @@ impl App {
                     return Task::none();
                 }
                 (self.hubs.dialog, self.hubs.folder) = (None, None);
+                // De um que ainda vai começar, o espaço é o que a pessoa escolheu.
+                if let (Some(index), Some(gigas), false) =
+                    (shown, self.hubs.host_space.take(), plan.has_data())
+                    && let Some(mut setup) = self.setup_of(index)
+                {
+                    setup.total_gb = gigas;
+                    self.settings.servers[index].setup = setup.text();
+                    self.persist();
+                }
                 // Parado, nada se escreve na pasta antiga enquanto ela é copiada.
                 self.hubs.hosted.remove(&plan.key);
                 self.hubs.moving = Some(plan.key.clone());
@@ -1516,6 +1539,7 @@ impl App {
                     return self.hub(HubMessage::JoinVoice(index, id));
                 }
             }
+            HubMessage::JoinVoice(index, id) if self.asks_age(index, id) => {}
             HubMessage::JoinVoice(index, id)
                 if self.cautions_voice(index, Message::Hub(HubMessage::JoinVoice(index, id))) => {}
             HubMessage::JoinVoice(index, id) if self.leaves_call_for(index, id) => {
@@ -1877,7 +1901,7 @@ impl App {
 
     fn start_guard(&self, index: usize) -> Option<Guarding> {
         let state = &self.hubs.lives.get(index)?.state;
-        state.rules.filter(|rules| !rules.guarded)?;
+        state.rules.as_ref().filter(|rules| !rules.guarded)?;
         let guard = Guard::random().ok()?;
         let picture = iced::widget::qr_code::Data::new(guard.link(&state.server)).ok()?;
         Some(Guarding { guard, picture })
@@ -2776,9 +2800,10 @@ mod tests {
         // Com um canal só para ela, os outros não valem, e tudo o que ela conta fica nele.
         press(&mut ana, HubMessage::More(MoreMessage::RadioRoom(Some(text))));
         until([&mut ana, &mut leo], "escolher", |ana, leo| {
-            [ana, leo]
-                .iter()
-                .all(|it| it.hubs.lives[0].state.rules.and_then(|it| it.radio_room()) == Some(text))
+            [ana, leo].iter().all(|it| {
+                it.hubs.lives[0].state.rules.as_ref().and_then(nekoyobu_hub::Rules::radio_room)
+                    == Some(text)
+            })
         });
         let (songs, lines) = (music(&ana).unwrap().next.len(), there(&ana, talk, ""));
         write(&mut ana, "!tocar https://music.youtube.com/watch?v=jNQXAC9IVRw");
@@ -2795,7 +2820,7 @@ mod tests {
         assert_eq!(there(&ana, talk, ""), lines + 3, "só o que Ana escreveu e a resposta");
         press(&mut ana, HubMessage::More(MoreMessage::RadioRoom(None)));
         until([&mut ana, &mut leo], "soltar", |ana, _| {
-            ana.hubs.lives[0].state.rules.is_some_and(|it| it.radio == Some(0))
+            ana.hubs.lives[0].state.rules.as_ref().is_some_and(|it| it.radio == Some(0))
         });
         // Fora da chamada, ninguém manda nela.
         let _ = leo.update(Message::Leave);
@@ -4288,6 +4313,43 @@ mod tests {
         until([&mut ana, &mut leo], "entrar na voz", |_, leo| {
             leo.voice_place() == Some((0, voice)) && leo.hubs.dialog.is_none()
         });
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Leo confirma uma vez o que Ana marcou como +18. Ela, que marcou, não precisa.
+    #[test]
+    fn what_is_for_adults_asks_once() {
+        use super::super::adult::{AdultMessage, missing};
+        let (mut ana, mut leo, server, folder) = toca("adultos");
+        let text = Sign::Text(ana.hubs.lives[0].state.channels[0].id);
+        let voice = ana.hubs.lives[0].state.voices[0].id;
+        let of_voice = Sign::Voice(voice);
+        let asks = |app: &App, of| missing(&app.settings.servers[0], &app.hubs.lives[0], of);
+        for of in [text, of_voice] {
+            press(&mut ana, HubMessage::Adult(AdultMessage::Mark(of, true)));
+        }
+        until([&mut ana, &mut leo], "marcar", |ana, leo| {
+            let marked = |app: &App| {
+                let rules = app.hubs.lives[0].state.rules.as_ref();
+                rules.is_some_and(|it| it.is_adult(text) && it.is_adult(of_voice))
+            };
+            marked(ana) && marked(leo)
+        });
+        assert_eq!((asks(&ana, text), asks(&leo, text)), (None, Some(text)));
+        press(&mut leo, HubMessage::Adult(AdultMessage::Confirm(0, text, None)));
+        assert_eq!((asks(&leo, text), asks(&leo, of_voice)), (None, Some(of_voice)));
+        // Na voz, pergunta ao clicar. Confirmado, a pessoa já entra.
+        press(&mut leo, HubMessage::JoinVoice(0, voice));
+        assert_eq!(leo.hubs.dialog, Some(HubDialog::Adult(0, of_voice, voice)));
+        assert!(leo.voice_place().is_none());
+        press(&mut leo, HubMessage::Adult(AdultMessage::Confirm(0, of_voice, Some(voice))));
+        assert!(leo.hubs.dialog.is_none() && leo.voice_place() == Some((0, voice)));
+        // A marca no servidor inteiro é outra coisa a confirmar, e vale por todas.
+        press(&mut ana, HubMessage::Adult(AdultMessage::Mark(Sign::Server, true)));
+        until([&mut ana, &mut leo], "o servidor", |_, leo| asks(leo, text) == Some(Sign::Server));
+        press(&mut leo, HubMessage::Adult(AdultMessage::Confirm(0, Sign::Server, None)));
+        assert_eq!((asks(&leo, text), asks(&leo, of_voice)), (None, None));
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }

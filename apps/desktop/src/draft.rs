@@ -72,6 +72,7 @@ impl Draft {
     }
 
     /// Escreve ali, como se fosse digitado.
+    #[cfg(test)]
     pub fn paste(&mut self, text: &str) {
         self.act(Action::Edit(Edit::Paste(std::sync::Arc::new(text.to_owned()))));
     }

@@ -126,7 +126,7 @@ impl App {
     /// O único canal de texto em que ela atende, se quem administra escolheu um.
     fn radio_room(&self) -> Option<i64> {
         let (index, ..) = self.call_talk()?;
-        self.hubs.lives[index].state.rules?.radio_room()
+        self.hubs.lives[index].state.rules.as_ref()?.radio_room()
     }
 
     /// Onde se conta o que é de todos da chamada: no canal da rádio ou, sem ele, na conversa dela.

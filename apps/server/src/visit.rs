@@ -26,8 +26,7 @@ const IDLE: Duration = Duration::from_secs(10);
 const GREETING: Duration = Duration::from_secs(10);
 /// O programa dá sinal a cada vinte segundos.
 const SILENCE: Duration = Duration::from_secs(60);
-/// Ligações ao todo, e de um mesmo endereço.
-const MOST: usize = 500;
+/// Ligações de um mesmo endereço. Ao todo, quantas quem hospeda quiser.
 const MOST_EACH: usize = 20;
 /// Avisos à espera de quem está com a rede lenta.
 const QUEUE: usize = 500;
@@ -45,12 +44,12 @@ fn crowd() -> &'static Mutex<HashMap<IpAddr, usize>> {
 struct Place(IpAddr);
 
 impl Place {
-    fn take(ip: IpAddr) -> Option<Self> {
+    fn take(ip: IpAddr, most: usize) -> Option<Self> {
         let mut crowd = lock(crowd());
         let total: usize = crowd.values().sum();
         let mine = crowd.entry(ip).or_default();
         // Do próprio computador vêm todos os que chegam pelo túnel, e ele tem os limites dele.
-        if total >= MOST || (*mine >= MOST_EACH && !ip.is_loopback()) {
+        if total >= most || (*mine >= MOST_EACH && !ip.is_loopback()) {
             return None;
         }
         *mine += 1;
@@ -77,7 +76,7 @@ pub fn receive(listener: &TcpListener, hub: &Arc<Hub>, config: &Arc<ServerConfig
             continue;
         };
         // Sem lugar, desliga sem gastar nada com quem chegou.
-        let Some(place) = Place::take(from.ip()) else { continue };
+        let Some(place) = Place::take(from.ip(), hub.most_people()) else { continue };
         let (hub, config) = (hub.clone(), config.clone());
         thread::spawn(move || {
             let _place = place;
@@ -283,10 +282,10 @@ struct Booked<'a>(&'a Hub, u64);
 
 impl<'a> Booked<'a> {
     fn new(hub: &'a Hub, size: u64) -> Option<Self> {
-        let used = lock(&hub.store).used().ok()?;
+        let limits = hub.limits();
         let mut arriving = lock(&hub.arriving);
-        let total = used.checked_add(*arriving)?.checked_add(size)?;
-        (total <= hub.limits.total).then(|| {
+        let total = limits.used.checked_add(*arriving)?.checked_add(size)?;
+        (total <= limits.total).then(|| {
             *arriving += size;
             Self(hub, size)
         })
@@ -304,7 +303,7 @@ fn upload(line: &mut Line, hub: &Hub, sha256: &str, size: u64) -> Result<()> {
     if hub.role(line.other).is_none() || !is_hash(sha256) || size == 0 {
         return sorry(line, Trouble::NotAllowed);
     }
-    if size > hub.limits.file {
+    if size > hub.limits().file {
         return sorry(line, Trouble::TooBig);
     }
     let has = lock(&hub.store).has_file(sha256)?;

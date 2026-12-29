@@ -63,7 +63,7 @@ fn relay_address(Address { host, port }: &Address) -> String {
 
 /// Se neste servidor ninguém vê o IP de ninguém.
 pub(super) fn is_hidden(state: &State) -> bool {
-    state.rules.is_some_and(|rules| rules.relay && rules.hidden)
+    state.rules.as_ref().is_some_and(|rules| rules.relay && rules.hidden)
 }
 
 /// Um servidor de antes dos cargos não diz: qualquer membro.
@@ -115,7 +115,7 @@ impl App {
         };
         let only = allowed(state, &voice);
         let hidden = is_hidden(state);
-        let has_relay = state.rules.map_or(state.relay, |rules| rules.relay);
+        let has_relay = state.rules.as_ref().map_or(state.relay, |rules| rules.relay);
         let relay = has_relay.then(|| RelayPass {
             server: relay_address(&address),
             ticket,
@@ -271,7 +271,7 @@ impl App {
         let mut mine = lives.filter(|(_, live)| {
             let state = &live.state;
             let is_mine = state.role == Role::Owner && state.phase == Phase::Open;
-            is_mine && state.rules.is_some_and(|rules| rules.relay)
+            is_mine && state.rules.as_ref().is_some_and(|rules| rules.relay)
         });
         mine.find_map(|(index, _)| {
             let address = self.place_of(index)?;

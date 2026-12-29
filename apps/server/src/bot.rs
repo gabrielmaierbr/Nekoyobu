@@ -11,8 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nekoyobu_hub::{
-    Address, Ask, Attached, BotKey, Client, Event, Key, Member, Music, Phase, Post, Result, Said,
-    State, upload,
+    Address, Ask, Attached, BotKey, Client, Event, Key, Member, Music, Phase, Post, Result, Rules,
+    Said, State, upload,
 };
 use nekoyobu_protocol::PublicKey;
 use ogg::Opus;
@@ -249,7 +249,7 @@ impl Bridge<'_> {
             json!({
                 "event": event,
                 "server": state.server,
-                "radio": state.rules.and_then(|it| it.radio_room()),
+                "radio": state.rules.as_ref().and_then(Rules::radio_room),
                 "me": mine.map(|it| person(state, it)),
                 "channels": state.channels.iter()
                     .map(|it| json!({ "id": it.id, "name": it.name }))
@@ -636,7 +636,8 @@ pub fn serve(
                     let of = |member: &Member| (member.online, voice_of(it, member.key));
                     it.members.iter().map(|member| (member.key, of(member))).collect()
                 });
-                bridge.radio = bridge.client.with(|it| it.rules.and_then(|it| it.radio_room()));
+                bridge.radio =
+                    bridge.client.with(|it| it.rules.as_ref().and_then(Rules::radio_room));
                 bridge.tell_state("ready")?;
             } else {
                 if start.elapsed() > PATIENCE && !warned {
@@ -657,7 +658,7 @@ pub fn serve(
         }
         if phase == Phase::Open {
             // Quem administra mudou o canal da rádio.
-            let radio = bridge.client.with(|it| it.rules.and_then(|it| it.radio_room()));
+            let radio = bridge.client.with(|it| it.rules.as_ref().and_then(Rules::radio_room));
             if radio != bridge.radio {
                 bridge.radio = radio;
                 bridge.tell_state("state")?;

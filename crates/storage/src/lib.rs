@@ -695,6 +695,9 @@ pub struct SavedServer {
     /// Os canais de voz recolhidos: não mostram quem está neles, nem quantos.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shut: Vec<i64>,
+    /// O que há de +18 nele que já confirmei poder ver: [`Self::WHOLE`], ou cada canal.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub adult: Vec<String>,
     /// As cópias automáticas de um que fica aqui.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backup: Option<SavedBackup>,

@@ -74,6 +74,11 @@ impl Files {
         Ok(files)
     }
 
+    /// Quanto o disco ainda tem livre, se der para saber.
+    pub fn free(&self) -> Option<u64> {
+        nekoyobu_transfer::free_space(&self.kept)
+    }
+
     fn place(&self, sha256: &str) -> PathBuf {
         self.kept.join(&sha256[..2]).join(sha256)
     }

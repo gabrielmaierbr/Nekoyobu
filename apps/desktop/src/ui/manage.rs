@@ -2,7 +2,7 @@
 
 use iced::widget::{column, container, row, space, text};
 use iced::{Center, Element, Fill, Length, Padding};
-use nekoyobu_hub::{Access, Channel, Member, Mode, Mood, Phase, Power, Rest, Role, Sign};
+use nekoyobu_hub::{Access, Channel, Limits, Member, Mode, Mood, Phase, Power, Rest, Role, Sign};
 use nekoyobu_i18n::Texts;
 use nekoyobu_network::{PublicKey, shown_id};
 use nekoyobu_storage::SavedServer;
@@ -118,7 +118,7 @@ impl<T> std::fmt::Display for Choice<T> {
 }
 
 /// Uma lista com `now` escolhido. O que não está entre as opções aparece no fim.
-fn choose<'a, T: Clone + PartialEq + 'a>(
+pub fn choose<'a, T: Clone + PartialEq + 'a>(
     all: impl IntoIterator<Item = T>,
     now: T,
     name: impl Fn(&T) -> String,
@@ -484,8 +484,11 @@ impl<'a> HubView<'a> {
             } else {
                 caption((t.running)(running))
             };
-            let content =
-                column![head(Icon::File, t.storage), bar, caption(words), line(), running];
+            let used = row![caption(words)].push(self.free_space(live)).spacing(12);
+            let content = column![head(Icon::File, t.storage), bar, used]
+                .push(self.space_choices(live))
+                .push(line())
+                .push(running);
             sheet(content.spacing(12)).into()
         });
         let first = if is_open {
@@ -552,7 +555,41 @@ impl<'a> HubView<'a> {
             let name = input(t.name, &self.hubs.name, |name| send(HubMessage::Name(name)));
             self.saving(t.name, name.on_submit_maybe(ready.clone()), ready)
         });
-        sheet(column![who].push(shown).push(tools).push(rename).spacing(16)).into()
+        let age = is_admin.then(|| self.age_mark(live, of)).flatten();
+        sheet(column![who].push(shown).push(tools).push(rename).push(age).spacing(16)).into()
+    }
+
+    fn free_space(self, live: &HubLive) -> Option<Element<'a, Message>> {
+        let free = live.state.rules.as_ref()?.space?.free?;
+        let words = (self.t.hub.space_free)(&size(free, self.t));
+        Some(container(caption(words)).align_right(Fill).into())
+    }
+
+    /// Quanto cabe, e o tamanho de cada arquivo. Só para o dono, até onde quem hospeda deixou.
+    fn space_choices(self, live: &'a HubLive) -> Option<Element<'a, Message>> {
+        const GB: u64 = 1 << 30;
+        const MB: u64 = 1 << 20;
+        const TOTALS: [u64; 9] =
+            [GB, 5 * GB, 10 * GB, 20 * GB, 50 * GB, 100 * GB, 200 * GB, 500 * GB, 1024 * GB];
+        const FILES: [u64; 9] =
+            [10 * MB, 25 * MB, 50 * MB, 100 * MB, 250 * MB, 500 * MB, GB, 2 * GB, 5 * GB];
+        let t = &self.t.hub;
+        let now = live.state.limits?;
+        let most = live.state.rules.as_ref()?.space?.most?;
+        let name = |it: &u64| super::files::round_size(*it, self.t);
+        let fits = |all: [u64; 9], most: u64| {
+            let mut all: Vec<_> = all.into_iter().filter(|it| *it <= most).collect();
+            // O máximo de quem hospeda também é uma escolha, se ele é um número redondo.
+            all.extend((most % MB == 0 && !all.contains(&most)).then_some(most));
+            all
+        };
+        let pick = |total, file| send(HubMessage::Space(Some(Limits { total, file, used: 0 })));
+        let totals =
+            choose(fits(TOTALS, most.total), now.total, name, move |it| pick(it, now.file));
+        let files = fits(FILES, most.file.min(now.total));
+        let files = choose(files, now.file, name, move |it| pick(now.total, it));
+        let totals = field(t.space_total, totals).width(Fill);
+        Some(row![totals, field(t.space_file, files).width(Fill)].spacing(12).into())
     }
 
     /// Onde ele fica.
@@ -885,7 +922,7 @@ impl<'a> HubView<'a> {
     fn radio_card(self, live: &'a HubLive) -> Option<Element<'a, Message>> {
         let t = &self.t.hub;
         // Um servidor de antes não deixa escolher.
-        let now = live.state.rules.filter(|it| it.radio.is_some())?.radio_room();
+        let now = live.state.rules.as_ref().filter(|it| it.radio.is_some())?.radio_room();
         let all = live.state.channels.iter().map(|it| Some(it.id));
         let name = |it: &Option<i64>| {
             let channel = it.and_then(|id| live.state.channel(id));
@@ -1045,7 +1082,9 @@ impl<'a> HubView<'a> {
         let (is_roomy, is_narrow) = (room.width >= ROOMY, room.width < NARROW);
         let all = live.state.channels.iter().filter(|it| fits(&it.name)).map(|channel| {
             let lock = channel.locked.map(|_| icons::icon(Icon::Lock, 12.0, |c| c.secondary));
+            let age = super::adult::is_marked(live, Sign::Text(channel.id));
             let name = row![icons::icon(Icon::Hash, 15.0, |c| c.muted), room_name(&channel.name)]
+                .push(super::adult::tag(age))
                 .push(mode_mark(channel.mode, 13.0))
                 .push(lock);
             let mut cells = vec![cell(name.spacing(9).align_y(Center), 7)];
@@ -1084,7 +1123,9 @@ impl<'a> HubView<'a> {
             let lock = voice.locked.map(|_| icons::icon(Icon::Lock, 12.0, |c| c.secondary));
             let rest = is_rest.then(|| icons::icon(Icon::Moon, 12.0, |c| c.secondary));
             let name = row![icons::icon(Icon::Sound, 15.0, |c| c.muted), room_name(&voice.name)];
-            let name = name.push(rest).push(lock).spacing(9).align_y(Center);
+            let age = super::adult::is_marked(live, Sign::Voice(voice.id));
+            let name = name.push(super::adult::tag(age)).push(rest).push(lock);
+            let name = name.spacing(9).align_y(Center);
             let access = self.access_name(live, voice.access.as_ref(), voice.circle.as_ref());
             let cells = vec![cell(name, 3), cell(word(shorten(&access, 30)), 2)];
             let open = open(HubDialog::Room(Sign::Voice(voice.id)));
@@ -1216,6 +1257,7 @@ impl<'a> HubView<'a> {
             if is_last { space().into() } else { drops(t.drop_channel, send(asks)) };
         column![head, fields]
             .push(access)
+            .push(self.age_mark(live, of))
             .push(self.doors(live, of, door))
             .push(footer(drop, row![cancel, save].spacing(8)))
             .spacing(14)

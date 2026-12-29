@@ -1086,7 +1086,7 @@ impl<'a> Preferences<'a> {
         let (t, p) = (&self.t.hub, &self.t.prefs);
         let mut rows: Vec<Element<'a, Message>> = Vec::new();
         for (index, (saved, live)) in self.servers.iter().zip(&self.hubs.lives).enumerate() {
-            let Some(rules) = live.state.rules else { continue };
+            let Some(rules) = &live.state.rules else { continue };
             let (words, color): (_, Pick) = if rules.guarded {
                 (p.guard_on, |c| c.success)
             } else {

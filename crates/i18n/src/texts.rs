@@ -1222,6 +1222,13 @@ pub struct HubTexts {
     pub delete_many_text: &'static str,
     pub drop_picked: &'static str,
     pub show_call: &'static str,
+    pub adult: &'static str,
+    pub adult_title: &'static str,
+    pub adult_text: &'static str,
+    pub adult_yes: &'static str,
+    pub space_total: &'static str,
+    pub space_file: &'static str,
+    pub space_free: fn(&str) -> String,
 }
 
 /// As regras de um servidor, e as punições.
@@ -1337,6 +1344,11 @@ pub struct DeedTexts {
     pub radio_free: &'static str,
     pub rested: fn(&str) -> String,
     pub unrested: &'static str,
+    pub adult_on: fn(&str) -> String,
+    pub adult_off: fn(&str) -> String,
+    pub adult_all_on: &'static str,
+    pub adult_all_off: &'static str,
+    pub limited: fn(&str, &str) -> String,
 }
 
 /// Emojis e stickers.

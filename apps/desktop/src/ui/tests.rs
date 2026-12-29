@@ -5622,6 +5622,7 @@ fn photos() {
         strict: false,
         guarded: false,
         radio: Some(0),
+        ..Default::default()
     };
     (state.running, state.rules) = (env!("CARGO_PKG_VERSION").into(), Some(rules));
     state.members[1].guarded = true;
@@ -5731,6 +5732,45 @@ fn photos() {
         ];
         photo("conversa-escolher-apagar", true, USUAL, layers.into());
         hubs.lives[0].picked = None;
+        if wanted("adultos") || wanted("espaco") {
+            use nekoyobu_hub::{Limits, Sign, Space};
+            let (servers, mut hubs) = hub(nekoyobu_hub::Role::Owner);
+            let state = &mut hubs.lives[0].state;
+            let (text, voice) = (state.channels[0].id, state.voices[0].id);
+            let limits = Limits { file: 100 << 20, total: 20 << 30, used: 3 << 30 };
+            let most = Limits { file: 243 << 30, total: 243 << 30, used: 0 };
+            state.limits = Some(limits);
+            state.running = env!("CARGO_PKG_VERSION").into();
+            state.rules = Some(nekoyobu_hub::Rules {
+                adult: Some(vec![Sign::Text(text), Sign::Voice(voice)]),
+                space: Some(Space { limits, most: Some(most), free: Some(240 << 30) }),
+                ..Default::default()
+            });
+            let page = HubPage::Talk(0);
+            photo("adultos", true, USUAL, hub_view(pt, &servers, &hubs).view(page));
+            photo("adultos-min-es", false, SMALLEST, hub_view(es, &servers, &hubs).view(page));
+            let view = hub_view(pt, &servers, &hubs);
+            let ask = view.dialog(HubDialog::Adult(0, Sign::Voice(voice), voice), None);
+            photo("adultos-voz", true, USUAL, iced::widget::stack![view.view(page), ask].into());
+            hubs.page = Some(HubPage::Manage(0));
+            let manage = HubPage::Manage(0);
+            hubs.managing.open(&servers[0].key, crate::app::Section::Overview);
+            photo("espaco", true, USUAL, hub_view(pt, &servers, &hubs).view(manage));
+            photo("espaco-min-es", false, SMALLEST, hub_view(es, &servers, &hubs).view(manage));
+            hubs.folder = Some(std::path::PathBuf::from("D:\\Servidores\\Toca dos gatos"));
+            let view = hub_view(pt, &servers, &hubs);
+            let ask = view.dialog(HubDialog::Host, None);
+            photo("espaco-criar", true, USUAL, iced::widget::stack![view.view(manage), ask].into());
+            hubs.managing.plan = hubs.lives[0].plan(Sign::Text(text));
+            let view = hub_view(pt, &servers, &hubs);
+            let ask = view.dialog(HubDialog::Room(Sign::Text(text)), None);
+            photo(
+                "adultos-canal",
+                true,
+                USUAL,
+                iced::widget::stack![view.view(manage), ask].into(),
+            );
+        }
         if wanted("aviso-brilha") {
             use super::glow::Place;
             let mut circle = Circle::default();
@@ -5891,6 +5931,7 @@ fn photos() {
         strict: false,
         guarded: true,
         radio: None,
+        ..Default::default()
     });
     let safe = |t| {
         let base = preferences(t, Tab::Security, &quiet, &[]);

@@ -8,8 +8,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nekoyobu_hub::{
     Access, Address, Ask, Attached, BotKey, Channel, Client, Deed, Doing, Edit, Event, Face, Grade,
-    Guard, Hello, Key, Likeness, LinkPreview, Mode, Mood, Music, Packet, Penalty, Phase, Piece,
-    Poll, Post, Power, Purpose, Refusal, Rest, Role, Said, Setup, Sign, Sound, State, Tell,
+    Guard, Hello, Key, Likeness, Limits, LinkPreview, Mode, Mood, Music, Packet, Penalty, Phase,
+    Piece, Poll, Post, Power, Purpose, Refusal, Rest, Role, Said, Setup, Sign, Sound, State, Tell,
     Trouble, VERSION, connect, download, fetch, upload, upload_bytes,
 };
 use nekoyobu_protocol::{Linked, Pair, READY_WORD, Roster, Ticket, wrap_relayed};
@@ -1445,7 +1445,7 @@ fn voice_channels_show_who_is_there_and_shut_out_who_left() {
         .map(|(number, name)| enter(&server, number, name, None));
     for client in [&ana, &bia, &leo] {
         until(client, "ver o canal de voz", |it| {
-            it.voices.len() == 1 && it.rules.is_some_and(|rules| rules.relay)
+            it.voices.len() == 1 && it.rules.as_ref().is_some_and(|rules| rules.relay)
         });
     }
     bia.ask(Ask::NewVoice { name: "meu".into() });
@@ -1855,7 +1855,7 @@ fn a_copied_key_is_not_enough_with_the_second_check() {
     ana.ask(Ask::Strict(true));
     assert_eq!(trouble(&ana), Trouble::NeedsGuard);
     ana.ask(turn_on(guard.code(seconds())));
-    until(&ana, "ligar", |it| it.spare.len() == 8 && it.rules.unwrap().guarded);
+    until(&ana, "ligar", |it| it.spare.len() == 8 && it.rules.as_ref().unwrap().guarded);
     let spare = ana.with(|it| it.spare.clone());
 
     // No mesmo computador, nada é pedido. Em outro, com a mesma chave, nem baixar arquivo dá.
@@ -1897,7 +1897,9 @@ fn a_copied_key_is_not_enough_with_the_second_check() {
     until(&leo, "Leo", |it| it.phase == Phase::Open);
     ana.ask(Ask::SetRole { key: key(2).public(), role: Role::Admin });
     ana.ask(Ask::Strict(true));
-    until(&leo, "exigir", |it| it.role == Role::Admin && it.rules.is_some_and(|it| it.strict));
+    until(&leo, "exigir", |it| {
+        it.role == Role::Admin && it.rules.as_ref().is_some_and(|it| it.strict)
+    });
     leo.ask(Ask::NewChannel { name: "jogos".into() });
     assert_eq!(trouble(&leo), Trouble::NeedsGuard);
     say(&leo, 2, 1, "conversar pode");
@@ -1906,14 +1908,14 @@ fn a_copied_key_is_not_enough_with_the_second_check() {
     });
     let his = Guard::random().unwrap();
     leo.ask(Ask::Guard { secret: his.to_string(), code: his.code(seconds()) });
-    until(&leo, "Leo ligar", |it| it.rules.is_some_and(|it| it.guarded));
+    until(&leo, "Leo ligar", |it| it.rules.as_ref().is_some_and(|it| it.guarded));
     leo.ask(Ask::NewChannel { name: "jogos".into() });
     until(&leo, "criar", |it| it.channels.len() == 2);
     // Perdeu o celular: quem está acima desliga por ele. O contrário, não.
     leo.ask(Ask::Unguard { key: key(1).public(), code: String::new() });
     assert_eq!(trouble(&leo), Trouble::NotAllowed);
     ana.ask(Ask::Unguard { key: key(2).public(), code: String::new() });
-    until(&leo, "desligar", |it| it.rules.is_some_and(|it| !it.guarded));
+    until(&leo, "desligar", |it| it.rules.as_ref().is_some_and(|it| !it.guarded));
 }
 
 /// Tudo o que a administração faz fica anotado, com quem fez e o nome que tinha, e só ela lê.
@@ -2806,7 +2808,7 @@ fn a_nickname_who_is_writing_and_where_to_rest() {
     ana.ask(Ask::DropVoice { id: voice });
     until(&leo, "sem ele", |it| it.rest.is_none());
     // O da rádio. Apagado, ela volta a atender em qualquer um.
-    let radio = |it: &nekoyobu_hub::State| it.rules.and_then(|it| it.radio);
+    let radio = |it: &nekoyobu_hub::State| it.rules.as_ref().and_then(|it| it.radio);
     until(&leo, "qualquer um", |it| radio(it) == Some(0));
     leo.ask(Ask::RadioRoom(Some(1)));
     assert_eq!(trouble(&leo), Trouble::NotAllowed);
@@ -2977,4 +2979,77 @@ fn rules_are_accepted_before_speaking_and_newcomers_wait_to_share() {
     });
     ana.ask(Ask::Approval(false));
     until(&ana, "sem ela", |it| it.approval == Some(false) && rules(it).approval_until.is_none());
+}
+
+#[test]
+fn the_owner_chooses_how_much_fits_up_to_what_the_host_allows() {
+    let place = Place::new("espaco");
+    let setup = Setup { file_mb: 3, total_gb: 1, most_channels: 2, ..setup() };
+    let setup = Setup { owner: Some(key(1).public()), approval: false, home: Some(false), ..setup };
+    let (server, [ana, bia, _]) = three_in(&place, &setup);
+    let space = |it: &State| it.rules.as_ref().and_then(|it| it.space);
+    until(&ana, "saber do espaço", |it| space(it).is_some_and(|it| it.free.is_some()));
+    let now = ana.with(|it| space(it).unwrap());
+    let at_most = Limits { file: 3 << 20, total: 1 << 30, used: 0 };
+    assert_eq!((now.limits, now.most), (at_most, Some(at_most)));
+    // Só o dono sabe até onde dá, e só ele muda.
+    until(&bia, "saber o limite", |it| space(it).is_some());
+    assert!(bia.with(|it| space(it).is_some_and(|it| it.most.is_none() && it.free.is_none())));
+    bia.ask(Ask::Space(Some(at_most)));
+    assert_eq!(trouble(&bia), Trouble::NotAllowed);
+
+    let small = Limits { file: 1 << 20, total: 2 << 20, used: 0 };
+    ana.ask(Ask::Space(Some(small)));
+    until(&bia, "valer na hora", |it| it.limits == Some(small));
+    let source = place.0.join("foto.bin");
+    std::fs::write(&source, vec![7; 1_500_000]).unwrap();
+    let (address, known) = (address(&server), setup.key().unwrap().public());
+    let me = key(1);
+    let to = (&address, &me, known);
+    assert!(upload(to, &source, "foto.bin".into(), |_| true).is_err(), "grande demais");
+    // Mais do que quem hospeda deixou não passa.
+    ana.ask(Ask::Space(Some(Limits { file: 9 << 20, total: 9 << 30, used: 0 })));
+    until(&ana, "ficar no máximo", |it| it.limits == Some(at_most));
+    upload(to, &source, "foto.bin".into(), |_| true).unwrap();
+    until(&ana, "ficar escrito", |it| it.unsent.is_empty());
+
+    ana.ask(Ask::NewChannel { name: "dois".into() });
+    until(&ana, "ver o segundo", |it| it.channels.len() == 2);
+    ana.ask(Ask::NewChannel { name: "tres".into() });
+    assert_eq!(trouble(&ana), Trouble::Full);
+}
+
+#[test]
+fn a_mark_of_adults_only_reaches_who_sees_the_channel() {
+    let place = Place::new("adultos");
+    let (_server, [ana, bia, _]) = three(&place);
+    let is_adult = |it: &State, of| it.rules.as_ref().is_some_and(|it| it.is_adult(of));
+    let one = Sign::Text(1);
+    bia.ask(Ask::Adult { of: one, on: true });
+    assert_eq!(trouble(&bia), Trouble::NotAllowed);
+    ana.ask(Ask::Adult { of: one, on: true });
+    until(&bia, "ver a marca", |it| is_adult(it, one));
+    assert!(bia.with(|it| !is_adult(it, Sign::Server) && !is_adult(it, Sign::Voice(1))));
+
+    // De um canal que Bia não vê, ela não fica sabendo.
+    ana.ask(Ask::NewChannel { name: "nosso".into() });
+    until(&ana, "ver o canal", |it| it.channels.len() == 2);
+    let hidden = ana.with(|it| it.channels[1].clone());
+    let access = Access::Only(Vec::new());
+    ana.ask(Ask::ChangeChannel(Channel { access: Some(access), ..hidden.clone() }));
+    until(&bia, "não ver", |it| it.channels.len() == 1);
+    let two = Sign::Text(hidden.id);
+    ana.ask(Ask::Adult { of: two, on: true });
+    until(&ana, "ver as duas", |it| is_adult(it, two));
+    assert!(bia.with(|it| it.rules.as_ref().unwrap().adult == Some(vec![one])));
+    ana.ask(Ask::ChangeChannel(Channel { access: Some(Access::default()), ..hidden }));
+    until(&bia, "saber junto com o canal", |it| is_adult(it, two));
+
+    // Apagado, a marca vai com ele. A do servidor vale para tudo.
+    ana.ask(Ask::DropChannel { id: 1 });
+    until(&ana, "sumir", |it| it.rules.as_ref().is_some_and(|it| it.adult == Some(vec![two])));
+    ana.ask(Ask::Adult { of: Sign::Server, on: true });
+    until(&bia, "valer para a voz", |it| is_adult(it, Sign::Voice(1)));
+    ana.ask(Ask::Adult { of: Sign::Server, on: false });
+    until(&bia, "voltar", |it| !is_adult(it, Sign::Voice(1)));
 }

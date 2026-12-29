@@ -47,6 +47,11 @@ pub fn size(bytes: u64, t: &Texts) -> String {
     format!("{value:.decimals$} {}", UNITS[unit]).replace('.', t.files.decimal)
 }
 
+/// Um tamanho para escolher, sem a casa decimal que não diz nada: 20 GB, e não 20,0 GB.
+pub fn round_size(bytes: u64, t: &Texts) -> String {
+    size(bytes, t).replace(&format!("{}0 ", t.files.decimal), " ")
+}
+
 fn send(message: ChatMessage) -> Message {
     Message::Chat(message)
 }

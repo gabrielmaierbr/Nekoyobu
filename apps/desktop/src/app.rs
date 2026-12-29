@@ -90,6 +90,7 @@ pub use guide::Guide;
 pub use guide::GuideMessage;
 pub use window_place::Seen;
 
+pub mod adult;
 pub mod alerts;
 pub mod backup;
 mod carry;

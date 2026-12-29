@@ -148,6 +148,15 @@ impl Live {
 }
 
 impl App {
+    /// O que se apagou não é contado a ninguém: pergunta de novo quanto se usou.
+    pub(super) fn refresh_space(&self, index: usize) {
+        let live = &self.hubs.lives[index];
+        let space = live.state.rules.as_ref().and_then(|it| it.space);
+        if space.is_some_and(|it| it.most.is_some()) {
+            live.ask(nekoyobu_hub::Ask::Space(None));
+        }
+    }
+
     pub(super) fn manage(&mut self, message: ManageMessage) -> Task<Message> {
         let Some(index) = self.shown() else { return Task::none() };
         let managing = &mut self.hubs.managing;
@@ -155,6 +164,9 @@ impl App {
             ManageMessage::Section(section) => {
                 managing.open(&self.settings.servers[index].key, section);
                 (self.hubs.dropping, self.hubs.dropping_voice) = (None, None);
+                if section == Section::Overview {
+                    self.refresh_space(index);
+                }
             }
             ManageMessage::Rooms(rooms) => {
                 managing.rooms = rooms;

@@ -122,6 +122,13 @@ fn deed(t: &Texts, deed: &Deed) -> String {
         Deed::Rested { place: None } => d.unrested.to_owned(),
         Deed::RadioRoom { place: Some(place) } => (d.radio_in)(place),
         Deed::RadioRoom { place: None } => d.radio_free.to_owned(),
+        Deed::Adult { place: Some(place), on: true } => (d.adult_on)(place),
+        Deed::Adult { place: Some(place), on: false } => (d.adult_off)(place),
+        Deed::Adult { place: None, on: true } => d.adult_all_on.to_owned(),
+        Deed::Adult { place: None, on: false } => d.adult_all_off.to_owned(),
+        Deed::Limited { file, total } => {
+            (d.limited)(&super::files::size(*total, t), &super::files::size(*file, t))
+        }
         Deed::NewDevice => d.new_device.to_owned(),
         Deed::Unknown => d.unknown.to_owned(),
     }
@@ -137,7 +144,7 @@ impl<'a> HubView<'a> {
     /// Segurança: para todos a segunda verificação, e para a administração o resto.
     pub fn manage_safety(self, live: &'a HubLive) -> [Option<Element<'a, Message>>; 2] {
         let t = &self.t.hub;
-        let Some(rules) = live.state.rules else { return [None, None] };
+        let Some(rules) = &live.state.rules else { return [None, None] };
         let is_admin = live.state.role >= Role::Admin;
         let label = if rules.guarded { t.guard_off } else { t.guard_on };
         let kind = if rules.guarded { Kind::Secondary } else { Kind::Primary };
@@ -186,7 +193,7 @@ impl<'a> HubView<'a> {
         if !live.state.spare.is_empty() {
             return self.spare(live);
         }
-        let is_on = live.state.rules.is_some_and(|rules| rules.guarded);
+        let is_on = live.state.rules.as_ref().is_some_and(|rules| rules.guarded);
         let is_ready = !self.hubs.proof.trim().is_empty();
         let ready = is_ready.then(|| send(HubMessage::Guard(!is_on)));
         let cancel = action(self.t.actions.cancel, Kind::Secondary, theme::MEDIUM)
