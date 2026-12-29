@@ -9,17 +9,19 @@ Precisa de um Linux x86-64 com Docker.
 4. sh ligar.sh
 
 No chat:
-  !aeri                 liga a radio para quem escreveu, que manda nela. De novo, desliga
+  !radio                liga a radio para quem escreveu, que manda nela. De novo, desliga
   !joingroup            so quem ligou: toca no canal de voz dele, para todos
   !pausar  !parar       so quem ligou
   !tocar whistle        todos, pelo nome ou com um link do YouTube Music
   !buscar  !fila        todos
   !pular                um voto: pula com mais da metade do canal
-Um canal de texto so para ela: Gerenciar, Bots, Canal da radio.
+Um canal de texto so para ela, e quem liga, pede e controla: Gerenciar, Bots.
 Desligar: docker rm -f radio
 
 Uma musica diferente em cada canal: um robo para cada um.
   chave1.txt e sh ligar.sh 1 "Nome do canal"
   chave2.txt e sh ligar.sh 2 "Nome do outro canal"
 
-Aeri 0.5.1, GPL-3.0: https://github.com/grapedjuice/aeri
+A radio usa o Aeri 0.5.1, de grapedjuice e colaboradores, GPL-3.0:
+https://github.com/grapedjuice/aeri
+O Nekoyobu nao e ligado ao projeto.

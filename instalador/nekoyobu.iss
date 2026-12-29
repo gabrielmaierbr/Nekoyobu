@@ -66,7 +66,7 @@ Source: "{#Source}\{#Program}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\THIRD-PARTY-LICENSES.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; Quem toca a rádio, com a licença dele.
-Source: "{#Source}\Aeri\*"; DestDir: "{app}\Aeri"; Flags: ignoreversion
+Source: "{#Source}\Aeri\*"; DestDir: "{app}\Aeri"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
 Name: "{autoprograms}\{#Name}"; Filename: "{app}\{#Program}"

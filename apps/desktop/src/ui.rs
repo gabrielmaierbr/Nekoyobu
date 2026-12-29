@@ -1,5 +1,8 @@
 //! Telas, componentes e tema. Só desenha o estado e devolve intenções.
 
+/// O projeto que toca a rádio.
+pub const RADIO: &str = "https://github.com/grapedjuice/aeri";
+
 pub mod adult;
 pub mod backup;
 pub mod button;

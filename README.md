@@ -84,6 +84,10 @@ No Windows, precisa das ferramentas de C++ do Visual Studio e do CMake. No [Linu
 
 Achou um problema ou tem uma ideia? [Conte aqui](https://github.com/gabrielmaierbr/Nekoyobu/issues), sem dados pessoais: a página é pública.
 
+## Créditos
+
+A rádio usa o [Aeri](https://github.com/grapedjuice/aeri), de grapedjuice e colaboradores, e a letra vem do [Better Lyrics](https://betterlyrics.org). O Nekoyobu não é ligado a nenhum dos dois projetos.
+
 ## Licença
 
 [GPL-3.0](LICENSE). Versões modificadas precisam continuar abertas e usar [outro nome e outra marca](TRADEMARK.md).

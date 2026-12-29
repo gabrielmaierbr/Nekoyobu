@@ -11,6 +11,7 @@ import hashlib
 import io
 import os
 import pathlib
+import shutil
 import sys
 import urllib.request
 import zipfile
@@ -61,7 +62,18 @@ def published():
         return {name: package.read(name) for name in FILES}
 
 
+def is_wanted():
+    """Sem `aeri` nas opções do programa, ele sai sem a rádio, e nada disto vai junto."""
+    options = (ROOT / "apps" / "desktop" / "Cargo.toml").read_text(encoding="utf-8")
+    return 'default = ["aeri"]' in options
+
+
 def main():
+    if not is_wanted():
+        shutil.rmtree(OUT, ignore_errors=True)
+        print("Sem a rádio: o Aeri não vai junto.")
+        return
+
     def here(name):
         path = OUT / name
         return path.read_bytes() if path.is_file() else b""

@@ -11,8 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nekoyobu_hub::{
-    Address, Ask, Attached, BotKey, Client, Event, Key, Member, Music, Phase, Post, Result, Rules,
-    Said, State, upload,
+    Access, Address, Ask, Attached, BotKey, Client, Event, Key, Member, Music, Phase, Post, Result,
+    Rules, Said, State, upload,
 };
 use nekoyobu_protocol::PublicKey;
 use ogg::Opus;
@@ -172,6 +172,18 @@ fn voice_of(state: &State, key: PublicKey) -> Option<i64> {
     state.voices.iter().find(|voice| voice.people.contains(&key)).map(|voice| voice.id)
 }
 
+/// O que esta pessoa pode fazer com a rádio, como a administração escolheu.
+fn may(state: &State, member: &Member) -> Value {
+    let rules = state.rules.as_ref().and_then(|it| it.radio_rules.clone()).unwrap_or_default();
+    let lets = |access: &Access| access.lets(member.role, &member.grades);
+    json!({
+        "start": lets(&rules.start),
+        "ask": lets(&rules.ask),
+        "control": rules.control.as_ref().is_some_and(lets),
+        "votes": rules.votes,
+    })
+}
+
 fn person(state: &State, member: &Member) -> Value {
     let grades = state.grades.iter().filter(|it| member.grades.contains(&it.id));
     json!({
@@ -288,6 +300,7 @@ impl Bridge<'_> {
                 "channel_name": channel,
                 "text": said.text(),
                 "author": author.map(|it| person(state, it)),
+                "radio": author.map(|it| may(state, it)),
                 "mentions_me": is_marked || answers_me,
                 "reply_to": said.post.reply.as_ref().map(|it| it.to),
                 "files": said.post.files.iter()
@@ -306,6 +319,7 @@ impl Bridge<'_> {
                 "event": "skip",
                 "voice": voice,
                 "member": member.map(|it| person(state, it)),
+                "radio": member.map(|it| may(state, it)),
             })
         });
         (self.out)(words)

@@ -582,7 +582,7 @@ impl<'a> HubView<'a> {
         let fits = |all: [u64; 9], most: u64| {
             let mut all: Vec<_> = all.into_iter().filter(|it| *it <= most).collect();
             // O máximo de quem hospeda também é uma escolha, se ele é um número redondo.
-            all.extend((most % MB == 0 && !all.contains(&most)).then_some(most));
+            all.extend((most.is_multiple_of(MB) && !all.contains(&most)).then_some(most));
             all
         };
         let pick = |total, file| send(HubMessage::Space(Some(Limits { total, file, used: 0 })));
@@ -922,6 +922,9 @@ impl<'a> HubView<'a> {
 
     /// Em que canal de texto a rádio atende.
     fn radio_card(self, live: &'a HubLive) -> Option<Element<'a, Message>> {
+        if cfg!(not(feature = "aeri")) {
+            return None;
+        }
         let t = &self.t.hub;
         // Um servidor de antes não deixa escolher.
         let now = live.state.rules.as_ref().filter(|it| it.radio.is_some())?.radio_room();

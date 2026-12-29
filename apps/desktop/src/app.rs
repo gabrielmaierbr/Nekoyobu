@@ -130,6 +130,10 @@ mod rest;
 mod rings;
 mod same_list;
 mod shelf;
+#[cfg(feature = "aeri")]
+mod station;
+#[cfg(not(feature = "aeri"))]
+#[path = "app/silence.rs"]
 mod station;
 mod tunes;
 mod vault;
@@ -813,6 +817,8 @@ pub struct App {
     radio_read: Option<station::Read>,
     /// Os comandos dos outros, em qualquer canal, com o servidor de cada um.
     radio_inbox: Vec<(PublicKey, air::Line)>,
+    /// Como o microfone estava, e quando se olhou. Ver [`Self::follow_microphone`].
+    microphone: ([u32; 4], Instant),
     /// E os da sala em que estou.
     radio_lines: Vec<air::Line>,
     /// A rádio de alguém desta sala.
@@ -954,6 +960,7 @@ impl App {
             radio_read: None,
             radio_inbox: Vec::new(),
             radio_lines: Vec::new(),
+            microphone: ([0; 4], Instant::now()),
             room_radio: None,
             peek: None,
             watching: None,
@@ -4451,6 +4458,7 @@ impl App {
         self.follow_voice();
         self.follow_radio();
         self.follow_room_radio();
+        self.follow_microphone();
         self.follow_glimpses();
         self.follow_faces();
         self.talk.journal.stamp(false);
@@ -4480,6 +4488,23 @@ impl App {
     }
 
     /// As fotos de quem está na sala e dos amigos. De quem está bloqueado, nem isso aparece.
+    /// No registro da conexão, como o microfone vem do sistema: quantos canais, o tamanho de cada entrega, e o
+    /// que faltou. Nada do que se fala vai para lá.
+    fn follow_microphone(&mut self) {
+        const LOOKS: Duration = Duration::from_secs(10);
+        if !matches!(self.stage, Stage::Call(_)) || self.microphone.1.elapsed() < LOOKS {
+            return;
+        }
+        let now = nekoyobu_audio::microphone_health();
+        if now != self.microphone.0 {
+            let [channels, period, cuts, lost] = now;
+            nekoyobu_network::trace_line(format_args!(
+                "microfone: {channels} canais, {period} por entrega, {cuts} cortes, {lost} perdidos"
+            ));
+        }
+        self.microphone = (now, Instant::now());
+    }
+
     fn follow_portraits(&mut self) {
         let known = &self.settings.people;
         let here = match &self.stage {

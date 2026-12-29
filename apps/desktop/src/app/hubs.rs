@@ -2647,6 +2647,7 @@ mod tests {
     }
 
     /// A rádio do teste local, com o Aeri de verdade: só quem pediu recebe, e desligar fecha tudo.
+    #[cfg(feature = "aeri")]
     #[test]
     #[ignore = "abre o Aeri e toca baixinho por alguns segundos"]
     fn the_radio_reaches_only_who_asked() {

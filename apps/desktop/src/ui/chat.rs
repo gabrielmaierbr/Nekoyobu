@@ -393,7 +393,7 @@ impl<'a> ChatView<'a> {
                 spans.push(self.dressed(&line.text[from..piece.range.end], piece.look));
             }
             let words = rich_text(spans).size(13).wrapping(text::Wrapping::WordOrGlyph);
-            let words = words.on_link_click(press.clone());
+            let words = words.on_link_click(press);
             let has_names = pieces.iter().any(|piece| {
                 names.iter().any(|it| {
                     it.range.start >= piece.range.start && it.range.end <= piece.range.end
@@ -625,7 +625,7 @@ impl<'a> ChatView<'a> {
         let tools = super::picker::tools(self.t, self.wish, has_style);
         // Com várias linhas, os botões ficam embaixo, onde está a última.
         let is_tall = self.chat.draft.lines() > 1;
-        let align = if is_tall { iced::Alignment::End } else { Center.into() };
+        let align = if is_tall { iced::Alignment::End } else { Center };
         let all = row![start.into(), field, tools, go].spacing(4).align_y(align);
         container(all).padding([5, 8]).width(Fill).style(theme::writer).into()
     }

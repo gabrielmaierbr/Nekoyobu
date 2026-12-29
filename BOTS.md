@@ -36,13 +36,13 @@ Cada linha é um objeto JSON. O programa **lê** o que acontece na entrada padr�
 | `event` | Quando | O que traz |
 |---|---|---|
 | `ready` | Entrou | `server`, `me`, `channels`, `voices`, `members`. Desde a 0.31.0, também `radio`, o canal de texto escolhido para a rádio, ou nulo, e `chat`, a conversa de cada canal de voz. Se `radio` mudar, chega um `state` |
-| `message` | Alguém escreveu | `id`, `channel`, `channel_name`, `text`, `author`, `mentions_me`, `reply_to`, `files` |
+| `message` | Alguém escreveu | `id`, `channel`, `channel_name`, `text`, `author`, `mentions_me`, `reply_to`, `files`. Desde a 0.32.0, `radio`: se quem escreveu pode ligar a rádio (`start`), pedir (`ask`) e controlar (`control`), e se pular é por votação (`votes`) |
 | `joined`, `left` | Alguém virou membro, ou saiu | `member` |
 | `waiting` | Alguém espera ser aceito | `member` |
 | `online`, `offline` | Alguém se ligou, ou saiu do ar | `member` |
 | `voice` | Alguém entrou, saiu ou mudou de canal de voz | `member`, com o canal de agora em `voice` |
 | `music_end` | A música que o bot pôs acabou, ou alguém parou o som ao vivo | `voice` |
-| `skip` | Alguém no canal clicou em pular. O bot decide o que fazer. Desde a 0.24.0 | `voice`, `member` |
+| `skip` | Alguém no canal clicou em pular. O bot decide o que fazer. Desde a 0.24.0 | `voice`, `member` e, desde a 0.32.0, `radio` |
 | `error` | Um pedido não deu certo | `why` |
 
 Uma pessoa tem `key`, `name`, `role` (`member`, `admin` ou `owner`), `grades`, `bot`, `online` e `voice`.
@@ -53,7 +53,7 @@ Uma pessoa tem `key`, `name`, `role` (`member`, `admin` ou `owner`), `grades`, `
 |---|---|
 | `say` | `channel`, `text` e, se quiser, `reply_to` e `files`, com caminhos deste computador |
 | `typing` | `channel` |
-| `phrase` | `text`: a frase do perfil dele. Desde a 0.31.0. Com `!aeri`, quem ligar a rádio usa a deste bot, e não a do próprio computador |
+| `phrase` | `text`: a frase do perfil dele. Desde a 0.31.0. Com `!radio`, quem ligar a rádio usa a deste bot, e não a do próprio computador |
 | `react` | `message`, `emoji` e, para tirar, `on: false` |
 | `pin` | `message` e, para soltar, `on: false` |
 | `delete` | `message` |
@@ -107,3 +107,9 @@ Não passe para `live` um endereço ou uma lista que alguém escreveu no chat: o
 - A chave dá ao programa tudo o que os cargos do bot permitem. Dê só os que ele usa.
 - O bot lê todas as mensagens dos canais que vê. Avise as pessoas, e não guarde o que não precisa.
 - O servidor aceita uns 8 pedidos por segundo de cada um.
+
+## O robô da rádio
+
+A rádio do Nekoyobu toca pelo **Utaneko**, um robô que o próprio servidor cria na primeira vez que alguém escreve `!radio`. Quem administra escolhe, em Gerenciar, Bots, quem liga, quem pede músicas, quem controla e como se pula. Para tocar por um bot seu, crie-o ali e cole a chave dele em **Usar chave**.
+
+A rádio usa o [Aeri](https://github.com/grapedjuice/aeri), de grapedjuice e colaboradores, sob a GPL-3.0. O Nekoyobu não é ligado ao projeto.

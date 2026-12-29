@@ -1,8 +1,9 @@
 """Rádio do canal de voz, com o Aeri. Os comandos valem em qualquer canal de texto, para quem está em um
 de voz: a resposta vai para onde se escreveu, e as músicas aparecem na conversa da chamada. Quem administra o
-servidor pode deixar um canal só para ela, em Gerenciar, Bots: aí tudo fica nele.
+servidor pode deixar um canal só para ela, em Gerenciar, Bots: aí tudo fica nele. Lá também escolhe quem liga,
+quem pede e quem controla.
 
-    !aeri             liga a rádio para quem escreveu, que passa a mandar nela. De novo, desliga
+    !radio            liga a rádio para quem escreveu, que passa a mandar nela. De novo, desliga
     !joingroup        só quem ligou: toca no canal de voz dele, para todos
     !tocar <nome>     põe na fila a música do YouTube Music com esse nome, ou a de um link dele
     !buscar <nome>    mostra cinco, e !tocar 2 escolhe
@@ -42,10 +43,12 @@ COPIES = (
 # Os mesmos comandos, em inglês e em espanhol.
 OTHERS = {
     "!play": "!tocar", "!search": "!buscar", "!skip": "!pular", "!saltar": "!pular", "!queue": "!fila",
-    "!cola": "!fila", "!pause": "!pausar", "!stop": "!parar", "!detener": "!parar",
+    "!aeri": "!radio", "!rádio": "!radio", "!cola": "!fila", "!pause": "!pausar", "!stop": "!parar", "!detener": "!parar",
 }
 # Com mais de uma rádio, cada uma cuida só do seu canal de voz, pelo nome.
 ONLY = os.environ.get("RADIO_CANAL", "")
+# O que cada um pode, em um servidor que ainda não deixa escolher.
+ALL = {"start": True, "ask": True, "control": False, "votes": True}
 # Sem ninguém no canal por este tempo, ou calada por este, pausada ou sem fila, ela se desliga. Em segundos.
 EMPTY, IDLE = 5 * 60, 30 * 60
 
@@ -310,8 +313,8 @@ def main():
         if kind in ("ready", "state"):
             only_here = event.get("radio")
         if kind == "ready":
-            # O programa de quem escreve !aeri vê esta frase e deixa a rádio com este robô.
-            do("phrase", text=f"!aeri {ONLY}".strip())
+            # O programa de quem escreve !radio vê esta frase e deixa a rádio com este robô.
+            do("phrase", text=f"!radio {ONLY}".strip())
             places = {it["key"]: it.get("voice") for it in event.get("members", []) if not it.get("bot")}
             chats = {it["id"]: it.get("chat") for it in event.get("voices", [])}
             if ONLY:
@@ -327,15 +330,23 @@ def main():
         elif kind == "music_end" and event.get("voice") == voice:
             voice = owner = None
         elif kind == "skip" and event.get("voice") == voice and who.get("key") not in votes:
-            votes.add(who.get("key"))
-            count(True)
+            may = event.get("radio") or ALL
+            is_boss = may["control"] or (owner and owner[0] == who.get("key"))
+            if may["votes"] and (may["ask"] or is_boss):
+                votes.add(who.get("key"))
+                count(True)
+            elif not may["votes"] and is_boss:
+                aeri.send(cmd="next")
+                do("say", channel=channel, text="Música pulada.")
         elif kind == "message" and text.startswith("!"):
             command, _, rest = text.partition(" ")
             command = OTHERS.get(command.lower(), command.lower())
             author, rest = event.get("author") or {}, rest.strip()
             key, theirs = author.get("key"), author.get("voice")
             say = lambda words: do("say", channel=event["channel"], text=words, reply_to=event["id"])
-            orders = ("!aeri", "!join", "!joingroup", "!pausar", "!parar")
+            may = event.get("radio") or ALL
+            is_boss = may["control"] or (owner and owner[0] == key)
+            orders = ("!radio", "!join", "!joingroup", "!pausar", "!parar")
             asks = ("!tocar", "!buscar", "!pular", "!fila")
             # Outra rádio cuida do canal desta pessoa.
             if command not in orders + asks or (ONLY and theirs != mine):
@@ -346,23 +357,27 @@ def main():
             # Quem ligou e saiu do canal não manda mais. A música segue, e outra pessoa pode assumir.
             if owner and voice is not None and places.get(owner[0]) != voice:
                 owner = None
-            if command in orders and owner and owner[0] != key:
+            if command in orders and owner and not is_boss:
                 say(f"Só quem ligou a rádio pode fazer isso: {owner[1]}.")
-            elif command == "!aeri" and owner:
+            elif command == "!radio" and not owner and not may["start"]:
+                say("Neste servidor, só algumas pessoas podem ligar a rádio.")
+            elif command in asks and not may["ask"] and not is_boss:
+                say("Neste servidor, só algumas pessoas podem pedir músicas.")
+            elif command == "!radio" and owner:
                 stop()
                 say("Rádio desligada.")
-            elif command == "!aeri":
+            elif command == "!radio":
                 if theirs is None:
                     say("Entre em um canal de voz antes.")
                 elif voice not in (None, theirs) and voice in places.values():
                     say("A rádio está em outro canal, com gente ouvindo.")
                 elif aeri.wire is None:
-                    say("O Aeri não está respondendo.")
+                    say("O tocador da rádio não está respondendo.")
                 else:
                     owner = (key, author.get("name", ""))
                     say("Rádio ligada. **!joingroup** toca para todos deste canal. Qualquer um pede com **!tocar** e o nome da música, e **!pular** abre uma votação.")
             elif command in orders and not owner:
-                say("Ligue a rádio com **!aeri**.")
+                say("Ligue a rádio com **!radio**.")
             elif command in ("!join", "!joingroup"):
                 if theirs is None:
                     say("Entre em um canal de voz antes.")
@@ -404,6 +419,12 @@ def main():
                 shown = (search(rest) or [])[:5] if rest else []
                 lines = [f"{at}. {it[1]} · {it[2]}" for at, it in enumerate(shown, 1)]
                 say("\n".join([*lines, "Escolha com **!tocar** e o número."]) if lines else "Não achei nenhuma.")
+            elif command == "!pular" and not may["votes"]:
+                if is_boss:
+                    aeri.send(cmd="next")
+                    say("Música pulada.")
+                else:
+                    say("Neste servidor, só quem controla a rádio pula músicas.")
             elif command == "!pular" and key not in votes and aeri.now.get("id"):
                 votes.add(key)
                 count(True, event["channel"])

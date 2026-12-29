@@ -39,6 +39,8 @@ jobs:
           cache-on-failure: true
       - name: Exame do código
         run: cargo clippy --locked --all-targets -p 'nekoyobu*' -p brand -p moment -p ogg -- -D warnings
+      - name: Também sem a rádio
+        run: cargo clippy --locked --all-targets -p nekoyobu --no-default-features -- -D warnings
       - name: Som de mentira
         if: success() || failure()
         run: |

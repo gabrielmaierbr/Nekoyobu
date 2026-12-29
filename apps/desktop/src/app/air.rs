@@ -224,6 +224,7 @@ mod tests {
     }
 
     /// Com o Aeri de verdade: em uma sala, sem robô nem servidor.
+    #[cfg(feature = "aeri")]
     #[test]
     #[ignore = "abre o Aeri e toca baixinho por alguns segundos"]
     fn the_radio_plays_in_a_room() {

@@ -2858,6 +2858,7 @@ fn stranger(t: &'static Texts, is_bot: bool) -> Profile<'static> {
         effect: None,
         is_me: false,
         is_bot,
+        is_radio: false,
         is_live: false,
         glimpse: None,
         screen: None,
@@ -6260,6 +6261,7 @@ fn photos() {
         effect: None,
         is_me: false,
         is_bot: false,
+        is_radio: false,
         is_live: false,
         glimpse: None,
         screen: None,
@@ -6284,7 +6286,13 @@ fn photos() {
     for (name, t, dark, size, profile) in [
         ("perfil-amigo", pt, true, USUAL, shown(pt, Some(&wide), Some(Bond::Friends))),
         ("perfil-novo", pt, true, USUAL, shown(pt, None, None)),
-        ("perfil-bot", pt, true, USUAL, Profile { is_bot: true, ..shown(pt, None, None) }),
+        (
+            "perfil-bot",
+            pt,
+            true,
+            USUAL,
+            Profile { is_bot: true, is_radio: true, ..shown(pt, None, None) },
+        ),
         (
             "perfil-frase",
             pt,

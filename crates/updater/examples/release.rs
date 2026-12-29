@@ -87,10 +87,15 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
                 let from = if system == System::Mac { MAC_KIT } else { KIT };
                 let mut kit: Vec<_> = kit.iter().map(|name| Path::new(from).join(name)).collect();
                 if system == System::Windows {
-                    if !Path::new(AERI).join("ytm-rs.exe").is_file() {
-                        return Err("falta o Aeri: rode python tools/aeri.py".into());
+                    let options = fs::read_to_string("apps/desktop/Cargo.toml")?;
+                    let is_wanted = options.contains("default = [\"aeri\"]");
+                    let has_it = Path::new(AERI).join("ytm-rs.exe").is_file();
+                    if is_wanted != has_it {
+                        return Err("o Aeri não confere: rode python tools/aeri.py".into());
                     }
-                    kit.push(AERI.into());
+                    if is_wanted {
+                        kit.push(AERI.into());
+                    }
                 }
                 let mut others = others.clone();
                 others.extend(kit.iter().map(std::path::PathBuf::as_path));

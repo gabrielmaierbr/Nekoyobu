@@ -285,7 +285,7 @@ impl App {
             MoreMessage::RadioKey(text) => self.hubs.more.radio_key = text,
             MoreMessage::UseRadioKey => self.use_radio_key(self.shown()),
             MoreMessage::RadioCredit => {
-                nekoyobu_window::open_link("https://github.com/grapedjuice/aeri");
+                nekoyobu_window::open_link(crate::ui::RADIO);
             }
             MoreMessage::SkipMusic => match self.playing_here().map(|it| it.source) {
                 Some(Source::Hub(index, voice)) => {

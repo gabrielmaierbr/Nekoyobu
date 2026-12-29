@@ -1472,6 +1472,9 @@ impl<'a> Preferences<'a> {
             super::shell::line(),
             license,
         ];
+        let radio = button(caption(self.t.hub.radio_credit)).kind(Kind::Quiet).padding(0);
+        let radio = radio.on_press(Message::OpenPage(crate::ui::RADIO));
+        let law = law.push(cfg!(feature = "aeri").then_some(radio));
         let right = vec![sheet(support).into(), sheet(law.spacing(12)).into()];
         columns(is_wide, (1, 1), [vec![brand], right])
     }

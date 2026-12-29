@@ -50,6 +50,8 @@ pub struct Profile<'a> {
     pub is_me: bool,
     /// Marcado assim no servidor por onde cheguei a ele: não se pede amizade a um bot.
     pub is_bot: bool,
+    /// É o robô da rádio, que usa um programa de outras pessoas.
+    pub is_radio: bool,
     /// Está transmitindo na chamada em que estou, e se já assisto.
     pub screen: Option<(PeerId, bool)>,
     /// Transmite em um canal de voz em que não estou.
@@ -493,6 +495,10 @@ impl<'a> Profile<'a> {
             column![row![head, count].spacing(8).align_y(Center)].extend(places).spacing(10)
         });
         let edge = places.is_some().then(super::shell::line);
+        let credit = self.is_radio.then(|| {
+            let credit = button(caption(self.t.hub.radio_credit)).kind(Kind::Quiet).padding(0);
+            credit.on_press(Message::OpenPage(super::RADIO))
+        });
         let has_first = medal.is_some() || phrase.is_some();
         let does = game.is_some() || tune.is_some();
         let first = (has_first && does).then(super::shell::line);
@@ -505,6 +511,7 @@ impl<'a> Profile<'a> {
             .push(id)
             .push(edge)
             .push(places)
+            .push(credit)
             .push(self.last())
             .spacing(14)
             .into()

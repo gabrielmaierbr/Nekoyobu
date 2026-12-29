@@ -322,6 +322,9 @@ impl App {
             effect: if is_me { self.portraits.effect(None) } else { self.portraits.effect_of(key) },
             is_me,
             is_bot,
+            is_radio: shared.iter().any(|(live, ..)| {
+                live.state.rules.as_ref().is_some_and(|it| it.radio_bot == Some(key))
+            }),
             screen: person
                 .filter(|person| person.stream.screen.is_some())
                 .map(|person| (person.id, person.watched.screen)),

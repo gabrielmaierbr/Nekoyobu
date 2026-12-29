@@ -246,19 +246,16 @@ impl Music {
     /// O nome e a fila sem nada que atrapalhe a barra.
     #[must_use]
     pub fn tidy(mut self) -> Self {
-        let clean = |title: &str| {
-            let title = clean_text(title).split_whitespace().collect::<Vec<_>>().join(" ");
-            title.chars().take(Self::LONGEST_TITLE).collect::<String>()
-        };
-        self.title = clean(&self.title);
-        self.next = clean_queue(&self.next, clean);
+        self.title = clean_title(&self.title);
+        let next = self.next.iter().map(|title| clean_title(title));
+        self.next = next.filter(|title| !title.is_empty()).take(Self::MOST_NEXT).collect();
         self
     }
 }
 
-fn clean_queue(next: &[String], clean: impl Fn(&str) -> String) -> Vec<String> {
-    let all = next.iter().map(|title| clean(title)).filter(|title| !title.is_empty());
-    all.take(Music::MOST_NEXT).collect()
+fn clean_title(title: &str) -> String {
+    let title = clean_text(title).split_whitespace().collect::<Vec<_>>().join(" ");
+    title.chars().take(Music::LONGEST_TITLE).collect()
 }
 
 /// O que liga um bot: onde fica o servidor, a chave dele e o segredo do bot. O segredo é sorteado no

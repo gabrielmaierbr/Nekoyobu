@@ -11,6 +11,11 @@ build = "build.rs"
 name = "Nekoyobu"
 path = "src/main.rs"
 
+[features]
+default = ["aeri"]
+# A rádio, que toca com o Aeri, um programa de outras pessoas. Sem isto, nada dela existe.
+aeri = []
+
 [dependencies]
 brand = { path = "../../crates/brand" }
 base64 = "0.22"

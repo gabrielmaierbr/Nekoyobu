@@ -1,7 +1,10 @@
 //! Nekoyobu: voz, tela e webcam entre amigos, direto entre os computadores.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// Sem a rádio sobram as pontas que só ela usa.
+#![cfg_attr(not(feature = "aeri"), allow(dead_code, unused_imports))]
 
 mod app;
+#[cfg(feature = "aeri")]
 mod booth;
 mod bootstrap;
 mod cache;
@@ -25,6 +28,7 @@ mod pictures;
 mod ping;
 mod portraits;
 mod preview;
+#[cfg(feature = "aeri")]
 mod radio;
 mod report;
 mod sharing;
@@ -66,6 +70,14 @@ fn main() -> iced::Result {
     // Antes de ler qualquer coisa. Se não der, o que já estava continua valendo.
     let _ = place::settle(std::env::args().skip(1).any(|word| word == update::ADOPT));
     crash::arm();
+    // Em uma versão sem a rádio, o que tocava vai embora com ela.
+    #[cfg(all(windows, not(feature = "aeri"), not(debug_assertions)))]
+    if let Some(folder) =
+        std::env::current_exe().ok().and_then(|it| Some(it.parent()?.join("Aeri")))
+        && folder.join("ytm-rs.exe").is_file()
+    {
+        let _ = std::fs::remove_dir_all(folder);
+    }
     graphics::prefer_direct3d12();
     nekoyobu_audio::outside::enable();
     let result = bootstrap::run();

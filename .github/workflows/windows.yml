@@ -54,7 +54,7 @@ jobs:
           New-Item -ItemType Directory pronto | Out-Null
           python tools\aeri.py; if ($LASTEXITCODE) { exit 1 }
           Copy-Item target\release\Nekoyobu.exe, LICENSE, THIRD-PARTY-LICENSES.txt pronto
-          Copy-Item dist\aeri\Aeri pronto -Recurse
+          if (Test-Path dist\aeri\Aeri) { Copy-Item dist\aeri\Aeri pronto -Recurse }
           $inno = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $inno)) { choco install innosetup --no-progress -y }
           & $inno /Qp "/DVersion=$version" "/DSource=$PWD\pronto" /Osaida instalador\nekoyobu.iss; if ($LASTEXITCODE) { exit 1 }
@@ -116,7 +116,7 @@ jobs:
             New-Item -ItemType Directory pronto\Nekoyobu | Out-Null
             python tools\aeri.py; if ($LASTEXITCODE) { exit 1 }
             Copy-Item target\release\Nekoyobu.exe, LICENSE, THIRD-PARTY-LICENSES.txt pronto\Nekoyobu
-            Copy-Item dist\aeri\Aeri pronto\Nekoyobu -Recurse
+            if (Test-Path dist\aeri\Aeri) { Copy-Item dist\aeri\Aeri pronto\Nekoyobu -Recurse }
           } else {
           if ($env:VERSAO -notmatch '^\d+\.\d+\.\d+$') { throw 'versão estranha' }
           $name = "Nekoyobu-$env:VERSAO-windows-x64.zip"

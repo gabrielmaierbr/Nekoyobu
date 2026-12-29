@@ -1482,6 +1482,8 @@ mod tests {
                 name: "Bia".into(),
                 last: 3,
                 volume: 140,
+                screen: Some(60),
+                screen_off: true,
                 blocked: true,
                 silenced: true,
                 checked: true,
@@ -1498,6 +1500,7 @@ mod tests {
                 quiet: [("7".to_owned(), Friend::FOREVER)].into(),
                 folded: vec![2],
                 shut: vec![3, 8],
+                adult: vec!["t4".into()],
                 backup: Some(SavedBackup { folder: "D:/copias".into(), ..SavedBackup::default() }),
             }],
             friends: vec![Friend {
