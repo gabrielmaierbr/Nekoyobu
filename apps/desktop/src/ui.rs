@@ -9,6 +9,7 @@ pub mod categories;
 pub mod chat;
 pub mod choose;
 pub mod cinema;
+pub mod copied;
 pub mod cover;
 pub mod crop;
 pub mod dialog;

@@ -13,6 +13,7 @@ use nekoyobu_network::Snapshot;
 
 use super::button::{button, mark};
 use super::call::hinted;
+use super::copied::{self, Copied};
 use super::cover::cover;
 use super::files::Files;
 use super::hint::{self, hint};
@@ -130,9 +131,9 @@ pub fn bubble<'a>(
     (is_mine, is_last): (bool, bool),
     when: Option<String>,
     widest: f32,
+    copied: Copied<'a>,
 ) -> Element<'a, Message> {
-    let inside = inside_of(inside, when, widest);
-    inside.style(theme::bubble(whose, is_mine, is_last)).into()
+    copied::bubble(inside_of(inside, when, widest), (whose, is_mine, is_last), copied)
 }
 
 /// O que há em um balão, com a hora, sem a forma dele.
@@ -218,8 +219,7 @@ impl<'a> ChatView<'a> {
         let t = &self.t.chat;
         let name = widgets::shorten(&first.name, 16);
         let is_private = first.private && self.friend.is_none();
-        let is_copied = lines.iter().any(|line| self.chat.is_copied(line));
-        let moment = |line| if is_copied { self.t.room.copied.to_owned() } else { when(line) };
+        let copied = |line| Copied { at: self.chat.copied(line), words: self.t.room.copied };
         // O meu não precisa dizer de quem é, a não ser que seja só para alguém.
         let who = match (is_mine, is_private) {
             (true, false) => None,
@@ -230,7 +230,7 @@ impl<'a> ChatView<'a> {
         let head = who.map(|who| {
             let color: theme::Pick = if is_private { |c| c.info } else { |c| c.text };
             let who = text(who).size(13).font(fonts::BOLD).wrapping(text::Wrapping::None);
-            let when = (!is_mine).then(|| caption(moment(first)));
+            let when = (!is_mine).then(|| caption(when(first)));
             row![who.style(theme::tinted(color))].push(when).spacing(8).align_y(Center)
         });
         let side = if is_mine { iced::Alignment::End } else { iced::Alignment::Start };
@@ -241,16 +241,27 @@ impl<'a> ChatView<'a> {
         };
         let mut parts = column![].spacing(NEAR).align_x(side);
         for ((line, index), left) in lines.iter().zip(at..).zip((0..lines.len()).rev()) {
-            let when = (is_mine && left == 0).then(|| moment(line));
+            let when = (is_mine && left == 0).then(|| when(line));
             if let Some(words) = self.line(index, line) {
-                parts = parts.push(bubble(words, whose, (is_mine, left == 0), when, widest));
+                parts = parts.push(bubble(
+                    words,
+                    whose,
+                    (is_mine, left == 0),
+                    when,
+                    widest,
+                    copied(line),
+                ));
             }
             // Um arquivo tem o próprio cartão.
             if !line.files.is_empty() {
                 let files = container(self.files().cards(&line.files));
                 // Os botões de um arquivo precisam da largura toda do painel estreito.
                 let most = if widest > BIG * PART { widest } else { widest / PART_NARROW };
-                parts = parts.push(files.max_width(self.width.max(files::WIDTH * 1.1).min(most)));
+                let files = files.max_width(self.width.max(files::WIDTH * 1.1).min(most));
+                // Com um texto, quem diz é o balão dele.
+                let mark =
+                    Copied { at: copied(line).at.filter(|_| line.text.is_empty()), ..copied(line) };
+                parts = parts.push(copied::beside(files, is_mine, mark));
             }
         }
         let parts = column![].push(head).push(parts).spacing(5).align_x(side);

@@ -16,6 +16,7 @@ use super::call::hinted;
 use super::carry as seats;
 use super::chat::ChatView;
 use super::choose::{self, Pick as Choice};
+use super::copied::{self, Copied};
 use super::dialog;
 use super::home::Home;
 use super::icons::Icon;
@@ -1485,7 +1486,14 @@ impl<'a> HubView<'a> {
             live.state.unsent.iter().filter(|(_, post)| Some(post.channel) == live.channel);
         let unsent = unsent.map(|(_, post)| {
             let words = text(&post.text).size(13).wrapping(text::Wrapping::WordOrGlyph);
-            let bubble = chat::bubble(words, Whose::Mine, (true, true), None, widest);
+            let bubble = chat::bubble(
+                words,
+                Whose::Mine,
+                (true, true),
+                None,
+                widest,
+                Copied { at: None, words: "" },
+            );
             let note = caption(t.unsent).style(theme::tinted(|c| c.warning));
             let sent = column![bubble, note].spacing(3).align_x(iced::Alignment::End);
             container(sent).align_right(Fill).into()
@@ -1546,9 +1554,9 @@ impl<'a> HubView<'a> {
         let is_mine = Some(said.author) == self.me && channel.is_none();
         let line = live.talk.chat.lines.get(at);
         let line = line.filter(|line| i64::from(line.number) == said.id);
-        let is_copied = line.is_some_and(|line| live.talk.chat.is_copied(line));
+        let copied = line.and_then(|line| live.talk.chat.copied(line));
+        let mark = |at| Copied { at, words: self.t.room.copied };
         let moment = match channel {
-            _ if is_copied => self.t.room.copied.to_owned(),
             Some(_) => when(said.post.at),
             None => time(said.post.at),
         };
@@ -1572,11 +1580,9 @@ impl<'a> HubView<'a> {
                 .interaction(iced::mouse::Interaction::Pointer);
             hint::hint(mark, self.t.hub.edits, hint::Side::Above)
         });
-        let copied = (is_copied && turn.follows && !is_mine)
-            .then(|| super::icons::icon(Icon::Check, 11.0, |c| c.accent));
         let pinned = said.pinned.then(|| super::icons::icon(Icon::Pin, 11.0, |c| c.accent));
-        let has_marks = edited.is_some() || copied.is_some() || pinned.is_some();
-        let marks = row![].push(copied).push(edited).push(pinned).spacing(4).align_y(Center);
+        let has_marks = edited.is_some() || pinned.is_some();
+        let marks = row![].push(edited).push(pinned).spacing(4).align_y(Center);
         let marks = has_marks.then_some(marks);
 
         let whose = if self.calls_me(live, said) {
@@ -1619,7 +1625,10 @@ impl<'a> HubView<'a> {
                     let inside = chat::inside_of(inside, when, turn.widest);
                     choose::bubble(inside, (whose, turn.is_last), pick)
                 }
-                None => chat::bubble(inside, whose, (is_mine, turn.is_last), when, turn.widest),
+                None => {
+                    let is = (is_mine, turn.is_last);
+                    chat::bubble(inside, whose, is, when, turn.widest, mark(copied))
+                }
             }
         });
         let files = line.zip(key).filter(|(line, _)| !line.files.is_empty());
@@ -1628,7 +1637,9 @@ impl<'a> HubView<'a> {
             let shown = line.files.iter().filter(|file| file.picture.is_some());
             let shown: Vec<_> = shown.map(|file| file.id).collect();
             let files = seen(files.into(), key, shown);
-            files.map(move |message| to_other(Other::Hub(key), message))
+            let files = files.map(move |message| to_other(Other::Hub(key), message));
+            let at = copied.filter(|_| !has_bubble);
+            copied::beside(files, is_mine, mark(at))
         });
         let side = if is_mine { iced::Alignment::End } else { iced::Alignment::Start };
         let body = column![].push(spoken).push(files).push(poll);
@@ -1643,6 +1654,8 @@ impl<'a> HubView<'a> {
         let body: Element<'a, Message> = match (picking.is_some(), is_mine) {
             (true, true) => container(body).align_right(Fill).into(),
             (true, false) => body.into(),
+            // Por dois segundos, o lugar dos botões é de “Copiado”.
+            _ if copied.is_some() => speech(body, space(), is_mine),
             _ => speech(body, self.acts(live, said.id), is_mine),
         };
         let content = column![].push(head).push(body).spacing(5);

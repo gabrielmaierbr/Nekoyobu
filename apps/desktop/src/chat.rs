@@ -13,6 +13,7 @@ use crate::marks;
 use crate::past::OLD;
 use crate::pictures::{Picture, comes_alone};
 use crate::preview::LinkCard;
+use crate::ui::copied::SHOWN as SHOWN_COPIED;
 use crate::ui::widgets::shorten;
 use nekoyobu_audio::note::Recorder;
 use nekoyobu_hub::TYPING;
@@ -22,8 +23,6 @@ use nekoyobu_network::{FileId, PeerId, Preview, Snapshot, Transfer, TransferStat
 pub const MOST: usize = 500;
 /// Uma entrega normal leva bem menos. Antes disto não vale avisar.
 const PATIENCE: Duration = Duration::from_secs(3);
-/// Quanto tempo a mensagem mostra “Copiado”.
-const COPIED: Duration = Duration::from_secs(2);
 
 /// Arquivos em uma mensagem só.
 pub const MOST_FILES: usize = 10;
@@ -104,7 +103,14 @@ pub struct FileCard {
     pub passing: bool,
 }
 
+/// O que distingue uma mensagem das outras: as que vêm do registro chegam todas no mesmo instante.
+type Mark = (Instant, u32, Author);
+
 impl Line {
+    const fn mark(&self) -> Mark {
+        (self.at, self.number, self.author)
+    }
+
     /// Segundos desde 1970.
     fn moment(&self) -> u64 {
         let now = crate::journal::now() / 1000;
@@ -188,7 +194,8 @@ pub struct Chat {
     pub unread: usize,
     /// Mensagem que chegou com o painel fechado: quem mandou e o começo do texto.
     preview: Option<(String, String, Instant)>,
-    copied: Option<(Instant, Instant)>,
+    /// A que foi copiada, quem a mandou, e quando se copiou.
+    copied: Option<(Mark, Instant)>,
     /// Imagem ou vídeo ampliado.
     pub enlarged: Option<FileId>,
     /// Vídeo pedido, que começa quando houver o que mostrar.
@@ -425,13 +432,13 @@ impl Chat {
     /// Texto da mensagem, que passa a mostrar “Copiado”.
     pub fn copy(&mut self, index: usize) -> Option<String> {
         let line = self.lines.get(index)?;
-        self.copied = Some((line.at, Instant::now()));
+        self.copied = Some((line.mark(), Instant::now()));
         Some(line.text.clone())
     }
 
     /// O link desta mensagem, que passa a mostrar “Copiado”.
     pub fn copied_link(&mut self, index: usize) {
-        self.copied = self.lines.get(index).map(|line| (line.at, Instant::now()));
+        self.copied = self.lines.get(index).map(|line| (line.mark(), Instant::now()));
     }
 
     /// A prévia do link de uma mensagem. Sem `from`, minha.
@@ -452,12 +459,14 @@ impl Chat {
     pub fn copied_file(&mut self, id: FileId) {
         let is_it = |line: &&Line| line.files.iter().any(|file| file.id == id);
         if let Some(line) = self.lines.iter().find(is_it) {
-            self.copied = Some((line.at, Instant::now()));
+            self.copied = Some((line.mark(), Instant::now()));
         }
     }
 
-    pub fn is_copied(&self, line: &Line) -> bool {
-        self.copied.is_some_and(|(at, when)| at == line.at && when.elapsed() < COPIED)
+    /// Há quanto tempo esta foi copiada, enquanto ela o mostra.
+    pub fn copied(&self, line: &Line) -> Option<Instant> {
+        let (_, when) = self.copied.filter(|(mark, _)| *mark == line.mark())?;
+        Some(when).filter(|when| when.elapsed() < SHOWN_COPIED)
     }
 
     /// Nomes de quem ainda não recebeu, quando já deveria.
@@ -566,6 +575,10 @@ mod tests {
         assert_eq!((chat.unread, chat.preview()), (1, Some(("Leo", "oi turma"))));
         chat.read();
         assert_eq!((chat.unread, chat.preview()), (0, None));
-        assert!(chat.is_copied(&chat.lines[0].clone()) && chat.copy(MOST).is_none());
+        assert!(chat.copied(&chat.lines[0]).is_some() && chat.copy(MOST).is_none());
+        // Só a que se copiou, mesmo que outra tenha chegado no mesmo instante.
+        let twin = Line { number: 77, ..chat.lines[0].clone() };
+        chat.add(twin);
+        assert!(chat.copied(chat.lines.last().unwrap()).is_none());
     }
 }

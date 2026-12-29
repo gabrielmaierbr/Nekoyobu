@@ -5694,6 +5694,11 @@ fn photos() {
         ];
         photo("conversa-escolher-apagar", true, USUAL, layers.into());
         hubs.lives[0].picked = None;
+        for at in [1, 2] {
+            hubs.lives[0].talk.chat.copy(at);
+            let view = hub_view(pt, &servers, &hubs);
+            photo(&format!("conversa-copiada-{at}"), true, USUAL, view.view(HubPage::Talk(0)));
+        }
         hubs.lives[0].talk.chat.write("primeira linha\nsegunda linha\nterceira linha");
         let view = hub_view(es, &servers, &hubs);
         photo("conversa-linhas", true, USUAL, view.view(HubPage::Talk(0)));
