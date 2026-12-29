@@ -6830,6 +6830,8 @@ fn photos() {
     photo("denuncia", true, USUAL, safety::report(pt, &draft, None));
     photo("denuncia-min-es", false, SMALLEST, safety::report(es, &draft, None));
     photo("termos", true, USUAL, safety::terms(pt, true));
+    photo("termos-clara", false, USUAL, safety::terms(pt, false));
+    photo("termos-estreita", true, Size::new(860.0, 700.0), safety::terms(pt, true));
     photo("termos-min-es", false, SMALLEST, safety::terms(es, false));
     // Texto e imagens em uma mensagem só, e as que ainda não foram, à vista antes de enviar.
     let (mut group, transfers) = groups_chat();

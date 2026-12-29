@@ -457,6 +457,12 @@ pub fn sheet(theme: &Theme) -> container::Style {
     container::Style { border, ..container::background(c.surface) }
 }
 
+/// Atrás do pergaminho de “Antes de usar”: a cor em que o desenho se apaga.
+pub fn scroll_head(_: &Theme) -> container::Style {
+    let border = border::rounded(border::Radius::default().top(SHEET - 1.0));
+    container::Style { border, ..container::background(Color::from_rgb8(25, 21, 31)) }
+}
+
 /// Um cartão com a cor da marca saindo de um canto.
 pub fn branded(theme: &Theme) -> container::Style {
     let c = colors(theme);

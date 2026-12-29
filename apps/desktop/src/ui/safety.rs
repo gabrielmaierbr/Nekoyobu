@@ -209,8 +209,6 @@ fn documents(t: &Texts) -> Element<'_, Message> {
 
 /// O que os botões, o espaço em volta e as margens ocupam de uma janela por cima de tudo.
 const REST: f32 = 130.0;
-/// Com uma segunda fila de botões.
-const REST_TWICE: f32 = REST + theme::CONTROL_SMALL + 12.0;
 
 const WIDTH: f32 = 560.0;
 
@@ -312,34 +310,117 @@ pub fn report<'a>(t: &'a Texts, draft: &'a Draft, frost: Option<&Handle>) -> Ele
     opaque(mouse_area(view).on_press(send(SafetyMessage::Cancel)))
 }
 
-/// Antes do primeiro uso, e quando os termos mudam.
-pub fn terms(t: &Texts, dark: bool) -> Element<'_, Message> {
+/// Mais larga que isto, a janela tem as regras à esquerda e a privacidade à direita.
+const TERMS_WIDE: f32 = 880.0;
+const TERMS_CARD: f32 = 820.0;
+const TERMS_SLIM: f32 = 571.0;
+/// Altura do alto, com o desenho, e do que nunca rola.
+const TERMS_HEAD: f32 = 110.0;
+const TERMS_FOOT: f32 = 68.0;
+
+/// Um texto com partes em destaque, entre dois asteriscos.
+fn marked<'a>(words: &'a str, size: f32) -> Element<'a, Message> {
+    let parts = words.split("**").enumerate();
+    let parts = parts.filter(|(_, part)| !part.is_empty()).map(|(at, part)| {
+        let part = iced::widget::span::<(), _>(part);
+        if at % 2 == 1 { part.font(fonts::BOLD) } else { part }
+    });
+    let words = iced::widget::rich_text(parts.collect::<Vec<_>>()).size(size).line_height(1.4);
+    words.width(Fill).into()
+}
+
+/// Antes de usar pela primeira vez, e quando os termos mudam.
+pub fn terms(t: &Texts, _: bool) -> Element<'_, Message> {
+    let view = responsive(move |space| {
+        let is_wide = space.width >= TERMS_WIDE;
+        let width = if is_wide { TERMS_CARD } else { TERMS_SLIM.min(space.width - 32.0) };
+        let sides = if is_wide { 26.0 } else { 20.0 };
+        let room = space.height - TERMS_HEAD - TERMS_FOOT - 2.0 * GAP_AROUND;
+        let body = container(terms_body(t, is_wide)).padding([14.0, sides]);
+        let body = container(rolling(body)).max_height(room.max(80.0));
+        let edge = super::shell::line;
+        let card = column![terms_head(t, sides), edge(), body, edge(), terms_foot(t, sides)];
+        let card = container(card).padding(1).width(width).style(theme::sheet);
+        dialog::over(None, card, None)
+    });
+    opaque(view)
+}
+
+const GAP_AROUND: f32 = 14.0;
+
+fn terms_head(t: &Texts, sides: f32) -> Element<'_, Message> {
+    let art = include_bytes!("../../../../assets/brand/pergaminho.svg");
+    let art = iced::widget::svg::Handle::from_memory(&art[..]);
+    let art = iced::widget::Svg::<iced::Theme>::new(art).height(TERMS_HEAD);
+    let art = container(art.width(TERMS_HEAD * 600.0 / 140.0)).align_right(Fill).clip(true);
+    // Sempre sobre o escuro do desenho, nos dois temas.
+    let white = |alpha: f32| {
+        move |_: &iced::Theme| text::Style { color: Some(iced::Color::WHITE.scale_alpha(alpha)) }
+    };
     let s = &t.safety;
-    let content = move || {
-        let (record, medal) = (s.terms_record, s.terms_medal);
-        let points = [s.terms_crime, record, s.terms_direct, s.terms_seen, medal, s.terms_age];
-        let points = points.map(|words| {
-            let dot = icons::icon(Icon::Check, 16.0, |c| c.accent);
-            row![dot, text(words).size(14).width(Fill)].spacing(10).into()
-        });
-        let head =
-            row![icons::symbol(dark, 48.0), title(s.terms_title)].spacing(14).align_y(Center);
-        column![head, quiet(s.terms_intro), column(points).spacing(10),].spacing(16).into()
+    let name = text(s.terms_title).size(22).font(fonts::BOLD).style(white(1.0));
+    let intro = text(s.terms_intro).size(13).font(fonts::MEDIUM).style(white(0.8)).width(230);
+    let words = container(column![name, intro].spacing(4)).center_y(Fill).padding([0.0, sides]);
+    let head = iced::widget::stack![art, words].width(Fill).height(TERMS_HEAD);
+    container(head).style(theme::scroll_head).into()
+}
+
+fn terms_body(t: &Texts, is_wide: bool) -> Element<'_, Message> {
+    let s = &t.safety;
+    let rules = [
+        (Icon::Shield, s.terms_yours, s.terms_yours_text),
+        (Icon::Servers, s.terms_servers, s.terms_servers_text),
+        (Icon::People, s.terms_age, s.terms_age_text),
+    ];
+    let privacy = [
+        (Icon::Log, s.terms_record, s.terms_record_text),
+        (Icon::Camera, s.terms_direct, s.terms_direct_text),
+        (Icon::Eye, s.terms_seen, s.terms_seen_text),
+    ];
+    let one = move |(icon, name, words): (Icon, &'static str, &'static str)| {
+        let words = marked(words, 13.0);
+        let name = text(name).size(14).font(fonts::BOLD);
+        let badge = dialog::badge(icon, 30.0);
+        Element::from(row![badge, column![name, words].spacing(3)].spacing(12))
     };
-    let buttons = move || {
-        let link = |label, page| {
-            small(label, Kind::Secondary, theme::LARGE).on_press(Message::OpenPage(page))
-        };
-        let choices = footer(
-            action(s.leave, Kind::Secondary, theme::MEDIUM)
-                .on_press(send(SafetyMessage::RefuseTerms)),
-            action(s.accept, Kind::Primary, theme::LARGE)
-                .on_press(send(SafetyMessage::AcceptTerms)),
-        );
-        let documents = footer(link(s.terms, TERMS), link(s.policy, POLICY));
-        column![documents, choices].spacing(12).into()
+    let agree = marked(s.terms_agree, 13.0);
+    let line = super::shell::line;
+    if !is_wide {
+        // Uma embaixo da outra, na ordem de quem lê.
+        let all = [rules[0], rules[1], privacy[0], privacy[1], privacy[2], rules[2]];
+        let mut list = column![agree].spacing(11);
+        for it in all {
+            list = list.push(line()).push(one(it));
+        }
+        return list.into();
+    }
+    // Linha por linha, para as duas colunas ficarem na mesma altura.
+    let mut list = column![agree, line()].spacing(14);
+    for (at, (left, right)) in rules.into_iter().zip(privacy).enumerate() {
+        if at > 0 {
+            list = list.push(row![line(), line()].spacing(44));
+        }
+        let half = |it| container(one(it)).width(iced::Length::FillPortion(1));
+        list = list.push(row![half(left), half(right)].spacing(44));
+    }
+    list.into()
+}
+
+fn terms_foot(t: &Texts, sides: f32) -> Element<'_, Message> {
+    let s = &t.safety;
+    let link = |label, page| {
+        let label = text(label).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
+        let label = row![label, super::button::mark(Icon::Outside, 13.0)].spacing(6);
+        let link = button(label.align_y(Center)).kind(Kind::Quiet).padding([6, 4]);
+        link.on_press(Message::OpenPage(page))
     };
-    opaque(window(None, REST_TWICE, content, buttons))
+    let links = row![link(s.terms, TERMS), link(s.policy, POLICY)].spacing(10).width(Fill);
+    let leave = action(s.leave, Kind::Secondary, 84.0);
+    let leave = leave.on_press(send(SafetyMessage::RefuseTerms));
+    let accept = action(s.accept, Kind::Primary, 136.0);
+    let accept = accept.on_press(send(SafetyMessage::AcceptTerms));
+    let foot = row![links, leave, accept].spacing(10).align_y(Center);
+    container(foot).padding([0.0, sides - 4.0]).center_y(TERMS_FOOT).into()
 }
 
 #[cfg(test)]
@@ -372,7 +453,7 @@ mod tests {
         }
         for language in Language::ALL {
             let t = language.texts();
-            for text in [t.safety.terms_record, t.safety.record_time, t.lobby.kept_note] {
+            for text in [t.safety.terms_record_text, t.safety.record_time, t.lobby.kept_note] {
                 assert!(text.contains("6 m") && !text.contains("30"), "{text}");
             }
         }
