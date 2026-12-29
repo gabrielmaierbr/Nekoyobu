@@ -442,6 +442,20 @@ pub struct VaultTexts {
     pub nothing: &'static str,
     pub offline: &'static str,
     pub gone: &'static str,
+    pub invite: &'static str,
+    pub lost: &'static str,
+    pub lost_text: &'static str,
+    pub lost_go: &'static str,
+    pub new_code: &'static str,
+    pub new_in: fn(&str) -> String,
+    pub one_day: &'static str,
+    pub days: fn(&str) -> String,
+    pub stop: &'static str,
+    pub asked: &'static str,
+    pub was_me: &'static str,
+    pub stopped: &'static str,
+    pub changed: &'static str,
+    pub waits: &'static str,
 }
 
 /// Versões novas do programa.

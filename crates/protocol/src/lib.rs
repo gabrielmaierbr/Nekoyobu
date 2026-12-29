@@ -27,5 +27,5 @@ pub use relay::{
     LentPass, Number, READY_WORD, Relayed, Ticket, address_of, number_of, read_relayed,
     wrap_relayed,
 };
-pub use roster::{Badge, Linked, Pair, Roster, Verdict, judge};
+pub use roster::{Badge, CHANGE_WAIT, Change, Linked, Pair, Roster, Verdict, judge};
 pub use who::PublicKey;

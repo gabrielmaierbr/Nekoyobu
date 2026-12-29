@@ -24,6 +24,8 @@ const RENEW: u64 = 30 * 24 * 60 * 60;
 pub enum VaultMessage {
     /// Liga ou desliga a cópia. Para ligar, é preciso ter o código.
     Turn(bool),
+    /// Agora não quero ligar a cópia.
+    NotNow,
     /// Traz um perfil de volta.
     Rescue,
     Close,
@@ -132,7 +134,9 @@ impl App {
 
     pub(super) fn vault(&mut self, message: VaultMessage) -> Task<Message> {
         match message {
+            VaultMessage::NotNow => self.invites_vault = false,
             VaultMessage::Turn(true) => {
+                self.invites_vault = false;
                 // Quem ainda não tem o código o recebe agora, e a cópia começa quando ele o confirmar.
                 if self.computers.links.as_ref().is_some_and(|links| links.keeper.is_some()) {
                     return self.recovery(super::RecoveryMessage::Show);

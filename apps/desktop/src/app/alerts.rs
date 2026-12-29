@@ -8,7 +8,10 @@ use nekoyobu_storage::Settings;
 use nekoyobu_window::Firewall;
 
 use super::managing::Section;
-use super::{App, CallPlace, HubMessage, HubPage, Message, MoreMessage, Stage, Strange};
+use super::{
+    App, CallPlace, HubMessage, HubPage, Message, MoreMessage, RecoveryMessage, Stage, Strange,
+    VaultMessage,
+};
 use crate::people::is_namesake;
 use crate::ui::call::Side;
 use crate::ui::friends::FriendsMessage;
@@ -173,6 +176,29 @@ impl App {
                     .icon(Icon::Shield)
                     .action(t.room.stay_out, Kind::Secondary, Message::Stranger(false))
                     .action(t.room.enter_anyway, Kind::Primary, Message::Stranger(true)),
+            );
+        }
+        if self.computers.shown.waiting.is_some_and(|it| it.is_doubtful) {
+            let answer = |message| Message::Recovery(message);
+            all.push(
+                Topic::Trouble
+                    .toast(t.vault.asked)
+                    .icon(Icon::Shield)
+                    .action(t.vault.was_me, Kind::Secondary, answer(RecoveryMessage::Trust))
+                    .action(t.vault.stop, Kind::Danger, answer(RecoveryMessage::Refuse)),
+            );
+        }
+        if self.invites_vault {
+            all.push(
+                Topic::Done
+                    .toast(t.vault.invite)
+                    .icon(Icon::Shield)
+                    .close(Message::Vault(VaultMessage::NotNow))
+                    .action(
+                        t.vault.turn_on,
+                        Kind::Primary,
+                        Message::Vault(VaultMessage::Turn(true)),
+                    ),
             );
         }
         if crate::crash::has_news() {

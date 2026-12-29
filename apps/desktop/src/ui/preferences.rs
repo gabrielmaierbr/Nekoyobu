@@ -760,7 +760,31 @@ impl<'a> Preferences<'a> {
         let button = action(label, kind, theme::MEDIUM);
         let button = button.on_press(Message::Vault(VaultMessage::Turn(turn)));
         let words = column![text(v.title).size(14).font(fonts::SEMIBOLD), caption(words)];
-        row![words.spacing(1).width(Fill), button].spacing(12).align_y(Center).into()
+        let copy = row![words.spacing(1).width(Fill), button].spacing(12).align_y(Center);
+        column![copy].push(self.new_code()).spacing(12).into()
+    }
+
+    /// Para quem perdeu o código: pedir outro, ou o que já se pediu.
+    fn new_code(self) -> Option<Element<'a, Message>> {
+        let v = &self.t.vault;
+        let (name, words, label, kind, message) = match self.computers.waiting {
+            Some(it) => {
+                let days = match it.days {
+                    0 | 1 => v.one_day.to_owned(),
+                    days => (v.days)(&days.to_string()),
+                };
+                let words = (v.new_in)(&days);
+                (v.new_code, words, v.stop, Kind::Danger, RecoveryMessage::Refuse)
+            }
+            None if self.computers.is_locked => {
+                let words = v.lost_text.to_owned();
+                (v.lost, words, v.lost_go, Kind::Secondary, RecoveryMessage::Lost)
+            }
+            None => return None,
+        };
+        let words = column![text(name).size(14).font(fonts::SEMIBOLD), caption(words)];
+        let go = action(label, kind, theme::MEDIUM).on_press(Message::Recovery(message));
+        Some(row![words.spacing(1).width(Fill), go].spacing(12).align_y(Center).into())
     }
 
     fn voice(self, is_wide: bool) -> Element<'a, Message> {

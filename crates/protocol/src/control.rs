@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::file::FileNote;
 use crate::medal::Tidings;
 use crate::mood::Presence;
-use crate::roster::{Badge, Roster};
+use crate::roster::{Badge, Change, Roster};
 use crate::who::PublicKey;
 
 /// Nenhuma mensagem legítima chega perto disto.
@@ -312,6 +312,8 @@ pub enum Control {
     Badge(Badge),
     /// A conta de quem recebe tem esta lista, e o computador dela não está nela.
     Unlinked(Roster),
+    /// Alguém pediu uma guardiã nova para a conta de quem recebe, ou desistiu. Desde a 0.32.0.
+    Changing(Change),
     /// Sou o dono da sala e quero ser o anfitrião.
     Claim,
     /// O anfitrião vai passar a sala para `to`.

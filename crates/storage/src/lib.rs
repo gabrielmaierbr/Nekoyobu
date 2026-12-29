@@ -90,6 +90,8 @@ pub struct Interface {
     /// De quando é a cópia do perfil na internet, e o resumo do que há nela.
     pub vault_at: u64,
     pub vault_mark: String,
+    /// Já convidamos quem tem o código a ligar a cópia do perfil.
+    pub vault_told: bool,
     /// Como a janela estava da última vez.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowPlace>,
@@ -166,6 +168,7 @@ impl Default for Interface {
             look_at: 0,
             vault_at: 0,
             vault_mark: String::new(),
+            vault_told: false,
             window: None,
             resume: None,
             looks: BTreeMap::new(),
@@ -789,6 +792,15 @@ pub struct Links {
     /// A lista assinada, em JSON.
     pub roster: String,
     pub computers: Vec<Computer>,
+    /// O último pedido de um código novo que se conhece, em JSON, e desde quando.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
+    pub change_seen: u64,
+    /// O pedido que a pessoa disse ser dela.
+    pub change_ok: u64,
+    /// O que passa a valer quando ele valer, em JSON. Só onde foi pedido.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
 }
 
 /// Sem os segredos, que não podem parar em um registro.
@@ -1382,6 +1394,7 @@ mod tests {
                 look_at: 7,
                 vault_at: 1_800_000_000,
                 vault_mark: "resumo".into(),
+                vault_told: true,
                 looks: [("frase".to_owned(), Stamp { at: 5, is: "ab".into() })].into(),
                 nickname: "Zé “Aspas” \\ 🐱".into(),
                 language: Some("es".into()),

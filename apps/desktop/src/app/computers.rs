@@ -36,11 +36,13 @@ pub struct Shown {
     pub is_main: bool,
     /// Mudar a lista pede o código de recuperação.
     pub is_locked: bool,
+    /// Um código novo à espera.
+    pub waiting: Option<super::keeper::Waiting>,
 }
 
 impl Default for Shown {
     fn default() -> Self {
-        Self { all: Vec::new(), is_main: true, is_locked: false }
+        Self { all: Vec::new(), is_main: true, is_locked: false, waiting: None }
     }
 }
 
@@ -48,7 +50,7 @@ fn seed(hex: &str) -> Option<[u8; 32]> {
     Some(hex.parse::<PublicKey>().ok()?.0)
 }
 
-fn pair(hex: &str) -> Option<Pair> {
+pub(super) fn pair(hex: &str) -> Option<Pair> {
     Pair::from_seed(seed(hex)?)
 }
 
@@ -60,7 +62,8 @@ fn read(links: &Links, account: PublicKey) -> Option<Arc<Linked>> {
     let roster: Roster = serde_json::from_str(&links.roster).ok()?;
     // Uma lista de outra conta não serve para esta.
     let device = pair(&links.device).filter(|_| roster.is_from(account))?;
-    Some(Arc::new(Linked { device, roster }))
+    let change = super::keeper::known(links);
+    Some(Arc::new(Linked { device, roster, change }))
 }
 
 /// O nome que o sistema dá a este computador.
@@ -122,6 +125,11 @@ impl Computers {
         self.set(Some(theirs), linked);
     }
 
+    /// Os dias que faltam mudam com o tempo.
+    pub(super) fn look_again(&mut self) {
+        self.shown = self.show();
+    }
+
     pub fn linked(&self) -> Option<Arc<Linked>> {
         self.linked.clone()
     }
@@ -155,7 +163,9 @@ impl Computers {
             let key = it.key.parse().ok()?;
             Some((key, it.clone(), Some(key) == here))
         });
-        Shown { all: all.collect(), is_main: self.is_main(), is_locked: self.is_locked() }
+        let waiting = self.links.as_ref().and_then(|it| super::keeper::waiting(it, now()));
+        let (is_main, is_locked) = (self.is_main(), self.is_locked());
+        Shown { all: all.collect(), is_main, is_locked, waiting }
     }
 
     pub fn is_full(&self) -> bool {
@@ -224,7 +234,9 @@ impl Computers {
         let keys = links.computers.iter().filter_map(|it| it.key.parse().ok()).collect();
         let roster = Roster::new(account, &keeper, version, keys);
         let roster = roster.is_from(account.public()).then_some(roster)?;
-        Some(Links { roster: serde_json::to_string(&roster).ok()?, ..links })
+        // Quem a muda tem o código de sempre: não precisa mais de um novo.
+        let roster = serde_json::to_string(&roster).ok()?;
+        Some(Links { roster, change: None, change_seen: 0, change_ok: 0, next: None, ..links })
     }
 }
 
@@ -259,7 +271,7 @@ impl App {
     pub(super) fn heard_list(&mut self, key: PublicKey, roster: Roster) {
         let known = &mut self.computers.known;
         match known.iter_mut().find(|(it, _)| *it == key) {
-            Some((_, old)) if roster.replaces(old) => *old = roster,
+            Some((_, old)) if roster.follows(old, now()) => *old = roster,
             Some(_) => return,
             None => {
                 known.push((key, roster));
@@ -284,7 +296,8 @@ impl App {
     pub(super) fn heard_unlinked(&mut self, roster: &Roster) {
         let is_mine = self.identity.as_ref().is_some_and(|it| roster.is_from(it.key()));
         let is_out = self.computers.linked.as_ref().is_none_or(|linked| {
-            roster.replaces(&linked.roster) && !roster.devices.contains(&linked.device.public())
+            self.computers.is_after(roster, &linked.roster)
+                && !roster.devices.contains(&linked.device.public())
         });
         self.computers.is_out |= is_mine && is_out;
     }

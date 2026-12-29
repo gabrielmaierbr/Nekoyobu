@@ -987,6 +987,7 @@ impl App {
             }
             // Só um bot pede para ouvir isto.
             Event::Skipped(voice, by) => self.radio_skipped(*voice, *by),
+            Event::Changing(change) => self.heard_change(change),
             Event::Radio(voice, why) => self.radio_lent(*voice, *why),
             Event::Whispered(from, data) => self.heard_whisper(*from, data),
             Event::Trouble(trouble) => {

@@ -300,6 +300,8 @@ pub enum Event {
     Played(i64, PublicKey),
     /// A um bot: esta pessoa quer pular o que ele toca neste canal.
     Skipped(i64, PublicKey),
+    /// Pediram uma guardiã nova para a minha conta, ou desistiram.
+    Changing(Box<nekoyobu_protocol::Change>),
     /// O robô da rádio é meu neste canal, ou por que não.
     Radio(i64, Option<Trouble>),
     /// Um recado fechado de um amigo.
@@ -675,6 +677,9 @@ impl Worker {
             Tell::Waiting { server } => (state.phase, state.server) = (Phase::Waiting, server),
             Tell::Refused(why) => state.phase = Phase::Refused(why),
             Tell::Elsewhere => state.phase = Phase::Elsewhere,
+            Tell::Changing(change) => {
+                let _ = self.tells.send(Event::Changing(Box::new(change)));
+            }
             Tell::Unlinked(roster) => {
                 (state.phase, state.unlinked) = (Phase::Unlinked, Some(roster));
             }

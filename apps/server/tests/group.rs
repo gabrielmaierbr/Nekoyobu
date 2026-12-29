@@ -12,7 +12,7 @@ use nekoyobu_hub::{
     Piece, Poll, Post, Power, Purpose, RadioAct, RadioRules, Refusal, Rest, Role, Said, Setup,
     Sign, Sound, State, Tell, Trouble, VERSION, connect, download, fetch, upload, upload_bytes,
 };
-use nekoyobu_protocol::{Linked, Pair, READY_WORD, Roster, Ticket, wrap_relayed};
+use nekoyobu_protocol::{Change, Linked, Pair, READY_WORD, Roster, Ticket, wrap_relayed};
 use nekoyobu_server::Server;
 
 /// Só para este computador: para a rede toda, o Windows perguntaria do firewall.
@@ -1270,7 +1270,9 @@ fn an_unlinked_computer_loses_the_server_at_once() {
     };
     let (both, one) = (roster(1, &[&desktop, &laptop]), roster(2, &[&desktop]));
     let desktop_again = Pair::from_seed(desktop.seed()).unwrap();
-    let on = |device, roster: &Roster| Some(Arc::new(Linked { device, roster: roster.clone() }));
+    let on = |device, roster: &Roster| {
+        Some(Arc::new(Linked { device, roster: roster.clone(), change: None }))
+    };
     let (on_desktop, on_laptop) = (on(desktop, &both), on(laptop, &both));
     let open = |linked: Option<Arc<Linked>>| {
         let me = key(2).linked_by(linked);
@@ -1285,6 +1287,24 @@ fn an_unlinked_computer_loses_the_server_at_once() {
     other.ask(Ask::Voice { channel: Some(voice), ticket, doing: Doing::default() });
     until(&ana, "na voz", |it| it.voices.first().is_some_and(|it| it.people.len() == 1));
 
+    // Um pedido de guardiã nova, feito em um computador, chega ao outro. Ele espera, e nada muda ainda.
+    let next = Pair::random().unwrap();
+    let change = Change::new(&account, &desktop_again, (keeper.public(), next.public()), seconds());
+    let asking = Linked {
+        device: Pair::from_seed(desktop_again.seed()).unwrap(),
+        roster: both.clone(),
+        change: Some(change.clone()),
+    };
+    main.set_linked(Some(Arc::new(asking)));
+    let asked = Instant::now();
+    loop {
+        match other.poll() {
+            Some(Event::Changing(it)) => break assert_eq!(*it, change),
+            _ => assert!(asked.elapsed() < Duration::from_secs(5), "não chegou"),
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(other.with(|it| it.phase), Phase::Open);
     main.set_linked(on(desktop_again, &one));
     until(&other, "desligado", |it| {
         it.phase == Phase::Unlinked && it.unlinked.as_ref() == Some(&one)

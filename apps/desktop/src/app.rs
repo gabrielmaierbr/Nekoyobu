@@ -111,6 +111,7 @@ mod guide;
 mod hosting;
 mod hubs;
 pub mod justice;
+mod keeper;
 mod leaving;
 mod letters;
 mod lock;
@@ -735,6 +736,10 @@ pub struct App {
     caution: Option<caution::Caution>,
     is_warned: bool,
     computers: computers::Computers,
+    /// Quem tem o código e não tem a cópia do perfil é convidado uma vez a ligá-la.
+    invites_vault: bool,
+    /// A última olhada no pedido de código novo.
+    keeper_seen: Instant,
     /// Computador que a pessoa talvez queira desvincular.
     unlinking: Option<recovery::Asking>,
     /// O código de recuperação à mostra.
@@ -1091,6 +1096,8 @@ impl App {
             drawing: Drawing::default(),
             reach: Default::default(),
             code_offered: false,
+            invites_vault: false,
+            keeper_seen: Instant::now(),
             suspects: false,
             new_links: None,
             renaming: None,
@@ -4455,6 +4462,7 @@ impl App {
             self.follow_lock(),
         ]);
         self.follow_list();
+        self.follow_keeper();
         self.follow_voice();
         self.follow_radio();
         self.follow_room_radio();
@@ -4729,6 +4737,7 @@ impl App {
         match event {
             Event::Listed(key, roster) => self.heard_list(key, *roster),
             Event::Unlinked(roster) => self.heard_unlinked(&roster),
+            Event::Changing(change) => self.heard_change(&change),
             Event::Sketched { by, on, sketch } => self.heard_sketch(by, on, &sketch),
             Event::Clipped { by, of } => self.heard_clip(by, of),
             Event::Typing(from) => {

@@ -418,6 +418,10 @@ impl App {
                     self.heard_unlinked(roster);
                     continue;
                 }
+                Event::Changing(change) => {
+                    self.heard_change(change);
+                    continue;
+                }
                 Event::Over(end) => {
                     self.missed(key);
                     if let Some(desk) = &self.circle.desk {

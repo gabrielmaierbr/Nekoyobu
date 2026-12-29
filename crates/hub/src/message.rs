@@ -2,7 +2,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use nekoyobu_protocol::{Badge, Mood, PublicKey, Roster};
+use nekoyobu_protocol::{Badge, Change, Mood, PublicKey, Roster};
 use serde::{Deserialize, Serialize};
 
 use crate::more::{Invitation, Music, RadioAct, RadioRules, Rest};
@@ -90,6 +90,7 @@ impl Letter {
 }
 
 impl Hello {
+    /// 11: guardiã nova para uma conta. Desde a 0.32.0.
     /// 10: canais de texto e de voz em uma ordem só. Desde a 0.30.0.
     /// 9: a imagem parada de quem transmite a tela. Desde a 0.25.0.
     /// 8: mensagens fechadas, à espera de quem não está aqui. Desde a 0.24.0.
@@ -100,7 +101,7 @@ impl Hello {
     /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.18.0.
     /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
-    pub const LEVEL: u32 = 10;
+    pub const LEVEL: u32 = 11;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1305,6 +1306,8 @@ pub enum Tell {
     Refused(Refusal),
     /// A conta tem esta lista, e este computador não está nela. Só para programas de nível 2.
     Unlinked(Roster),
+    /// Alguém pediu uma guardiã nova para a minha conta, ou desistiu. Só para programas de nível 11.
+    Changing(Change),
     /// As que esperam por mim, da mais antiga à mais nova. Pode haver outras depois destas. Só para
     /// programas de nível 8, como o de baixo.
     Letters(Vec<Letter>),

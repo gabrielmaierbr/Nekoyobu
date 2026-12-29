@@ -1490,6 +1490,7 @@ fn one_computer() -> crate::app::Computers {
         all: vec![(PublicKey([1; 32]), one, true)],
         is_main: true,
         is_locked: true,
+        waiting: None,
     }
 }
 
@@ -3414,7 +3415,7 @@ fn computers(is_main: bool) -> crate::app::Computers {
         (PublicKey([key; 32]), computer, is_here)
     };
     let all = vec![one(1, "GABRIEL-PC", is_main), one(2, "Notebook da sala", !is_main)];
-    crate::app::Computers { all, is_main, is_locked: is_main }
+    crate::app::Computers { all, is_main, is_locked: is_main, waiting: None }
 }
 
 /// O que a rede precisa está à mão nas preferências, na menor janela.

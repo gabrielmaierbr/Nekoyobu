@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use nekoyobu_domain::Role;
 use nekoyobu_protocol::{
-    Codec, Invite, Keeping, Mood, PeerId, PublicKey, RadioNote, Reel, Refusal, Roster, Sketch,
-    Stream, Tune, clean_name, clean_text,
+    Change, Codec, Invite, Keeping, Mood, PeerId, PublicKey, RadioNote, Reel, Refusal, Roster,
+    Sketch, Stream, Tune, clean_name, clean_text,
 };
 
 use crate::feed::{Each, Feed};
@@ -441,6 +441,8 @@ pub enum Event {
     Listed(PublicKey, Box<Roster>),
     /// A minha conta tem esta lista, e este computador não está nela.
     Unlinked(Box<Roster>),
+    /// Pediram uma guardiã nova para a minha conta, ou desistiram.
+    Changing(Box<Change>),
     /// Um arquivo que aceitei está guardado.
     FileKept(FileId),
     /// Sobre a rádio desta sala.

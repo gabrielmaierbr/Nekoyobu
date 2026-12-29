@@ -9,7 +9,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use iced::{Task, clipboard};
 use nekoyobu_hub::Phase;
-use nekoyobu_network::{PublicKey, pack, unpack};
+use nekoyobu_network::{Pair, PublicKey, pack, unpack};
 use nekoyobu_storage::Links;
 
 use super::alerts::Topic;
@@ -23,6 +23,10 @@ const WAIT: Duration = Duration::from_secs(60);
 pub enum RecoveryMessage {
     /// Mostra um código novo.
     Show,
+    /// Perdi o meu: outro, que passa a valer depois da espera. Ou desisto dele, ou digo que fui eu.
+    Lost,
+    Refuse,
+    Trust,
     Copy,
     /// Em um arquivo de texto, ou no e-mail da própria pessoa: nada passa por nós.
     ToFile,
@@ -54,6 +58,8 @@ pub struct Recovery {
     pub code: String,
     /// A chave fechada por ele.
     locked: String,
+    /// É de uma guardiã nova, que espera para valer: o segredo dela.
+    fresh: Option<String>,
     pub copied: Option<Instant>,
     /// O que a pessoa digita para mostrar que o tem. Um clique errado não pode bastar: depois de valer,
     /// ele não volta.
@@ -65,7 +71,7 @@ impl Recovery {
     #[cfg(test)]
     pub fn sample(code: &str) -> Self {
         let (code, locked) = (code.to_owned(), String::new());
-        Self { code, locked, copied: None, repeated: None, is_wrong: false }
+        Self { code, locked, fresh: None, copied: None, repeated: None, is_wrong: false }
     }
 }
 
@@ -114,6 +120,13 @@ impl App {
             self.code_offered = true;
             self.show_code();
         }
+        let has_code = self.computers.links.as_ref().is_some_and(|it| it.locked.is_some());
+        let is_off = self.vault_state() == super::vault::VaultState::Off;
+        if has_code && is_off && is_free && self.focused && !self.settings.interface.vault_told {
+            self.settings.interface.vault_told = true;
+            self.invites_vault = true;
+            self.persist();
+        }
     }
 
     /// Já aceitou os termos e disse o nome, e já passou da apresentação.
@@ -126,13 +139,31 @@ impl App {
         let keeper = self.computers.links.as_ref().and_then(|links| links.keeper.clone());
         self.recovery = keeper.and_then(|keeper| {
             let (locked, code) = lock(&keeper)?;
-            Some(Recovery { code, locked, copied: None, repeated: None, is_wrong: false })
+            Some(Recovery {
+                code,
+                locked,
+                fresh: None,
+                copied: None,
+                repeated: None,
+                is_wrong: false,
+            })
         });
     }
 
     pub(super) fn recovery(&mut self, message: RecoveryMessage) -> Task<Message> {
         match message {
             RecoveryMessage::Show => self.show_code(),
+            RecoveryMessage::Lost => {
+                let keeper = Pair::random().map(|it| PublicKey(it.seed()).to_string());
+                self.recovery = keeper.and_then(|keeper| {
+                    let (locked, code) = lock(&keeper)?;
+                    let fresh = Some(keeper);
+                    let (copied, repeated) = (None, None);
+                    Some(Recovery { code, locked, fresh, copied, repeated, is_wrong: false })
+                });
+            }
+            RecoveryMessage::Refuse => self.refuse_keeper(),
+            RecoveryMessage::Trust => self.trust_keeper(),
             RecoveryMessage::Copy => {
                 if let Some(it) = &mut self.recovery {
                     it.copied = Some(Instant::now());
@@ -148,6 +179,18 @@ impl App {
                     return Task::none();
                 }
                 let Some(it) = self.recovery.take() else { return Task::none() };
+                if let Some(keeper) = it.fresh {
+                    let is_done = self.ask_keeper(&keeper, it.locked);
+                    if is_done && let Some(links) = self.computers.links.clone() {
+                        // A cópia do perfil já é feita com o novo: ele a abre desde agora.
+                        self.set_links(Some(Self::vault_links(links, &it.code)));
+                        self.renew_vault();
+                    }
+                    let t = self.t();
+                    let words = if is_done { t.vault.waits } else { t.settings.carry_failed };
+                    self.news = Topic::done(is_done).tell(words);
+                    return Task::none();
+                }
                 let links = self.computers.links.clone();
                 let links = links.map(|links| {
                     let links = Links { keeper: None, locked: Some(it.locked), ..links };

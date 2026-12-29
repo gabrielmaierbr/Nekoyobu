@@ -225,7 +225,9 @@ fn an_unlinked_computer_is_nobody_to_the_friends() {
     };
     let (both, one) = (roster(1, &[&desktop, &laptop]), roster(2, &[&desktop]));
     let desktop_seed = desktop.seed();
-    let on = |device, roster: &Roster| Some(Arc::new(Linked { device, roster: roster.clone() }));
+    let on = |device, roster: &Roster| {
+        Some(Arc::new(Linked { device, roster: roster.clone(), change: None }))
+    };
 
     let mut leo = Friend::new("Leo", &[&server]);
     let mut main = Friend::new("Ana", &[&server]);

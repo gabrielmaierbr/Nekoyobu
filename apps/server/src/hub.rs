@@ -18,8 +18,8 @@ use nekoyobu_hub::{
     Setup, Sign, Sound, Space, Switch, Tell, Trouble, VoiceChannel, clean_title, is_pin, sha256,
 };
 use nekoyobu_protocol::{
-    Badge, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text, group_letters,
-    judge, random_secret,
+    Badge, Change, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text,
+    group_letters, judge, random_secret,
 };
 
 mod justice;
@@ -435,25 +435,41 @@ impl Hub {
     /// Se este computador pode usar a conta. Quando não pode, devolve a lista em que ele não está.
     pub fn recognizes(&self, key: PublicKey, badge: Option<&Badge>) -> Option<Roster> {
         let known = lock(&self.store).roster(key).ok().flatten();
-        let verdict = judge(key, known.as_ref(), badge, &self.key.0);
+        let verdict = judge(key, known.as_ref(), badge, &self.key.0, now() / 1000);
         verdict.roster.filter(|_| !verdict.is_welcome)
+    }
+
+    /// Pediram uma guardiã nova para esta conta, ou desistiram: conta aos computadores dela.
+    fn tell_change(&self, key: PublicKey, change: Option<Change>) {
+        if let Some(change) = change {
+            self.tell_seats(&Tell::Changing(change), |seat| seat.key == key && seat.level > 10);
+        }
     }
 
     /// Guarda a lista que alguém de dentro mostrou, e desliga quem ela deixou de fora.
     pub fn learn(&self, key: PublicKey, badge: Option<&Badge>) {
+        let notice;
         let known = {
             let store = lock(&self.store);
             let known = store.roster(key).ok().flatten();
-            let verdict = judge(key, known.as_ref(), badge, &self.key.0);
+            let verdict = judge(key, known.as_ref(), badge, &self.key.0, now() / 1000);
+            notice = verdict.notice.or_else(|| {
+                // Um pedido novo: os outros computadores dela, ligados agora, ficam sabendo.
+                let at = |it: Option<&Roster>| Some(it?.pending.as_ref()?.change.clone());
+                let new = at(verdict.roster.as_ref());
+                new.filter(|_| at(known.as_ref()) != at(verdict.roster.as_ref()))
+            });
             let Some(roster) = verdict.roster.filter(|roster| known.as_ref() != Some(roster))
             else {
-                return;
+                drop(store);
+                return self.tell_change(key, notice);
             };
             if store.set_roster(key, &roster).is_err() {
                 return;
             }
             known
         };
+        self.tell_change(key, notice);
         // Decide antes de mexer nos lugares, para nunca segurar os dois ao mesmo tempo.
         let mine: Vec<_> = {
             let seats = lock(&self.seats);

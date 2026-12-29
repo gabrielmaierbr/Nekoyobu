@@ -712,10 +712,22 @@ impl Node {
                     self.review_all();
                 }
             }
+            Control::Changing(change) => {
+                let me = self.network.identity.as_ref().map(|it| it.key());
+                let mine = self.network.linked.as_deref();
+                let is_mine =
+                    me.zip(mine).is_some_and(|(me, mine)| change.is_for(me, &mine.roster));
+                if is_mine {
+                    self.board.tell(Event::Changing(Box::new(change)));
+                }
+            }
             Control::Unlinked(roster) => {
                 let me = self.network.identity.as_ref().map(|it| it.key());
                 let mine = self.network.linked.as_deref();
-                let is_newer = mine.is_none_or(|mine| roster.replaces(&mine.roster));
+                // De outra guardiã, quem sabe se ela já esperou é o programa.
+                let is_newer = mine.is_none_or(|mine| {
+                    roster.replaces(&mine.roster) || roster.keeper != mine.roster.keeper
+                });
                 let is_out =
                     mine.is_none_or(|mine| !roster.devices.contains(&mine.device.public()));
                 if is_newer && is_out && me.is_some_and(|me| roster.is_from(me)) {
@@ -813,9 +825,12 @@ impl Node {
         let Some(peer) = self.peers.iter().find(|peer| peer.member.id == id) else { return false };
         let known = self.network.rosters.get(&key);
         let Some(place) = peer.prints.theirs_first() else { return known.is_none() };
-        let verdict = judge(key, known, peer.badge.as_ref(), &place);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let now = now.map_or(0, |it| it.as_secs());
+        let verdict = judge(key, known, peer.badge.as_ref(), &place, now);
+        let (known, notice) = (known.cloned(), verdict.notice);
         let Some(roster) = verdict.roster else { return verdict.is_welcome };
-        if known != Some(&roster) {
+        if known.as_ref() != Some(&roster) {
             self.board.tell(Event::Listed(key, Box::new(roster.clone())));
             self.network.rosters.insert(key, roster.clone());
         }
@@ -824,6 +839,8 @@ impl Node {
             if self.is_host() && !self.network.pair {
                 self.turn_away(id);
             }
+        } else if let Some(notice) = notice {
+            self.send(id, &Control::Changing(notice));
         }
         verdict.is_welcome
     }
