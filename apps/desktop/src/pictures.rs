@@ -21,7 +21,7 @@ use nekoyobu_network::{FileId, clean_file_name};
 use nekoyobu_window::{Pasted, Pixels};
 
 /// Maior que isto, é preciso aceitar, como qualquer arquivo.
-const LARGEST_FILE: u64 = 10 * 1024 * 1024;
+const LARGEST_FILE: u64 = 32 * 1024 * 1024;
 /// Quanto pode chegar sozinho em uma chamada.
 const MOST: u64 = 300 * 1024 * 1024;
 /// Lado maior do que se guarda para mostrar. Salvar usa o arquivo original.
