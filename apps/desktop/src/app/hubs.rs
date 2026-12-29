@@ -34,6 +34,7 @@ use crate::preview;
 use crate::ui::call::Side;
 use crate::ui::chat::FIELD;
 use crate::ui::files::size;
+use crate::ui::glow;
 use crate::ui::hubs::{COUNTS, carries_live, has_previews, version};
 use crate::ui::widgets::shorten;
 use crate::{journal, mention};
@@ -925,6 +926,7 @@ impl App {
                 let words = if answers { t.replied_you } else { t.marked };
                 let words = place.map(|place| words(&shorten(&said.name, 20), &place));
                 self.is_calling |= !self.focused;
+                self.shine(glow::Place::Hub(key, Some(channel)));
                 self.play(if calls_me { Cue::MessagePrivate } else { Cue::MessageGroup });
                 // Ocupado, nada aparece por cima: a marca fica contada ao lado do canal.
                 if let Some(words) = words.filter(|_| !self.is_busy()) {
@@ -937,6 +939,7 @@ impl App {
                 }
                 let words = (t.knocked)(name, &live.state.server);
                 self.news = Topic::Server.lead(words, Lead::Manage(key, Section::Members));
+                self.shine(glow::Place::Hub(key, None));
                 self.play(Cue::JoinRequest);
             }
             Event::Expelled(by) => {
@@ -958,6 +961,7 @@ impl App {
             Event::Reported(_) => {
                 let words = (t.reported)(&live.state.server);
                 self.news = Topic::Server.lead(words, Lead::Manage(key, Section::Reports));
+                self.shine(glow::Place::Hub(key, None));
                 self.play(Cue::JoinRequest);
             }
             Event::Carried(channel, by, keep) => self.carried(index, *channel, by, *keep),

@@ -21,6 +21,7 @@ use super::files::Files;
 use super::float::FloatMessage;
 use super::friends::{self, FriendsView};
 use super::friends::{check_item, quiet_item};
+use super::glow::{Place, glow};
 use super::hint::{self, hint};
 use super::home::Home;
 use super::hubs::{WAY_IN_ROOMY, WHO_GAP, tool, who_block};
@@ -732,6 +733,12 @@ impl<'a> CallView<'a> {
             let films = films.on_press(Message::Cinema(crate::app::CinemaMessage::Choose));
             hint(films, self.t.share.together, hint::Side::Below)
         });
+        // O chat de um canal de voz é um canal do servidor.
+        let lights = &self.friends.circle.lights;
+        let talk = self.home.voice_talk().and_then(|(index, talk, _)| {
+            Some(Place::Hub(self.home.hubs.lives.get(index)?.state.key?, Some(talk.id)))
+        });
+        let chat_light = lights.of(talk.unwrap_or(Place::Call));
         let who = row![].push(channels).push(self.name()).spacing(8).align_y(Center);
         let who: Element<'a, Message> = match self.server {
             Some(index) => {
@@ -743,9 +750,12 @@ impl<'a> CallView<'a> {
         row![who]
             .push(space::horizontal())
             .push(films)
-            .push(side(Icon::Chat, self.t.chat.button, unread, Side::Chat))
+            .push(glow(side(Icon::Chat, self.t.chat.button, unread, Side::Chat), chat_light))
             .push(side(Icon::People, t.people_button, None, Side::People))
-            .push(friends::toggle(self.t, self.friends.waiting(), is_friends, is_roomy, open))
+            .push(glow(
+                friends::toggle(self.t, self.friends.waiting(), is_friends, is_roomy, open),
+                lights.of_friends(),
+            ))
             .push(copy)
             .spacing(8)
             .align_y(Center)

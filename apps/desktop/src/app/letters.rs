@@ -103,6 +103,7 @@ impl App {
             }
             if !app.is_quiet(key) {
                 app.is_calling |= !app.focused;
+                app.shine(crate::ui::glow::Place::Friend(key));
                 app.play(Cue::MessagePrivate);
             }
         });

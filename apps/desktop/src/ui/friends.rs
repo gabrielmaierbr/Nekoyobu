@@ -13,6 +13,7 @@ use super::button::{button, mark};
 use super::call::hinted;
 use super::chat::ChatView;
 use super::fonts;
+use super::glow::{Place, glow};
 use super::icons::Icon;
 use super::marquee::marquee;
 use super::menu::{Item, Target, spot, with_menu};
@@ -530,9 +531,11 @@ impl<'a> FriendsView<'a> {
             let is_kept = self.can_invite && is_online;
             is_kept.then(|| space().width(theme::CONTROL_SMALL).into())
         });
+        let light = key.and_then(|key| self.circle.lights.of(Place::Friend(key)));
+        let entry = glow(entry, light);
         let entry = match live {
             Some((key, _)) => spot(entry, Target::Friend(key)),
-            None => entry.into(),
+            None => entry,
         };
         let entry = match key {
             Some(key) => peek(entry, Whom::Key(key)),

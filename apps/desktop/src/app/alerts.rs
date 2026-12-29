@@ -207,6 +207,12 @@ impl App {
         }
         if let Some((news, since)) = &self.news {
             let toast = since.topic.toast(news).close(Message::DismissNotice);
+            // O que veio de alguém brilha. O que eu mesmo fiz, como salvar, não precisa.
+            let calls = matches!(
+                since.topic,
+                Topic::Friend | Topic::Room | Topic::Server | Topic::Message | Topic::Reminder
+            );
+            let toast = if calls { toast.shining(since.at) } else { toast };
             all.push(match since.lead {
                 Some(lead) => toast.press(Message::Lead(lead)),
                 None => toast,

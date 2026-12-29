@@ -15,6 +15,7 @@ use nekoyobu_storage::{Bond, KnownPerson, SavedRoom, SavedServer};
 use super::button::{Button, button, mark};
 use super::call::hinted;
 use super::friends::{self, FriendsMessage, FriendsView, PANEL};
+use super::glow::{Place, glow};
 use super::hubs::{HubView, status, tool};
 use super::icons::{self, Icon};
 use super::menu::{self, Item, Target};
@@ -422,7 +423,13 @@ impl<'a> Home<'a> {
         let face = self.server_face(index, saved, SMALL);
         let line = Self::line(face, shorten(&saved.name, 20), detail, end)
             .on_press(go(Some(Self::page_of(index, saved))));
-        menu::spot(line, Target::Server(index))
+        menu::spot(glow(line, self.server_light(index)), Target::Server(index))
+    }
+
+    /// Um aviso acabou de vir deste servidor.
+    fn server_light(self, index: usize) -> Option<super::glow::Light> {
+        let key = self.hubs.lives.get(index)?.state.key?;
+        self.friends.circle.lights.of(Place::Hub(key, None))
     }
 
     fn room(self, index: usize, room: &'a SavedRoom) -> Element<'a, Message> {
@@ -465,6 +472,7 @@ impl<'a> Home<'a> {
             let face = self.server_face(index, saved, LARGE);
             let press = Some(go(Some(Self::page_of(index, saved))));
             let view = tile(face, shown == Some(index), shorten(&saved.name, 40), press);
+            let view = glow(view, self.server_light(index));
             let badge = widgets::count(self.unread(index, saved))
                 .map(|badge| container(badge).align_right(LARGE + 8.0).align_bottom(LARGE + 8.0));
             let view = iced::widget::stack![view].push(badge);

@@ -192,6 +192,8 @@ pub enum Part {
 
 #[derive(Default)]
 pub struct Circle {
+    /// De onde vieram os últimos avisos.
+    pub lights: crate::ui::glow::Lights,
     /// `None` com a lista desligada.
     pub desk: Option<Friends>,
     pub lives: HashMap<PublicKey, Live>,

@@ -5731,6 +5731,22 @@ fn photos() {
         ];
         photo("conversa-escolher-apagar", true, USUAL, layers.into());
         hubs.lives[0].picked = None;
+        if wanted("aviso-brilha") {
+            use super::glow::Place;
+            let mut circle = Circle::default();
+            let key = hubs.lives[0].state.key.unwrap();
+            circle.lights.shine(Place::Hub(key, Some(2)));
+            circle.lights.shine(Place::Friends);
+            let view = hub_view(pt, &servers, &hubs);
+            let friends = FriendsView { circle: &circle, ..view.home.friends };
+            let view = super::hubs::HubView { home: Home { friends, ..view.home }, ..view };
+            let words = "Bia marcou você em # jogos".to_owned();
+            let toast = super::toast::Toast::new(|c| c.info, words).icon(super::icons::Icon::Chat);
+            let toast = toast.close(Message::Never).shining(std::time::Instant::now());
+            let toast = super::toast::view(vec![toast], &[]);
+            let page = iced::widget::stack![view.view(HubPage::Talk(0))].push(toast);
+            photo("aviso-brilha", true, USUAL, page.into());
+        }
         for at in [1, 2] {
             hubs.lives[0].talk.chat.copy(at);
             let view = hub_view(pt, &servers, &hubs);

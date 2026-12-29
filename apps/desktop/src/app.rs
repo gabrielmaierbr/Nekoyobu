@@ -62,6 +62,7 @@ use crate::ui::crop;
 use crate::ui::float::{self, Float, FloatMessage};
 use crate::ui::frame::{self, FrameMessage};
 use crate::ui::friends::FriendsMessage;
+use crate::ui::glow::Place;
 use crate::ui::home::Home;
 use crate::ui::lobby::Lobby;
 use crate::ui::menu::{Menu, Target};
@@ -3249,6 +3250,10 @@ impl App {
             return;
         }
         self.is_calling |= !self.focused;
+        self.shine(match self.talking {
+            Some(Other::Friend(key)) => Place::Friend(key),
+            _ => Place::Call,
+        });
         self.play(match (is_file, private) {
             (true, _) => Cue::FileOffer,
             (false, true) => Cue::MessagePrivate,
@@ -3782,6 +3787,13 @@ impl App {
     }
 
     /// Com o áudio total desligado, só a confirmação dele toca.
+    /// O lugar de onde veio um aviso brilha. Ocupado, nada chama a atenção.
+    fn shine(&mut self, place: Place) {
+        if !self.is_busy() {
+            self.circle.lights.shine(place);
+        }
+    }
+
     fn play(&mut self, cue: Cue) {
         let deafened = matches!(&self.stage, Stage::Call(call) if call.mute().is_deafened());
         let is_held = self.is_busy() && interrupts(cue);

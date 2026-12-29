@@ -28,6 +28,7 @@ use crate::ui::dialog;
 use crate::ui::files::{self, Files};
 use crate::ui::friends::FOLDER_FIELD;
 use crate::ui::friends::{FriendsMessage, FriendsView, check_item, quiet_item};
+use crate::ui::glow::Place;
 use crate::ui::menu::{self, Item, Menu, Target};
 use crate::ui::reach::behind;
 use crate::ui::safety::SafetyMessage;
@@ -579,6 +580,7 @@ impl App {
         });
         self.persist();
         self.is_calling |= !self.focused;
+        self.shine(Place::Friends);
         self.play(Cue::FriendRequest);
     }
 
@@ -605,6 +607,7 @@ impl App {
             friend.bond = Bond::Friends;
             self.news = Topic::Friend
                 .lead((self.t().friends.now_friends)(&contact.name), Lead::Friend(contact.key));
+            self.shine(Place::Friend(contact.key));
             self.play(Cue::FriendRequest);
             self.persist();
         }

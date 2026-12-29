@@ -18,6 +18,7 @@ use super::chat::ChatView;
 use super::choose::{self, Pick as Choice};
 use super::copied::{self, Copied};
 use super::dialog;
+use super::glow::{Place, glow};
 use super::home::Home;
 use super::icons::Icon;
 use super::loader::loader;
@@ -397,7 +398,10 @@ pub fn text_room<'a>(
     let row = view.entry(live, of, line.align_y(Center), is_shown);
     let open = send(HubMessage::OpenChannel(index, channel.id));
     let has_sign = live.state.key.is_some_and(|key| view.portraits.sign(key, of).is_some());
-    let row = counted(row.on_press(open.clone()), (waiting, marks), open, (10.0, has_sign));
+    let light = live.state.key.map(|key| Place::Hub(key, Some(channel.id)));
+    let light = light.and_then(|place| view.home.friends.circle.lights.of(place));
+    let row = glow(row.on_press(open.clone()), light.filter(|_| !is_shown));
+    let row = counted(row, (waiting, marks), open, (10.0, has_sign));
     menu::spot(row, Target::Channel(index, of))
 }
 
@@ -772,12 +776,15 @@ impl<'a> HubView<'a> {
         row![self.who(index, saved, live)]
             .push(self.way_in(index, width >= WAY_IN_ROOMY, false))
             .push(space::horizontal())
-            .push(super::friends::toggle(
-                self.t,
-                self.home.friends.waiting(),
-                self.hubs.friends,
-                width >= ROOMY,
-                send(HubMessage::Friends),
+            .push(glow(
+                super::friends::toggle(
+                    self.t,
+                    self.home.friends.waiting(),
+                    self.hubs.friends,
+                    width >= ROOMY,
+                    send(HubMessage::Friends),
+                ),
+                self.home.friends.circle.lights.of_friends(),
             ))
             .spacing(WHO_GAP)
             .align_y(Center)
@@ -1238,6 +1245,11 @@ impl<'a> HubView<'a> {
             None => plain(line, is_mine),
         };
         let enter = enter.on_press(send(HubMessage::JoinVoice(index, voice.id)));
+        // A conversa dele também avisa daqui.
+        let key = self.hubs.lives.get(index).and_then(|live| live.state.key);
+        let light = key.zip(talk).map(|(key, talk)| Place::Hub(key, Some(talk.id)));
+        let light = light.and_then(|place| self.home.friends.circle.lights.of(place));
+        let enter = glow(enter, light);
         let sign = self.hubs.lives.get(index).filter(|_| has_signs);
         let sign = sign.and_then(|live| self.portraits.sign(live.state.key?, of));
         // Sobre uma imagem, só o traço sumiria: a seta ganha o fundo de um botão.

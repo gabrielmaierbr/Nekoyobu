@@ -5,6 +5,7 @@ use iced::{Center, Element, Fill, Padding};
 
 use super::button::{button, mark};
 use super::fonts;
+use super::glow::{Light, glow};
 use super::icons::{self, Icon};
 use super::loader::loader;
 use super::motion::{passing, unfold};
@@ -30,6 +31,8 @@ pub struct Toast<'a> {
     pub press: Option<Message>,
     /// Fechar sem fazer nada. Sem isto, o aviso fica enquanto valer.
     pub close: Option<Message>,
+    /// Desde quando está à vista: brilha no começo.
+    pub light: Option<Light>,
 }
 
 /// O que se lembra de um aviso, para ele sumir com calma.
@@ -57,7 +60,16 @@ impl Echo {
 impl<'a> Toast<'a> {
     pub fn new(color: Pick, text: impl Into<String>) -> Self {
         let (icon, actions) = (Icon::Warning, Vec::new());
-        Self { color, icon, is_busy: false, text: text.into(), actions, press: None, close: None }
+        Self {
+            color,
+            icon,
+            is_busy: false,
+            text: text.into(),
+            actions,
+            press: None,
+            close: None,
+            light: None,
+        }
     }
 
     pub const fn icon(mut self, icon: Icon) -> Self {
@@ -82,6 +94,11 @@ impl<'a> Toast<'a> {
 
     pub fn close(mut self, message: Message) -> Self {
         self.close = Some(message);
+        self
+    }
+
+    pub fn shining(mut self, since: std::time::Instant) -> Self {
+        self.light = Some(Light::at(since));
         self
     }
 
@@ -140,7 +157,11 @@ pub fn view<'a>(toasts: Vec<Toast<'a>>, gone: &[Echo]) -> Option<Element<'a, Mes
         return None;
     }
     let list = toasts.into_iter().take(MOST);
-    let list = list.map(|toast| passing(false, unfold(0.0, toast.view())));
+    // O brilho passa da borda: fica por fora do que recorta.
+    let list = list.map(|toast| {
+        let light = toast.light;
+        glow(passing(false, unfold(0.0, toast.view())), light)
+    });
     let list = column(list.chain(gone.iter().take(MOST).map(Echo::view))).spacing(8);
     let place = container(list.align_x(Center)).center_x(Fill);
     Some(place.padding(Padding::from([0, 16]).top(TOP)).into())
