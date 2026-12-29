@@ -3501,6 +3501,9 @@ impl App {
         if self.leave_friend() {
             return Task::none();
         }
+        if self.visible_hub().is_some() && self.is_age_asked() {
+            return self.leave_adult();
+        }
         if let Some(index) = self.visible_hub()
             && self.hubs.lives[index].talk.chat.enlarged.take().is_some()
         {

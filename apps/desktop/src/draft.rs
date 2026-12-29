@@ -2,7 +2,7 @@
 
 use std::ops::Deref;
 
-use iced::widget::text_editor::{Action, Content, Cursor, Edit, Motion, Position};
+use iced::widget::text_editor::{self, Action, Content, Cursor, Motion, Position};
 use nekoyobu_network::MAX_TEXT_LETTERS;
 
 /// O texto, e o campo em que ele aparece. Os dois sempre dizem o mesmo.
@@ -74,7 +74,7 @@ impl Draft {
     /// Escreve ali, como se fosse digitado.
     #[cfg(test)]
     pub fn paste(&mut self, text: &str) {
-        self.act(Action::Edit(Edit::Paste(std::sync::Arc::new(text.to_owned()))));
+        self.act(Action::Edit(text_editor::Edit::Paste(std::sync::Arc::new(text.to_owned()))));
     }
 
     pub fn clear(&mut self) {
@@ -106,11 +106,11 @@ mod tests {
     #[test]
     fn the_field_and_the_text_say_the_same() {
         let mut draft = Draft::from("oi".to_owned());
-        draft.act(Action::Edit(Edit::Enter));
-        draft.act(Action::Edit(Edit::Insert('é')));
+        draft.act(Action::Edit(text_editor::Edit::Enter));
+        draft.act(Action::Edit(text_editor::Edit::Insert('é')));
         assert_eq!((&*draft, draft.lines()), ("oi\né", 2));
         draft.move_to(3);
-        draft.act(Action::Edit(Edit::Insert('l')));
+        draft.act(Action::Edit(text_editor::Edit::Insert('l')));
         assert_eq!(&*draft, "oi\nlé");
         draft.paste("á\nb");
         assert_eq!(&*draft, "oi\nlá\nbé");

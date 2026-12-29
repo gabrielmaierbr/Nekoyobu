@@ -86,6 +86,11 @@ impl Trail {
         }
     }
 
+    /// Por onde andei, do mais recente ao mais antigo.
+    pub(super) fn steps(&self) -> Vec<Place> {
+        self.past.iter().rev().cloned().collect()
+    }
+
     /// Os servidores mudaram de lugar na lista: os passos dados seguem com eles.
     pub fn shuffle(&mut self, moved: impl Fn(HubPage) -> HubPage) {
         for place in self.past.iter_mut().chain(&mut self.future) {
@@ -259,7 +264,7 @@ impl App {
         task
     }
 
-    fn travel(&mut self, place: Place) -> Task<Message> {
+    pub(super) fn travel(&mut self, place: Place) -> Task<Message> {
         let mut tasks = Vec::new();
         if self.tab != place.tab {
             match place.tab {

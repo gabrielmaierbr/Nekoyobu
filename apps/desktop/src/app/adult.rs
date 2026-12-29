@@ -13,6 +13,8 @@ pub enum AdultMessage {
     Mark(Sign, bool),
     /// Posso ver isto, neste servidor da lista. Com um canal de voz, entra nele.
     Confirm(usize, Sign, Option<i64>),
+    /// Prefiro não ver: volta de onde vim.
+    Back,
 }
 
 /// Como a confirmação fica salva.
@@ -45,6 +47,27 @@ impl App {
         needs.is_some()
     }
 
+    /// O aviso está no lugar da conversa aberta.
+    pub(super) fn is_age_asked(&self) -> bool {
+        let Some(super::HubPage::Talk(index)) = self.hubs.page else { return false };
+        let known = self.settings.servers.get(index).zip(self.hubs.lives.get(index));
+        known.is_some_and(|(saved, live)| {
+            let channel = live.channel.filter(|_| live.state.found.is_none());
+            channel.is_some_and(|id| missing(saved, live, Sign::Text(id)).is_some())
+        })
+    }
+
+    /// Ao último lugar que não pede o mesmo, ou ao início.
+    pub(super) fn leave_adult(&mut self) -> Task<Message> {
+        for place in self.trail.steps() {
+            let task = self.travel(place);
+            if !self.is_age_asked() {
+                return task;
+            }
+        }
+        self.hub(HubMessage::Go(None))
+    }
+
     fn confirm_adult(&mut self, index: usize, of: Sign) {
         let Some(saved) = self.settings.servers.get_mut(index) else { return };
         if !saved.adult.contains(&name(of)) {
@@ -63,6 +86,7 @@ impl App {
                 }
                 self.hubs.lives[index].ask(Ask::Adult { of, on });
             }
+            AdultMessage::Back => return self.leave_adult(),
             AdultMessage::Confirm(index, of, voice) => {
                 self.confirm_adult(index, of);
                 if let Some(voice) = voice {

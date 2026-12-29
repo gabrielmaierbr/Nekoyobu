@@ -126,6 +126,7 @@ fn deed(t: &Texts, deed: &Deed) -> String {
         Deed::Adult { place: Some(place), on: false } => (d.adult_off)(place),
         Deed::Adult { place: None, on: true } => d.adult_all_on.to_owned(),
         Deed::Adult { place: None, on: false } => d.adult_all_off.to_owned(),
+        Deed::RadioRules => d.radio_rules.to_owned(),
         Deed::Limited { file, total } => {
             (d.limited)(&super::files::size(*total, t), &super::files::size(*file, t))
         }

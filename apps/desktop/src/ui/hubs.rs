@@ -507,7 +507,12 @@ impl<'a> HubView<'a> {
                 | HubDialog::Category(_)
         );
         let width = if is_wide { 620 } else { 480 };
-        dialog::over(frost, card(content).max_width(width), Some(send(HubMessage::Open(None))))
+        let close = Some(send(HubMessage::Open(None)));
+        if matches!(dialog, HubDialog::Adult(..)) {
+            // Este traz o próprio quadro.
+            return dialog::over(frost, content, close);
+        }
+        dialog::over(frost, card(content).max_width(width), close)
     }
 
     fn back(self, to: Option<HubPage>) -> Button<'a, Message> {

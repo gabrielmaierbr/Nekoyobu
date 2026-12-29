@@ -981,7 +981,7 @@ impl App {
                 self.play(Cue::JoinRequest);
             }
             // Só um bot pede para ouvir isto.
-            Event::Skipped(..) => {}
+            Event::Skipped(..) | Event::Radio(..) => {}
             Event::Whispered(from, data) => self.heard_whisper(*from, data),
             Event::Trouble(trouble) => {
                 let most = live.state.limits.map_or(0, |limits| limits.file);
@@ -4337,6 +4337,13 @@ mod tests {
             marked(ana) && marked(leo)
         });
         assert_eq!((asks(&ana, text), asks(&leo, text)), (None, Some(text)));
+        // Voltar leva de onde a pessoa veio, sem confirmar nada.
+        let say = |app: &mut App, message| drop(app.handle(message));
+        say(&mut leo, Message::Hub(HubMessage::Go(None)));
+        say(&mut leo, Message::Hub(HubMessage::Go(Some(HubPage::Talk(0)))));
+        assert!(leo.is_age_asked() && !ana.is_age_asked());
+        say(&mut leo, Message::Hub(HubMessage::Adult(AdultMessage::Back)));
+        assert!(leo.hubs.page.is_none() && asks(&leo, text) == Some(text));
         press(&mut leo, HubMessage::Adult(AdultMessage::Confirm(0, text, None)));
         assert_eq!((asks(&leo, text), asks(&leo, of_voice)), (None, Some(of_voice)));
         // Na voz, pergunta ao clicar. Confirmado, a pessoa já entra.

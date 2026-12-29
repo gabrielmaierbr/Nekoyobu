@@ -5752,6 +5752,35 @@ fn photos() {
             let view = hub_view(pt, &servers, &hubs);
             let ask = view.dialog(HubDialog::Adult(0, Sign::Voice(voice), voice), None);
             photo("adultos-voz", true, USUAL, iced::widget::stack![view.view(page), ask].into());
+            {
+                fn one<'a>(
+                    view: super::hubs::HubView<'a>,
+                    of: Sign,
+                    voice: Option<i64>,
+                    width: f32,
+                    is_low: bool,
+                ) -> iced::Element<'a, Message> {
+                    view.age_card((0, of), voice, width, is_low)
+                }
+                let view = |t| hub_view(t, &servers, &hubs);
+                let text = Sign::Text(text);
+                let all = iced::widget::column![
+                    iced::widget::row![
+                        one(view(pt), text, None, 514.0, false),
+                        one(view(pt), Sign::Voice(voice), Some(voice), 514.0, false),
+                        one(view(pt), text, None, 338.0, false),
+                    ]
+                    .spacing(20),
+                    iced::widget::row![
+                        one(view(es), Sign::Server, None, 514.0, false),
+                        one(view(pt), Sign::Server, Some(voice), 514.0, false),
+                        one(view(pt), text, None, 514.0, true),
+                    ]
+                    .spacing(20),
+                ];
+                let all = iced::widget::container(all.spacing(20)).padding(20);
+                photo("adultos-cartoes", true, iced::Size::new(1640.0, 780.0), all.into());
+            }
             hubs.page = Some(HubPage::Manage(0));
             let manage = HubPage::Manage(0);
             hubs.managing.open(&servers[0].key, crate::app::Section::Overview);
