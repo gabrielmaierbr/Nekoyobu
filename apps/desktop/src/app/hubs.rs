@@ -1512,6 +1512,8 @@ impl App {
                     return self.hub(HubMessage::JoinVoice(index, id));
                 }
             }
+            HubMessage::JoinVoice(index, id)
+                if self.cautions_voice(index, Message::Hub(HubMessage::JoinVoice(index, id))) => {}
             HubMessage::JoinVoice(index, id) if self.leaves_call_for(index, id) => {
                 let voices = &self.hubs.lives[index].state.voices;
                 let voice = voices.iter().find(|voice| voice.id == id);

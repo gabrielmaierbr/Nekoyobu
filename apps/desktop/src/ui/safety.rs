@@ -233,6 +233,28 @@ fn window<'a>(
     view.into()
 }
 
+/// Antes de uma ligação direta: quem está nela pode ver o IP.
+pub fn direct<'a>(t: &'a Texts, never: bool, frost: Option<&'a Handle>) -> Element<'a, Message> {
+    let r = &t.room;
+    let head = row![dialog::badge(Icon::Globe, 36.0), title(r.direct_title)];
+    let mark = row![super::widgets::tick(never), quiet(r.direct_never)].spacing(10);
+    let mark = mouse_area(mark.align_y(Center)).interaction(iced::mouse::Interaction::Pointer);
+    let mark = toggle(mark.on_press(Message::NeverCaution(!never)), Message::NeverCaution(!never));
+    let buttons = footer(
+        action(t.actions.cancel, Kind::Secondary, theme::MEDIUM).on_press(Message::Caution(false)),
+        action(r.direct_go, Kind::Primary, theme::LARGE).on_press(Message::Caution(true)),
+    );
+    let content = column![
+        head.spacing(12).align_y(Center),
+        quiet(r.direct_text),
+        quiet(r.direct_advice),
+        mark,
+        buttons
+    ];
+    let card = card(content.spacing(16)).width(Fill);
+    dialog::over(frost, container(card).width(480), Some(Message::Caution(false)))
+}
+
 /// Todas as conversas salvas.
 pub fn all_calls<'a>(
     t: &'a Texts,

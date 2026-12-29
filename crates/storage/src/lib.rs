@@ -53,6 +53,8 @@ pub struct Interface {
     pub guests_reopen: bool,
     /// Buscar o título e a imagem dos links que mando no chat.
     pub link_previews: bool,
+    /// Avisar que uma ligação direta mostra o IP, antes de entrar nela.
+    pub warn_direct: bool,
     /// Mostrar aos amigos quando estou online, e receber pedidos e mensagens deles.
     pub friends: bool,
     /// Nas salas que eu abrir, quem não conheço espera a minha resposta.
@@ -144,6 +146,7 @@ impl Default for Interface {
             keep_rooms: true,
             guests_reopen: false,
             link_previews: true,
+            warn_direct: true,
             friends: true,
             approval: true,
             only_friends: false,
@@ -1387,6 +1390,7 @@ mod tests {
                 keep_rooms: false,
                 guests_reopen: true,
                 link_previews: false,
+                warn_direct: false,
                 approval: false,
                 only_friends: true,
                 blur_talks: true,

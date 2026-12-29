@@ -866,7 +866,14 @@ impl App {
                 }
             }
             FriendsMessage::Invite(key) => self.call_friend(key),
-            FriendsMessage::Call(key) => self.ring_friend(key),
+            FriendsMessage::Call(key) => {
+                // Já em uma sala, ela só chama a pessoa para lá.
+                let is_new = !matches!(self.stage, Stage::Call(_)) || self.voice.is_some();
+                let again = Message::Friends(FriendsMessage::Call(key));
+                if !self.cautions(is_new, again) {
+                    self.ring_friend(key);
+                }
+            }
             FriendsMessage::Quiet(key, time) => self.quiet(key, time),
             FriendsMessage::Report(key) => {
                 let call = self.circle.talk(key).map_or(0, |talk| talk.journal.call);

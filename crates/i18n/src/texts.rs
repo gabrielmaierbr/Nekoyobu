@@ -264,6 +264,11 @@ pub struct RoomTexts {
     pub choose_other: &'static str,
     pub locked_hint: &'static str,
     pub renewed: &'static str,
+    pub direct_title: &'static str,
+    pub direct_text: &'static str,
+    pub direct_advice: &'static str,
+    pub direct_never: &'static str,
+    pub direct_go: &'static str,
 }
 
 /// Por que a chamada acabou.

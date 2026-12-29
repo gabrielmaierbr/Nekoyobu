@@ -308,6 +308,12 @@ impl App {
         self.rings.next.clear();
     }
 
+    /// A sala desta chamada liga os computadores um ao outro.
+    pub(super) fn is_call_direct(&self, key: PublicKey) -> bool {
+        let called = self.rings.called.iter().find(|called| called.key == key);
+        called.is_some_and(|called| called.invite.lent.is_none())
+    }
+
     pub(super) fn answer_call(&mut self, key: PublicKey, yes: bool) -> Task<Message> {
         let mut all = self.rings.called.iter();
         let Some(index) = all.position(|called| called.key == key) else { return Task::none() };

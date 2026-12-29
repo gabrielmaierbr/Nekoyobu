@@ -5663,6 +5663,8 @@ fn photos() {
     let page = old.view(HubPage::Talk(0));
     photo("servidor-versoes", true, USUAL, iced::widget::stack![page, edits].into());
     photo("servidor-editando", true, USUAL, old.view(HubPage::Talk(0)));
+    photo("ligacao-direta", true, USUAL, super::safety::direct(pt, true, None));
+    photo("ligacao-direta-min-es", false, SMALLEST, super::safety::direct(es, false, None));
     {
         let (servers, mut hubs) = lively_hub();
         hubs.page = Some(HubPage::Talk(0));

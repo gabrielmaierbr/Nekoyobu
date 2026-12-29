@@ -310,6 +310,12 @@ pub fn option<'a, Message: Clone + 'a>(
     toggle(row![words, switch].spacing(12).align_y(Center), other)
 }
 
+/// Um quadradinho de marcar.
+pub fn tick<'a, Message: 'a>(on: bool) -> Element<'a, Message> {
+    let sign = on.then(|| icons::icon(Icon::Check, 12.0, |c| c.accent));
+    container(column![].push(sign)).center(20).style(theme::tick(on)).into()
+}
+
 /// Uma escolha entre poucas, todas à vista.
 pub fn segmented<'a, T: PartialEq + 'a, Message: Clone + 'a>(
     options: impl IntoIterator<Item = (T, &'a str)>,

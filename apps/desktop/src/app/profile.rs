@@ -55,6 +55,7 @@ impl App {
             || self.page.is_some()
             || self.forgetting.is_some()
             || self.asks_cache
+            || self.caution.is_some()
             || self.unlinking.is_some()
             || self.recovery.is_some()
             || self.vault_form.is_some()

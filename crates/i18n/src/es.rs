@@ -237,6 +237,11 @@ pub(crate) static TEXTS: Texts = Texts {
         choose_other: "Elegir otro",
         locked_hint: "Reactiva el Audio total para volver a usar el micrófono.",
         renewed: "Invitación nueva. La anterior ya no abre la sala.",
+        direct_title: "Conexión directa",
+        direct_text: "Esta llamada conecta los ordenadores entre sí (P2P), sin un servidor en medio. Por eso, quien esté en ella puede descubrir tu dirección IP.",
+        direct_advice: "Entra solo con personas de confianza.",
+        direct_never: "No volver a mostrar",
+        direct_go: "Entrar de todos modos",
     },
     end: EndTexts {
         closed: "El anfitrión cerró la sala.",

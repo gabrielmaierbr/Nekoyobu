@@ -92,6 +92,7 @@ pub use window_place::Seen;
 pub mod alerts;
 pub mod backup;
 mod carry;
+mod caution;
 mod cinema;
 mod circle;
 mod clips;
@@ -257,6 +258,9 @@ pub enum Message {
     OtherAccount(bool),
     /// Aceita ou não o convite deste amigo.
     AnswerCall(PublicKey, bool),
+    /// Entra na ligação direta, ou desiste.
+    Caution(bool),
+    NeverCaution(bool),
     /// Como apareço para os outros, e por quanto tempo.
     Mood(Mood),
     KeepMood(Option<u64>),
@@ -716,6 +720,9 @@ pub struct App {
     /// Sala guardada que a pessoa talvez queira esquecer.
     forgetting: Option<usize>,
     asks_cache: bool,
+    /// O aviso de que a ligação é direta, e se já foi dado neste pedido.
+    caution: Option<caution::Caution>,
+    is_warned: bool,
     computers: computers::Computers,
     /// Computador que a pessoa talvez queira desvincular.
     unlinking: Option<recovery::Asking>,
@@ -1052,6 +1059,8 @@ impl App {
             robbed: None,
             forgetting: None,
             asks_cache: false,
+            caution: None,
+            is_warned: false,
             computers,
             unlinking: None,
             recovery: None,
@@ -1279,7 +1288,15 @@ impl App {
                 }
             }
             Message::Dismiss(told) => self.told.push(told),
+            Message::AnswerCall(key, true)
+                if self.cautions(self.is_call_direct(key), Message::AnswerCall(key, true)) => {}
             Message::AnswerCall(key, yes) => return self.answer_call(key, yes),
+            Message::Caution(yes) => return self.answer_caution(yes),
+            Message::NeverCaution(on) => {
+                if let Some(caution) = &mut self.caution {
+                    caution.never = on;
+                }
+            }
             Message::FindTab(text) => self.seeking.tab = text,
             Message::FindCue(text) => self.seeking.cue = text,
             Message::CueGroup(group) => {
@@ -1354,6 +1371,7 @@ impl App {
                 }
                 self.persist();
             }
+            Message::Enter if self.cautions_lobby() => {}
             Message::Enter => self.enter(),
             Message::Input(choice) => {
                 if let Some(engine) = self.engine() {
@@ -3410,6 +3428,7 @@ impl App {
             || self.circle.naming.take().is_some()
             || self.forgetting.take().is_some()
             || std::mem::take(&mut self.asks_cache)
+            || self.drop_caution()
             || self.unlinking.take().is_some()
             || self.recovery.take().is_some()
             || self.renaming.take().is_some()
@@ -3983,7 +4002,8 @@ impl App {
         };
         let position = rooms.iter().position(known);
         // Só bati na porta, e ninguém abriu: ainda não estive nela.
-        let was_in = snapshot.is_host || !snapshot.people.is_empty();
+        // Chamei um amigo, e ele não atendeu: também não.
+        let was_in = snapshot.is_host && !self.rings.is_between_two || !snapshot.people.is_empty();
         if position.is_none() && !was_in && !self.invited && !was_asked {
             return;
         }
@@ -4046,7 +4066,10 @@ impl App {
 
     fn go_to(&mut self, goal: Goal) {
         self.prepare(goal);
-        if self.settings.interface.skip_lobby && matches!(self.stage, Stage::Lobby(_)) {
+        if self.settings.interface.skip_lobby
+            && matches!(self.stage, Stage::Lobby(_))
+            && !self.cautions_lobby()
+        {
             self.enter();
         }
     }
@@ -4953,6 +4976,8 @@ impl App {
             self.circle.considering.as_ref().and_then(|code| self.request(code))
         {
             Some(crate::ui::friends::request(self.t(), wants, frost))
+        } else if let Some(caution) = &self.caution {
+            Some(safety::direct(self.t(), caution.never, frost))
         } else if self.asks_cache {
             Some(crate::ui::preferences::clearing(self.t(), frost))
         } else if let Some(naming) = &self.circle.naming {
@@ -5318,6 +5343,7 @@ pub mod tests {
         settings.interface.friends = false;
         // E só espera na porta quem o teste quiser.
         settings.interface.approval = false;
+        settings.interface.warn_direct = false;
         let mut app = App::new(settings, None, None);
         // Nada dos testes passa pelos servidores do projeto.
         static SERVER: LazyLock<Server> = LazyLock::new(Server::start);

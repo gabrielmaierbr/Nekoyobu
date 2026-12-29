@@ -235,6 +235,11 @@ pub(crate) static TEXTS: Texts = Texts {
         choose_other: "Choose another",
         locked_hint: "Unmute all audio to use the microphone again.",
         renewed: "New invite. The old one no longer opens the room.",
+        direct_title: "Direct connection",
+        direct_text: "This call connects computers to each other (P2P), with no server in between. That means anyone in it can find out your IP address.",
+        direct_advice: "Only join with people you trust.",
+        direct_never: "Don't show again",
+        direct_go: "Join anyway",
     },
     end: EndTexts {
         closed: "The host closed the room.",

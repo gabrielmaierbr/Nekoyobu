@@ -62,7 +62,7 @@ fn relay_address(Address { host, port }: &Address) -> String {
 }
 
 /// Se neste servidor ninguém vê o IP de ninguém.
-fn is_hidden(state: &State) -> bool {
+pub(super) fn is_hidden(state: &State) -> bool {
     state.rules.is_some_and(|rules| rules.relay && rules.hidden)
 }
 
@@ -322,6 +322,13 @@ impl App {
         let lent = Lent { server, pass: *seed.first_chunk()? };
         self.lend(&lent);
         Some(lent)
+    }
+
+    /// Uma sala criada agora passaria pelo meu servidor.
+    pub(super) fn lends_now(&self) -> bool {
+        self.lender().is_some_and(|(_, server)| {
+            self.lends.as_ref().is_some_and(|(known, works)| *known == server && *works)
+        })
     }
 
     /// Conta que saí, e volta à página do servidor.
