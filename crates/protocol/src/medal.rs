@@ -12,6 +12,7 @@
 //! bilhete mais novo. Tirar uma é fazer um bilhete sem ninguém.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
@@ -395,20 +396,20 @@ impl Medals {
         self.learn(Tidings { medals: vec![medal], ..Tidings::default() })
     }
 
-    /// Dá a primeira livre deste tipo, de 1 até `most`. `None` se a pessoa já tem uma dele, ou se
+    /// Dá a primeira livre deste tipo, entre estes números. `None` se a pessoa já tem uma dele, ou se
     /// acabaram.
     pub fn give(
         &mut self,
         mint: &Mint,
         id: &str,
-        (kind, most): (u8, u16),
+        (kind, numbers): (u8, RangeInclusive<u16>),
         now: u64,
     ) -> Option<Award> {
         if self.of_id(id).iter().any(|award| award.kind == kind) {
             return None;
         }
         let is_free = |award: &Award| self.all.get(award).is_none_or(|it| it.holder.is_empty());
-        let mut all = (1..=most).map(|number| Award { kind, number });
+        let mut all = numbers.map(|number| Award { kind, number });
         let award = all.find(is_free)?;
         self.sign(mint, award, holder(id), now).then_some(award)
     }
@@ -439,7 +440,7 @@ mod tests {
     const ANA: &str = "AAAA-BBBB-CCCC";
     const LEO: &str = "DDDD-EEEE-FFFF";
     /// Cinquenta de um tipo.
-    const FIRST: (u8, u16) = (1, 50);
+    const FIRST: (u8, RangeInclusive<u16>) = (1, 1..=50);
 
     const fn first(number: u16) -> Award {
         Award { kind: FIRST.0, number }
@@ -466,7 +467,7 @@ mod tests {
         // Uma de cada para cada pessoa.
         assert_eq!(all.give(&mint, LEO, FIRST, 10), None);
         // De outro tipo, sim, e sem limite.
-        assert_eq!(all.give(&mint, LEO, (2, u16::MAX), 10), Some(Award { kind: 2, number: 1 }));
+        assert_eq!(all.give(&mint, LEO, (2, 1..=u16::MAX), 10), Some(Award { kind: 2, number: 1 }));
         assert!(all.take(&mint, LEO, Award { kind: 2, number: 1 }, 11));
         // Quem não tem licença não faz uma que os outros aceitem, nem mudando o programa, nem com a
         // licença de uma mestra inventada.

@@ -23,8 +23,8 @@ use crate::app::{MedalMessage, Message};
 pub enum Amount {
     /// Uma só, de quem tem a chave que as assina.
     Mine,
-    /// Numeradas, e o número aparece.
-    Numbered(u16),
+    /// Numeradas, deste número até este, e o número aparece.
+    Numbered(u16, u16),
     /// Quantas quiser, sem número.
     Any,
 }
@@ -53,19 +53,35 @@ fn ink(c: &theme::Colors, dark: Color, light: Color) -> Color {
 #[rustfmt::skip]
 pub const BADGES: &[Badge] = &[
     Badge { kind: 0, art: art!("criador"), color: |c| c.accent, name: |t| t.medals.creator, amount: Amount::Mine },
-    Badge { kind: 1, art: art!("primeiros-50"), color: |c| c.warning, name: |t| t.medals.first, amount: Amount::Numbered(50) },
+    Badge { kind: 1, art: art!("primeiros-50"), color: |c| c.warning, name: |t| t.medals.first, amount: Amount::Numbered(1, 50) },
+    Badge { kind: 9, art: art!("primeiros-100"), color: |c| ink(c, color!(0x6BCEFF), color!(0x0369A1)), name: |t| t.medals.first_100, amount: Amount::Numbered(51, 100) },
+    Badge { kind: 10, art: art!("primeiros-500"), color: |c| ink(c, color!(0xC496FF), color!(0x7E22CE)), name: |t| t.medals.first_500, amount: Amount::Numbered(101, 500) },
     Badge { kind: 2, art: art!("beta-tester"), color: |c| ink(c, color!(0xA78BFA), color!(0x6D28D9)), name: |t| t.medals.beta_tester, amount: Amount::Any },
     Badge { kind: 3, art: art!("cacador-de-bugs"), color: |c| ink(c, color!(0xA3E635), color!(0x3F6212)), name: |t| t.medals.bug_hunter, amount: Amount::Any },
     Badge { kind: 4, art: art!("idealizador"), color: |c| ink(c, color!(0xFACC15), color!(0x854D0E)), name: |t| t.medals.ideator, amount: Amount::Any },
     Badge { kind: 5, art: art!("shinobi"), color: |c| ink(c, color!(0x22D3EE), color!(0x0369A1)), name: |t| t.medals.shinobi, amount: Amount::Any },
+    Badge { kind: 8, art: art!("kunoichi"), color: |c| ink(c, color!(0xFF69AE), color!(0xBE185D)), name: |t| t.medals.kunoichi, amount: Amount::Any },
+    Badge { kind: 6, art: art!("youtuber"), color: |c| ink(c, color!(0xFF565F), color!(0xB91C1C)), name: |t| t.medals.youtuber, amount: Amount::Any },
+    Badge { kind: 7, art: art!("streamer"), color: |c| ink(c, color!(0xAC82FF), color!(0x6D28D9)), name: |t| t.medals.streamer, amount: Amount::Any },
 ];
 
-/// A que se dá sozinha a quem entra, enquanto há.
-pub const FIRST: u8 = 1;
+/// As que se dão sozinhas a quem entra, uma por pessoa. Acabando uma, começa a seguinte, e o número é o de
+/// chegada: de 1 a 50, de 51 a 100, e de 101 a 500.
+pub const FIRSTS: [u8; 3] = [1, 9, 10];
 
 /// `None` para uma que só existe em versões mais novas.
 pub fn badge(kind: u8) -> Option<&'static Badge> {
     BADGES.iter().find(|badge| badge.kind == kind)
+}
+
+impl Amount {
+    pub const fn most(self) -> usize {
+        match self {
+            Self::Mine => 1,
+            Self::Numbered(from, to) => (to - from) as usize + 1,
+            Self::Any => usize::MAX,
+        }
+    }
 }
 
 impl Badge {
@@ -78,7 +94,7 @@ impl Badge {
     pub fn words(&self, t: &Texts, number: u16) -> String {
         let name = (self.name)(t);
         match self.amount {
-            Amount::Numbered(_) => (t.medals.numbered)(name, &number.to_string()),
+            Amount::Numbered(..) => (t.medals.numbered)(name, &number.to_string()),
             Amount::Mine | Amount::Any => name.to_owned(),
         }
     }
@@ -124,7 +140,7 @@ pub fn tiles<'a>(t: &Texts, medals: &Medals, chosen: &Badge) -> Element<'a, Mess
     let all = BADGES.iter().filter(|badge| badge.amount != Amount::Mine).map(|badge| {
         let count = medals.given(badge.kind);
         let count = match badge.amount {
-            Amount::Numbered(most) => format!("{count}/{most}"),
+            Amount::Numbered(..) => format!("{count}/{}", badge.amount.most()),
             _ => count.to_string(),
         };
         let name = text((badge.name)(t)).size(13).font(fonts::SEMIBOLD);

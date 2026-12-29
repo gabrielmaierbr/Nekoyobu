@@ -1476,7 +1476,7 @@ fn portraits() -> &'static Portraits {
         all.medals = nekoyobu_network::Medals::trusting(&mint);
         assert!(all.medals.assign(&mint, &code(PublicKey([0; 32])), 0, 1));
         for key in [1, 3] {
-            assert!(all.medals.give(&mint, &code(PublicKey([key; 32])), (1, 50), 1).is_some());
+            assert!(all.medals.give(&mint, &code(PublicKey([key; 32])), (1, 1..=50), 1).is_some());
         }
         all
     })
@@ -2987,7 +2987,7 @@ fn my_medals_are_chosen_in_my_profile() {
     let none = Box::leak(Box::new(crate::portraits::Portraits::default()));
     assert!(simulate(page(none).view(), USUAL).find(t.medals.mine).is_err());
     let id = code(me.key());
-    assert!(mine.medals.give(&mint, &id, (1, 50), 1).is_some());
+    assert!(mine.medals.give(&mint, &id, (1, 1..=50), 1).is_some());
     let first = (t.medals.numbered)(t.medals.first, "1");
     let click_first = |portraits| {
         let sent = click(page(portraits).view(), WIDE, first.as_str());
@@ -3062,11 +3062,13 @@ fn medals_are_given_by_id() {
         );
         // Quem já a tem, a primeira das provas, só pode perdê-la.
         let owner = seek(&code(PublicKey([1; 32])), 1);
-        let sent = click(page(&owner).view(), size, t.medals.take);
+        // Na janela menor, a lista fica mais para baixo, e a página rola até ela.
+        let tall = Size::new(size.width, 800.0);
+        let sent = click(page(&owner).view(), tall, t.medals.take);
         assert!(matches!(sent[..], [Message::Medal(MedalMessage::Take(_, it))] if it.kind == 1));
-        assert!(simulate(page(&owner).view(), size).find(t.medals.give).is_err());
+        assert!(simulate(page(&owner).view(), tall).find(t.medals.give).is_err());
         let nobody = seek("zzz", 1);
-        assert!(simulate(page(&nobody).view(), size).find(t.prefs.find_none).is_ok());
+        assert!(simulate(page(&nobody).view(), tall).find(t.prefs.find_none).is_ok());
         let sent = click(page(&nobody).view(), size, t.medals.beta_tester);
         assert!(matches!(sent[..], [Message::Medal(MedalMessage::Choose(2))]), "{sent:?}");
         let common = preferences(t, Tab::About, &sounds, &[]).view();

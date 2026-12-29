@@ -1118,7 +1118,7 @@ impl<'a> Preferences<'a> {
         // Um ID inteiro serve, mesmo de quem nunca vi.
         let typed = read_code(wanted);
         let me = self.home.me.map(code);
-        let is_full = matches!(badge.amount, Amount::Numbered(most) if medals.given(badge.kind) >= most.into());
+        let is_full = medals.given(badge.kind) >= badge.amount.most();
         let [mut has, mut others] = [const { Vec::new() }; 2];
         for (index, it) in self.candidates(typed.as_deref()).into_iter().enumerate() {
             let is_wanted = typed.as_ref() == Some(&it.id)
@@ -1138,7 +1138,7 @@ impl<'a> Preferences<'a> {
             // De quem não se sabe o nome, o ID já está no lugar dele.
             let is_bare = it.name == id;
             let detail = match award {
-                Some(award) if matches!(badge.amount, Amount::Numbered(_)) => {
+                Some(award) if matches!(badge.amount, Amount::Numbered(..)) => {
                     Some((t.numbered)(id, &award.number.to_string()))
                 }
                 _ => (!is_bare).then(|| id.to_owned()),
@@ -1169,7 +1169,7 @@ impl<'a> Preferences<'a> {
         let seek = |text| Message::Medal(MedalMessage::Seek(text));
         let content =
             column![super::medal::tiles(self.t, medals, badge), find(t.seek, wanted, seek)];
-        let is_first = badge.kind == super::medal::FIRST;
+        let is_first = super::medal::FIRSTS.contains(&badge.kind);
         let auto = self
             .holders
             .filter(|_| is_first && !is_full)

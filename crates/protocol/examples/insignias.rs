@@ -36,7 +36,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             medals.assign(&read(mint)?, id, kind.parse()?, now)
         }
         ["dar", mint, id, kind, most] => {
-            let kind = (kind.parse()?, most.parse()?);
+            // “50”, ou “51-100”.
+            let (from, to) = most.split_once('-').unwrap_or(("1", most));
+            let kind = (kind.parse()?, from.parse()?..=to.parse()?);
             medals.give(&read(mint)?, id, kind, now).is_some()
         }
         _ => return Err("uso: insignias licenca <mestra> <chave> <tipos> | dar <chave> <pessoa> <tipo> <quantas>".into()),

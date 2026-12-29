@@ -12,7 +12,7 @@ use nekoyobu_network::{
 
 use super::alerts::Topic;
 use super::{App, Message, in_background, now};
-use crate::ui::medal::{Amount, FIRST, badge};
+use crate::ui::medal::{Amount, FIRSTS, badge};
 
 /// O que só quem criou o programa pode pedir.
 #[derive(Debug, Clone)]
@@ -102,8 +102,23 @@ impl App {
 
     /// Ainda há das dos primeiros, e quem as dá deixou que saiam sozinhas.
     fn has_first(&self) -> bool {
-        let Some(Amount::Numbered(most)) = badge(FIRST).map(|it| it.amount) else { return false };
-        self.portraits.medals.given(FIRST) < most.into()
+        self.next_first().is_some()
+    }
+
+    /// A dos primeiros que está saindo agora, e os números dela.
+    fn next_first(&self) -> Option<(u8, std::ops::RangeInclusive<u16>)> {
+        FIRSTS.iter().find_map(|kind| {
+            let amount = badge(*kind)?.amount;
+            let Amount::Numbered(from, to) = amount else { return None };
+            let is_left = self.portraits.medals.given(*kind) < amount.most();
+            is_left.then_some((*kind, from..=to))
+        })
+    }
+
+    /// A que esta pessoa já tem.
+    fn first_of(&self, id: &str) -> Option<u8> {
+        let all = self.portraits.medals.of_id(id);
+        all.iter().map(|it| it.kind).find(|kind| FIRSTS.contains(kind))
     }
 
     /// Pede a minha, uma vez por dia, até ela chegar. No computador de quem as dá, recolhe os pedidos.
@@ -130,7 +145,8 @@ impl App {
             self.medal_claims.next = Instant::now() + SETTLE;
             return Task::none();
         };
-        let has_mine = self.portraits.medals.of(me.key()).iter().any(|it| it.kind == FIRST);
+        let has_mine =
+            self.portraits.medals.of(me.key()).iter().any(|it| FIRSTS.contains(&it.kind));
         if has_mine || !self.has_first() || self.settings.medal_asks >= MOST_ASKS {
             return Task::none();
         }
@@ -146,31 +162,29 @@ impl App {
         let Some(mint) = self.mint.clone().filter(|_| !self.settings.gives_by_hand) else {
             return Task::none();
         };
-        let Some(Amount::Numbered(most)) = badge(FIRST).map(|it| it.amount) else {
-            return Task::none();
-        };
         let mut answers = Vec::new();
         for key in asked {
             if self.blocked.iter().any(|(blocked, _)| *blocked == key) {
                 continue;
             }
             let id = code(key);
-            let has = self.portraits.medals.of_id(&id).iter().any(|it| it.kind == FIRST);
-            if !has {
+            if self.first_of(&id).is_none() {
                 self.medal_claims.given.retain(|at| at.elapsed() < DAY);
                 // De quem foi tirada, não volta sozinha.
                 let was_taken = self.settings.decorated.contains(&id);
                 if was_taken || self.medal_claims.given.len() >= PER_DAY {
                     continue;
                 }
-                let medals = &mut self.portraits.medals;
-                if medals.give(&mint, &id, (FIRST, most), now()).is_none() {
+                let Some(first) = self.next_first() else { break };
+                if self.portraits.medals.give(&mint, &id, first, now()).is_none() {
                     break;
                 }
                 self.medal_claims.given.push(Instant::now());
                 self.settings.decorated.push(id.clone());
             }
-            answers.extend(self.portraits.medals.told_to(&id, FIRST).map(|news| (id, news)));
+            let news = self.first_of(&id);
+            let news = news.and_then(|kind| self.portraits.medals.told_to(&id, kind));
+            answers.extend(news.map(|news| (id, news)));
         }
         if answers.is_empty() {
             return Task::none();
@@ -245,8 +259,8 @@ impl App {
         let (medals, now) = (&mut self.portraits.medals, now());
         let is_given = match badge.amount {
             Amount::Mine => medals.assign(mint, &id, kind, now),
-            Amount::Numbered(most) => medals.give(mint, &id, (kind, most), now).is_some(),
-            Amount::Any => medals.give(mint, &id, (kind, u16::MAX), now).is_some(),
+            Amount::Numbered(from, to) => medals.give(mint, &id, (kind, from..=to), now).is_some(),
+            Amount::Any => medals.give(mint, &id, (kind, 1..=u16::MAX), now).is_some(),
         };
         if !is_given {
             self.news = Topic::Trouble.tell(self.t().medals.none_left);
@@ -318,6 +332,7 @@ mod tests {
     /// Quem entra pede a dele, e quem as dá responde a cada um, sem repetir nem devolver a tirada.
     #[test]
     fn whoever_joins_gets_one_of_the_first() {
+        const FIRST: u8 = FIRSTS[0];
         let (mut ana, mut leo) = (app("Ana"), app("Leo"));
         let mint = Arc::new(Mint::random().unwrap());
         for app in [&mut ana, &mut leo] {
@@ -356,5 +371,32 @@ mod tests {
         ana.medal_claims.given.clear();
         let _ = ana.update(Message::Medal(MedalMessage::Asked(crowd(50))));
         assert_eq!(ana.portraits.medals.given(FIRST), PER_DAY - 1);
+    }
+
+    /// Quem chega em 51º ganha a dos primeiros 100, e em 101º, a dos primeiros 500. Uma por pessoa.
+    #[test]
+    fn the_next_badge_starts_when_the_last_one_ends() {
+        let mut ana = app("Ana");
+        let mint = Arc::new(Mint::random().unwrap());
+        ana.portraits.medals = Medals::trusting(&mint);
+        ana.mint = Some(mint.clone());
+        let mut arrive = |at: u16| {
+            let mut key = [7; 32];
+            key[..2].copy_from_slice(&at.to_be_bytes());
+            let key = PublicKey(key);
+            ana.medal_claims.given.clear();
+            let _ = ana.update(Message::Medal(MedalMessage::Asked(vec![key])));
+            ana.portraits.medals.of(key).to_vec()
+        };
+        for at in 1..=502 {
+            let award = match at {
+                1..=50 => vec![Award { kind: 1, number: at }],
+                51..=100 => vec![Award { kind: 9, number: at }],
+                101..=500 => vec![Award { kind: 10, number: at }],
+                _ => Vec::new(),
+            };
+            assert_eq!(arrive(at), award, "{at}");
+        }
+        assert_eq!(arrive(60).len(), 1, "pedir de novo não dá outra");
     }
 }

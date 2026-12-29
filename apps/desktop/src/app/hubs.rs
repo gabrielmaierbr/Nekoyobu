@@ -2899,6 +2899,7 @@ mod tests {
         // De novo: o robô é o mesmo.
         write(&mut ana, "!radio");
         write(&mut ana, "!joingroup");
+        write(&mut ana, "!tocar https://music.youtube.com/watch?v=jNQXAC9IVRw");
         until([&mut ana, &mut leo], "de novo", |_, leo| music(leo).is_some_and(|it| it.by == by));
         let all = &leo.hubs.lives[0].state.members;
         assert_eq!(all.iter().filter(|it| it.made && it.name == "Utaneko").count(), 1);
