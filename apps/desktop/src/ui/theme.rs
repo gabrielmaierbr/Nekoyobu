@@ -851,6 +851,12 @@ pub fn ring(theme: &Theme) -> container::Style {
     container::Style { border: border::rounded(RADIUS + 4.0), ..container::background(c.surface) }
 }
 
+/// O selo por cima da imagem do que alguém transmite.
+pub fn on_air(_: &Theme) -> container::Style {
+    let border = border::rounded(SMALL_RADIUS);
+    container::Style { border, ..container::background(Color::BLACK.scale_alpha(0.72)) }
+}
+
 /// Escurece a tela atrás de um diálogo.
 pub fn veil(_: &Theme) -> container::Style {
     container::background(Color::BLACK.scale_alpha(0.6))

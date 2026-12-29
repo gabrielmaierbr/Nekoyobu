@@ -1170,6 +1170,7 @@ impl<'a> HubView<'a> {
         index: usize,
         live: &'a HubLive,
         voice: &'a VoiceChannel,
+        is_hidden: bool,
     ) -> seats::Channel<'a> {
         let can_carry = self.can_carry(live);
         let people = Home::talking(live, voice);
@@ -1180,7 +1181,8 @@ impl<'a> HubView<'a> {
         });
         let head = self.voice_head(index, voice, false, true);
         let of = Target::Channel(index, Sign::Voice(voice.id));
-        seats::Channel { id: voice.id, head: menu::spot(head, of), people: people.collect() }
+        let head = fold(is_hidden, menu::spot(head, of));
+        seats::Channel { id: voice.id, head, people: people.collect() }
     }
 
     /// Um canal de voz, com quem está nele. Clicar entra, ou volta à chamada.
@@ -1320,11 +1322,17 @@ impl<'a> HubView<'a> {
             .push(sound.deafened.then(|| mark(Icon::HeadphonesOff, |c| c.danger)))
             .spacing(6)
             .align_y(Center);
-        let person = button(line).kind(Kind::Quiet).padding([2, 7]).width(Fill);
+        let kind = self.seat_kind(member.key);
+        let person = button(line).kind(kind).padding([2, 7]).width(Fill);
         let person = container(person.on_press(keep(member.key))).padding(1);
         let state = if is_quiet && !sound.silenced { Voice::Muted } else { state };
         let person = peek(person.style(theme::seat(state)), Whom::Key(member.key));
         menu::spot(person, Target::Member(index, member.key))
+    }
+
+    /// O cartão desta pessoa está aberto: a linha dela fica marcada.
+    fn seat_kind(self, key: PublicKey) -> Kind {
+        if self.home.peeked == Some(key) { Kind::Selected } else { Kind::Quiet }
     }
 
     /// Se fala agora e o que desligou. Do canal em que estou, quem sabe é a chamada; dos outros, o
@@ -1915,7 +1923,7 @@ impl<'a> HubView<'a> {
         let line = row![face, words.width(Fill)].push(self.doing(member)).push(hushed);
         let line = line.push(bot_tag(self.t, member.bot));
         let line = button(line.spacing(10).align_y(Center))
-            .kind(Kind::Quiet)
+            .kind(self.seat_kind(member.key))
             .padding([5, 8])
             .width(Fill)
             .on_press(keep(member.key));

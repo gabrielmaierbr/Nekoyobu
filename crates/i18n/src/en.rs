@@ -569,6 +569,7 @@ pub(crate) static TEXTS: Texts = Texts {
         clip_soon: "There is nothing to save yet",
         clipped: |a0, a1| format!("{a0} saved the last seconds of {a1}'s screen"),
         clipped_mine: |a0| format!("{a0} saved the last seconds of your screen"),
+        on_air: "LIVE",
     },
     camera: CameraTexts {
         button: "Camera",
@@ -739,6 +740,11 @@ pub(crate) static TEXTS: Texts = Texts {
         room: "Private conversation",
         tell_online: "Notify me when online",
         came_online: |a0| format!("{a0} is online"),
+        add_short: "Add friend",
+        asked_short: "Request sent",
+        accept_short: "Accept request",
+        shared: "Servers in common",
+        expand: "View profile",
     },
     hub: HubTexts {
         title: "Servers",

@@ -629,6 +629,7 @@ pub struct ShareTexts {
     pub clip_soon: &'static str,
     pub clipped: fn(&str, &str) -> String,
     pub clipped_mine: fn(&str) -> String,
+    pub on_air: &'static str,
 }
 
 /// Webcam.
@@ -805,6 +806,11 @@ pub struct FriendTexts {
     pub room: &'static str,
     pub tell_online: &'static str,
     pub came_online: fn(&str) -> String,
+    pub add_short: &'static str,
+    pub asked_short: &'static str,
+    pub accept_short: &'static str,
+    pub shared: &'static str,
+    pub expand: &'static str,
 }
 
 /// Servidores de grupo.

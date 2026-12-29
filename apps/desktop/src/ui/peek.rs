@@ -40,6 +40,208 @@ pub fn keep(key: PublicKey) -> Message {
     Message::Peek(Some(Peek { whom: Whom::Key(key), beside, is_kept: true }))
 }
 
+/// Um texto com nomes marcados, cada um um link que pede o cartão com [`keep`]. Parar o mouse em um
+/// deles o mostra, e clicar o deixa aberto, ao lado do nome.
+pub fn named<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    Element::new(Named(content.into()))
+}
+
+struct Named<'a>(Element<'a, Message>);
+
+impl Named<'_> {
+    /// De quem é o nome neste ponto. Só o próprio texto sabe onde cada link está: a resposta é o que ele
+    /// diria a um clique ali, que ninguém mais recebe.
+    fn whom(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        at: Point,
+        renderer: &Renderer,
+    ) -> Option<Whom> {
+        let cursor = Cursor::Available(at);
+        let bounds = layout.bounds();
+        let mut said = Vec::new();
+        for event in [
+            mouse::Event::ButtonPressed(mouse::Button::Left),
+            mouse::Event::ButtonReleased(mouse::Button::Left),
+        ] {
+            let mut shell = Shell::new(&mut said);
+            let clipboard = &mut iced::advanced::clipboard::Null;
+            let content = self.0.as_widget_mut();
+            let event = Event::Mouse(event);
+            content.update(tree, &event, layout, cursor, renderer, clipboard, &mut shell, &bounds);
+        }
+        said.into_iter().find_map(|message| match message {
+            Message::Peek(Some(peek)) => Some(peek.whom),
+            _ => None,
+        })
+    }
+
+    /// O nome inteiro, na mesma linha, em volta deste ponto.
+    fn around(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        at: Point,
+        renderer: &Renderer,
+    ) -> Option<(Whom, Rectangle)> {
+        const STEP: f32 = 3.0;
+        const MOST: u16 = 120;
+        const LINE: f32 = 18.0;
+        let whom = self.whom(tree, layout, at, renderer)?;
+        // De três em três pontos, sempre os mesmos: o mesmo nome dá o mesmo lugar, onde quer que se
+        // clique nele.
+        let from = layout.bounds().x + ((at.x - layout.bounds().x) / STEP).floor() * STEP;
+        let is_in = self.whom(tree, layout, Point::new(from, at.y), renderer) == Some(whom);
+        let from = if is_in { from } else { from + STEP };
+        let mut edge = |by: f32| {
+            let mut x = from;
+            for _ in 0..MOST {
+                let next = Point::new(x + by, at.y);
+                if self.whom(tree, layout, next, renderer) != Some(whom) {
+                    break;
+                }
+                x = next.x;
+            }
+            x
+        };
+        let (left, right) = (edge(-STEP), edge(STEP));
+        // Por último, o ponto de verdade: é nele que o mouse está.
+        self.whom(tree, layout, at, renderer);
+        let line = ((at.y - layout.bounds().y) / LINE).floor() * LINE + layout.bounds().y;
+        let (x, width) = (left - STEP, right - left + 2.0 * STEP);
+        Some((whom, Rectangle { x, y: line, width, height: LINE }))
+    }
+}
+
+impl Widget<Message, Theme, Renderer> for Named<'_> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Watch>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Watch::default())
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.0)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.0));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.0.as_widget().size()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.0.as_widget_mut().layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let watch = tree.state.downcast_mut::<Watch>();
+        let child = &mut tree.children[0];
+        let over = cursor.position_over(layout.bounds());
+        if let Event::Mouse(mouse::Event::CursorMoved { position }) = event {
+            watch.at = *position;
+            watch.rolled = over.map_or(Vector::ZERO, |inside| *position - inside);
+        }
+        let rolled = watch.rolled;
+        // O texto primeiro: é ele que sabe se o mouse está em um nome.
+        let mut said = Vec::new();
+        let mut inner = Shell::new(&mut said);
+        let content = self.0.as_widget_mut();
+        content.update(child, event, layout, cursor, renderer, clipboard, &mut inner, viewport);
+        // O pedido do cartão sai dele sem o lugar.
+        let mut place = None;
+        if !inner.is_empty()
+            && let Some(inside) = over
+        {
+            place = self.around(child, layout, inside, renderer).map(|(_, name)| name + rolled);
+        }
+        shell.merge(inner, |message| match message {
+            Message::Peek(Some(peek)) => {
+                Message::Peek(Some(Peek { beside: place.unwrap_or(peek.beside), ..peek }))
+            }
+            message => message,
+        });
+        match event {
+            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
+                let content = self.0.as_widget();
+                let is_name = over.is_some()
+                    && content.mouse_interaction(child, layout, cursor, viewport, renderer)
+                        == Interaction::Pointer;
+                if !is_name {
+                    (watch.since, watch.is_done) = (None, false);
+                } else if watch.since.is_none() {
+                    let now = Instant::now();
+                    watch.since = Some(now);
+                    shell.request_redraw_at(now + WAIT);
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. }) => {
+                watch.is_done = true;
+            }
+            Event::Window(window::Event::RedrawRequested(now)) => {
+                if let (Some(since), Some(inside), false) = (watch.since, over, watch.is_done) {
+                    if now.saturating_duration_since(since) >= WAIT {
+                        watch.is_done = true;
+                        if let Some((whom, name)) = self.around(child, layout, inside, renderer) {
+                            let peek = Peek { whom, beside: name + rolled, is_kept: false };
+                            shell.publish(Message::Peek(Some(peek)));
+                        }
+                    } else {
+                        shell.request_redraw_at(since + WAIT);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> Interaction {
+        let child = &tree.children[0];
+        self.0.as_widget().mouse_interaction(child, layout, cursor, viewport, renderer)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        viewport: &Rectangle,
+    ) {
+        let child = &tree.children[0];
+        self.0.as_widget().draw(child, renderer, theme, style, layout, cursor, viewport);
+    }
+}
+
 /// Parar o mouse aqui mostra quem é.
 pub fn peek<'a>(content: impl Into<Element<'a, Message>>, whom: Whom) -> Element<'a, Message> {
     Element::new(Peeked { content: content.into(), whom })
@@ -243,6 +445,44 @@ fn place(size: Size, spot: Spot, window: Size) -> Point {
     Point::new(fit(x, size.width, window.width), fit(y, size.height, window.height))
 }
 
+/// Meia altura da ponta que mostra de quem é o cartão.
+const TIP: f32 = 7.0;
+
+/// A ponta, na altura da pessoa, do lado em que ela está.
+fn tip(
+    renderer: &mut Renderer,
+    theme: &Theme,
+    card: Rectangle,
+    target: Rectangle,
+    clip: Rectangle,
+) {
+    use iced::advanced::Renderer as _;
+    use iced::advanced::svg::{Handle, Renderer as _, Svg};
+    const LEFT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 7 14"><path d="M7 0 0 7l7 7z" fill="#fff"/></svg>"##;
+    const RIGHT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 7 14"><path d="M0 0l7 7-7 7z" fill="#fff"/></svg>"##;
+    let y = target.center_y();
+    // Encostada em um canto redondo, ela não teria de onde sair.
+    let least = super::theme::RADIUS + TIP;
+    if y < card.y + least || y > card.y + card.height - least {
+        return;
+    }
+    let is_right = card.x >= target.x + target.width;
+    let is_left = card.x + card.width <= target.x;
+    if !is_right && !is_left {
+        return;
+    }
+    let c = super::theme::colors(theme);
+    let (shape, x, by) =
+        if is_right { (LEFT, card.x - TIP, 1.5) } else { (RIGHT, card.x + card.width, -1.5) };
+    renderer.with_layer(clip, |renderer| {
+        for (color, by) in [(c.strong_edge, 0.0), (c.surface, by)] {
+            let place = Rectangle { x: x + by, y: y - TIP, width: TIP, height: 2.0 * TIP };
+            let sign = Svg::new(Handle::from_memory(shape)).color(color);
+            renderer.draw_svg(sign, place, clip);
+        }
+    });
+}
+
 impl Widget<Message, Theme, Renderer> for Floating<'_> {
     fn children(&self) -> Vec<Tree> {
         vec![Tree::new(&self.content)]
@@ -359,6 +599,9 @@ impl Widget<Message, Theme, Renderer> for Floating<'_> {
         let Some(inside) = layout.children().next() else { return };
         let child = &tree.children[0];
         self.content.as_widget().draw(child, renderer, theme, style, inside, cursor, viewport);
+        if let Spot::Beside(target) | Spot::Kept(target) = self.spot {
+            tip(renderer, theme, inside.bounds(), target, *viewport);
+        }
     }
 
     fn overlay<'b>(
@@ -394,6 +637,49 @@ mod tests {
         let at = |x, y| place(size, Spot::At(Some(Point::new(x, y))), window);
         assert_eq!(at(20.0, 430.0), Point::new(20.0, 172.0));
         assert_eq!(place(size, Spot::At(None), window), Point::new(270.0, 90.0));
+    }
+
+    /// Um nome marcado no meio de um texto: parar o mouse mostra o cartão ao lado dele, e clicar o deixa
+    /// aberto, no mesmo lugar em qualquer letra do nome. No resto do texto, nada.
+    #[test]
+    fn a_marked_name_shows_whose_it_is() {
+        use iced::widget::{rich_text, span};
+        let who = PublicKey([3; 32]);
+        let sent = |x: f32, clicks: bool| {
+            let words = rich_text([
+                span("vem jogar, "),
+                span("@Ana Clara").link("quem".to_owned()),
+                span(" e os outros"),
+            ]);
+            let words: Element<'_, Message> =
+                named(words.size(13).on_link_click(move |_: String| keep(who)));
+            let mut screen = iced_test::simulator(words);
+            let position = Point::new(x, 8.0);
+            screen.point_at(position);
+            let _ = screen.simulate([Event::Mouse(mouse::Event::CursorMoved { position })]);
+            if clicks {
+                let button = mouse::Button::Left;
+                let _ = screen.simulate([
+                    Event::Mouse(mouse::Event::ButtonPressed(button)),
+                    Event::Mouse(mouse::Event::ButtonReleased(button)),
+                ]);
+            } else {
+                let redraw = window::Event::RedrawRequested(Instant::now() + WAIT);
+                let _ = screen.simulate([Event::Window(redraw)]);
+            }
+            screen.into_messages().collect::<Vec<_>>()
+        };
+        let card = |sent: &[Message]| match sent {
+            [Message::Peek(Some(peek))] => Some((peek.whom, peek.is_kept, peek.beside)),
+            _ => None,
+        };
+        let (whom, is_kept, beside) = card(&sent(100.0, false)).unwrap();
+        assert!(whom == Whom::Key(who) && !is_kept);
+        assert!(beside.x > 50.0 && beside.width > 40.0 && beside.width < 90.0, "{beside:?}");
+        let (one, other) = (sent(90.0, true), sent(110.0, true));
+        let (one, other) = (card(&one).unwrap(), card(&other).unwrap());
+        assert!(one.1 && other.1 && one.2 == other.2, "{one:?} {other:?}");
+        assert!(sent(20.0, false).is_empty() && sent(20.0, true).is_empty());
     }
 
     /// Só de passar o mouse, nada aparece. Parado, sim, e uma vez só. Quem clica não quer ver.

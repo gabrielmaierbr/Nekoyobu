@@ -34,6 +34,8 @@ use nekoyobu_audio::note::Recorder;
 pub const FIELD: &str = "mensagem";
 /// O começo do “link” de um spoiler tapado. Depois vem qual deles é.
 pub const HIDDEN: &str = "\0spoiler ";
+/// O do “link” de uma marca. Depois vem a chave de quem é.
+const WHO: &str = "\0quem ";
 /// O da conversa com um amigo, que pode estar à vista ao lado da de um servidor.
 /// O começo da mensagem de um bot que diz que música começou.
 const SONG: &str = "♪ ";
@@ -336,7 +338,16 @@ impl<'a> ChatView<'a> {
             let words = text(&line.text[lead..]).size(13);
             return song(words.wrapping(text::Wrapping::WordOrGlyph).into());
         }
-        let press = move |link| send(ChatMessage::Link(index, link));
+        let press = move |link: String| match link.strip_prefix(WHO).and_then(|it| it.parse().ok())
+        {
+            Some(key) => super::peek::keep(key),
+            None => send(ChatMessage::Link(index, link)),
+        };
+        // Uma marca de uma pessoa só abre o cartão dela. A de vários com o mesmo nome, não.
+        let who = |range: &std::ops::Range<usize>| {
+            let mark = names.iter().find(|it| it.range == *range)?;
+            <[_; 1]>::try_from(mark.who.clone()).ok().map(|[key]| format!("{WHO}{key}"))
+        };
         let mut parts: Vec<Element<'a, Message>> = Vec::new();
         for pieces in pieces.chunk_by(|a, b| !a.block && !b.block) {
             if let [Piece { range, block: true, .. }] = pieces {
@@ -372,7 +383,8 @@ impl<'a> ChatView<'a> {
                     spans.push(self.dressed(&line.text[from..range.start], piece.look));
                     let words = &line.text[range.clone()];
                     spans.push(if is_name {
-                        span(words).font(fonts::BOLD).color(theme::accent(self.dark))
+                        let name = span(words).font(fonts::BOLD).color(theme::accent(self.dark));
+                        name.link_maybe(who(&range))
                     } else {
                         self.dressed(words, piece.look).underline(true).link(words.to_owned())
                     });
@@ -381,7 +393,13 @@ impl<'a> ChatView<'a> {
                 spans.push(self.dressed(&line.text[from..piece.range.end], piece.look));
             }
             let words = rich_text(spans).size(13).wrapping(text::Wrapping::WordOrGlyph);
-            parts.push(words.on_link_click(press).into());
+            let words = words.on_link_click(press.clone());
+            let has_names = pieces.iter().any(|piece| {
+                names.iter().any(|it| {
+                    it.range.start >= piece.range.start && it.range.end <= piece.range.end
+                })
+            });
+            parts.push(if has_names { super::peek::named(words) } else { words.into() });
         }
         let words = match parts.len() {
             1 => parts.remove(0),

@@ -2,7 +2,7 @@
 
 use iced::widget::image::{Handle, Image};
 use iced::widget::{column, container, row, space, stack, text};
-use iced::{Center, ContentFit, Element, Fill, Padding, Shrink, border};
+use iced::{Center, ContentFit, Element, Fill, Length, Padding, Shrink, border};
 use nekoyobu_i18n::Texts;
 use nekoyobu_network::{Award, Listening, Mood, PeerId, Player, Playing, PublicKey, shown_id};
 use nekoyobu_storage::Bond;
@@ -14,7 +14,7 @@ use super::icons::{self, Icon};
 use super::marquee::marquee;
 use super::menu::{Menu, Target};
 use super::theme::{self, Kind, Voice};
-use super::widgets::{action, avatar, caption, rolling, shorten};
+use super::widgets::{avatar, caption, rolling, shorten};
 use crate::app::{Message, ProfileMessage, mood_name};
 use crate::portraits::Shape;
 
@@ -22,16 +22,15 @@ const WIDTH: f32 = 340.0;
 const FACE: f32 = 84.0;
 /// O contorno que separa a foto da imagem de trás.
 const RING: f32 = 4.0;
-/// Quanto da foto fica por cima da imagem larga.
-const RAISED: f32 = 48.0;
 const PADDING: f32 = 18.0;
-/// A mais, embaixo da imagem larga, para a frase caber em duas linhas.
-const GAP: f32 = 6.0;
 
 /// Um servidor em que nós dois estamos.
 #[derive(Debug, Clone)]
 pub struct Place<'a> {
     pub server: &'a str,
+    /// A imagem dele e, sem ela, a cor das iniciais.
+    pub picture: Option<&'a Handle>,
+    pub index: usize,
     pub role: Option<&'a str>,
     /// Nome e cor.
     pub grades: Vec<(&'a str, u8)>,
@@ -186,9 +185,21 @@ pub fn glimpse<'a>(picture: &Handle, width: f32) -> Element<'a, Message> {
     container(picture.border_radius(theme::SMALL_RADIUS)).style(theme::inset).into()
 }
 
+/// A imagem do que ela transmite agora.
+fn live<'a>(t: &'a Texts, picture: &Handle, width: f32) -> Element<'a, Message> {
+    let sign = container(space()).width(6).height(6).style(theme::plain(|c| c.accent));
+    let words = text(t.share.on_air).size(10).font(fonts::BOLD);
+    let words = words.style(|_| iced::widget::text::Style { color: Some(iced::Color::WHITE) });
+    let sign = container(row![sign, words].spacing(6).align_y(Center));
+    let sign = container(sign.padding([4, 8]).style(theme::on_air)).padding(8);
+    stack![glimpse(picture, width), sign].into()
+}
+
 /// A miniatura: largura, foto, altura da imagem larga e quanto a foto sobe nela.
 const SMALL: f32 = 300.0;
-const SMALL_FACE: f32 = 60.0;
+const SMALL_FACE: f32 = 70.0;
+/// A do meu cartão, que é mais baixo.
+const MY_FACE: f32 = 60.0;
 const SMALL_WIDE: f32 = 56.0;
 const SMALL_RAISED: f32 = 32.0;
 /// A imagem larga cresce para o efeito em volta da foto caber.
@@ -206,32 +217,152 @@ pub struct Mine {
 impl<'a> Profile<'a> {
     /// O perfil em pouco espaço: quem é, como está, o que joga e o que ouve.
     pub fn small(self, mine: Option<Mine>) -> Element<'a, Message> {
-        self.card(None, mine)
+        match mine {
+            Some(mine) => self.my_card(mine),
+            None => self.card(false),
+        }
     }
 
-    /// O mesmo, aberto com um clique: dá para assistir ao que ela transmite.
+    /// O mesmo, aberto com um clique: dá para escrever a ela, pedir amizade e assistir ao que transmite.
     pub fn kept(self) -> Element<'a, Message> {
-        let watch = self.watch();
-        iced::widget::opaque(self.card(watch, None))
+        iced::widget::opaque(self.card(true))
     }
 
-    /// `watch` fica junto da imagem do que ela transmite.
-    fn card(self, watch: Option<Element<'a, Message>>, mine: Option<Mine>) -> Element<'a, Message> {
+    /// A imagem larga inteira, a foto na beira de baixo dela e, ao lado da foto, quem é.
+    /// `press`: o que clicar na foto faz.
+    fn head(
+        &self,
+        (width, size): (f32, f32),
+        (letters, dot): (f32, f32),
+        (press, corner): (Option<Message>, Option<Element<'a, Message>>),
+    ) -> Element<'a, Message> {
+        let top = border::Radius::default().top(theme::RADIUS - 1.0);
+        // Sem uma imagem, a cor não precisa da altura toda no cartão pequeno.
+        let is_short = self.banner.is_none() && width < WIDTH;
+        let tall = if is_short { SMALL_WIDE } else { width / Shape::Wide.ratio() };
+        // Uma de outra proporção aparece inteira, sobre o fundo do cartão.
+        let wide = match self.banner {
+            Some(picture) => {
+                let picture = Image::new(picture.clone()).width(Fill).height(Fill);
+                picture.content_fit(ContentFit::Contain).border_radius(top.top_left).into()
+            }
+            None => banner(None, self.index, top),
+        };
+        let wide = container(wide).width(Fill).height(tall);
+        let face = avatar(&self.name, self.index, size, Voice::Quiet, self.photo);
+        let face = super::halo::halo(face, self.effect);
+        let mark = container(space()).width(dot).height(dot).style(theme::dot(self.mood));
+        let mark = container(mark).align_right(Fill).align_bottom(Fill);
+        let face = container(stack![face, mark]).width(size).height(size);
+        let face: Element<'a, Message> = container(face).padding(RING).style(theme::ring).into();
+        let face = match press {
+            Some(press) => {
+                let face = iced::widget::mouse_area(face).on_press(press);
+                face.interaction(iced::mouse::Interaction::Pointer).into()
+            }
+            None => face,
+        };
+        // Metade dela por cima da imagem, e o resto na altura do nome.
+        let raised = (size + 2.0 * RING) / 2.0;
+        // Com um efeito, mais longe da beira: ele também não é cortado de lado.
+        let side = if self.effect.is_some() { PADDING + 8.0 } else { PADDING };
+        let place = Padding::ZERO.top(tall - raised).left(side - RING);
+        let face = container(face).padding(place);
+        let is_still = self.is_still;
+        let bold = move |it: iced::widget::Text<'a, iced::Theme>| {
+            it.size(letters).font(fonts::BOLD).line_height(1.2)
+        };
+        let name = container(marquee(self.name.clone(), bold, is_still)).width(Fill);
+        let name = row![name].push(super::hubs::bot_tag(self.t, self.is_bot));
+        let status = mood_line(self.t, self.mood, self.t.friends.offline);
+        let who = column![name.spacing(8).align_y(Center), status].spacing(1);
+        let who = row![container(who).width(Fill)].push(corner).spacing(10).align_y(Center);
+        let left = side + size + RING + 10.0;
+        let who = container(who).center_y(raised).padding(Padding::ZERO.left(left).right(PADDING));
+        let who = container(who).padding(Padding::ZERO.top(tall));
+        stack![column![wide, space().height(raised)], face, who].into()
+    }
+
+    /// Escrever a ela e pedir amizade, lado a lado. `is_first`: nada mais urgente embaixo.
+    fn reach_out(&self, is_first: bool) -> Option<Element<'a, Message>> {
+        if self.is_me || !self.has_friends {
+            return None;
+        }
+        let f = &self.t.friends;
+        let size = (0.0, theme::CONTROL_SMALL + 2.0);
+        let one =
+            |icon, label, kind| super::widgets::with_icon(icon, label, (12.0, 7.0), kind, size);
+        let kind = if is_first { Kind::Primary } else { Kind::Secondary };
+        // Cada um com a largura do que diz.
+        let talk = one(Icon::Chat, self.t.hub.open_chat, kind).width(Length::FillPortion(4));
+        let talk = talk.on_press(send(ProfileMessage::Talk));
+        let talk = (!self.is_blocked).then_some(talk);
+        let add = || Message::Friends(FriendsMessage::AddKey(self.key));
+        let bond = match self.bond {
+            Some(Bond::Friends) => None,
+            // Sem repetir o pedido.
+            Some(Bond::Asked) => Some(one(Icon::Clock, f.asked_short, Kind::Secondary)),
+            Some(Bond::Wants) => {
+                Some(one(Icon::Friend, f.accept_short, Kind::Secondary).on_press(add()))
+            }
+            Some(Bond::Refused) | None => (!self.is_bot)
+                .then(|| one(Icon::Friend, f.add_short, Kind::Secondary).on_press(add())),
+        };
+        let bond = bond.map(|bond| bond.width(Length::FillPortion(5)));
+        let has_any = talk.is_some() || bond.is_some();
+        has_any.then(|| row![].push(talk).push(bond).spacing(8).into())
+    }
+
+    /// Transmite agora, e ainda não assisto.
+    fn is_showing(&self) -> bool {
+        self.is_live || self.screen.is_some_and(|(_, on)| !on)
+    }
+
+    /// `is_kept`: ficou aberto, e o que há nele responde.
+    fn card(self, is_kept: bool) -> Element<'a, Message> {
+        let open = || send(ProfileMessage::Open(self.key));
+        let corner = is_kept.then(|| {
+            let open = super::hubs::tool(Icon::Expand, Kind::Secondary).on_press(open());
+            super::call::hinted(open, self.t.friends.expand)
+        });
+        let press = is_kept.then(open);
+        let head = self.head((SMALL, SMALL_FACE), (17.0, 16.0), (press, corner));
+        let phrase = self.phrase.map(|phrase| text(phrase).size(12).line_height(1.2));
+        let medal = super::medal::chips(self.t, &self.medals);
+        let acts = is_kept.then(|| self.reach_out(!self.is_showing())).flatten();
+        let game = self.playing.map(|(playing, icon)| game(playing, icon, self.is_still));
+        let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover, self.is_still));
+        let watch = is_kept.then(|| self.watch()).flatten();
+        let glimpse = self.glimpse.map(|it| live(self.t, it, SMALL - 2.0 * PADDING - 2.0));
+        let has_first = medal.is_some() || phrase.is_some() || acts.is_some();
+        let does = game.is_some() || tune.is_some() || glimpse.is_some() || watch.is_some();
+        let edge = (has_first && does).then(super::shell::line);
+        let is_empty = !has_first && !does;
+        let body = column![].push(medal).push(phrase).push(acts).push(edge);
+        let body = body.push(game).push(glimpse).push(watch).push(tune).spacing(12);
+        let body =
+            container(body).padding(Padding::new(PADDING).top(if is_empty { 0.0 } else { 10.0 }));
+        let content = rolling(column![head, super::halo::front(body)]).height(Shrink);
+        container(content).width(SMALL).padding(1).style(theme::panel).into()
+    }
+
+    /// O meu, com o status para escolher.
+    fn my_card(self, mine: Mine) -> Element<'a, Message> {
+        let mine = Some(mine);
         let top = border::Radius::default().top(theme::RADIUS - 1.0);
         let tall = if self.effect.is_some() { SMALL_AROUND } else { SMALL_WIDE };
         let wide = container(banner(self.banner, self.index, top)).width(Fill).height(tall);
-        let face = avatar(&self.name, self.index, SMALL_FACE, Voice::Quiet, self.photo);
+        let face = avatar(&self.name, self.index, MY_FACE, Voice::Quiet, self.photo);
         let face = super::halo::halo(face, self.effect);
         let dot = container(space()).width(16).height(16).style(theme::dot(self.mood));
         let dot = container(dot).align_right(Fill).align_bottom(Fill);
-        let face = container(stack![face, dot]).width(SMALL_FACE).height(SMALL_FACE);
+        let face = container(stack![face, dot]).width(MY_FACE).height(MY_FACE);
         let face = container(face).padding(RING).style(theme::ring);
         // Longe da beira, ele também não é cortado de lado.
         let side = if self.effect.is_some() { 32.0 } else { 14.0 };
         let above = tall - SMALL_RAISED;
         let face = container(face).padding(Padding::ZERO.top(above).left(side - RING));
-        let letters = if mine.is_some() { 16 } else { 22 };
-        let name = text(shorten(&self.name, letters)).size(16).font(fonts::BOLD).line_height(1.2);
+        let name = text(shorten(&self.name, 16)).size(16).font(fonts::BOLD).line_height(1.2);
         let name = name.wrapping(text::Wrapping::None);
         let name = row![name].push(super::hubs::bot_tag(self.t, self.is_bot));
         let status = match mine {
@@ -247,9 +378,9 @@ impl<'a> Profile<'a> {
         let edit = mine.map(|_| pencil(self.t, close(Message::OpenProfile)));
         let who = row![who].push(edit).align_y(Center);
         // Ao lado da foto, embaixo da imagem larga.
-        let left = side + SMALL_FACE + RING + 8.0;
+        let left = side + MY_FACE + RING + 8.0;
         let beside = Padding::ZERO.top(tall + 3.0).left(left).right(14);
-        let rest = SMALL_FACE + 2.0 * RING - SMALL_RAISED;
+        let rest = MY_FACE + 2.0 * RING - SMALL_RAISED;
         let wide = column![wide, space().height(rest)];
         let head = stack![wide, face, container(who).padding(beside)];
 
@@ -257,12 +388,11 @@ impl<'a> Profile<'a> {
         let game = self.playing.map(|(playing, icon)| game(playing, icon, self.is_still));
         let medal = super::medal::chips(self.t, &self.medals);
         let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover, self.is_still));
-        let glimpse = self.glimpse.map(|it| glimpse(it, SMALL - 30.0));
         let has_first = medal.is_some() || phrase.is_some();
-        let does = game.is_some() || tune.is_some() || glimpse.is_some() || watch.is_some();
+        let does = game.is_some() || tune.is_some();
         let edge = (has_first && does).then(super::shell::line);
         let body = column![].push(medal).push(phrase).push(edge);
-        let body = body.push(game).push(glimpse).push(watch).push(tune).spacing(12);
+        let body = body.push(game).push(tune).spacing(12);
         let body = container(body).padding(Padding::new(14.0).top(10));
         let content = rolling(column![head, super::halo::front(body)]).height(Shrink);
         container(content).width(SMALL).padding(1).style(theme::panel).into()
@@ -311,28 +441,14 @@ impl<'a> Profile<'a> {
     }
 
     pub fn view(self) -> Element<'a, Message> {
-        let top = border::Radius::default().top(theme::RADIUS - 1.0);
-        let wide = container(banner(self.banner, self.index, top));
-        let wide = wide.width(Fill).height(WIDTH / Shape::Wide.ratio());
-        let face = avatar(&self.name, self.index, FACE, Voice::Quiet, self.photo);
-        let face = super::halo::halo(face, self.effect);
-        let dot = container(space()).width(18).height(18).style(theme::dot(self.mood));
-        let dot = container(dot).align_right(Fill).align_bottom(Fill);
-        let face = container(stack![face, dot]).width(FACE).height(FACE);
-        let face = container(face).padding(RING).style(theme::ring);
-        let above = WIDTH / Shape::Wide.ratio() - RAISED;
-        let face = container(face).padding(Padding::ZERO.top(above).left(PADDING - RING));
-        let rest = FACE + 2.0 * RING - RAISED;
-        // Ao lado da foto, na mesma altura do que sobra dela embaixo da imagem larga.
-        let left = PADDING + FACE + RING + 8.0;
-        let phrase = self.phrase.map(|phrase| {
-            let phrase = container(text(phrase).size(13).line_height(1.2)).padding([6, 10]);
-            let phrase = container(phrase.style(theme::panel)).center_y(rest + GAP);
-            let place = Padding::ZERO.top(WIDTH / Shape::Wide.ratio() + 2.0).left(left);
-            container(phrase).width(Fill).padding(place.right(PADDING))
-        });
-        let more = if phrase.is_some() { GAP } else { 0.0 };
-        let head = stack![column![wide, space().height(rest + more)], face].push(phrase);
+        let corner = if self.is_me {
+            pencil(self.t, Message::OpenProfile)
+        } else {
+            let close = super::hubs::tool(Icon::Close, Kind::Secondary);
+            let close = close.on_press(send(ProfileMessage::Close));
+            super::call::hinted(close, self.t.actions.dismiss)
+        };
+        let head = self.head((WIDTH, FACE), (20.0, 18.0), (None, Some(corner)));
         let body = container(self.body()).padding(Padding::new(PADDING).top(10));
         let content = rolling(column![head, super::halo::front(body)]).height(Shrink);
         container(content).width(WIDTH).padding(1).style(theme::panel).into()
@@ -340,46 +456,54 @@ impl<'a> Profile<'a> {
 
     fn body(self) -> Element<'a, Message> {
         let f = &self.t.friends;
-        let name = text(shorten(&self.name, 32)).size(20).font(fonts::BOLD);
-        let name = row![name].push(super::hubs::bot_tag(self.t, self.is_bot));
-        let name = name.spacing(8).align_y(Center);
-        let name =
-            row![name.width(Fill)].push(self.is_me.then(|| pencil(self.t, Message::OpenProfile)));
-        let status = mood_line(self.t, self.mood, f.offline);
+        let medal = super::medal::chips(self.t, &self.medals);
+        let phrase = self.phrase.map(|phrase| text(phrase).size(13).line_height(1.2));
         let game = self.playing.map(|(playing, icon)| game(playing, icon, self.is_still));
         let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover, self.is_still));
         let copy = send(ProfileMessage::Copy);
         let copy = super::done::done(Icon::Copy, self.copied, f.copy, theme::CONTROL_SMALL, copy);
-        let code = text(shown_id(self.key)).size(14).font(fonts::BOLD);
-        let id = row![caption("ID:"), code.style(theme::tinted(|c| c.accent))];
-        let id = row![id.spacing(8).align_y(Center).width(Fill), copy].spacing(8).align_y(Center);
-        let id = container(id).padding(12).width(Fill).style(theme::inset);
+        let code = text(shown_id(self.key)).size(14).font(fonts::SEMIBOLD);
+        let id = row![caption("ID").size(13), code, copy].spacing(8).align_y(Center);
+        let count = self.places.len();
         let places = self.places.iter().map(|place| {
-            let role = place.role.map(caption);
+            let face = avatar(place.server, place.index, 32.0, Voice::Quiet, place.picture);
             let name = text(shorten(place.server, 28)).size(13).font(fonts::SEMIBOLD);
-            let grades: Vec<_> = place
-                .grades
-                .iter()
-                .map(|(name, color)| {
-                    let name = text(shorten(name, 20)).size(12).font(fonts::SEMIBOLD);
-                    name.style(theme::grade(*color)).into()
-                })
-                .collect();
-            let grades = (!grades.is_empty()).then(|| row(grades).spacing(8).wrap());
-            column![name].push(role).push(grades).spacing(1).into()
+            let role = place.role.map(|role| caption(role).into());
+            let grades = place.grades.iter().map(|(name, color)| {
+                let name = text(shorten(name, 20)).size(12).font(fonts::SEMIBOLD);
+                name.style(theme::grade(*color)).into()
+            });
+            let all: Vec<Element<'a, Message>> = role.into_iter().chain(grades).collect();
+            let all = (!all.is_empty()).then(|| {
+                let mut parts = Vec::new();
+                for (at, one) in all.into_iter().enumerate() {
+                    parts.extend((at > 0).then(|| caption("·").into()));
+                    parts.push(one);
+                }
+                row(parts).spacing(5).wrap()
+            });
+            let words = column![name].push(all).spacing(1);
+            row![face, words].spacing(10).align_y(Center).into()
         });
         let places: Vec<_> = places.collect();
-        let places = (!places.is_empty()).then(|| {
-            let head = text(self.t.hub.title).size(12).font(fonts::BOLD);
-            let head = head.style(theme::tinted(|c| c.secondary));
-            column![head].extend(places).spacing(8)
+        let places = (count > 0).then(|| {
+            let head = caption(f.shared).size(13);
+            let count = text(count.to_string()).size(11).font(fonts::BOLD);
+            let count = container(count).padding([1, 6]).style(theme::inset);
+            column![row![head, count].spacing(8).align_y(Center)].extend(places).spacing(10)
         });
-        let medal = super::medal::chips(self.t, &self.medals);
-        column![column![name, status].spacing(3)]
+        let edge = places.is_some().then(super::shell::line);
+        let has_first = medal.is_some() || phrase.is_some();
+        let does = game.is_some() || tune.is_some();
+        let first = (has_first && does).then(super::shell::line);
+        column![]
             .push(medal)
+            .push(phrase)
+            .push(first)
             .push(game)
             .push(tune)
             .push(id)
+            .push(edge)
             .push(places)
             .push(self.last())
             .spacing(14)
@@ -394,36 +518,26 @@ impl<'a> Profile<'a> {
             None if !self.is_live => return None,
             _ => (t.watch, Kind::Primary, ProfileMessage::Watch(self.key)),
         };
-        Some(action(label, kind, 0.0).width(Fill).on_press(send(message)).into())
+        let size = (0.0, theme::CONTROL_SMALL + 2.0);
+        let watch = super::widgets::with_icon(Icon::Screen, label, (12.0, 7.0), kind, size);
+        Some(watch.width(Fill).on_press(send(message)).into())
     }
 
-    /// O que dá para fazer com esta pessoa. Escrever vale para todos.
+    /// O que dá para fazer com esta pessoa. Escrever vale para todos. Se ela transmite, assistir vem em
+    /// destaque: ao lado, com um amigo, e embaixo quando já há dois botões.
     fn last(&self) -> Option<Element<'a, Message>> {
-        let f = &self.t.friends;
-        let wide = |label, kind, message| action(label, kind, 0.0).width(Fill).on_press(message);
         // O meu se muda pelo lápis.
         if self.is_me {
             return None;
         }
         let watch = self.watch();
-        if !self.has_friends {
-            return watch;
+        let reach = self.reach_out(!self.is_showing());
+        if self.bond == Some(Bond::Friends) && watch.is_some() && reach.is_some() {
+            let reach = reach.map(|it| container(it).width(Length::FillPortion(3)));
+            let watch = watch.map(|it| container(it).width(Length::FillPortion(5)));
+            return Some(row![].push(reach).push(watch).spacing(8).into());
         }
-        let add = |label| {
-            let add = Message::Friends(FriendsMessage::AddKey(self.key));
-            wide(label, Kind::Secondary, add).into()
-        };
-        let bond: Option<Element<'a, Message>> = match self.bond {
-            Some(Bond::Friends) => None,
-            Some(Bond::Asked) => Some(caption(f.waiting_answer).into()),
-            Some(Bond::Wants) => Some(add(f.accept)),
-            Some(Bond::Refused) | None => (!self.is_bot).then(|| add(f.befriend)),
-        };
-        // Uma ação principal só.
-        let is_live = self.is_live || self.screen.is_some_and(|(_, on)| !on);
-        let kind = if is_live { Kind::Secondary } else { Kind::Primary };
-        let talk = wide(self.t.hub.open_chat, kind, send(ProfileMessage::Talk));
-        let talk = (!self.is_blocked).then_some(talk);
-        Some(column![].push(bond).push(talk).push(watch).spacing(8).into())
+        let has_any = watch.is_some() || reach.is_some();
+        has_any.then(|| column![].push(reach).push(watch).spacing(8).into())
     }
 }

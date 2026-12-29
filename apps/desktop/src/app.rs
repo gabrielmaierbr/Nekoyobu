@@ -3683,6 +3683,7 @@ impl App {
             mini: self.mini(),
             known: &self.settings.people,
             online: self.people_online(),
+            peeked: self.peeked(),
             friends_leave: self.leaving.friends.is_some(),
         }
     }

@@ -108,6 +108,7 @@ impl App {
         match message {
             ProfileMessage::Open(key) => {
                 self.portraits.close_banners();
+                self.peek = None;
                 self.profile = Some(key);
                 self.follow_profile();
                 self.follow_faces();
@@ -130,7 +131,8 @@ impl App {
                 return self.stage(StageMessage::Watch(Feed::Screen, id, false));
             }
             ProfileMessage::Talk => {
-                let Some(key) = self.profile else { return Task::none() };
+                let Some(key) = self.faced() else { return Task::none() };
+                self.peek = None;
                 self.close_profile();
                 self.tab = None;
                 return self.friends(FriendsMessage::Expand(key));
@@ -246,6 +248,12 @@ impl App {
         })))
     }
 
+    /// De quem é o cartão que um clique deixou aberto.
+    pub(super) fn peeked(&self) -> Option<PublicKey> {
+        let peek = self.peek.filter(|it| it.is_kept && self.profile.is_none())?;
+        self.known_as(peek.whom)
+    }
+
     /// Há uma faixa à vista: a barra dela anda.
     pub(super) fn shows_tune(&self) -> bool {
         let mine = self.menu.is_some_and(|menu| menu.target == Target::Me);
@@ -290,6 +298,9 @@ impl App {
                 .or_else(|| self.portraits.of_member(key))
         };
         let places = shared.iter().map(|(live, saved, member)| {
+            let mut all = self.settings.servers.iter();
+            let index = all.position(|it| std::ptr::eq(it, *saved)).unwrap_or(0) + 1;
+            let picture = live.state.key.and_then(|key| self.portraits.of_member(key));
             let role = match member.role {
                 Role::Owner => Some(t.hub.owner),
                 Role::Admin => Some(t.hub.admin),
@@ -297,7 +308,7 @@ impl App {
             };
             let grades = live.state.grades.iter().filter(|it| member.grades.contains(&it.id));
             let grades = grades.map(|grade| (grade.name.as_str(), grade.color)).collect();
-            Place { server: &saved.name, role, grades }
+            Place { server: &saved.name, picture, index, role, grades }
         });
         let is_blocked = self.blocked.iter().any(|(blocked, _)| *blocked == key);
         let phrases = shared.iter().map(|(.., member)| member.phrase.as_str());

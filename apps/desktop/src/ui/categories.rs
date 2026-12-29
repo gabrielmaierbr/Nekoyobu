@@ -134,19 +134,21 @@ impl<'a> HubView<'a> {
     fn room_rows(
         self,
         (index, saved, live): (usize, &'a SavedServer, &'a HubLive),
-        mut rooms: Vec<Room<'a>>,
+        rooms: Vec<Room<'a>>,
         is_folded: bool,
         is_free: bool,
     ) -> Vec<Row<'a>> {
-        rooms.retain(|it| match it {
-            Room::Text(it) => !is_folded || self.stands_out(saved, live, it),
-            Room::Voice(it) => !is_folded || !it.people.is_empty(),
-        });
         let text_row = |it| hubs::text_room(self, (index, saved, live), it, is_free);
         if !is_free {
+            // O que se recolhe continua na lista, sem ocupar lugar: ela se fecha e se abre aos poucos.
             let row = |it: &Room<'a>| match *it {
-                Room::Text(it) => Row::Other(text_row(it)),
-                Room::Voice(it) => Row::Voice(self.seats(index, live, it)),
+                Room::Text(it) => {
+                    let is_shut = is_folded && !self.stands_out(saved, live, it);
+                    Row::Other(super::motion::fold(is_shut, text_row(it)))
+                }
+                Room::Voice(it) => {
+                    Row::Voice(self.seats(index, live, it, is_folded && it.people.is_empty()))
+                }
             };
             return rooms.iter().map(row).collect();
         }

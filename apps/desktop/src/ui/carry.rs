@@ -147,7 +147,8 @@ impl Widget<Message, Theme, Renderer> for Carry<'_> {
             let node = element.as_widget_mut().layout(tree, renderer, &limits);
             let node = node.move_to(Point::new(x, y));
             // Recolhida, a pessoa não ocupa nem o espaço em volta.
-            rest = if is_head { GAP } else { GAP.min(node.size().height) };
+            // O que está recolhido também não deixa espaço.
+            rest = GAP.min(node.size().height);
             y += node.size().height + rest;
             node
         });

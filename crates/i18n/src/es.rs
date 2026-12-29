@@ -573,6 +573,7 @@ pub(crate) static TEXTS: Texts = Texts {
         clip_soon: "Todavía no hay nada que guardar",
         clipped: |a0, a1| format!("{a0} guardó los últimos segundos de la pantalla de {a1}"),
         clipped_mine: |a0| format!("{a0} guardó los últimos segundos de tu pantalla"),
+        on_air: "EN VIVO",
     },
     camera: CameraTexts {
         button: "Cámara",
@@ -745,6 +746,11 @@ pub(crate) static TEXTS: Texts = Texts {
         room: "Conversación privada",
         tell_online: "Avisarme cuando esté en línea",
         came_online: |a0| format!("{a0} está en línea"),
+        add_short: "Añadir amigo",
+        asked_short: "Solicitud enviada",
+        accept_short: "Aceptar solicitud",
+        shared: "Servidores en común",
+        expand: "Ver perfil",
     },
     hub: HubTexts {
         title: "Servidores",

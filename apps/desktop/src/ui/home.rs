@@ -127,6 +127,8 @@ pub struct Home<'a> {
     pub known: &'a [KnownPerson],
     /// Quantos estão com o programa aberto, se já se sabe.
     pub online: Option<u32>,
+    /// De quem é o cartão que um clique deixou aberto.
+    pub peeked: Option<PublicKey>,
 }
 
 /// Conversas à mostra.

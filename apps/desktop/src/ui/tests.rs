@@ -477,6 +477,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         known: &[],
         friends_leave: false,
         online: Some(12),
+        peeked: None,
     }
 }
 
@@ -3084,6 +3085,42 @@ fn anyone_can_be_written_to_from_the_profile() {
         }
         let mut screen = simulate(profile(None, true).view(), USUAL);
         assert!(screen.find(t.hub.open_chat).is_err());
+    }
+}
+
+/// No cartão aberto com um clique, a foto e o botão de expandir levam ao perfil inteiro. O que só
+/// apareceu com o mouse não tem botões.
+#[test]
+fn the_card_leads_to_the_whole_profile() {
+    use iced::mouse::{Button, Event};
+    for language in Language::ALL {
+        let t = language.texts();
+        let key = stranger(t, false).key;
+        let press = |is_kept: bool, x: f32, y: f32| {
+            let profile = stranger(t, false);
+            let card = if is_kept { profile.kept() } else { profile.small(None) };
+            let mut screen = simulate(card, USUAL);
+            screen.point_at(iced::Point::new(x, y));
+            let _ = screen.simulate([
+                iced::Event::Mouse(Event::ButtonPressed(Button::Left)),
+                iced::Event::Mouse(Event::ButtonReleased(Button::Left)),
+            ]);
+            screen.into_messages().collect::<Vec<_>>()
+        };
+        let opens = |sent: &[Message]| matches!(sent, [Message::Profile(ProfileMessage::Open(it))] if *it == key);
+        assert!(opens(&press(true, 50.0, 60.0)), "a foto");
+        assert!(opens(&press(true, 266.0, 76.0)), "o botão");
+        assert!(press(false, 50.0, 60.0).is_empty());
+        let card = || stranger(t, false).kept();
+        let sent = click(card(), USUAL, t.hub.open_chat);
+        assert!(matches!(sent[..], [Message::Profile(ProfileMessage::Talk)]), "{sent:?}");
+        let sent = click(card(), USUAL, t.friends.add_short);
+        assert!(
+            matches!(sent[..], [Message::Friends(FriendsMessage::AddKey(it))] if it == key),
+            "{sent:?}"
+        );
+        let asked = Profile { bond: Some(Bond::Asked), ..stranger(t, false) };
+        assert!(click(asked.kept(), USUAL, t.friends.asked_short).is_empty(), "não repete");
     }
 }
 
@@ -6139,6 +6176,8 @@ fn photos() {
         listening: Some((&tune, Some(&sleeve))),
         places: vec![Place {
             server: "Toca dos gatos",
+            picture: None,
+            index: 1,
             role: Some(t.hub.admin),
             grades: vec![("guarda", 2), ("mesa", 4)],
         }],
@@ -6194,6 +6233,56 @@ fn photos() {
     ] {
         let dialog = super::dialog::over(Some(&*frost), profile.view(), None);
         photo(name, dark, size, above(home(t).view(), dialog));
+    }
+    // O cartão ao lado de quem se clicou, na lista de voz e na de membros.
+    let seat = |x: f32, y: f32, width: f32| iced::Rectangle { x, y, width, height: 34.0 };
+    let still = picture((640, 360));
+    let quiet =
+        |t, banner, bond| Profile { playing: None, listening: None, ..shown(t, banner, bond) };
+    for (name, t, dark, size, profile, place) in [
+        ("cartao-aberto-novo", pt, true, USUAL, quiet(pt, None, None), seat(970.0, 460.0, 290.0)),
+        (
+            "cartao-aberto-amigo",
+            pt,
+            true,
+            USUAL,
+            Profile { phrase: Some("Baianor"), ..quiet(pt, Some(&wide), Some(Bond::Friends)) },
+            seat(100.0, 330.0, 180.0),
+        ),
+        (
+            "cartao-aberto-pedido",
+            es,
+            false,
+            USUAL,
+            quiet(es, None, Some(Bond::Asked)),
+            seat(970.0, 460.0, 290.0),
+        ),
+        (
+            "cartao-aberto-ao-vivo",
+            pt,
+            true,
+            USUAL,
+            Profile {
+                is_live: true,
+                glimpse: Some(&still),
+                listening: None,
+                phrase: Some("Baianor"),
+                ..shown(pt, Some(&wide), None)
+            },
+            seat(100.0, 330.0, 180.0),
+        ),
+        (
+            "cartao-aberto-min",
+            es,
+            false,
+            SMALLEST,
+            Profile { is_live: true, glimpse: Some(&still), ..shown(es, Some(&wide), None) },
+            seat(20.0, 330.0, 180.0),
+        ),
+    ] {
+        let card = super::peek::float(profile.kept(), super::peek::Spot::Kept(place));
+        let page = hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
+        photo(name, dark, size, iced::widget::stack![page, card].into());
     }
     let with_servers = Home { servers: &servers, hubs: &hubs, rooms: &saved, ..home(pt) };
     let (now, only) = (1_790_000_400, saved_rooms());
@@ -7071,7 +7160,7 @@ fn nobody_befriends_a_bot() {
             });
             assert_eq!(unmarks, is_bot && !made);
             let profile = stranger(t, is_bot);
-            assert_eq!(simulate(profile.view(), USUAL).find(t.friends.befriend).is_ok(), !is_bot);
+            assert_eq!(simulate(profile.view(), USUAL).find(t.friends.add_short).is_ok(), !is_bot);
         }
     }
 }
