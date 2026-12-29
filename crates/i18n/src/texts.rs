@@ -1196,6 +1196,13 @@ pub struct HubTexts {
     pub music_skip: &'static str,
     pub music_stop: &'static str,
     pub music_volume: &'static str,
+    pub pick: &'static str,
+    pub picked: fn(&str) -> String,
+    pub picked_one: &'static str,
+    pub picked_none: &'static str,
+    pub delete_many: fn(&str) -> String,
+    pub delete_many_text: &'static str,
+    pub drop_picked: &'static str,
 }
 
 /// As regras de um servidor, e as punições.

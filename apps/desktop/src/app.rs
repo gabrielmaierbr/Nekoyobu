@@ -2397,6 +2397,13 @@ impl App {
                 self.talk.chat.write(&draft);
                 self.tell_writing();
             }
+            ChatMessage::Write(action) => {
+                let is_edit = action.is_edit();
+                self.talk.chat.draft.act(action);
+                if is_edit {
+                    self.tell_writing();
+                }
+            }
             ChatMessage::Style(sign) => {
                 let text = marks::wrap(&self.talk.chat.draft, sign);
                 let end = text.chars().count();
@@ -2404,10 +2411,8 @@ impl App {
                 // Sem nada escrito, o cursor fica no meio dos sinais.
                 let is_new = text.len() == 2 * sign.text().len();
                 let at = if is_new { end / 2 } else { end };
-                return Task::batch([
-                    operation::focus(field),
-                    operation::move_cursor_to(field, at),
-                ]);
+                self.talk.chat.draft.move_to(at);
+                return operation::focus(field);
             }
             ChatMessage::To(recipient) => {
                 self.talk.chat.choose(recipient);
@@ -2690,11 +2695,12 @@ impl App {
                 if files.is_empty() {
                     return Task::none();
                 }
-                let draft = std::mem::take(&mut self.talk.chat.draft);
+                let draft = self.talk.chat.draft.take();
                 let kept = std::mem::replace(&mut self.talk.chat.files, files);
                 let sent = self.write(ChatMessage::Send);
                 let is_left = !self.talk.chat.files.is_empty();
-                (self.talk.chat.draft, self.talk.chat.files) = (draft, kept);
+                self.talk.chat.draft.set(&draft);
+                self.talk.chat.files = kept;
                 if is_left && self.news.is_none() {
                     let words = self.t().picker.not_now.to_owned();
                     self.news = Topic::Trouble.tell(words);
@@ -3390,7 +3396,8 @@ impl App {
             return Task::none();
         }
         if let Some(index) = self.visible_hub()
-            && self.hubs.lives[index].stop_rewriting()
+            && (self.hubs.lives[index].picked.take().is_some()
+                || self.hubs.lives[index].stop_rewriting())
         {
             return Task::none();
         }

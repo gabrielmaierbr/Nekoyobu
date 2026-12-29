@@ -461,6 +461,7 @@ impl<'a> HubView<'a> {
             HubDialog::Punish(index, key) => self.punish_dialog(index, key),
             HubDialog::Order => self.order_dialog(),
             HubDialog::Delete(id) => self.confirm_delete(id),
+            HubDialog::DeletePicked => self.confirm_picked(),
             HubDialog::Edits(id) => self.edits(id),
             HubDialog::CarryLive(index, key, channel) => self.ask_carry(index, key, channel),
             HubDialog::Guard => self.guard_dialog(),
@@ -675,6 +676,45 @@ impl<'a> HubView<'a> {
         });
         let content = column![ask].push(words).push(quiet(t.delete_text));
         content.push(footer(self.cancel(), delete)).spacing(16).into()
+    }
+
+    fn confirm_picked(self) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let live = self.shown();
+        let count = live.and_then(|live| live.picked.as_ref()).map_or(0, |it| it.len());
+        let words =
+            if count == 1 { t.delete_ask.to_owned() } else { (t.delete_many)(&count.to_string()) };
+        let ask = text(words).size(18).font(fonts::BOLD);
+        let delete = action(t.drop_picked, Kind::Danger, theme::LARGE);
+        let delete = delete.on_press_maybe((count > 0).then(|| send(HubMessage::DeletePicked)));
+        let note = if count == 1 { t.delete_text } else { t.delete_many_text };
+        column![ask, quiet(note)].push(footer(self.cancel(), delete)).spacing(16).into()
+    }
+
+    /// Dá para apagar esta.
+    pub fn can_drop(self, live: &HubLive, said: &Said) -> bool {
+        live.state.phase == Phase::Open
+            && (Some(said.author) == self.me || live.state.can(self.me, Power::Messages))
+    }
+
+    /// No lugar do campo de escrever, enquanto se escolhe o que apagar.
+    fn picking(self, count: usize) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let words = match count {
+            0 => t.picked_none.to_owned(),
+            1 => t.picked_one.to_owned(),
+            _ => (t.picked)(&count.to_string()),
+        };
+        let words = text(words).size(13).font(fonts::SEMIBOLD).width(Fill);
+        let stop = small(self.t.actions.cancel, Kind::Secondary, theme::MEDIUM);
+        let stop = stop.on_press(send(HubMessage::StopPicking));
+        let ask = send(HubMessage::Open(Some(HubDialog::DeletePicked)));
+        let delete = small(t.drop_picked, Kind::Danger, theme::MEDIUM);
+        let delete = delete.on_press_maybe((count > 0).then_some(ask));
+        let line = row![words, stop, delete].spacing(8).align_y(Center);
+        container(container(line).padding([8, 12]).width(Fill).style(theme::writer))
+            .padding(12)
+            .into()
     }
 
     /// Os textos que uma mensagem já teve, do primeiro ao de agora.
@@ -1481,7 +1521,7 @@ impl<'a> HubView<'a> {
             }
         }
         let list = column![].push(older).extend(parts).extend(unsent).spacing(chat::FAR);
-        let list = container(list.max_width(chat::WIDEST)).center_x(Fill).padding(SIDES);
+        let list = container(list).width(Fill).padding(SIDES);
         // Com pouco escrito, fica embaixo, perto do campo de escrever.
         let list = row![space().width(1).height(size.height), list].align_y(iced::Bottom);
         // Presa embaixo: a mensagem nova aparece, a não ser que a pessoa esteja lendo acima.
@@ -1587,7 +1627,29 @@ impl<'a> HubView<'a> {
             };
             container(row![face, content].spacing(10))
         };
-        menu::spot(line.width(Fill), Target::Post(said.id))
+        let line = line.width(Fill);
+        if let Some(picked) = live.picked.as_ref().filter(|_| channel.is_none()) {
+            // A linha inteira escolhe, e nada dentro dela responde.
+            let can = self.can_drop(live, said);
+            let is_in = picked.contains(&said.id);
+            let sign =
+                container(is_in.then(|| super::icons::icon(Icon::Check, 12.0, |c| c.on_accent)));
+            let sign = sign.center(20).style(theme::pick(is_in));
+            let sign = container(can.then_some(sign)).width(20);
+            let line = row![sign, line].spacing(10).padding([4, 6]).align_y(Center);
+            let over = container(space()).width(Fill).height(Fill);
+            let over = over.style(theme::picked(is_in));
+            // Por cima, o mouse não chega aos links nem às imagens.
+            let over: Element<'a, Message> = if can {
+                let over = iced::widget::mouse_area(over).on_press(send(HubMessage::Pick(said.id)));
+                over.interaction(iced::mouse::Interaction::Pointer).into()
+            } else {
+                iced::widget::opaque(over)
+            };
+            let line = iced::widget::stack![line, over];
+            return line.into();
+        }
+        menu::spot(line, Target::Post(said.id))
     }
 
     /// Alguém me marcou, ou respondeu a mim.
@@ -1655,6 +1717,9 @@ impl<'a> HubView<'a> {
             let words = quiet(self.t.hub.notices_note);
             return container(words).center_x(Fill).padding([20, 12]).into();
         }
+        if let Some(picked) = live.picked.as_ref().filter(|_| live.state.found.is_none()) {
+            return self.picking(picked.len());
+        }
         let chat = &live.talk.chat;
         let send = Message::Chat;
         let rewriting = live.rewriting.as_ref();
@@ -1692,10 +1757,15 @@ impl<'a> HubView<'a> {
             || self.t.chat.hint.to_owned(),
             |channel| (self.t.chat.hint_in)(&shorten(&channel.name, 24)),
         );
-        let field = input(&hint, &chat.draft, move |text| send(ChatMessage::Draft(text)))
-            .id(super::chat::FIELD)
-            .on_submit_maybe(first.or_else(|| ready.clone()));
         let view = self.chat(live);
+        let submit = first.or_else(|| ready.clone());
+        // A última que escrevi aqui.
+        let pages = live.channel.and_then(|id| live.state.pages.get(&id));
+        let mut mine = pages.into_iter().flat_map(|it| it.all.iter().rev());
+        let mine = mine.find(|it| Some(it.author) == self.me && it.post.poll.is_none());
+        let can_edit = is_new && version(&live.state.running) >= EDITS;
+        let up = mine.filter(|_| can_edit).map(|it| Message::Hub(HubMessage::Rewrite(it.id)));
+        let field = view.field(super::chat::FIELD, hint, submit, up);
         let can_speak = live.sending.is_none() && live.channel.is_some();
         let go = if is_new {
             view.go(ready, can_speak)

@@ -123,6 +123,9 @@ impl<'a> HubView<'a> {
             items.push(Item::Danger(self.t.safety.report, open(HubDialog::Report(id))));
         }
         if is_open && (is_mine || rules) {
+            if is_here {
+                items.push(Item::Action(t.pick, send(HubMessage::Pick(id))));
+            }
             items.push(Item::Danger(t.delete, open(HubDialog::Delete(id))));
         }
         let name = live.state.members.iter().find(|it| it.key == said.author);

@@ -312,8 +312,7 @@ impl<'a> Files<'a> {
         let open = send(ChatMessage::Enlarge(Some(file.id)));
         let image =
             cover(image, open.clone()).corner(Icon::Download, send(ChatMessage::Accept(file.id)));
-        let name = caption(widgets::shorten(&file.name, 34)).wrapping(text::Wrapping::None);
-        column![toggle(image, open), self.below(file, name.into())].spacing(6).into()
+        self.below(file, toggle(image, open))
     }
 
     /// Pequeno e sem moldura. Clicar mostra o que dá para fazer com ele.
@@ -361,8 +360,6 @@ impl<'a> Files<'a> {
             Some(_) => film.corner(Icon::Expand, send(ChatMessage::Enlarge(Some(file.id)))),
             None => film,
         };
-        let name = caption(widgets::shorten(&file.name, 24)).wrapping(text::Wrapping::None);
-        let name = row![name, space::horizontal(), caption(self::size(file.size, self.t))];
         let trouble = state.and_then(|state| state.trouble).map(|_| {
             let outside = file.here(self.snapshot).map(|_| {
                 small(f.outside, Kind::Secondary, 0.0)
@@ -378,11 +375,7 @@ impl<'a> Files<'a> {
             _ => true,
         });
         let transfer = transfer.map(|transfer| received(self.t, file, transfer, self.snapshot));
-        column![toggle(film, play), self.below(file, name.into())]
-            .push(trouble)
-            .push(transfer)
-            .spacing(6)
-            .into()
+        column![self.below(file, toggle(film, play))].push(trouble).push(transfer).spacing(6).into()
     }
 
     /// Uma mensagem de voz: tocar, onde está e quanto dura.
@@ -442,6 +435,7 @@ impl<'a> Files<'a> {
         });
         let is_playing = open.is_some_and(|state| !state.paused);
         let icon = if is_playing { Icon::Pause } else { Icon::Play };
+        let film = film.title(&file.name);
         film.middle(icon, !is_playing).note(is_loading.then_some(self.t.files.loading)).bar(bar)
     }
 

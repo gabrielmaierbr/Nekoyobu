@@ -584,11 +584,32 @@ pub fn writer(theme: &Theme) -> container::Style {
     container::Style { border, ..container::background(c.surface) }
 }
 
+/// O quadradinho de uma mensagem que dá para escolher.
+pub fn pick(is_in: bool) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let c = colors(theme);
+        let (fill, edge) = if is_in { (c.accent, c.accent) } else { (c.inset, c.strong_edge) };
+        let border = border::rounded(SMALL_RADIUS).width(1).color(edge);
+        container::Style { border, ..container::background(fill) }
+    }
+}
+
+/// Por cima da linha escolhida.
+pub fn picked(is_in: bool) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let fill = colors(theme).accent.scale_alpha(if is_in { 0.1 } else { 0.0 });
+        let border = border::rounded(SMALL_RADIUS);
+        container::Style { border, ..container::background(fill) }
+    }
+}
+
 /// O texto dentro dele, sem contorno próprio.
-pub fn bare(theme: &Theme, status: text_input::Status) -> text_input::Style {
-    let none = Color::TRANSPARENT;
-    let style = input(theme, status);
-    text_input::Style { background: none.into(), border: Border::default(), ..style }
+pub fn bare(
+    theme: &Theme,
+    status: iced::widget::text_editor::Status,
+) -> iced::widget::text_editor::Style {
+    let (background, border) = (Color::TRANSPARENT.into(), Border::default());
+    iced::widget::text_editor::Style { background, border, ..editor(theme, status) }
 }
 
 /// Em volta de quem está escolhido, por cima de uma imagem.

@@ -19,6 +19,8 @@ use super::motion::{mix, progress};
 use super::theme;
 
 const APPEAR: Duration = Duration::from_millis(180);
+/// Com o mouse parado em cima por este tempo, some tudo, como em qualquer tocador.
+const STILL: Duration = Duration::from_millis(2500);
 const SMALL: f32 = 32.0;
 const LARGE: f32 = 48.0;
 const GAP: f32 = 8.0;
@@ -50,6 +52,8 @@ pub struct Cover<'a, Message> {
     bar: Option<Bar<'a, Message>>,
     /// No lugar do botão do meio.
     note: Option<&'a str>,
+    /// Em cima, à esquerda.
+    title: Option<&'a str>,
 }
 
 /// Clicar fora dos botões, ou no do meio, manda `on_press`.
@@ -57,8 +61,8 @@ pub fn cover<'a, Message>(
     content: impl Into<Element<'a, Message>>,
     on_press: Message,
 ) -> Cover<'a, Message> {
-    let (corner, middle, bar, note) = (Vec::new(), None, None, None);
-    Cover { content: content.into(), on_press, corner, middle, bar, note }
+    let (corner, middle, bar, note, title) = (Vec::new(), None, None, None, None);
+    Cover { content: content.into(), on_press, corner, middle, bar, note, title }
 }
 
 impl<'a, Message> Cover<'a, Message> {
@@ -80,6 +84,11 @@ impl<'a, Message> Cover<'a, Message> {
 
     pub fn bar(mut self, bar: Option<Bar<'a, Message>>) -> Self {
         self.bar = bar;
+        self
+    }
+
+    pub const fn title(mut self, title: &'a str) -> Self {
+        self.title = Some(title);
         self
     }
 
@@ -107,6 +116,8 @@ enum Spot {
 
 struct State {
     is_over: bool,
+    /// Onde o mouse está, e desde quando.
+    rests: Option<(Point, Instant)>,
     since: Option<Instant>,
     /// Botão sob o mouse, o anterior, e quando mudou.
     spot: Option<Spot>,
@@ -177,7 +188,15 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Cover<'_, Message> {
 
     fn state(&self) -> tree::State {
         let (spot, before, moved, drag) = (None, None, None, None);
-        tree::State::new(State { is_over: false, since: None, spot, before, moved, drag })
+        tree::State::new(State {
+            is_over: false,
+            rests: None,
+            since: None,
+            spot,
+            before,
+            moved,
+            drag,
+        })
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -231,9 +250,22 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Cover<'_, Message> {
         let seen = bounds.intersection(viewport).unwrap_or_default();
         let at = cursor.position_over(seen).filter(|_| !has_left);
         if matches!(event, Event::Mouse(_)) || is_redraw {
-            if at.is_some() != state.is_over {
-                (state.is_over, state.since) = (at.is_some(), Some(Instant::now()));
+            let now = Instant::now();
+            let was_at = state.rests.map(|(at, _)| at);
+            // Só os vídeos têm o que esconder: uma imagem parada fica com os botões dela.
+            let is_press = matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_)));
+            if at != was_at || is_press {
+                state.rests = at.map(|at| (at, now));
+            }
+            let is_still = self.bar.is_some()
+                && state.rests.is_some_and(|(_, since)| now.duration_since(since) >= STILL);
+            let is_over = at.is_some() && !is_still;
+            if is_over != state.is_over {
+                (state.is_over, state.since) = (is_over, Some(now));
                 shell.request_redraw();
+            }
+            if let Some((_, since)) = state.rests.filter(|_| is_over && self.bar.is_some()) {
+                shell.request_redraw_at(window::RedrawRequest::At(since + STILL));
             }
             let spot = at.and_then(|at| self.spot(bounds, at));
             if spot != state.spot {
@@ -307,6 +339,11 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Cover<'_, Message> {
         let shown = state.shown();
         renderer.with_layer(seen, |renderer| {
             if shown > 0.0 {
+                if let Some(title) = self.title {
+                    #[allow(clippy::cast_precision_loss)]
+                    let taken = (SMALL + GAP) * self.corner.len() as f32 + 2.0 * GAP;
+                    heading(renderer, title, bounds, (taken, shown));
+                }
                 for (index, (icon, _)) in self.corner.iter().enumerate() {
                     let lit = state.lit(Spot::Corner(index));
                     face(renderer, corner(bounds, index), *icon, (shown, lit));
@@ -342,6 +379,26 @@ fn face(renderer: &mut Renderer, bounds: Rectangle, icon: Icon, (shown, lit): (f
     let at = Point::new(bounds.center_x() - side / 2.0, bounds.center_y() - side / 2.0);
     let picture = svg::Svg::new(icon.handle()).color(Color::WHITE).opacity(shown);
     renderer.draw_svg(picture, Rectangle::new(at, Size::new(side, side)), bounds);
+}
+
+/// O nome, sobre uma sombra que some para baixo: lê-se em qualquer imagem.
+fn heading(renderer: &mut Renderer, title: &str, bounds: Rectangle, (taken, shown): (f32, f32)) {
+    let area = Rectangle { height: (SMALL + 2.0 * GAP).min(bounds.height), ..bounds };
+    let border = border::rounded(border::Radius::default().top(theme::SMALL_RADIUS));
+    let shade = iced::gradient::Linear::new(iced::Degrees(180.0))
+        .add_stop(0.0, FACE.scale_alpha(shown * OPACITY))
+        .add_stop(1.0, FACE.scale_alpha(0.0));
+    let quad = renderer::Quad { bounds: area, border, ..renderer::Quad::default() };
+    renderer.fill_quad(quad, iced::Background::Gradient(shade.into()));
+    // Uma letra tem perto de meia altura de largura.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let letters = ((bounds.width - taken - 12.0) / 6.6).max(0.0) as usize;
+    if letters < 4 {
+        return;
+    }
+    let at = Point::new(bounds.x + 12.0, area.center_y());
+    let title = super::widgets::shorten(title, letters);
+    write(renderer, &title, 12.0, at, (text::Alignment::Left, shown), area);
 }
 
 fn line<Message>(

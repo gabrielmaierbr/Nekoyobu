@@ -1526,8 +1526,7 @@ fn draft() -> crate::portraits::Draft {
 }
 
 fn silent_chat() -> &'static Chat {
-    static CHAT: std::sync::OnceLock<Chat> = std::sync::OnceLock::new();
-    CHAT.get_or_init(Chat::default)
+    Box::leak(Box::default())
 }
 
 /// Com mensagens de todo tipo. A terceira não chegou a Bia.
@@ -4018,11 +4017,11 @@ fn films_answer_to_the_mouse() {
         screen.into_messages().collect::<Vec<_>>()
     };
     let mine = films.lines[3].files[0].id;
-    let sent = press(1114.0, 469.0, Button::Left);
+    let sent = press(1114.0, 490.0, Button::Left);
     assert!(matches!(sent[..], [Message::Chat(ChatMessage::Play(id))] if id == mine), "{sent:?}");
-    let sent = press(1233.0, 416.0, Button::Left);
+    let sent = press(1233.0, 437.0, Button::Left);
     assert!(matches!(sent[..], [Message::Chat(ChatMessage::Accept(id))] if id == mine), "{sent:?}");
-    let sent = press(1114.0, 469.0, Button::Right);
+    let sent = press(1114.0, 490.0, Button::Right);
     let is_menu = matches!(sent[..], [Message::Menu(Some(Menu { target: Target::File(id), .. }))]
         if id == mine);
     assert!(is_menu, "{sent:?}");
@@ -4037,6 +4036,48 @@ fn films_answer_to_the_mouse() {
     assert!(matches!(options(0, t.files.copy_picture), Some(Message::Chosen(_))));
     assert!(matches!(options(3, t.files.copy_film), Some(Message::Chosen(_))));
     assert!(options(1, t.files.copy_film).is_none() && options(1, t.files.save).is_some());
+}
+
+/// O nome do vídeo e os controles só aparecem com o mouse andando em cima dele.
+#[test]
+fn a_still_mouse_hides_what_covers_a_film() {
+    use super::cover::{Bar, cover};
+    use iced::mouse::Event::CursorMoved;
+    let film = || {
+        let on_seek = Box::new(|_| Message::Tick);
+        let bar = Bar { part: 0.3, label: "0:12 / 1:20".into(), on_seek };
+        let film = cover(iced::widget::space().width(320).height(180), Message::Tick);
+        film.title("gol do meio de campo.mp4")
+            .bar(Some(bar))
+            .middle(super::icons::Icon::Play, false)
+            .into()
+    };
+    let shot = |screen: &mut iced_test::Simulator<'_, Message>, name: &str| {
+        let folder = std::env::temp_dir().join(format!("neko-filme-{}", std::process::id()));
+        let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
+        let _ = std::fs::create_dir_all(&folder);
+        let is_same = shot.matches_image(folder.join(name)).unwrap();
+        (is_same, folder)
+    };
+    let mut screen = simulate(film(), Size::new(320.0, 180.0));
+    // Sem o mouse, é a referência: nada por cima.
+    assert!(shot(&mut screen, "nada").0);
+    let mut go = |x| {
+        let position = iced::Point::new(x, 60.0);
+        screen.point_at(position);
+        let _ = screen.simulate([iced::Event::Mouse(CursorMoved { position })]);
+    };
+    go(80.0);
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    go(90.0);
+    let (is_bare, folder) = shot(&mut screen, "nada");
+    assert!(!is_bare, "com o mouse, aparecem");
+    std::thread::sleep(std::time::Duration::from_millis(2700));
+    let redraw = iced::window::Event::RedrawRequested(std::time::Instant::now());
+    let _ = screen.simulate([iced::Event::Window(redraw)]);
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    assert!(shot(&mut screen, "nada").0, "parado, somem");
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 /// Dois cliques na barra maximizam, e só. Mover depende de o mouse andar com o botão apertado.
@@ -5040,7 +5081,7 @@ fn photos() {
         live.state.channels[2].last = 5;
         live.talk.chat.lines.clear();
         live.arrange(Some(PublicKey([1; 32])));
-        live.talk.chat.draft = "bora @".into();
+        live.talk.chat.draft.set("bora @");
         listed[0].quiet.insert("3".into(), u64::MAX);
     }
     photo("servidor-marcas", true, USUAL, hub_view(pt, &listed, &marked).view(HubPage::Talk(0)));
@@ -5609,6 +5650,30 @@ fn photos() {
     let page = old.view(HubPage::Talk(0));
     photo("servidor-versoes", true, USUAL, iced::widget::stack![page, edits].into());
     photo("servidor-editando", true, USUAL, old.view(HubPage::Talk(0)));
+    {
+        let (servers, mut hubs) = lively_hub();
+        hubs.page = Some(HubPage::Talk(0));
+        let all: Vec<_> = hubs.lives[0].state.pages[&1].all.iter().map(|it| it.id).collect();
+        hubs.lives[0].picked = Some(all.iter().rev().skip(1).step_by(2).copied().collect());
+        let view = hub_view(pt, &servers, &hubs);
+        photo("conversa-escolher", true, USUAL, view.view(HubPage::Talk(0)));
+        photo(
+            "conversa-escolher-larga",
+            false,
+            Size::new(1900.0, 980.0),
+            view.view(HubPage::Talk(0)),
+        );
+        let layers = iced::widget::stack![
+            view.view(HubPage::Talk(0)),
+            view.dialog(HubDialog::DeletePicked, None)
+        ];
+        photo("conversa-escolher-apagar", true, USUAL, layers.into());
+        hubs.lives[0].picked = None;
+        hubs.lives[0].talk.chat.write("primeira linha\nsegunda linha\nterceira linha");
+        let view = hub_view(es, &servers, &hubs);
+        photo("conversa-linhas", true, USUAL, view.view(HubPage::Talk(0)));
+        photo("conversa-linhas-min", false, SMALLEST, view.view(HubPage::Talk(0)));
+    }
     let small = hub_view(es, &changed.0, &changed.1);
     photo("servidor-editando-min-es", false, SMALLEST, small.view(HubPage::Talk(0)));
     // O jogo aberto, em cima da chamada e do meu perfil. No cartão da sala, quem chamar de novo.
@@ -7241,9 +7306,10 @@ fn a_closed_channel_asks_for_its_pin() {
 /// Algo que aparece em cima do campo, como a lista de quem marcar, não tira o cursor dele.
 #[test]
 fn what_shows_above_the_field_keeps_the_cursor_in_it() {
-    use iced::advanced::text::Renderer as Words;
+    use iced::advanced::text::highlighter::PlainText;
+    use iced::advanced::widget::operation::Focusable;
     use iced::advanced::widget::tree::{Tag, Tree};
-    type Field = iced::widget::text_input::State<<iced::Renderer as Words>::Paragraph>;
+    type Field = iced::widget::text_editor::State<PlainText>;
     fn field(tree: &mut Tree) -> Option<&mut Field> {
         if tree.tag == Tag::of::<Field>() {
             return Some(tree.state.downcast_mut());

@@ -1139,6 +1139,13 @@ pub(crate) static TEXTS: Texts = Texts {
         music_skip: "Pular",
         music_stop: "Parar a música",
         music_volume: "Volume da música",
+        pick: "Selecionar",
+        picked: |a0| format!("{a0} selecionadas"),
+        picked_one: "1 selecionada",
+        picked_none: "Clique nas mensagens que quer apagar.",
+        delete_many: |a0| format!("Apagar {a0} mensagens?"),
+        delete_many_text: "Elas somem para todos, e não dá para desfazer.",
+        drop_picked: "Apagar",
     },
     justice: JusticeTexts {
         punish: "Punir…",

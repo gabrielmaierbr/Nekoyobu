@@ -1131,6 +1131,13 @@ pub(crate) static TEXTS: Texts = Texts {
         music_skip: "Skip",
         music_stop: "Stop the music",
         music_volume: "Music volume",
+        pick: "Select",
+        picked: |a0| format!("{a0} selected"),
+        picked_one: "1 selected",
+        picked_none: "Click the messages you want to delete.",
+        delete_many: |a0| format!("Delete {a0} messages?"),
+        delete_many_text: "They are removed for everyone and cannot be recovered.",
+        drop_picked: "Delete",
     },
     justice: JusticeTexts {
         punish: "Punish…",

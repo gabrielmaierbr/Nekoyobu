@@ -1,6 +1,6 @@
 //! Servidores de grupo: criar, entrar, conversar e guardar a configuração dos que são meus.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -123,6 +123,10 @@ pub enum HubMessage {
     QuietServer(usize, Option<u64>),
     /// Desiste, e volta o que estava sendo escrito.
     StopRewrite,
+    /// Escolhe esta mensagem para apagar com outras, ou a tira da escolha.
+    Pick(i64),
+    StopPicking,
+    DeletePicked,
     /// Mostra os textos que ela já teve.
     ShowEdits(i64),
     Search(String),
@@ -234,6 +238,9 @@ pub enum HubMessage {
     LeaveFrom(usize),
 }
 
+/// Quantas mensagens se apaga de uma vez.
+const MOST_PICKED: usize = 100;
+
 /// Um quadro por cima da tela em que a pessoa está.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HubDialog {
@@ -250,6 +257,8 @@ pub enum HubDialog {
     Order,
     /// Apagar esta mensagem do servidor à vista?
     Delete(i64),
+    /// E as que escolhi?
+    DeletePicked,
     /// Os textos que esta mensagem já teve.
     Edits(i64),
     /// As mensagens fixadas no canal à vista.
@@ -345,6 +354,8 @@ pub struct Live {
     pub shelf: Shelf,
     /// A mensagem que estou mudando.
     pub rewriting: Option<Rewrite>,
+    /// Escolhendo mensagens para apagar de uma vez.
+    pub picked: Option<BTreeSet<i64>>,
     /// E a que estou respondendo.
     pub replying: Option<Replying>,
     /// Com quem falo em um canal de atendimento.
@@ -550,7 +561,8 @@ impl Live {
         self.replying = None;
         let Some(said) = self.said(id) else { return false };
         let (channel, text) = (said.post.channel, said.text().to_owned());
-        let kept = std::mem::replace(&mut self.talk.chat.draft, text);
+        let kept = self.talk.chat.draft.take();
+        self.talk.chat.draft.set(&text);
         self.rewriting = Some(Rewrite { id, channel, kept });
         true
     }
@@ -563,7 +575,7 @@ impl Live {
     /// Falso se não havia nenhuma.
     pub(super) fn stop_rewriting(&mut self) -> bool {
         let Some(rewrite) = self.rewriting.take() else { return false };
-        self.talk.chat.draft = rewrite.kept;
+        self.talk.chat.draft.set(&rewrite.kept);
         true
     }
 
@@ -811,6 +823,16 @@ impl App {
             let is_open =
                 |id: &i64| live.state.channel(*id).is_some_and(|it| it.locked != Some(true));
             live.channel = ids().find(is_open).or_else(|| ids().next());
+        }
+        // As escolhidas para apagar que ainda estão à vista. Em outro canal, nenhuma.
+        if let Some(picked) = &mut live.picked {
+            let page = live.channel.and_then(|id| live.state.pages.get(&id));
+            let is_here = |id: &i64| page.is_some_and(|it| it.all.iter().any(|it| it.id == *id));
+            let count = picked.len();
+            picked.retain(is_here);
+            if picked.is_empty() && count > 0 {
+                live.picked = None;
+            }
         }
         // Em outro canal, ou apagada por alguém, não há mais o que mudar.
         let mut over = false;
@@ -1276,6 +1298,7 @@ impl App {
             HubMessage::Channel(id) => {
                 if let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index)) {
                     live.channel = Some(id);
+                    live.picked = None;
                     live.stop_search();
                 }
                 self.hubs.sifting = Sifting::default();
@@ -1314,10 +1337,7 @@ impl App {
                     let draft = mention::complete(&live.talk.chat.draft, member, members);
                     live.talk.chat.write(&draft);
                 }
-                return Task::batch([
-                    iced::widget::operation::focus(FIELD),
-                    iced::widget::operation::move_cursor_to_end(FIELD),
-                ]);
+                return iced::widget::operation::focus(FIELD);
             }
             HubMessage::Seen(key, id) => {
                 if let Some(index) = self.hub_index(key) {
@@ -1337,7 +1357,7 @@ impl App {
                 let chat = &mut self.hubs.lives[index].talk.chat;
                 chat.files.splice(0..0, files);
                 if chat.draft.is_empty() {
-                    chat.draft = text;
+                    chat.draft.set(&text);
                 }
                 self.news = Topic::Trouble.tell(self.t().hub.send_failed);
             }
@@ -1362,6 +1382,28 @@ impl App {
             HubMessage::Delete(id) => {
                 self.hubs.dialog = None;
                 ask(self, Ask::Delete { id });
+            }
+            HubMessage::Pick(id) => {
+                if let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index)) {
+                    live.stop_rewriting();
+                    let picked = live.picked.get_or_insert_default();
+                    if !picked.remove(&id) && picked.len() < MOST_PICKED {
+                        picked.insert(id);
+                    }
+                }
+            }
+            HubMessage::StopPicking => {
+                if let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index)) {
+                    live.picked = None;
+                }
+            }
+            HubMessage::DeletePicked => {
+                self.hubs.dialog = None;
+                let live = shown.and_then(|index| self.hubs.lives.get_mut(index));
+                // Um servidor antigo também entende: é um pedido para cada uma.
+                for id in live.and_then(|live| live.picked.take()).into_iter().flatten() {
+                    ask(self, Ask::Delete { id });
+                }
             }
             HubMessage::Rewrite(id) => {
                 if let Some(live) = shown.and_then(|index| self.hubs.lives.get_mut(index))
@@ -1862,7 +1904,7 @@ impl App {
             live.rewriting = Some(rewrite);
             return Task::none();
         }
-        self.talk.chat.draft = rewrite.kept;
+        self.talk.chat.draft.set(&rewrite.kept);
         if text == said.text() {
             return Task::none();
         }
@@ -3154,7 +3196,7 @@ mod tests {
         });
         let id = ana.hubs.lives[0].visible()[0].id;
         write(&mut ana, ChatMessage::Draft("rascunho".into()));
-        let draft = |app: &App| app.hubs.lives[0].talk.chat.draft.clone();
+        let draft = |app: &App| app.hubs.lives[0].talk.chat.draft.to_string();
         press(&mut ana, HubMessage::Rewrite(id));
         assert_eq!(draft(&ana), "sabado");
         press(&mut ana, HubMessage::StopRewrite);
@@ -3179,6 +3221,66 @@ mod tests {
         until([&mut ana, &mut leo], "apagar", |ana, leo| {
             line(ana).is_none() && line(leo).is_none()
         });
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Escolher várias e apagar de uma vez. Quem não cuida das mensagens só apaga as suas, e trocar de
+    /// canal desiste.
+    #[test]
+    fn many_messages_go_at_once() {
+        let (mut ana, mut leo, server, folder) = toca("apagar-varias");
+        let key = ana.hubs.lives[0].state.key.unwrap();
+        let channel = ana.hubs.lives[0].state.channels[0].id;
+        for app in [&mut ana, &mut leo] {
+            press(app, HubMessage::Channel(channel));
+        }
+        let texts = |app: &App| {
+            let pages = app.hubs.lives[0].state.pages.get(&channel);
+            let all = pages.map_or(&[][..], |it| &it.all);
+            all.iter().map(|it| (it.id, it.text().to_owned())).collect::<Vec<_>>()
+        };
+        for (app, words) in
+            [(true, "um"), (true, "dois\nlinhas"), (false, "três"), (true, "quatro")]
+        {
+            let app = if app { &mut ana } else { &mut leo };
+            for it in [ChatMessage::Draft(words.into()), ChatMessage::Send] {
+                press(app, HubMessage::Chat(key, it));
+            }
+            until([&mut ana, &mut leo], "chegar", |ana, leo| {
+                [ana, leo].iter().all(|it| texts(it).last().is_some_and(|it| it.1 == words))
+            });
+        }
+        let ids: Vec<_> = texts(&ana).iter().map(|it| it.0).collect();
+        let tail = &ids[ids.len() - 4..];
+        // De novo tira, e Esc desiste sem apagar.
+        for id in [tail[0], tail[1], tail[1]] {
+            press(&mut leo, HubMessage::Pick(id));
+        }
+        assert_eq!(leo.hubs.lives[0].picked.as_ref().unwrap().len(), 1);
+        let _ = leo.escape();
+        assert!(leo.hubs.lives[0].picked.is_none());
+        // O servidor não apaga a dos outros por quem não cuida disso.
+        for id in [tail[0], tail[2]] {
+            press(&mut leo, HubMessage::Pick(id));
+        }
+        press(&mut leo, HubMessage::Open(Some(HubDialog::DeletePicked)));
+        press(&mut leo, HubMessage::DeletePicked);
+        assert!(leo.hubs.dialog.is_none() && leo.hubs.lives[0].picked.is_none());
+        until([&mut ana, &mut leo], "só a dele", |ana, leo| {
+            [ana, leo].iter().all(|it| texts(it).iter().all(|it| it.0 != tail[2]))
+        });
+        assert!(texts(&ana).iter().any(|it| it.0 == tail[0]));
+        for id in [tail[0], tail[1], tail[3]] {
+            press(&mut ana, HubMessage::Pick(id));
+        }
+        press(&mut ana, HubMessage::DeletePicked);
+        until([&mut ana, &mut leo], "todas", |ana, leo| {
+            [ana, leo].iter().all(|it| texts(it).iter().all(|it| !tail.contains(&it.0)))
+        });
+        press(&mut ana, HubMessage::Pick(tail[0]));
+        press(&mut ana, HubMessage::Channel(channel));
+        assert!(ana.hubs.lives[0].picked.is_none());
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }
@@ -3620,7 +3722,7 @@ mod tests {
             let key = app.hubs.lives[0].state.key.unwrap();
             press(app, HubMessage::Chat(key, ChatMessage::Draft(text.into())));
             press(app, HubMessage::Chat(key, ChatMessage::Send));
-            app.hubs.lives[0].talk.chat.draft.clone()
+            app.hubs.lives[0].talk.chat.draft.to_string()
         };
         assert_eq!(write(&mut leo, "um"), "");
         assert_eq!(write(&mut leo, "dois"), "dois");

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::app::HUB;
+use crate::draft::Draft;
 use crate::film::{is_audio, is_film};
 use crate::friends::PAST;
 use crate::marks;
@@ -15,9 +16,7 @@ use crate::preview::LinkCard;
 use crate::ui::widgets::shorten;
 use nekoyobu_audio::note::Recorder;
 use nekoyobu_hub::TYPING;
-use nekoyobu_network::{
-    FileId, MAX_TEXT_LETTERS, PeerId, Preview, Snapshot, Transfer, TransferState, clean_text,
-};
+use nekoyobu_network::{FileId, PeerId, Preview, Snapshot, Transfer, TransferState, clean_text};
 
 /// Mensagens guardadas. As mais antigas saem.
 pub const MOST: usize = 500;
@@ -181,7 +180,7 @@ pub struct Attachment {
 
 #[derive(Debug, Default)]
 pub struct Chat {
-    pub draft: String,
+    pub draft: Draft,
     /// Pessoa escolhida. `None` é a sala toda.
     pub to: Option<Recipient>,
     pub lines: Vec<Line>,
@@ -218,6 +217,8 @@ impl Default for Volume {
 #[derive(Debug, Clone)]
 pub enum ChatMessage {
     Draft(String),
+    /// O que se fez no campo de escrever.
+    Write(iced::widget::text_editor::Action),
     /// Põe este sinal em volta do que está escrito, ou o tira.
     Style(marks::Sign),
     To(Recipient),
@@ -314,7 +315,7 @@ impl Chat {
     }
 
     pub fn write(&mut self, text: &str) {
-        self.draft = text.chars().take(MAX_TEXT_LETTERS).collect();
+        self.draft.set(text);
     }
 
     pub fn choose(&mut self, recipient: Recipient) {
@@ -476,6 +477,8 @@ impl Chat {
 
 #[cfg(test)]
 mod tests {
+    use nekoyobu_network::MAX_TEXT_LETTERS;
+
     use super::*;
 
     /// Só o que a mesma pessoa diz logo em seguida, e para os mesmos.

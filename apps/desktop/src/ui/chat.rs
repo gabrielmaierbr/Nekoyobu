@@ -19,7 +19,7 @@ use super::hint::{self, hint};
 use super::icons::Icon;
 use super::menu::{self, Target, Wish};
 use super::theme::{self, Kind, Whose};
-use super::widgets::{caption, input, rolling, select, title};
+use super::widgets::{caption, rolling, select, title};
 use super::{files, fonts, widgets};
 use crate::app::Message;
 use crate::chat::{Author, Chat, ChatMessage, Line, Recipient};
@@ -66,13 +66,16 @@ pub struct ChatView<'a> {
 /// De cada foto ao lado do que se disse.
 const FACE: f32 = 34.0;
 
-/// O máximo que a conversa ocupa, para uma fala não ficar longe da outra.
+/// O máximo que conta para o tamanho de uma fala: a conversa usa a largura toda, e a linha não fica
+/// comprida demais.
 pub const WIDEST: f32 = 960.0;
 /// E o de cada fala, em relação a ela.
 const PART: f32 = 0.78;
 const PART_NARROW: f32 = 0.94;
 /// Mais larga que isto, a conversa é a grande.
 const BIG: f32 = 620.0;
+/// Até que altura o campo cresce. Depois, rola.
+const MOST_WRITTEN: f32 = 168.0;
 /// O lugar da hora ao lado do que eu disse.
 const TIME: f32 = 42.0;
 /// Entre os balões de uma pessoa, e entre uma pessoa e outra.
@@ -188,8 +191,9 @@ impl<'a> ChatView<'a> {
             groups.push(self.group(at, &all[at..=at + rest], widest));
             at += rest + 1;
         }
-        let lines = column(groups).spacing(FAR).max_width(WIDEST);
-        let lines = container(lines).center_x(Fill).padding(Padding::new(sides).top(14).bottom(10));
+        let lines = container(column(groups).spacing(FAR))
+            .width(Fill)
+            .padding(Padding::new(sides).top(14).bottom(10));
         // Com pouco escrito, fica embaixo, perto do campo de escrever.
         let lines = row![space().width(1).height(size.height), lines].align_y(iced::Bottom);
         // Presa embaixo: a mensagem nova aparece, a não ser que a pessoa esteja lendo acima.
@@ -473,9 +477,8 @@ impl<'a> ChatView<'a> {
             (Some(name), true) => (t.hint_to)(&widgets::shorten(name, 24)),
             _ => t.hint.to_owned(),
         };
-        let field = input(&hint, &self.chat.draft, |draft| send(ChatMessage::Draft(draft)))
-            .id(if self.friend.is_some() { TO_FRIEND } else { FIELD })
-            .on_submit_maybe(ready.clone());
+        let id = if self.friend.is_some() { TO_FRIEND } else { FIELD };
+        let field = self.field(id, hint, ready.clone(), None);
         let go = self.go(ready, !is_alone);
         let warning = match self.chat.lost_recipient(self.snapshot) {
             _ if self.friend.is_some() => None,
@@ -527,17 +530,59 @@ impl<'a> ChatView<'a> {
         hinted(clip, self.t.files.attach)
     }
 
+    /// Onde se escreve. Enter manda, e com Shift pula uma linha. `on_up`: a seta para cima, sem nada
+    /// escrito.
+    pub fn field(
+        self,
+        id: &'static str,
+        hint: String,
+        submit: Option<Message>,
+        on_up: Option<Message>,
+    ) -> Element<'a, Message> {
+        use iced::keyboard::{Key, key::Named};
+        use iced::widget::text_editor::{Binding, KeyPress};
+        let is_empty = self.chat.draft.is_empty();
+        iced::widget::text_editor(self.chat.draft.field())
+            .id(id)
+            .placeholder(hint)
+            .on_action(|action| send(ChatMessage::Write(action)))
+            .key_binding(move |press: KeyPress| {
+                if !matches!(press.status, iced::widget::text_editor::Status::Focused { .. }) {
+                    return None;
+                }
+                match press.key.as_ref() {
+                    Key::Named(Named::Enter) if !press.modifiers.shift() => {
+                        Some(submit.clone().map_or(Binding::Sequence(Vec::new()), Binding::Custom))
+                    }
+                    // Quem cuida do Esc é a janela.
+                    Key::Named(Named::Escape) => None,
+                    Key::Named(Named::ArrowUp) if is_empty && on_up.is_some() => {
+                        on_up.clone().map(Binding::Custom)
+                    }
+                    _ => Binding::from_key_press(press),
+                }
+            })
+            .size(14)
+            .padding([10, 6])
+            .height(iced::Shrink)
+            .max_height(MOST_WRITTEN)
+            .style(theme::bare)
+            .into()
+    }
+
     /// O campo de escrever, com tudo dentro: o que vai antes, o texto, os emojis e enviar.
     pub fn writer(
         self,
         start: impl Into<Element<'a, Message>>,
-        field: iced::widget::TextInput<'a, Message, iced::Theme>,
+        field: Element<'a, Message>,
         go: Element<'a, Message>,
     ) -> Element<'a, Message> {
         let has_style = self.is_large || matches!(self.wish, Wish::Hub(_));
-        let field = field.style(theme::bare).padding([10, 6]);
         let tools = super::picker::tools(self.t, self.wish, has_style);
-        let all = row![start.into(), field, tools, go].spacing(4).align_y(Center);
+        // Com várias linhas, os botões ficam embaixo, onde está a última.
+        let is_tall = self.chat.draft.lines() > 1;
+        let align = if is_tall { iced::Alignment::End } else { Center.into() };
+        let all = row![start.into(), field, tools, go].spacing(4).align_y(align);
         container(all).padding([5, 8]).width(Fill).style(theme::writer).into()
     }
 

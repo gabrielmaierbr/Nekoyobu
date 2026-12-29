@@ -128,7 +128,7 @@ impl App {
                 }
                 let other = other_of(wish);
                 let chat = other.map_or(Some(&self.talk), |other| self.talk_of(other));
-                let draft = chat.map(|talk| format!("{}{emoji}", talk.chat.draft));
+                let draft = chat.map(|talk| format!("{}{emoji}", &*talk.chat.draft));
                 let Some(draft) = draft else { return Task::none() };
                 return self.update(to(wish, ChatMessage::Draft(draft)));
             }
