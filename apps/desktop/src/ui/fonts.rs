@@ -1,8 +1,9 @@
 //! A letra do programa. Vem com ele a Figtree, um arquivo estático por peso, e dá para usar qualquer uma
 //! instalada no computador.
 //!
-//! Todos os textos pedem a letra “sem serifa” do sistema de texto, e aqui se diz qual ela é. Trocá-la não
-//! passa por nenhuma tela.
+//! Todos os textos pedem a letra “com serifa” do sistema de texto, e aqui se diz qual ela é: o nome é só um
+//! lugar vago. Trocá-la não passa por nenhuma tela. A “sem serifa” não serve: quando a letra padrão é ela, o
+//! iced põe a Fira Sans no lugar.
 
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,7 +28,7 @@ pub const FILES: [&[u8]; 6] = [
 /// A que vem com o programa.
 pub const OURS: &str = "Figtree";
 
-pub const REGULAR: Font = Font { family: Family::SansSerif, ..Font::DEFAULT };
+pub const REGULAR: Font = Font { family: Family::Serif, ..Font::DEFAULT };
 pub const MEDIUM: Font = Font { weight: Weight::Medium, ..REGULAR };
 pub const SEMIBOLD: Font = Font { weight: Weight::Semibold, ..REGULAR };
 /// Todas as letras da mesma largura: a que o sistema tiver.
@@ -41,7 +42,7 @@ static TURN: AtomicU64 = AtomicU64::new(0);
 pub fn wear(name: &str) {
     let name = installed().iter().find(|it| *it == name).map_or(OURS, String::as_str);
     if let Ok(mut system) = font_system().write() {
-        system.raw().db_mut().set_sans_serif_family(name);
+        system.raw().db_mut().set_serif_family(name);
         TURN.fetch_add(1, Ordering::Relaxed);
     }
 }
