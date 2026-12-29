@@ -100,7 +100,11 @@ impl Engine {
                 device,
                 Box::new(move |data, channels, at| {
                     let (framer, captured) = &mut *lock(&microphone);
-                    push(framer, captured, data, channels, at);
+                    framer.push(data, channels, at, |block| {
+                        if captured.push(block).is_err() {
+                            platform::HEALTH.lose();
+                        }
+                    });
                 }),
             )
         });
@@ -420,6 +424,8 @@ fn encode(
     shared: Arc<Shared>,
 ) {
     thread::spawn(move || {
+        // Com um jogo pesado aberto, a voz não espera a vez dele.
+        let _priority = platform::Priority::raise();
         let mut leveler = Leveler::new(shared.microphone.clone());
         let mut gate = Gate::new(shared.threshold.clone());
         while !shared.closed.load(Ordering::Relaxed) {

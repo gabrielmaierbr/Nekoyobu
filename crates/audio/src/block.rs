@@ -42,19 +42,43 @@ pub struct Framer {
     block: Block,
     /// Força de cada canal, que sobe na hora e desce em alguns segundos.
     strength: [f32; MAX_CHANNELS],
+    used: [bool; MAX_CHANNELS],
+    /// Quanto da força de um canal sobra na soma deles. Perto de zero, um desfaz o outro.
+    agreement: f32,
+    /// Por quanto cada canal é multiplicado agora. `None` antes da primeira entrega.
+    weights: Option<[f32; MAX_CHANNELS]>,
 }
+
+/// Quanto o peso de um canal muda em cada amostra: 10 ms de nada a tudo. De uma vez, daria um estalo.
+const SLIDE: f32 = 1.0 / 480.0;
+/// Um canal entra na soma até vinte decibéis abaixo do mais forte, e só sai dela bem mais fraco: um que
+/// fica no limite não entra e sai a toda hora.
+const JOINS: f32 = 100.0;
+const LEAVES: f32 = 400.0;
+/// Com menos que isto na soma, os canais estão ao contrário um do outro. Mais que a segunda, voltaram a
+/// concordar.
+const AGAINST: f32 = 0.08;
+const AGREED: f32 = 0.25;
 
 impl Framer {
     pub fn new(frame_len: usize) -> Self {
         assert!(frame_len <= MAX_SAMPLES);
-        Self { frame_len, block: Block::empty(), strength: [0.0; MAX_CHANNELS] }
+        Self {
+            frame_len,
+            block: Block::empty(),
+            strength: [0.0; MAX_CHANNELS],
+            used: [false; MAX_CHANNELS],
+            agreement: 1.0,
+            weights: None,
+        }
     }
 
-    /// Canais que trazem a voz, e por quanto multiplicar a soma deles.
+    /// Por quanto multiplicar cada canal.
     ///
-    /// Muitos aparelhos de dois canais usam um só. A média com o vazio cortaria a voz ao meio.
+    /// Muitos aparelhos de dois canais usam um só: a média com o vazio cortaria a voz ao meio. Em
+    /// alguns, um canal é o contrário do outro, e a soma não teria quase nada.
     #[allow(clippy::cast_precision_loss)]
-    fn used(&mut self, data: &[f32], channels: usize) -> ([bool; MAX_CHANNELS], f32) {
+    fn wanted(&mut self, data: &[f32], channels: usize) -> [f32; MAX_CHANNELS] {
         let frames = (data.len() / channels).max(1) as f32;
         let known = channels.min(MAX_CHANNELS);
         // Meia-vida de uns três segundos, qualquer que seja o tamanho da entrega.
@@ -64,13 +88,40 @@ impl Framer {
             *strength = (*strength * decay).max(energy / frames);
         }
         let most = self.strength[..known].iter().copied().fold(0.0, f32::max);
-        let mut used = [false; MAX_CHANNELS];
-        for (used, strength) in used.iter_mut().zip(&self.strength[..known]) {
-            // Vinte decibéis abaixo do mais forte já não é a mesma voz.
-            *used = *strength * 100.0 >= most;
+        for (used, strength) in self.used.iter_mut().zip(&self.strength[..known]) {
+            *used = *strength * if *used { LEAVES } else { JOINS } >= most;
         }
-        let count = used.iter().filter(|used| **used).count();
-        (used, 1.0 / count.max(1) as f32)
+        self.used[known..].fill(false);
+        let count = self.used.iter().filter(|used| **used).count().max(1) as f32;
+        let mut weights = self.used.map(|used| f32::from(used) / count);
+        if count < 2.0 {
+            self.agreement = 1.0;
+            return weights;
+        }
+        // Só o que soa agora diz se eles concordam: o silêncio não conta.
+        let sums = data.chunks_exact(channels);
+        let sums = sums.map(|frame| frame.iter().zip(weights).map(|(s, by)| s * by).sum::<f32>());
+        let mixed = sums.map(|sum| sum * sum).sum::<f32>() / frames;
+        let squares = data.iter().map(|sample| sample * sample).sum::<f32>();
+        let alone = squares / frames / count;
+        if alone > 1e-6 {
+            let part = (frames / SAMPLE_RATE as f32 * 5.0).min(1.0);
+            self.agreement += (mixed / alone - self.agreement) * part;
+        }
+        let was_against =
+            self.weights.is_some_and(|it| it.iter().filter(|by| **by > 0.0).count() == 1);
+        let limit = if was_against { AGREED } else { AGAINST };
+        if self.agreement < limit {
+            let strengths = self.strength[..known].iter().enumerate();
+            let best = strengths.max_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |it| it.0);
+            // O que já se usa continua, a não ser que outro seja bem mais forte.
+            let now = self.weights.and_then(|it| it.iter().position(|by| *by >= 1.0));
+            let best = now
+                .filter(|now| was_against && self.strength[*now] * 4.0 > self.strength[best])
+                .unwrap_or(best);
+            weights = std::array::from_fn(|index| f32::from(index == best));
+        }
+        weights
     }
 
     /// `captured_at` é o instante da primeira amostra de `data`.
@@ -81,19 +132,24 @@ impl Framer {
         captured_at: u64,
         mut on_block: impl FnMut(Block),
     ) {
-        let (used, scale) = self.used(data, channels);
+        let wanted = self.wanted(data, channels);
+        let mut weights = self.weights.unwrap_or(wanted);
         for (index, frame) in data.chunks_exact(channels).enumerate() {
             if self.block.len == 0 {
                 self.block.captured_at = captured_at + samples_to_nanos(index);
             }
-            let sum: f32 = frame.iter().zip(used).filter(|(_, used)| *used).map(|(s, _)| s).sum();
-            self.block.samples[self.block.len] = sum * scale;
+            for (now, wanted) in weights.iter_mut().zip(wanted) {
+                *now += (wanted - *now).clamp(-SLIDE, SLIDE);
+            }
+            let sum: f32 = frame.iter().zip(weights).map(|(sample, by)| sample * by).sum();
+            self.block.samples[self.block.len] = sum;
             self.block.len += 1;
             if self.block.len == self.frame_len {
                 on_block(self.block);
                 self.block.len = 0;
             }
         }
+        self.weights = Some(weights);
     }
 }
 
@@ -113,6 +169,48 @@ mod tests {
         let mut both = Vec::new();
         framer.push(&[0.4; 960], 2, 0, |block| both.extend_from_slice(block.samples()));
         assert!(both.iter().all(|sample| (sample - 0.4).abs() < 1e-6));
+    }
+
+    /// O maior salto de uma amostra para a seguinte, além do que a própria voz dá.
+    fn largest_step(sides: impl Fn(usize) -> [f32; 2]) -> (f32, f32) {
+        let mut framer = Framer::new(480);
+        let mut heard = Vec::new();
+        for turn in 0..2000 {
+            let data: Vec<f32> = (0..128).flat_map(|at| sides(turn * 128 + at)).collect();
+            framer.push(&data, 2, 0, |block| heard.extend_from_slice(block.samples()));
+        }
+        let step = heard.windows(2).map(|it| (it[1] - it[0]).abs()).fold(0.0, f32::max);
+        let late = &heard[heard.len() / 2..];
+        (step, late.iter().map(|it| it.abs()).fold(0.0, f32::max))
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn wave(at: usize) -> f32 {
+        (at as f32 * 0.02).sin() * 0.5
+    }
+
+    /// Um canal que fica no limite, ora um pouco acima, ora um pouco abaixo, não faz a voz estalar.
+    #[test]
+    #[allow(clippy::cast_precision_loss)]
+    fn a_channel_near_the_limit_does_not_click() {
+        // Uma onda destas anda 0,01 por amostra.
+        let sides = |at: usize| {
+            let faint = 0.1 + 0.02 * (at as f32 * 0.000_05).sin();
+            [wave(at), wave(at) * faint]
+        };
+        let (step, _) = largest_step(sides);
+        assert!(step < 0.014, "{step}");
+    }
+
+    /// Um canal que é o contrário do outro: a voz sai inteira, e não quase nada.
+    #[test]
+    fn opposite_channels_do_not_cancel_the_voice() {
+        let (step, loudest) = largest_step(|at| [wave(at), -wave(at) * 0.97]);
+        assert!(loudest > 0.45, "{loudest}");
+        assert!(step < 0.014, "{step}");
+        // Dois canais iguais continuam sendo a média deles.
+        let (_, loudest) = largest_step(|at| [wave(at), wave(at)]);
+        assert!((loudest - 0.5).abs() < 0.01, "{loudest}");
     }
 
     #[test]

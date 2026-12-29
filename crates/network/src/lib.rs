@@ -64,7 +64,7 @@ pub use snapshot::{
     Reach, Snapshot, Standing, Together, Transfer, TransferState, Why,
 };
 
-pub use trace::trace_to;
+pub use trace::{note as trace_line, trace_to};
 pub use traversal::{Nat, check_nat};
 pub use tunnel::{Admission, Gate, Tunnel, Way};
 pub use vault::{Found, Vault};

@@ -1,6 +1,6 @@
 //! Aparelhos de som do sistema.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::Result;
 
@@ -17,7 +17,7 @@ pub use loopback::listen;
 #[cfg(windows)]
 use windows::play as sound;
 #[cfg(windows)]
-pub use windows::{Stream, default_device, devices, exists, record};
+pub use windows::{Priority, Stream, default_device, devices, exists, record};
 
 #[cfg(target_os = "macos")]
 mod mac;
@@ -32,6 +32,57 @@ mod pulse;
 use pulse::play as sound;
 #[cfg(target_os = "linux")]
 pub use pulse::{Stream, default_device, devices, exists, listen, playing, record};
+
+/// Nos outros sistemas, quem prepara a voz não precisa pedir a vez.
+#[cfg(not(windows))]
+pub struct Priority;
+
+#[cfg(not(windows))]
+impl Priority {
+    pub const fn raise() -> Self {
+        Self
+    }
+}
+
+/// Como vai a captura do microfone, para o registro. Um aparelho de cada vez.
+#[derive(Debug, Default)]
+pub struct Health {
+    channels: AtomicU32,
+    period: AtomicU32,
+    /// Quantas vezes o Windows disse que faltou um pedaço, e quantos quadros o programa não venceu.
+    cuts: AtomicU32,
+    lost: AtomicU32,
+}
+
+pub static HEALTH: Health = Health {
+    channels: AtomicU32::new(0),
+    period: AtomicU32::new(0),
+    cuts: AtomicU32::new(0),
+    lost: AtomicU32::new(0),
+};
+
+impl Health {
+    #[cfg(windows)]
+    fn opened(&self, channels: usize, period: u32) {
+        self.channels.store(u32::try_from(channels).unwrap_or(0), Ordering::Relaxed);
+        self.period.store(period, Ordering::Relaxed);
+    }
+
+    #[cfg(windows)]
+    fn cut(&self) {
+        self.cuts.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn lose(&self) {
+        self.lost.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Canais, amostras por entrega, pedaços que faltaram e quadros perdidos, desde que o programa abriu.
+pub fn microphone_health() -> [u32; 4] {
+    let Health { channels, period, cuts, lost } = &HEALTH;
+    [channels, period, cuts, lost].map(|it| it.load(Ordering::Relaxed))
+}
 
 static IS_SILENT: AtomicBool = AtomicBool::new(false);
 

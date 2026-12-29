@@ -28,7 +28,7 @@ pub use clip::{Clip, ClipFeed};
 pub use cues::{Cue, Cues};
 pub use engine::{Engine, LIVE_DELAY, Music, Speakers, Stats, Stream, kept};
 pub use level::Level;
-pub use platform::{Device, Flow, Heard, Playing, devices, playing, silence};
+pub use platform::{Device, Flow, Heard, Playing, devices, microphone_health, playing, silence};
 pub use player::{MAX_VOLUME, Volume};
 pub use sound::ScreenSound;
 #[cfg(windows)]

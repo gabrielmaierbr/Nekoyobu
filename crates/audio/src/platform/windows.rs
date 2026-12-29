@@ -203,10 +203,10 @@ impl Drop for Com {
 }
 
 /// Prioridade de áudio profissional do Windows para a thread atual.
-struct Priority(Option<HANDLE>);
+pub struct Priority(Option<HANDLE>);
 
 impl Priority {
-    fn raise() -> Self {
+    pub fn raise() -> Self {
         let mut task = 0;
         // SAFETY: o texto é estático e `task` vive durante a chamada.
         // Sem a prioridade, o áudio ainda funciona.
@@ -284,7 +284,7 @@ impl Open {
             let client: IAudioClient3 = device.Activate(CLSCTX_ALL, None)?;
             let format = MixFormat(client.GetMixFormat()?);
             let (channels, period) = if format.is_supported() {
-                (format.channels(), short_period(&client, &format)?)
+                (format.channels(), short_period(&client, &format, flow)?)
             } else {
                 (CONVERTED_CHANNELS, converted(&client)?)
             };
@@ -306,8 +306,10 @@ impl Open {
     }
 }
 
-/// Abre no menor período que o aparelho aceita.
-unsafe fn short_period(client: &IAudioClient3, format: &MixFormat) -> Result<u32> {
+/// Abre no menor período que o aparelho aceita. O microfone fica no período de sempre do Windows, que é o
+/// que todos os drivers aguentam: em alguns, o mais curto deixava a voz cheia de estalos. São uns 7 ms a
+/// mais. O fone percebe sozinho quando falha, e se ajusta.
+unsafe fn short_period(client: &IAudioClient3, format: &MixFormat, flow: Flow) -> Result<u32> {
     let mut periods = Periods::default();
     let (mut step, mut max) = (0, 0);
     // SAFETY: os ponteiros são de variáveis locais, e o formato vive durante as chamadas.
@@ -319,6 +321,9 @@ unsafe fn short_period(client: &IAudioClient3, format: &MixFormat) -> Result<u32
             &raw mut periods.min,
             &raw mut max,
         )?;
+        if flow == Flow::Input {
+            periods.min = periods.default;
+        }
         let flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
         // Alguns aparelhos anunciam um período curto e depois o recusam.
         client.InitializeSharedAudioStream(flags, periods.min, format.0, None).or_else(|_| {
@@ -462,6 +467,8 @@ pub(super) fn capture(device: &Open, mut on_input: OnInput, running: &AtomicBool
         capture
     };
     let mut silence = Vec::new();
+    super::HEALTH.opened(device.channels, device.period);
+    let mut has_started = false;
     while running.load(Ordering::Relaxed) {
         device.wait()?;
         // SAFETY: cada pacote é lido entre `GetBuffer` e `ReleaseBuffer`, com o tamanho dado.
@@ -479,6 +486,11 @@ pub(super) fn capture(device: &Open, mut on_input: OnInput, running: &AtomicBool
                 )?;
                 if frames == 0 {
                     break;
+                }
+                // O primeiro pacote vem sempre marcado.
+                let is_cut = flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0.cast_unsigned() != 0;
+                if std::mem::replace(&mut has_started, true) && is_cut {
+                    super::HEALTH.cut();
                 }
                 let at = captured * 100;
                 let len = frames as usize * device.channels;
