@@ -10,8 +10,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nekoyobu_protocol::{
-    Codec, Invite, Keeping, Member, PeerId, Pens, PublicKey, RadioNote, Refusal, Reply, Request,
-    Response, Sketch, Stream, clean_name, random_secret,
+    Codec, Ink, Invite, Keeping, Member, PeerId, Pens, PublicKey, RadioNote, Refusal, Reply,
+    Request, Response, Sketch, Stream, clean_name, random_secret,
 };
 
 use nekoyobu_transfer::clean_file_name;
@@ -339,6 +339,11 @@ impl Room {
         self.command(Command::Sketch(sketch));
     }
 
+    /// Quanto os desenhos ficam na minha tela, ou que os apaguei.
+    pub fn ink(&self, ink: Ink) {
+        self.command(Command::Ink(ink));
+    }
+
     /// Começa um vídeo para todos verem juntos, e oferece o arquivo a quem não o tem.
     pub fn start_reel(&self, path: PathBuf, size: u64) {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -624,6 +629,7 @@ impl Visitor {
             born: Instant::now(),
             reel: None,
             pens: Pens::default(),
+            ink: None,
         })
     }
 
@@ -736,6 +742,7 @@ impl Visitor {
             born: Instant::now(),
             reel: None,
             pens: Pens::default(),
+            ink: None,
         }
     }
 }

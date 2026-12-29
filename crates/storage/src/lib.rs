@@ -83,6 +83,8 @@ pub struct Interface {
     pub overlay_always: bool,
     pub overlay_corner: String,
     pub overlay_opacity: u8,
+    /// Quantos segundos um desenho fica na minha tela. Com zero, até eu apagar.
+    pub drawing_stays: u16,
     /// A frase do perfil. Vazia, não há.
     pub phrase: String,
     /// Os amigos veem o jogo que estou jogando.
@@ -172,6 +174,7 @@ impl Default for Interface {
             overlay_always: false,
             overlay_corner: "cima-esquerda".into(),
             overlay_opacity: 70,
+            drawing_stays: 3,
             phrase: String::new(),
             show_game: true,
             show_music: true,
@@ -1437,6 +1440,7 @@ mod tests {
                 overlay_always: true,
                 overlay_corner: "baixo-direita".into(),
                 overlay_opacity: 45,
+                drawing_stays: 30,
                 phrase: "Já volto “rápido”".into(),
                 show_game: false,
                 show_music: false,

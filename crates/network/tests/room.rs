@@ -363,6 +363,28 @@ fn full_room(names: &[&str]) -> (Friend, Vec<Friend>) {
     (host, friends)
 }
 
+/// Todos sabem quanto os desenhos ficam na tela de alguém, também quem chega depois.
+#[test]
+fn everyone_knows_how_long_the_drawings_stay() {
+    use nekoyobu_network::Ink;
+    let mut host = Friend::host();
+    let mut bia = Friend::join("Bia", &host.invite());
+    host.meets(1);
+    bia.meets(1);
+    let ana = bia.id_of("Ana");
+    bia.room.ink(Ink::Stays(30));
+    let of_bia = host.id_of("Bia");
+    host.event(|event| *event == Event::Ink(of_bia, Ink::Stays(30)));
+    host.room.ink(Ink::Stays(0));
+    bia.event(|event| *event == Event::Ink(ana, Ink::Stays(0)));
+    let mut late = Friend::join("Leo", &host.invite());
+    late.meets(2);
+    let ana = late.id_of("Ana");
+    late.event(|event| *event == Event::Ink(ana, Ink::Stays(0)));
+    host.room.ink(Ink::Wipe);
+    late.event(|event| *event == Event::Ink(ana, Ink::Wipe));
+}
+
 /// "Sai e entra de novo", os dois ao mesmo tempo: a sala que fechou não pode segurar quem volta.
 #[test]
 fn two_people_leave_together_and_come_right_back() {

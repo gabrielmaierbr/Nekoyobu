@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use nekoyobu_domain::MAX_PEOPLE;
 use nekoyobu_protocol::{
-    Codec, Control, Invite, Keeping, Linked, Medals, Member, Mood, PeerId, Pens, Presence,
+    Codec, Control, Ink, Invite, Keeping, Linked, Medals, Member, Mood, PeerId, Pens, Presence,
     PublicKey, RadioNote, Sketch, Stream, clean_name, clean_phrase, judge, number_of,
 };
 
@@ -156,6 +156,7 @@ pub enum Command {
     Radio(Option<PeerId>, RadioNote),
     LetDraw(Pens),
     Sketch(Sketch),
+    Ink(Ink),
     /// A lista da minha conta mudou, ou a de outras.
     Link(Option<Arc<Linked>>, Rosters),
     /// Encerra para todos.
@@ -205,6 +206,8 @@ pub struct Node {
     pub reel: Option<Rolling>,
     /// Quem pode desenhar na minha tela.
     pub pens: Pens,
+    /// E quanto os desenhos ficam nela, se já contei.
+    pub ink: Option<Ink>,
 }
 
 /// Por que esta pessoa deixou de estar na sala.
@@ -612,6 +615,7 @@ impl Node {
                 }
             }
             Control::Sketch(sketch) => self.hear_sketch(from, sketch),
+            Control::Ink(ink) => self.board.tell(Event::Ink(from, ink)),
             Control::Radio(note) => self.board.tell(Event::Radio(from, note)),
             Control::Together(reel) => self.hear_reel(from, reel),
             Control::Phrase(text) => {
@@ -1045,6 +1049,7 @@ impl Node {
             }
             Command::LetDraw(pens) => self.let_draw(pens),
             Command::Sketch(sketch) => self.sketch(sketch),
+            Command::Ink(ink) => self.ink(ink),
             Command::Clipped(of) => self.broadcast(&Control::Clipped(of)),
             Command::Phrase(phrase) => {
                 self.broadcast(&Control::Phrase(phrase.clone()));

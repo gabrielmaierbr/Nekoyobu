@@ -13,7 +13,8 @@ mod roster;
 mod who;
 
 pub use control::{
-    Codec, Control, Keeping, Member, PeerId, Pens, RadioNote, Reel, Signed, Sketch, Stream, Ways,
+    Codec, Control, Ink, Keeping, Member, PeerId, Pens, RadioNote, Reel, Signed, Sketch, Stream,
+    Ways,
 };
 pub use file::{Block, FileNote};
 pub use greeting::{

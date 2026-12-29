@@ -36,7 +36,7 @@ use super::stage::{self, Heard, Owner, Stage, StageMessage, Status, voice_of};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{action, avatar, caption, card, footer, scroll, small, title, with_icon};
 use super::{fonts, widgets};
-use crate::app::{CallPlace, Leaving, LockMessage, Message, Question, passing};
+use crate::app::{CallPlace, DrawingMessage, Leaving, LockMessage, Message, Question, passing};
 use crate::camera::MyCamera;
 use crate::chat::Chat;
 use crate::film::Showing;
@@ -64,6 +64,17 @@ const MARGIN: f32 = 28.0;
 const CHEVRON: f32 = 36.0;
 /// Das opções de quem está transmitindo.
 const SHARE_MENU: f32 = 220.0;
+/// A lista ao lado dele.
+const FOLD: f32 = 200.0;
+
+/// O que se abre ao lado do menu da transmissão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fold {
+    /// Quem pode desenhar.
+    Pens,
+    /// Quanto cada desenho fica.
+    Time,
+}
 /// Painel de pessoas ou do chat.
 const PANEL: f32 = 300.0;
 /// A conversa de um canal de voz, com quem escreveu e a hora de cada mensagem.
@@ -185,6 +196,9 @@ pub struct CallView<'a> {
     /// Escolhendo quanto reduzir o áudio total.
     pub audio_menu: bool,
     pub share_menu: bool,
+    pub share_fold: Option<Fold>,
+    /// Quantos segundos os desenhos ficam na minha tela.
+    pub drawing_stays: u16,
     pub side: Option<Side>,
     pub friends: FriendsView<'a>,
     pub chat: &'a Chat,
@@ -1031,8 +1045,79 @@ impl<'a> CallView<'a> {
                 .height(34)
                 .on_press(Message::Share(press))
         };
-        // Quem pode desenhar por cima da minha tela. Cada transmissão começa com ninguém.
-        let pen = |label: String, on: bool, message| {
+        let has_people = !self.snapshot.people.is_empty();
+        let list = column![
+            item(t.change, false, ShareMessage::Open),
+            item(t.stop, true, ShareMessage::Stop)
+        ];
+        let list = list.push(has_people.then(|| self.drawing_options()));
+        let menu = container(list.spacing(2)).padding(6).width(SHARE_MENU).style(theme::panel);
+        let menu = opaque(unfold(1.0, menu));
+        let dock = Dock::of(size, self.has_board());
+        let left = dock.media + APART + dock.media + Joint::GAP + CHEVRON + APART + dock.camera;
+        let mut left = left + APART;
+        let fold = self.share_fold.filter(|_| has_people).map(|fold| {
+            let list = container(self.fold(fold)).padding(6).width(FOLD).style(theme::panel);
+            opaque(unfold(1.0, list))
+        });
+        // Abre à direita. Sem lugar ali, à esquerda, e o menu fica onde estava.
+        let fits = left + SHARE_MENU + APART + FOLD + 2.0 * EDGE <= size.width;
+        let line = match fold {
+            Some(fold) if fits => row![menu, fold],
+            Some(fold) => {
+                left -= FOLD + APART;
+                row![fold, menu]
+            }
+            None => row![menu],
+        };
+        let place = container(line.spacing(APART).align_y(iced::Bottom))
+            .padding(Padding::ZERO.left(left.max(0.0)));
+        Self::above_dock(place.into(), Message::ShareMenu)
+    }
+
+    /// Os desenhos na minha tela: quem pode, quanto ficam, e apagar.
+    fn drawing_options(self) -> Element<'a, Message> {
+        let t = &self.t.share;
+        let more = |label: &'a str, value: Option<String>, fold: Fold| {
+            let kind = if self.share_fold == Some(fold) { Kind::Secondary } else { Kind::Quiet };
+            let label = text(label).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
+            let value = value.map(|it| caption(it).wrapping(text::Wrapping::None));
+            let line = row![container(label).width(Fill).clip(true)].push(value);
+            let line = line.push(icons::icon(Icon::Forward, 13.0, |c| c.secondary));
+            button(container(line.spacing(6).align_y(Center)).center_y(Fill))
+                .kind(kind)
+                .padding([0, 12])
+                .width(Fill)
+                .height(34)
+                .on_press(Message::ShareFold(fold))
+        };
+        // Sem nenhum, ele continua no lugar: os outros não podem fugir do mouse.
+        let has_some = self.drawing.has_on(None);
+        let wipe = text(t.draw_wipe).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
+        let wipe = button(container(wipe).center_y(Fill))
+            .kind(Kind::Quiet)
+            .padding([0, 12])
+            .width(Fill)
+            .height(34)
+            .on_press_maybe(has_some.then_some(Message::Drawing(DrawingMessage::Wipe)));
+        let time = self.stays_for(self.drawing_stays);
+        column![more(t.draw_who, None, Fold::Pens), more(t.draw_time, Some(time), Fold::Time), wipe]
+            .spacing(2)
+            .into()
+    }
+
+    fn stays_for(self, seconds: u16) -> String {
+        match seconds {
+            0 => self.t.share.draw_stays.to_owned(),
+            60.. => format!("{} min", seconds / 60),
+            _ => format!("{seconds} s"),
+        }
+    }
+
+    /// A lista ao lado do menu da transmissão.
+    fn fold(self, fold: Fold) -> Element<'a, Message> {
+        let t = &self.t.share;
+        let line = |label: String, on: bool, message| {
             let check = on.then(|| icons::icon(Icon::Check, 13.0, |c| c.accent));
             let label = text(label).size(13).wrapping(text::Wrapping::None);
             let line = row![container(label).width(Fill).clip(true)].push(check);
@@ -1044,33 +1129,33 @@ impl<'a> CallView<'a> {
                 .on_press(Message::Drawing(message))
                 .into()
         };
-        let pens = &self.drawing.pens;
-        let is_all = *pens == nekoyobu_network::Pens::All;
-        let everyone =
-            pen(t.draw_all.to_owned(), is_all, crate::app::DrawingMessage::AllowAll(!is_all));
-        let people = self.snapshot.people.iter().map(|person| {
+        if fold == Fold::Time {
+            let times = crate::app::TIMES.map(|seconds| {
+                let on = seconds == self.drawing_stays;
+                line(self.stays_for(seconds), on, DrawingMessage::Stays(seconds))
+            });
+            return column(times).spacing(2).into();
+        }
+        // Quem pode desenhar por cima da minha tela. Cada transmissão começa com ninguém.
+        let (pens, people) = (&self.drawing.pens, &self.snapshot.people);
+        let is_all = people.iter().all(|person| pens.has(person.id));
+        let (label, color): (_, theme::Pick) =
+            if is_all { (t.draw_none, |c| c.danger) } else { (t.draw_all, |c| c.success) };
+        let label = text(label).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
+        let everyone = button(container(label.style(theme::tinted(color))).center_y(Fill))
+            .kind(Kind::Quiet)
+            .padding([0, 12])
+            .width(Fill)
+            .height(34)
+            .on_press(Message::Drawing(DrawingMessage::AllowAll(!is_all)));
+        let names = people.iter().map(|person| {
             let on = pens.has(person.id);
-            let message = crate::app::DrawingMessage::AllowOne(person.id, !on);
-            pen(widgets::shorten(&person.name, 22), on, message)
+            let message = DrawingMessage::AllowOne(person.id, !on);
+            line(widgets::shorten(&person.name, 22), on, message)
         });
-        let pens = (!self.snapshot.people.is_empty()).then(|| {
-            let head = container(caption(t.draw_who)).padding(Padding::from([4, 12]).top(8));
-            // Só do tamanho dos nomes. Com muita gente, rola.
-            let is_long = self.snapshot.people.len() > 5;
-            let people = super::extra::up_to(166.0, column(people).spacing(2), is_long);
-            column![head, everyone, people].spacing(2)
-        });
-        let list = column![
-            item(t.change, false, ShareMessage::Open),
-            item(t.stop, true, ShareMessage::Stop)
-        ];
-        let list = list.push(pens);
-        let menu = container(list.spacing(2)).padding(6).width(SHARE_MENU).style(theme::panel);
-        let menu = opaque(unfold(1.0, menu));
-        let dock = Dock::of(size, self.has_board());
-        let left = dock.media + APART + dock.media + Joint::GAP + CHEVRON + APART + dock.camera;
-        let place = container(menu).padding(Padding::ZERO.left(left + APART));
-        Self::above_dock(place.into(), Message::ShareMenu)
+        // Só do tamanho dos nomes. Com muita gente, rola.
+        let names = super::extra::up_to(166.0, column(names).spacing(2), people.len() > 5);
+        column![everyone, names].spacing(2).into()
     }
 
     fn panel(self, side: Side) -> Element<'a, Message> {

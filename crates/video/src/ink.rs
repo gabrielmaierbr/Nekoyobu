@@ -101,6 +101,7 @@ mod system {
     use std::ffi::c_void;
     use std::sync::mpsc::{Receiver, Sender, channel};
     use std::thread;
+    use std::time::{Duration, Instant};
 
     use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
     use windows::Win32::Graphics::Gdi::{
@@ -130,13 +131,25 @@ mod system {
     pub struct Ink {
         orders: Option<Sender<Order>>,
         is_shown: bool,
+        /// O que já está lá. Pintar a tela inteira de novo, igual, só gastaria o processador.
+        last: Option<(Instant, Place, Vec<Trace>)>,
     }
+
+    /// Mesmo igual, de vez em quando volta para a frente dos outros programas.
+    const AGAIN: Duration = Duration::from_secs(1);
 
     impl Ink {
         pub fn show(&mut self, place: Place, traces: Vec<Trace>) {
             if traces.is_empty() {
                 return self.hide();
             }
+            let is_same = |(at, there, shown): &(Instant, Place, Vec<Trace>)| {
+                at.elapsed() < AGAIN && *there == place && *shown == traces
+            };
+            if self.is_shown && self.last.as_ref().is_some_and(is_same) {
+                return;
+            }
+            self.last = Some((Instant::now(), place, traces.clone()));
             let orders = self.orders.get_or_insert_with(|| {
                 let (orders, received) = channel();
                 thread::spawn(move || run(&received));
@@ -149,6 +162,7 @@ mod system {
         }
 
         pub fn hide(&mut self) {
+            self.last = None;
             if std::mem::take(&mut self.is_shown)
                 && let Some(orders) = &self.orders
             {

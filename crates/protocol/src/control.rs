@@ -112,6 +112,14 @@ impl Pens {
     }
 }
 
+/// Os desenhos na tela de quem envia, para todos os que assistem mostrarem o mesmo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Ink {
+    /// Quantos segundos um traço fica. Com zero, até ela apagar.
+    Stays(u16),
+    Wipe,
+}
+
 /// Um pedaço de um traço por cima de uma tela.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sketch {
@@ -295,6 +303,8 @@ pub enum Control {
     /// Quem pode desenhar na tela de quem envia. Desde a 0.24.0, como a de baixo.
     Pens(Pens),
     Sketch(Sketch),
+    /// Desde a 0.34.0. Quem é de antes some com cada traço em três segundos.
+    Ink(Ink),
     /// Onde ninguém vê o endereço de ninguém: por quem envia, os dois podem se ligar direto. Só com
     /// os dois dizendo isto alguém conta o endereço. Desde a 0.21.0, como a de baixo.
     Near,

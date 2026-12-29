@@ -1,6 +1,6 @@
 //! Desenhar por cima da tela que alguém compartilha. Só quem ela deixa.
 
-use nekoyobu_protocol::{Control, PeerId, Pens, Sketch};
+use nekoyobu_protocol::{Control, Ink, PeerId, Pens, Sketch};
 
 use super::Node;
 use crate::snapshot::Event;
@@ -14,7 +14,18 @@ impl Node {
         }
     }
 
+    /// Quanto os desenhos ficam na minha tela, ou que os apaguei.
+    pub(super) fn ink(&mut self, ink: Ink) {
+        if let Ink::Stays(_) = ink {
+            self.ink = Some(ink);
+        }
+        self.broadcast(&Control::Ink(ink));
+    }
+
     pub(super) fn show_pens(&mut self, id: PeerId) {
+        if let Some(ink) = self.ink {
+            self.send(id, &Control::Ink(ink));
+        }
         if self.pens != Pens::Nobody {
             self.send(id, &Control::Pens(self.pens.clone()));
         }

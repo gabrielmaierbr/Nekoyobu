@@ -1,19 +1,24 @@
-//! Desenhar por cima de uma tela compartilhada. Quem compartilha escolhe quem pode, e o traço some
-//! sozinho em pouco tempo.
+//! Desenhar por cima de uma tela compartilhada. Quem compartilha escolhe quem pode, e quanto tempo o
+//! traço fica.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use nekoyobu_network::{PeerId, Pens, Sketch};
-use nekoyobu_video::{Ink, Region, Trace, place_of};
+use nekoyobu_network::{Ink, PeerId, Pens, Sketch};
+use nekoyobu_video::{Ink as Layer, Region, Trace, place_of};
 
 use super::{App, Stage};
 
-/// Quanto um traço fica inteiro depois do último ponto, e quando já sumiu.
-const STAYS: Duration = Duration::from_millis(2500);
-const GONE: Duration = Duration::from_millis(3000);
+/// Quantos segundos um traço fica depois do último ponto, à escolha de quem compartilha. Zero: até
+/// apagar. O primeiro é o de sempre.
+pub const TIMES: [u16; 5] = [3, 10, 30, 60, 0];
+/// O fim desse tempo, sumindo.
+const FADES: Duration = Duration::from_millis(500);
+/// Depois disto sem crescer, o traço está pronto.
+const SETTLES: Duration = Duration::from_millis(500);
 /// Um traço muito longo perde o começo, e muitos traços perdem os primeiros.
 const MOST_POINTS: usize = 1500;
-const MOST_STROKES: usize = 120;
+const MOST_STROKES: usize = 400;
 /// Pontos que saem juntos.
 const TOGETHER: usize = 12;
 
@@ -40,6 +45,10 @@ pub enum DrawingMessage {
     /// Todos podem, ou ninguém. E uma pessoa só.
     AllowAll(bool),
     AllowOne(PeerId, bool),
+    /// Quantos segundos cada desenho fica na minha.
+    Stays(u16),
+    /// Apaga os da minha, para todos.
+    Wipe,
     /// Apaga tudo e desliga.
     Clear,
 }
@@ -54,13 +63,34 @@ pub struct Stroke {
     pub color: [u8; 3],
     pub points: Vec<(f32, f32)>,
     at: Instant,
+    /// `None`, até apagar.
+    stays: Option<Duration>,
+}
+
+/// Um tempo escolhido por alguém.
+fn lasting(seconds: u16) -> Option<Duration> {
+    (seconds > 0).then(|| Duration::from_secs(seconds.into()))
 }
 
 impl Stroke {
     pub fn alpha(&self) -> f32 {
-        let passed = self.at.elapsed();
-        let left = GONE.saturating_sub(passed).as_secs_f32() / (GONE - STAYS).as_secs_f32();
+        let Some(stays) = self.stays else { return 1.0 };
+        let left = stays.saturating_sub(self.at.elapsed()).as_secs_f32() / FADES.as_secs_f32();
         left.clamp(0.0, 1.0)
+    }
+
+    /// Não cresce mais e ainda não some: o mesmo desenho serve para vários quadros.
+    pub fn is_still(&self) -> bool {
+        self.at.elapsed() > SETTLES && self.alpha() >= 1.0
+    }
+
+    /// O que muda se ele mudar.
+    pub fn mark(&self) -> impl std::hash::Hash + use<> {
+        (self.on.map(|it| it.0), self.by.map(|it| it.0), self.line, self.points.len())
+    }
+
+    fn is_gone(&self) -> bool {
+        self.stays.is_some_and(|stays| self.at.elapsed() >= stays)
     }
 }
 
@@ -74,7 +104,10 @@ pub struct Drawing {
     line: u32,
     /// O traço que faço agora: na tela de quem, e o que ainda não saiu.
     now: Option<(PeerId, Vec<(u16, u16)>)>,
-    ink: Ink,
+    ink: Layer,
+    /// Quanto ficam na tela de cada um, e o que já contei da minha.
+    stays: HashMap<PeerId, u16>,
+    told: Option<u16>,
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -108,7 +141,9 @@ impl Drawing {
             Some(at) => &mut self.strokes[at],
             None => {
                 let color = COLORS[usize::from(tint) % COLORS.len()];
-                let new = Stroke { on, by, line, color, points: Vec::new(), at: Instant::now() };
+                let stays = Some(Duration::from_secs(TIMES[0].into()));
+                let at = Instant::now();
+                let new = Stroke { on, by, line, color, points: Vec::new(), at, stays };
                 self.strokes.push(new);
                 let extra = self.strokes.len().saturating_sub(MOST_STROKES);
                 self.strokes.drain(..extra);
@@ -187,7 +222,19 @@ impl App {
                 let pens = if some.is_empty() { Pens::Nobody } else { Pens::Some(some) };
                 self.draw(DrawingMessage::Allow(pens));
             }
+            DrawingMessage::Stays(seconds) => {
+                self.settings.interface.drawing_stays = seconds;
+                self.persist();
+            }
+            DrawingMessage::Wipe => {
+                self.drawing.strokes.retain(|stroke| stroke.on.is_some());
+                self.drawing.ink.hide();
+                self.with_room(|room| room.ink(Ink::Wipe));
+            }
             DrawingMessage::Clear => {
+                if self.drawing.told.is_some() {
+                    self.draw(DrawingMessage::Wipe);
+                }
                 self.drawing.strokes.clear();
                 (self.drawing.now, self.drawing.has_pencil) = (None, false);
                 self.drawing.ink.hide();
@@ -204,9 +251,38 @@ impl App {
         self.drawing.add((on, Some(by), sketch.line), sketch.tint, points);
     }
 
+    /// Quem compartilha disse quanto os desenhos ficam na tela dela, ou os apagou.
+    pub(super) fn heard_ink(&mut self, from: PeerId, ink: Ink) {
+        match ink {
+            Ink::Stays(seconds) => _ = self.drawing.stays.insert(from, seconds),
+            Ink::Wipe => self.drawing.strokes.retain(|stroke| stroke.on != Some(from)),
+        }
+    }
+
+    /// Cada traço dura o que a dona da tela quer agora, e nenhum sobra de uma tela que já fechou.
+    fn age_strokes(&mut self, is_sharing: bool) {
+        let mine = self.settings.interface.drawing_stays;
+        let Stage::Call(call) = &self.stage else {
+            (self.drawing.strokes, self.drawing.stays) = (Vec::new(), HashMap::new());
+            return;
+        };
+        let Drawing { strokes, stays, .. } = &mut self.drawing;
+        let people = &call.snapshot.people;
+        stays.retain(|id, _| people.iter().any(|person| person.id == *id));
+        for stroke in &mut *strokes {
+            let usual = |id| stays.get(&id).copied().unwrap_or(TIMES[0]);
+            stroke.stays = lasting(stroke.on.map_or(mine, usual));
+        }
+        strokes.retain(|stroke| {
+            let is_open = stroke.on.map_or(is_sharing, |on| {
+                people.iter().any(|person| person.id == on && person.stream.screen.is_some())
+            });
+            is_open && !stroke.is_gone()
+        });
+    }
+
     pub(super) fn follow_drawing(&mut self) {
         self.send_strokes();
-        self.drawing.strokes.retain(|stroke| stroke.at.elapsed() < GONE);
         let shared = match &self.stage {
             Stage::Call(call) => call.sharing().map(|it| (it.choice.source.id, it.choice.region)),
             _ => None,
@@ -214,6 +290,14 @@ impl App {
         if shared.is_none() {
             // A rede já esqueceu: cada transmissão começa sem ninguém.
             self.drawing.pens = Pens::Nobody;
+        }
+        self.age_strokes(shared.is_some());
+        let stays = shared.map(|_| self.settings.interface.drawing_stays);
+        if self.drawing.told != stays {
+            self.drawing.told = stays;
+            if let Some(seconds) = stays {
+                self.with_room(|room| room.ink(Ink::Stays(seconds)));
+            }
         }
         if self.drawing.has_pencil && !self.can_draw() {
             (self.drawing.has_pencil, self.drawing.now) = (false, None);
@@ -245,7 +329,41 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Message;
+    use super::super::tests::{app, until};
     use super::*;
+
+    /// O tempo é o que quem compartilha escolhe, e muda até o que já está na tela.
+    #[test]
+    fn drawings_last_what_the_owner_of_the_screen_wants() {
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        let _ = ana.update(Message::PrepareRoom);
+        let _ = ana.update(Message::Enter);
+        until([&mut ana, &mut leo], "sala", |ana, _| matches!(ana.stage, Stage::Call(_)));
+        ana.drawing.add((None, Some(PeerId(5)), 1), 0, [(0.5, 0.5)]);
+        ana.drawing.strokes[0].at = Instant::now().checked_sub(Duration::from_secs(8)).unwrap();
+        ana.draw(DrawingMessage::Stays(0));
+        ana.age_strokes(true);
+        assert!(ana.drawing.strokes[0].is_still(), "até apagar");
+        ana.draw(DrawingMessage::Stays(10));
+        ana.age_strokes(true);
+        assert!(ana.drawing.strokes[0].is_still(), "faltam dois segundos");
+        ana.draw(DrawingMessage::Stays(3));
+        ana.age_strokes(true);
+        assert!(ana.drawing.strokes.is_empty());
+        // Parou de compartilhar: nada fica para a próxima.
+        ana.draw(DrawingMessage::Stays(0));
+        ana.drawing.add((None, Some(PeerId(5)), 2), 0, [(0.5, 0.5)]);
+        ana.age_strokes(true);
+        assert_eq!(ana.drawing.strokes.len(), 1);
+        ana.age_strokes(false);
+        assert!(ana.drawing.strokes.is_empty());
+        // E quem assiste apaga só os da tela de quem mandou.
+        ana.drawing.add((Some(PeerId(7)), None, 3), 0, [(0.5, 0.5)]);
+        ana.drawing.add((Some(PeerId(8)), None, 4), 0, [(0.5, 0.5)]);
+        ana.heard_ink(PeerId(7), Ink::Wipe);
+        assert!(ana.drawing.has_on(Some(PeerId(8))) && !ana.drawing.has_on(Some(PeerId(7))));
+    }
 
     #[test]
     fn pieces_of_one_line_stay_together() {

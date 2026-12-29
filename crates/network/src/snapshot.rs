@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use nekoyobu_domain::Role;
 use nekoyobu_protocol::{
-    Change, Codec, Invite, Keeping, Mood, PeerId, PublicKey, RadioNote, Reel, Refusal, Roster,
+    Change, Codec, Ink, Invite, Keeping, Mood, PeerId, PublicKey, RadioNote, Reel, Refusal, Roster,
     Sketch, Stream, Tune, clean_name, clean_text,
 };
 
@@ -390,6 +390,8 @@ pub enum Event {
         on: Option<PeerId>,
         sketch: Sketch,
     },
+    /// Quanto os desenhos ficam na tela desta pessoa, ou que ela os apagou.
+    Ink(PeerId, Ink),
     /// Alguém precisa de uma imagem completa minha.
     KeyframeWanted(Feed),
     /// Mensagem escrita. `private` foi só para mim.

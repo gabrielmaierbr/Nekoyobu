@@ -9,8 +9,8 @@ use iced_test::Simulator;
 use nekoyobu_hub::{Grade, Sign};
 use nekoyobu_i18n::{Language, Texts};
 use nekoyobu_network::{
-    Each, Feed, FileId, Invite, Keeping, Look, Mood, Nat, Path, PeerId, Person, Phase, Playing,
-    PublicKey, Reach, Snapshot, Stream, Transfer, TransferState, code,
+    Each, Feed, FileId, Invite, Keeping, Look, Mood, Nat, Path, PeerId, Pens, Person, Phase,
+    Playing, PublicKey, Reach, Snapshot, Stream, Transfer, TransferState, code,
 };
 use nekoyobu_session::MuteState;
 use nekoyobu_storage::{
@@ -20,7 +20,7 @@ use nekoyobu_storage::{
 use nekoyobu_video::{CameraInfo, Region, Source, SourceId};
 use nekoyobu_window::Firewall;
 
-use super::call::{CallView, Side};
+use super::call::{CallView, Fold, Side};
 use super::camera::{CameraMessage, CameraPage, CameraView};
 use super::float::Float;
 use super::frame::FrameMessage;
@@ -41,8 +41,8 @@ use super::toast::{self, Toast};
 use super::{fonts, theme};
 use crate::app::alerts::Topic;
 use crate::app::{
-    CallPlace, Carry, CarryMessage, DeviceChoice, HubDialog, HubLive, HubMessage, HubPage, Hubs,
-    Message, MoreMessage, ProfileMessage, Question,
+    CallPlace, Carry, CarryMessage, DeviceChoice, Drawing, HubDialog, HubLive, HubMessage, HubPage,
+    Hubs, Message, MoreMessage, ProfileMessage, Question,
 };
 use crate::chat::{Attachment, Author, Chat, ChatMessage, FileCard, Line, Recipient};
 use crate::friends::{Circle, Doubt, Live, Trouble};
@@ -1432,6 +1432,8 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         leave_menu: false,
         audio_menu: false,
         share_menu: false,
+        share_fold: None,
+        drawing_stays: 3,
         side: None,
         friends: friends(t, Box::leak(Box::default())),
         chat: silent_chat(),
@@ -2538,6 +2540,47 @@ fn messages_can_be_changed_and_deleted_with_care() {
     let dialog = hub_view(t, &servers, &hubs).dialog(HubDialog::Delete(2), None);
     let sent = click(dialog, USUAL, t.hub.delete);
     assert!(matches!(sent[..], [Message::Hub(HubMessage::Delete(2))]), "{sent:?}");
+}
+
+/// Quem pode desenhar fica em uma lista ao lado. O primeiro botão muda quando todos já podem.
+#[test]
+fn the_pens_open_beside_the_sharing_menu() {
+    use crate::app::DrawingMessage;
+    let snapshot = room(2);
+    let everyone: Vec<_> = snapshot.people.iter().map(|person| person.id).collect();
+    for t in Language::ALL.map(Language::texts) {
+        for size in [SMALLEST, USUAL] {
+            let shown = |pens: Pens, share_fold, label: &str| {
+                let mut drawing = Drawing::default();
+                drawing.pens = pens;
+                let (sharing, share_menu) = (Some(Some(false)), true);
+                let call = call(t, &snapshot, &[]);
+                let view = CallView { sharing, share_menu, share_fold, drawing: &drawing, ..call };
+                click(view.view(), size, label)
+            };
+            let sent = shown(Pens::Nobody, None, t.share.draw_who);
+            assert!(matches!(sent[..], [Message::ShareFold(Fold::Pens)]), "{sent:?}");
+            let sent = shown(Pens::Nobody, None, t.share.draw_time);
+            assert!(matches!(sent[..], [Message::ShareFold(Fold::Time)]), "{sent:?}");
+            // Uma desmarcada basta para voltar a oferecer a todos.
+            for pens in [Pens::Nobody, Pens::Some(vec![everyone[0]])] {
+                let sent = shown(pens, Some(Fold::Pens), t.share.draw_all);
+                assert!(
+                    matches!(sent[..], [Message::Drawing(DrawingMessage::AllowAll(true))]),
+                    "{sent:?}"
+                );
+            }
+            for pens in [Pens::All, Pens::Some(everyone.clone())] {
+                let sent = shown(pens, Some(Fold::Pens), t.share.draw_none);
+                assert!(
+                    matches!(sent[..], [Message::Drawing(DrawingMessage::AllowAll(false))]),
+                    "{sent:?}"
+                );
+            }
+            let sent = shown(Pens::Nobody, Some(Fold::Time), t.share.draw_stays);
+            assert!(matches!(sent[..], [Message::Drawing(DrawingMessage::Stays(0))]), "{sent:?}");
+        }
+    }
 }
 
 /// Compartilhando, o botão abre as opções acima dele. Sem compartilhar, vai direto à tela.
@@ -6719,6 +6762,15 @@ fn photos() {
     photo("compartilhar-opcoes", true, USUAL, view.view());
     let view = CallView { sharing, share_menu: true, ..call(es, &lower, &[]) };
     photo("compartilhar-opcoes-min-es", true, SMALLEST, view.view());
+    for (name, fold) in [("pessoas", Fold::Pens), ("tempo", Fold::Time)] {
+        let some = room(8);
+        let open = |t| {
+            let (share_menu, share_fold) = (true, Some(fold));
+            CallView { sharing, share_menu, share_fold, ..call(t, &some, &[]) }
+        };
+        photo(&format!("compartilhar-{name}"), true, USUAL, open(pt).view());
+        photo(&format!("compartilhar-{name}-min-es"), true, SMALLEST, open(es).view());
+    }
     let view = CallView { mute, sharing, audio_menu: true, ..call(pt, &lower, &[]) };
     photo("audio-reduzido", true, USUAL, view.view());
     let view = CallView { mute, sharing, tiles: &tiles_now, ..call(pt, &lower, &[]) };

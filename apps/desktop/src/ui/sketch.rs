@@ -1,7 +1,12 @@
 //! Os traços por cima da imagem de uma tela, e o lápis para fazê-los.
 
+use std::cell::Cell;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use iced::mouse::{self, Button, Cursor};
-use iced::widget::canvas::{self, Action, Event, Frame, LineCap, LineJoin, Path, Stroke, stroke};
+use iced::widget::canvas::{
+    self, Action, Cache, Event, Frame, LineCap, LineJoin, Path, Stroke, stroke,
+};
 use iced::{Color, Element, Fill, Point, Rectangle, Renderer, Theme};
 use nekoyobu_network::PeerId;
 
@@ -56,13 +61,49 @@ impl Board<'_> {
     }
 }
 
-impl canvas::Program<Message> for Board<'_> {
+/// O que fica entre um quadro e outro.
+#[derive(Default)]
+struct Kept {
     /// Um traço está sendo feito.
-    type State = bool;
+    is_drawing: bool,
+    /// Os traços prontos, já desenhados, e quais são. Podem ficar centenas deles por muito tempo.
+    still: Cache,
+    which: Cell<u64>,
+}
+
+impl Board<'_> {
+    fn trace(&self, frame: &mut Frame, bounds: Rectangle, drawn: &crate::app::Stroke) {
+        let picture = self.picture(bounds);
+        let at = |(x, y): (f32, f32)| {
+            Point::new(picture.x + x * picture.width, picture.y + y * picture.height)
+        };
+        let Some(first) = drawn.points.first() else { return };
+        let path = Path::new(|path| {
+            path.move_to(at(*first));
+            // Um ponto só também aparece.
+            path.line_to(at(*first) + iced::Vector::new(0.1, 0.0));
+            drawn.points.iter().skip(1).for_each(|point| path.line_to(at(*point)));
+        });
+        let [red, green, blue] = drawn.color;
+        let alpha = drawn.alpha();
+        let line = |width, color: Color| Stroke {
+            style: stroke::Style::Solid(color),
+            width,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Stroke::default()
+        };
+        frame.stroke(&path, line(EDGE, Color::BLACK.scale_alpha(0.45 * alpha)));
+        frame.stroke(&path, line(WIDE, Color::from_rgb8(red, green, blue).scale_alpha(alpha)));
+    }
+}
+
+impl canvas::Program<Message> for Board<'_> {
+    type State = Kept;
 
     fn update(
         &self,
-        is_drawing: &mut bool,
+        kept: &mut Kept,
         event: &Event,
         bounds: Rectangle,
         cursor: Cursor,
@@ -75,16 +116,16 @@ impl canvas::Program<Message> for Board<'_> {
                 if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
                     return None;
                 }
-                *is_drawing = true;
+                kept.is_drawing = true;
                 Some(send(DrawingMessage::Start(self.on?, (x, y))))
             }
-            Event::Mouse(mouse::Event::CursorMoved { .. }) if *is_drawing => {
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if kept.is_drawing => {
                 let at = cursor.position()?;
                 let at = Point::new(at.x - bounds.x, at.y - bounds.y);
                 Some(send(DrawingMessage::Move(self.place(bounds, at))))
             }
-            Event::Mouse(mouse::Event::ButtonReleased(Button::Left)) if *is_drawing => {
-                *is_drawing = false;
+            Event::Mouse(mouse::Event::ButtonReleased(Button::Left)) if kept.is_drawing => {
+                kept.is_drawing = false;
                 Some(send(DrawingMessage::End))
             }
             _ => None,
@@ -93,42 +134,29 @@ impl canvas::Program<Message> for Board<'_> {
 
     fn draw(
         &self,
-        _: &bool,
+        kept: &Kept,
         renderer: &Renderer,
         _: &Theme,
         bounds: Rectangle,
         _: Cursor,
     ) -> Vec<canvas::Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
-        let picture = self.picture(bounds);
-        let at = |(x, y): (f32, f32)| {
-            Point::new(picture.x + x * picture.width, picture.y + y * picture.height)
-        };
-        for stroke in self.drawing.strokes.iter().filter(|stroke| stroke.on == self.on) {
-            let Some(first) = stroke.points.first() else { continue };
-            let path = Path::new(|path| {
-                path.move_to(at(*first));
-                // Um ponto só também aparece.
-                path.line_to(at(*first) + iced::Vector::new(0.1, 0.0));
-                stroke.points.iter().skip(1).for_each(|point| path.line_to(at(*point)));
-            });
-            let [red, green, blue] = stroke.color;
-            let alpha = stroke.alpha();
-            let line = |width, color: Color| Stroke {
-                style: stroke::Style::Solid(color),
-                width,
-                line_cap: LineCap::Round,
-                line_join: LineJoin::Round,
-                ..Stroke::default()
-            };
-            frame.stroke(&path, line(EDGE, Color::BLACK.scale_alpha(0.45 * alpha)));
-            let color = Color::from_rgb8(red, green, blue).scale_alpha(alpha);
-            frame.stroke(&path, line(WIDE, color));
+        let all = self.drawing.strokes.iter().filter(|stroke| stroke.on == self.on);
+        let (still, moving): (Vec<_>, Vec<_>) = all.partition(|stroke| stroke.is_still());
+        let mut which = DefaultHasher::new();
+        self.size.hash(&mut which);
+        still.iter().for_each(|stroke| stroke.mark().hash(&mut which));
+        if kept.which.replace(which.finish()) != which.finish() {
+            kept.still.clear();
         }
-        vec![frame.into_geometry()]
+        let still = kept.still.draw(renderer, bounds.size(), |frame| {
+            still.iter().for_each(|stroke| self.trace(frame, bounds, stroke));
+        });
+        let mut frame = Frame::new(renderer, bounds.size());
+        moving.iter().for_each(|stroke| self.trace(&mut frame, bounds, stroke));
+        vec![still, frame.into_geometry()]
     }
 
-    fn mouse_interaction(&self, _: &bool, bounds: Rectangle, cursor: Cursor) -> mouse::Interaction {
+    fn mouse_interaction(&self, _: &Kept, bounds: Rectangle, cursor: Cursor) -> mouse::Interaction {
         if self.is_open && cursor.is_over(bounds) {
             mouse::Interaction::Crosshair
         } else {

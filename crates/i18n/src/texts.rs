@@ -660,6 +660,10 @@ pub struct ShareTexts {
     pub clipped: fn(&str, &str) -> String,
     pub clipped_mine: fn(&str) -> String,
     pub on_air: &'static str,
+    pub draw_none: &'static str,
+    pub draw_time: &'static str,
+    pub draw_stays: &'static str,
+    pub draw_wipe: &'static str,
 }
 
 /// Webcam.

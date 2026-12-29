@@ -154,7 +154,7 @@ pub use cinema::CinemaMessage;
 pub use circle::{to_friend, to_other};
 pub use computers::Shown as Computers;
 pub use doors::DoorMessage;
-pub use drawing::{Drawing, DrawingMessage};
+pub use drawing::{Drawing, DrawingMessage, Stroke, TIMES};
 pub use dress::{DressMessage, FLAVORS, OWN};
 use faces::Faces;
 pub use hosting::{Broken, Hosted, read_place};
@@ -340,6 +340,8 @@ pub enum Message {
     LeaveMenu,
     AudioMenu,
     ShareMenu,
+    /// Abre ou fecha uma lista ao lado dele.
+    ShareFold(crate::ui::call::Fold),
     /// Ctrl está apertado, ou não.
     Ctrl(bool),
     Previews(bool),
@@ -608,6 +610,7 @@ pub struct App {
     shows_moods: bool,
     seeking: Seeking,
     share_menu: bool,
+    share_fold: Option<crate::ui::call::Fold>,
     ctrl: bool,
     /// Painel à vista ao lado do palco.
     side: Option<Side>,
@@ -1021,6 +1024,7 @@ impl App {
             shows_moods: false,
             seeking: Seeking::default(),
             share_menu: false,
+            share_fold: None,
             ctrl: false,
             side: None,
             talk: Talk::default(),
@@ -1599,7 +1603,16 @@ impl App {
                 self.persist();
             }
             Message::AudioMenu => self.audio_menu = !self.audio_menu,
-            Message::ShareMenu => self.share_menu = !self.share_menu,
+            Message::ShareMenu => {
+                self.share_menu = !self.share_menu;
+                // Ao fechar, a lista ao lado sai junto com ele.
+                if self.share_menu {
+                    self.share_fold = None;
+                }
+            }
+            Message::ShareFold(fold) => {
+                self.share_fold = (self.share_fold != Some(fold)).then_some(fold);
+            }
             Message::Reduce(cut) => {
                 self.audio_menu = false;
                 if let Stage::Call(call) = &mut self.stage {
@@ -4785,6 +4798,7 @@ impl App {
             Event::Unlinked(roster) => self.heard_unlinked(&roster),
             Event::Changing(change) => self.heard_change(&change),
             Event::Sketched { by, on, sketch } => self.heard_sketch(by, on, &sketch),
+            Event::Ink(from, ink) => self.heard_ink(from, ink),
             Event::Clipped { by, of } => self.heard_clip(by, of),
             Event::Typing(from) => {
                 let line = line(&self.stage, (&self.circle, &self.hubs), self.talking);
@@ -5360,6 +5374,8 @@ impl App {
             leave_menu: self.leave_menu,
             audio_menu: self.audio_menu,
             share_menu: self.share_menu,
+            share_fold: self.share_fold,
+            drawing_stays: self.settings.interface.drawing_stays,
             side: self.side,
             friends: self.friends_view(),
             chat: &self.talk.chat,
