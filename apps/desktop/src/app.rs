@@ -2870,6 +2870,7 @@ impl App {
                 }
             }
             ChatMessage::Volume(volume) => {
+                self.settings.audio.film_volume = volume;
                 self.talk.chat.volume = Volume(volume);
                 if let Some(showing) = &self.talk.showing {
                     showing.set_volume(volume);
@@ -2944,6 +2945,8 @@ impl App {
             return Task::none();
         }
         self.stop_film();
+        // O mesmo volume vale para todas as conversas.
+        self.talk.chat.volume = Volume(self.settings.audio.film_volume);
         let line = line(&self.stage, (&self.circle, &self.hubs), self.talking);
         let Some((room, snapshot)) = line else { return Task::none() };
         let Some(card) = self.talk.chat.file(id) else { return Task::none() };

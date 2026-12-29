@@ -13,7 +13,8 @@ use nekoyobu_protocol::Codec;
 
 pub use film::write;
 
-/// Quanto se salva.
+/// Quanto se salva, pelo menos. O arquivo começa na última imagem completa antes disso: se ele levasse
+/// quadros a pular, muitos programas o abririam no meio, com o som adiantado.
 pub const LENGTH: Duration = Duration::from_secs(30);
 const SPAN: u64 = LENGTH.as_nanos() as u64;
 /// Memória que os quadros podem ocupar. Além disto, só o que veio desde a última imagem completa.
@@ -21,6 +22,8 @@ const MOST: usize = 160 << 20;
 /// Um vídeo só começa em uma imagem completa. Com tanto desde a última, vale pedir outra.
 const HEAVY: usize = 56 << 20;
 const BETWEEN_ASKS: u64 = 10_000_000_000;
+/// Com esta idade, a última imagem completa já deixaria o próximo trecho comprido demais.
+const OLD: u64 = 20_000_000_000;
 
 #[derive(Debug, Clone)]
 struct Picture {
@@ -47,7 +50,7 @@ pub struct Cut {
     codec: Codec,
     /// Cada quadro, se é uma imagem completa, e quando aparece, em nanossegundos do relógio daqui.
     pictures: Vec<(Arc<[u8]>, bool, u64)>,
-    /// Onde o trecho começa. O primeiro quadro pode ser de antes: os outros dependem dele.
+    /// Quando aparece o primeiro quadro. O som começa junto.
     pub from: u64,
     pub length: Duration,
 }
@@ -74,7 +77,7 @@ impl Recent {
         self.pictures.push_back(Picture { data, is_keyframe, captured_at, came_at: now });
         self.trim(now);
         let last_key = self.pictures.iter().rev().find(|it| it.is_keyframe);
-        let is_old = last_key.is_some_and(|it| now.saturating_sub(it.came_at) > SPAN);
+        let is_old = last_key.is_some_and(|it| now.saturating_sub(it.came_at) > OLD);
         let wants =
             (is_old || self.since_key > HEAVY) && now.saturating_sub(self.asked_at) > BETWEEN_ASKS;
         if wants {
@@ -107,7 +110,10 @@ impl Recent {
         let codec = self.codec?;
         // O relógio de quem transmite não treme como a rede: vale ele, com o menor atraso visto.
         let late = |it: &Picture| i128::from(it.came_at) - i128::from(it.captured_at);
-        let shift = self.pictures.iter().map(late).min()?;
+        let mut all: Vec<_> = self.pictures.iter().map(late).collect();
+        all.sort_unstable();
+        // Um quadro com a hora errada não pode levar todos os outros junto.
+        let shift = *all.get(all.len() / 10)?;
         let shown = |it: &Picture| u64::try_from(i128::from(it.captured_at) + shift).unwrap_or(0);
         // Se o tamanho da imagem mudou no meio, o vídeo começa daí: ele só tem um.
         let head = |it: &Picture| film::head(codec, &it.data);
@@ -120,10 +126,11 @@ impl Recent {
         }
         let rest = self.pictures.iter().skip(start).position(|it| it.is_keyframe)?;
         let start = start + rest;
-        let from = now.saturating_sub(SPAN).max(shown(&self.pictures[start]));
+        let goal = now.saturating_sub(SPAN).max(shown(&self.pictures[start]));
         // A última imagem completa que ainda vem antes do começo.
         let before = self.pictures.iter().enumerate().skip(start);
-        let first = before.rev().find(|(_, it)| it.is_keyframe && shown(it) <= from)?.0;
+        let first = before.rev().find(|(_, it)| it.is_keyframe && shown(it) <= goal)?.0;
+        let from = shown(&self.pictures[first]);
         let pictures: Vec<_> = self
             .pictures
             .iter()
@@ -167,16 +174,28 @@ mod tests {
     #[test]
     fn half_a_minute_is_kept_and_little_is_asked() {
         let mut recent = Recent::default();
-        // Em dois minutos, uma imagem completa a mais a cada meio.
+        // Em dois minutos, uma imagem completa a mais a cada vinte segundos.
         let asked = watch(&mut recent, 0..120, 40);
-        assert!((3..=4).contains(&asked), "{asked}");
+        assert!((5..=6).contains(&asked), "{asked}");
         assert!(recent.pictures.len() <= 620, "{}", recent.pictures.len());
         let now = 220 * SECOND;
         let cut = recent.cut(now).unwrap();
-        assert_eq!((cut.from, cut.length), (190 * SECOND, LENGTH));
-        assert!(cut.pictures[0].1 && cut.pictures[0].2 <= cut.from);
+        // Nada antes do começo: quem não sabe pular quadros abriria o vídeo no meio, sem o som junto.
+        assert!(cut.pictures[0].1 && cut.pictures[0].2 == cut.from);
+        assert!(cut.length >= LENGTH && cut.length < LENGTH + Duration::from_secs(21));
         // Sem o tremor da rede.
         assert!(cut.pictures.windows(2).all(|it| it[1].2 - it[0].2 == SECOND / 10));
+    }
+
+    /// Um quadro com a hora errada não tira os outros do lugar.
+    #[test]
+    fn one_wrong_clock_does_not_move_the_rest() {
+        let mut recent = Recent::default();
+        watch(&mut recent, 0..10, 40);
+        let late = 15 * SECOND + SECOND / 2;
+        recent.push(Codec::H264, h264(false, 1, 40), late, 110 * SECOND);
+        let cut = recent.cut(110 * SECOND + 1).unwrap();
+        assert!(cut.from.abs_diff(100 * SECOND) < 10_000_000, "{}", cut.from);
     }
 
     #[test]

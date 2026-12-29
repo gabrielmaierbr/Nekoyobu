@@ -522,19 +522,19 @@ impl<'a> FriendsView<'a> {
             None => Message::Profile(ProfileMessage::Open(key)),
         });
         let talk = live.filter(|_| has_talk).map(|(key, _)| self.talk_with(key));
+        let invite = live.filter(|(key, _)| is_online && self.is_missing(*key));
+        let invite = invite.map(|(key, _)| self.invite(key));
+        // Os botões ficam sobre a linha, que tem sempre a mesma largura, escolhida ou não.
+        // De quem já está na sala não há o que chamar, mas o lugar do botão continua: o que há dentro alinha.
+        let is_kept = invite.is_some() || (self.can_invite && is_online);
+        let over = u8::from(talk.is_some()) + u8::from(is_kept);
+        let taken = f32::from(over) * (theme::CONTROL_SMALL + 4.0);
         let entry = button(container(content).center_y(Fill))
             .kind(if is_open { Kind::Selected } else { Kind::Quiet })
-            .padding([0, 8])
+            .padding(Padding::from([0, 8]).right(8.0 + taken))
             .width(Fill)
             .height(52)
             .on_press_maybe(open);
-        let invite = live.filter(|(key, _)| is_online && self.is_missing(*key));
-        let invite = invite.map(|(key, _)| self.invite(key));
-        // De quem já está na sala não há o que chamar, mas o lugar do botão continua: as linhas terminam juntas.
-        let invite = invite.or_else(|| {
-            let is_kept = self.can_invite && is_online;
-            is_kept.then(|| space().width(theme::CONTROL_SMALL).into())
-        });
         let light = key.and_then(|key| self.circle.lights.of(Place::Friend(key)));
         let entry = glow(entry, light);
         let entry = match live {
@@ -545,7 +545,11 @@ impl<'a> FriendsView<'a> {
             Some(key) => peek(entry, Whom::Key(key)),
             None => entry,
         };
-        row![entry].push(talk).push(invite).spacing(4).align_y(Center).into()
+        let buttons = (over > 0).then(|| {
+            let buttons = row![].push(talk).push(invite).spacing(4).align_y(Center);
+            container(buttons).padding([0, 8]).align_right(Fill).center_y(Fill)
+        });
+        iced::widget::stack![entry].push(buttons).into()
     }
 
     fn talk_with(self, key: PublicKey) -> Element<'a, Message> {

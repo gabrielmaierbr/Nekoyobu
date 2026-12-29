@@ -4081,6 +4081,61 @@ fn films_answer_to_the_mouse() {
     assert!(options(1, t.files.copy_film).is_none() && options(1, t.files.save).is_some());
 }
 
+/// De um servidor que ainda não existe, só se escolhe onde ele começa. Parado, ele ainda pode ser levado.
+#[test]
+fn a_blank_server_only_offers_to_begin() {
+    let t = Language::PortugueseBrazil.texts();
+    let key = nekoyobu_network::PublicKey([1; 32]).to_string();
+    let blank = SavedServer { name: "Toca".into(), setup: "x".into(), key, ..Default::default() };
+    let finds = |saved: SavedServer, label: &str| {
+        let servers = vec![saved];
+        let mut hubs = Hubs { lives: vec![HubLive::default()], ..Hubs::default() };
+        opened(&mut hubs, &servers, crate::app::Section::Overview);
+        let view = hub_view(t, &servers, &hubs).view(HubPage::Manage(0));
+        simulate(view, Size::new(1280.0, 1600.0)).find(label).is_ok()
+    };
+    assert!(finds(blank.clone(), t.hub.host_here) && !finds(blank.clone(), t.hub.export));
+    let stopped = SavedServer { folder: Some("C:/x/Toca".into()), ..blank };
+    assert!(finds(stopped.clone(), t.hub.export) && finds(stopped, t.hub.host_here));
+}
+
+/// No fim da faixa: o alto-falante cala e devolve o som, e a linha ao lado diz quanto.
+#[test]
+fn the_volume_is_on_the_film() {
+    use super::cover::{Bar, cover};
+    use iced::mouse::{Button, Event};
+    let press = |width: f32, volume: f32, x: f32| {
+        let bar = Bar {
+            part: 0.3,
+            label: "0:12 / 1:20".into(),
+            on_seek: Box::new(|_| Message::Tick),
+            volume,
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            on_volume: Box::new(|it| Message::OutputVolume((it * 100.0).round() as u16)),
+        };
+        let film = iced::widget::space().width(width).height(180);
+        let mut screen =
+            simulate(cover(film, Message::Tick).bar(Some(bar)).into(), Size::new(width, 180.0));
+        let position = iced::Point::new(x, 165.0);
+        screen.point_at(position);
+        let events = [
+            Event::CursorMoved { position },
+            Event::ButtonPressed(Button::Left),
+            Event::ButtonReleased(Button::Left),
+        ];
+        for event in events {
+            let _ = screen.simulate([iced::Event::Mouse(event)]);
+        }
+        screen.into_messages().collect::<Vec<_>>()
+    };
+    assert!(matches!(press(320.0, 0.8, 242.0)[..], [Message::OutputVolume(0)]));
+    assert!(matches!(press(320.0, 0.0, 242.0)[..], [Message::OutputVolume(100)]));
+    assert!(matches!(press(320.0, 1.0, 284.0)[..], [Message::OutputVolume(50)]));
+    // Em um vídeo estreito, só o alto-falante. O resto da faixa continua a ser o tempo.
+    assert!(matches!(press(200.0, 1.0, 182.0)[..], [Message::OutputVolume(0)]));
+    assert!(matches!(press(320.0, 1.0, 60.0)[..], [Message::Tick]));
+}
+
 /// O nome do vídeo e os controles só aparecem com o mouse andando em cima dele.
 #[test]
 fn a_still_mouse_hides_what_covers_a_film() {
@@ -4088,7 +4143,9 @@ fn a_still_mouse_hides_what_covers_a_film() {
     use iced::mouse::Event::CursorMoved;
     let film = || {
         let on_seek = Box::new(|_| Message::Tick);
-        let bar = Bar { part: 0.3, label: "0:12 / 1:20".into(), on_seek };
+        let on_volume = Box::new(|_| Message::Tick);
+        let label = "0:12 / 1:20".into();
+        let bar = Bar { part: 0.3, label, on_seek, volume: 1.0, on_volume };
         let film = cover(iced::widget::space().width(320).height(180), Message::Tick);
         film.title("gol do meio de campo.mp4")
             .bar(Some(bar))

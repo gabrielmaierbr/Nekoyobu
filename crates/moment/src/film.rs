@@ -452,7 +452,8 @@ mod tests {
                 recent.push(codec, (Arc::from(frame), is_key), at(index), at(index));
             }
             let cut = recent.cut(at(1200)).unwrap();
-            assert_eq!(cut.length, Duration::from_secs(30));
+            // A imagem completa antes dos últimos trinta segundos é a do começo.
+            assert_eq!(cut.length, Duration::from_secs(40));
             let tone = folder.join("clipe.ogg");
             let tone = tone.to_str().unwrap();
             run(
@@ -464,7 +465,7 @@ mod tests {
                     "-f",
                     "lavfi",
                     "-i",
-                    "sine=duration=30",
+                    "sine=duration=40",
                     "-ac",
                     "2",
                     "-c:a",
@@ -492,7 +493,7 @@ mod tests {
             );
             println!("{about}");
             assert!(about.contains(name) && about.contains("opus") && about.contains("640"));
-            // Abre do começo ao fim sem reclamar, e tem mesmo trinta segundos.
+            // Abre do começo ao fim sem reclamar, e tem mesmo quarenta segundos.
             let done = Command::new("ffmpeg")
                 .args(["-v", "warning", "-i", film, "-f", "null", "-"])
                 .output()
@@ -501,7 +502,17 @@ mod tests {
             let count =
                 run("ffmpeg", &["-v", "error", "-i", film, "-map", "0:v", "-f", "framecrc", "-"]);
             let count = count.lines().filter(|it| !it.starts_with('#')).count();
-            assert!((899..=902).contains(&count), "{count}");
+            assert!((1199..=1202).contains(&count), "{count}");
+            // Nem quem não sabe pular quadros o abre no meio.
+            let last = "packet=pts_time";
+            let blind = ["-v", "error", "-ignore_editlist", "1", "-select_streams", "v:0"];
+            let times = [&blind[..], &["-show_entries", last, "-of", "csv=p=0", film]].concat();
+            let times = run("ffprobe", &times);
+            let first: f32 =
+                times.split_whitespace().next().unwrap().trim_matches(',').parse().unwrap();
+            let last: f32 =
+                times.split_whitespace().last().unwrap().trim_matches(',').parse().unwrap();
+            assert!(first.abs() < 0.01 && (39.9..40.1).contains(&last), "{first} {last}");
         }
     }
 }

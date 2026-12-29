@@ -26,9 +26,14 @@ const LARGE: f32 = 48.0;
 const GAP: f32 = 8.0;
 const STRIP: f32 = 30.0;
 const TRACK: f32 = 4.0;
+/// O alto-falante e a linha do volume, no fim da faixa.
+const SPEAKER: f32 = 16.0;
+const LOUD: f32 = 52.0;
 const LETTER: f32 = 11.0;
 /// Mais estreito que isto, só a barra cabe.
 const ROOMY: f32 = 170.0;
+/// E mais estreito que isto, o volume é só o alto-falante, que cala e devolve o som.
+const WIDE: f32 = 290.0;
 
 /// Sobre qualquer imagem, nos dois temas.
 const FACE: Color = Color::from_rgb8(0x0D, 0x0D, 0x12);
@@ -40,6 +45,9 @@ pub struct Bar<'a, Message> {
     pub part: f32,
     pub label: String,
     pub on_seek: Box<dyn Fn(f32) -> Message + 'a>,
+    /// De 0 a 1.
+    pub volume: f32,
+    pub on_volume: Box<dyn Fn(f32) -> Message + 'a>,
 }
 
 pub struct Cover<'a, Message> {
@@ -99,8 +107,15 @@ impl<'a, Message> Cover<'a, Message> {
 
     fn spot(&self, bounds: Rectangle, at: Point) -> Option<Spot> {
         let corner = (0..self.corner.len()).find(|index| corner(bounds, *index).contains(at));
-        let is_on_bar = self.bar.is_some() && strip(bounds).contains(at);
-        corner.map(Spot::Corner).or(is_on_bar.then_some(Spot::Bar)).or_else(|| {
+        let on_bar = (self.bar.is_some() && strip(bounds).contains(at)).then(|| {
+            let is_in = |it: Rectangle| at.x >= it.x - 5.0 && at.x <= it.x + it.width + 5.0;
+            match loud(bounds) {
+                Some((speaker, _)) if is_in(speaker) => Spot::Speaker,
+                Some((_, Some(line))) if is_in(line) => Spot::Loud,
+                _ => Spot::Bar,
+            }
+        });
+        corner.map(Spot::Corner).or(on_bar).or_else(|| {
             let is_middle = self.middle.is_some() && middle(bounds).contains(at);
             is_middle.then_some(Spot::Middle)
         })
@@ -112,6 +127,8 @@ enum Spot {
     Corner(usize),
     Middle,
     Bar,
+    Speaker,
+    Loud,
 }
 
 struct State {
@@ -125,6 +142,10 @@ struct State {
     moved: Option<Instant>,
     /// Arrastando a barra, até onde.
     drag: Option<f32>,
+    /// Arrastando o volume.
+    is_tuning: bool,
+    /// O volume de antes de calar.
+    usual: f32,
 }
 
 fn part_of(since: Option<Instant>) -> f32 {
@@ -134,7 +155,7 @@ fn part_of(since: Option<Instant>) -> f32 {
 impl State {
     fn shown(&self) -> f32 {
         let part = part_of(self.since);
-        if self.is_over || self.drag.is_some() { part } else { 1.0 - part }
+        if self.is_over || self.drag.is_some() || self.is_tuning { part } else { 1.0 - part }
     }
 
     fn lit(&self, spot: Spot) -> f32 {
@@ -168,11 +189,36 @@ fn strip(bounds: Rectangle) -> Rectangle {
     Rectangle { y: bounds.y + bounds.height - STRIP, height: STRIP, ..bounds }
 }
 
+/// Quanto o volume ocupa no fim da faixa.
+fn after(bounds: Rectangle) -> f32 {
+    match bounds.width {
+        width if width >= WIDE => SPEAKER + LOUD + 18.0,
+        width if width >= ROOMY => SPEAKER + 10.0,
+        _ => 0.0,
+    }
+}
+
+/// O alto-falante, e a linha do volume quando cabe.
+fn loud(bounds: Rectangle) -> Option<(Rectangle, Option<Rectangle>)> {
+    if bounds.width < ROOMY {
+        return None;
+    }
+    let (strip, end) = (strip(bounds), bounds.x + bounds.width - 10.0);
+    let line = (bounds.width >= WIDE).then(|| {
+        let at = Point::new(end - LOUD, strip.center_y() - TRACK / 2.0);
+        Rectangle::new(at, Size::new(LOUD, TRACK))
+    });
+    let x = line.map_or(end, |it| it.x - 8.0) - SPEAKER;
+    let at = Point::new(x, strip.center_y() - SPEAKER / 2.0);
+    Some((Rectangle::new(at, Size::new(SPEAKER, SPEAKER)), line))
+}
+
 /// A linha, dentro da faixa, com o tempo ao lado quando ele cabe.
 #[allow(clippy::cast_precision_loss)]
 fn track(bounds: Rectangle, letters: usize) -> Rectangle {
     let strip = strip(bounds);
     let label = if bounds.width >= ROOMY { letters as f32 * 6.2 + 10.0 } else { 0.0 };
+    let label = label + after(bounds);
     Rectangle {
         x: strip.x + 10.0,
         y: strip.center_y() - TRACK / 2.0,
@@ -196,6 +242,8 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Cover<'_, Message> {
             before,
             moved,
             drag,
+            is_tuning: false,
+            usual: 1.0,
         })
     }
 
@@ -280,12 +328,31 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Cover<'_, Message> {
         let letters = self.bar.as_ref().map_or(0, |bar| bar.label.len());
         let track = track(bounds, letters);
         let part = |at: Point| ((at.x - track.x) / track.width).clamp(0.0, 1.0);
+        let tuned = |at: Point| {
+            let line = loud(bounds)?.1?;
+            Some(((at.x - line.x) / line.width).clamp(0.0, 1.0))
+        };
+        if let Some(bar) = self.bar.as_ref().filter(|bar| bar.volume > 0.0 && !state.is_tuning) {
+            state.usual = bar.volume;
+        }
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let Some(at) = at else { return };
                 match self.spot(bounds, at) {
                     Some(Spot::Corner(index)) => shell.publish(self.corner[index].1.clone()),
                     Some(Spot::Bar) => state.drag = Some(part(at)),
+                    Some(Spot::Speaker) => {
+                        if let Some(bar) = &self.bar {
+                            let to = if bar.volume > 0.0 { 0.0 } else { state.usual };
+                            shell.publish((bar.on_volume)(to));
+                        }
+                    }
+                    Some(Spot::Loud) => {
+                        state.is_tuning = true;
+                        if let (Some(bar), Some(to)) = (&self.bar, tuned(at)) {
+                            shell.publish((bar.on_volume)(to));
+                        }
+                    }
                     Some(Spot::Middle) | None => shell.publish(self.on_press.clone()),
                 }
                 shell.request_redraw();
@@ -297,7 +364,18 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Cover<'_, Message> {
                     shell.request_redraw();
                 }
             }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.is_tuning => {
+                let to = cursor.position().and_then(tuned);
+                if let (Some(bar), Some(to)) = (&self.bar, to) {
+                    shell.publish((bar.on_volume)(to));
+                    shell.request_redraw();
+                }
+            }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                if std::mem::take(&mut state.is_tuning) {
+                    shell.capture_event();
+                    shell.request_redraw();
+                }
                 if let (Some(part), Some(bar)) = (state.drag.take(), &self.bar) {
                     shell.publish((bar.on_seek)(part));
                     shell.capture_event();
@@ -351,6 +429,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Cover<'_, Message> {
                 if let Some(bar) = &self.bar {
                     let part = state.drag.unwrap_or(bar.part);
                     line(renderer, theme, bounds, bar, (part, shown));
+                    sound(renderer, bounds, bar.volume, (shown, state.lit(Spot::Speaker)));
                 }
             }
             if let Some(note) = self.note {
@@ -422,9 +501,22 @@ fn line<Message>(
     let knob = Rectangle::new(at, Size::new(knob, knob));
     renderer.fill_quad(quad(knob, border::rounded(3.0)), accent.scale_alpha(shown));
     if bounds.width >= ROOMY {
-        let at = Point::new(strip.x + strip.width - 10.0, strip.center_y());
+        let at = Point::new(strip.x + strip.width - 10.0 - after(bounds), strip.center_y());
         write(renderer, &bar.label, LETTER, at, (text::Alignment::Right, shown), strip);
     }
+}
+
+fn sound(renderer: &mut Renderer, bounds: Rectangle, volume: f32, (shown, lit): (f32, f32)) {
+    let Some((speaker, line)) = loud(bounds) else { return };
+    let icon = if volume > 0.0 { Icon::Sound } else { Icon::SoundOff };
+    let picture = svg::Svg::new(icon.handle()).color(Color::WHITE);
+    renderer.draw_svg(picture.opacity(shown * (0.8 + 0.2 * lit)), speaker, bounds);
+    let Some(line) = line else { return };
+    let border = border::rounded(TRACK / 2.0);
+    let quad = |bounds| renderer::Quad { bounds, border, ..renderer::Quad::default() };
+    renderer.fill_quad(quad(line), Color::WHITE.scale_alpha(shown * 0.28));
+    let done = Rectangle { width: line.width * volume.clamp(0.0, 1.0), ..line };
+    renderer.fill_quad(quad(done), Color::WHITE.scale_alpha(shown));
 }
 
 fn write(

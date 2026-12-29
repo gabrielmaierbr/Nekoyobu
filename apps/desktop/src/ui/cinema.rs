@@ -45,6 +45,9 @@ impl<'a> CinemaView<'a> {
             part: state.position.as_secs_f32() / state.length.as_secs_f32().max(0.001),
             label: format!("{} / {}", clock(state.position), clock(state.length)),
             on_seek: Box::new(|part| send(CinemaMessage::GoTo(part))),
+            volume: f32::from(self.volume) / 100.0,
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            on_volume: Box::new(|part| send(CinemaMessage::Volume((part * 100.0).round() as u16))),
         });
         let is_paused = self.together.reel.paused;
         let icon = if is_paused { Icon::Play } else { Icon::Pause };

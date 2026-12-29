@@ -142,6 +142,7 @@ impl App {
                 }
             }
             CinemaMessage::Volume(volume) => {
+                self.settings.audio.film_volume = volume;
                 self.talk.chat.volume.0 = volume;
                 if let Some(showing) = &self.cinema.showing {
                     showing.set_volume(volume);

@@ -367,7 +367,7 @@ pub fn status<'a>(
 }
 
 /// Foi criado aqui e nunca funcionou em lugar nenhum: dá para hospedar sem haver dois iguais.
-fn can_host(saved: &SavedServer, live: &HubLive) -> bool {
+pub fn can_host(saved: &SavedServer, live: &HubLive) -> bool {
     let is_new = saved.address.is_empty() || saved.seen.is_empty();
     !saved.setup.is_empty() && !saved.here && is_new && live.state.phase != Phase::Open
 }

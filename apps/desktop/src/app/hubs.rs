@@ -1180,7 +1180,8 @@ impl App {
                 // Falta escolher onde ele fica.
                 let key = &self.settings.servers[index].key;
                 self.hubs.managing.open(key, Section::Overview);
-                return self.hub(HubMessage::Go(Some(HubPage::Manage(index))));
+                let there = self.hub(HubMessage::Go(Some(HubPage::Manage(index))));
+                return Task::batch([there, self.hub(HubMessage::Open(Some(HubDialog::Host)))]);
             }
             HubMessage::Address(address) => self.hubs.address = address,
             HubMessage::SaveAddress => {

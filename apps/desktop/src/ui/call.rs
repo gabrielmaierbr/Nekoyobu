@@ -775,9 +775,14 @@ impl<'a> CallView<'a> {
         let t = &self.t.room;
         let invite = self.snapshot.invite.as_ref();
         let code = invite.map_or_else(|| "…".to_owned(), ToString::to_string);
-        // Com vários endereços ele é longo, e não cabe inteiro. Quem o passa a alguém o copia.
-        let code = text(code).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
-        let code = container(code).padding([0, 12]).center_y(theme::CONTROL_SMALL).width(Fill);
+        // Ele é longo, e não cabe inteiro: ficam o começo e o fim. Quem o passa a alguém o copia.
+        let code = responsive(move |size| {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let letters = (size.width / LETTER).max(0.0) as usize;
+            let code = text(ends(&code, letters)).size(13).font(fonts::SEMIBOLD);
+            container(code.wrapping(text::Wrapping::None)).center_y(Fill).into()
+        });
+        let code = container(code).padding([0, 12]).height(theme::CONTROL_SMALL).width(Fill);
         let renew = tool(Icon::Refresh, Kind::Secondary).on_press(Message::RenewInvite);
         let copy = with_icon(
             if self.copied { Icon::Check } else { Icon::Copy },
@@ -1283,6 +1288,21 @@ impl<'a> CallView<'a> {
 }
 
 /// Mensagem que acabou de chegar, no canto, sem empurrar nada. Clicar abre o chat.
+/// Quanto ocupa a letra mais larga de um convite.
+const LETTER: f32 = 11.2;
+
+/// O começo e o fim, com reticências no meio, em até tantas letras.
+fn ends(code: &str, most: usize) -> String {
+    let count = code.chars().count();
+    if count <= most {
+        return code.to_owned();
+    }
+    let last = most.saturating_sub(1) / 3;
+    let first = most.saturating_sub(1 + last);
+    let start: String = code.chars().take(first).collect();
+    format!("{start}…{}", code.chars().skip(count - last).collect::<String>())
+}
+
 fn preview<'a>((who, words): (&'a str, &'a str)) -> Element<'a, Message> {
     let who = row![
         icons::icon(Icon::Chat, 14.0, |c| c.info),

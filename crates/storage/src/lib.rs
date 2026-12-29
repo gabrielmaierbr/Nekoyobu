@@ -199,6 +199,8 @@ pub struct Audio {
     pub threshold: Option<i16>,
     /// De 0 a 200, para tudo que vem da chamada.
     pub output_volume: u16,
+    /// De 0 a 100, para os vídeos e áudios do chat.
+    pub film_volume: u16,
     /// Permite passar de [`Audio::USUAL_LIMIT`].
     pub boost: bool,
     /// Volume de cada pessoa, pelo apelido. Só os diferentes de 100.
@@ -221,6 +223,7 @@ impl Default for Audio {
             reduce_noise: true,
             threshold: Some(Self::FIRST_THRESHOLD),
             output_volume: 100,
+            film_volume: 100,
             boost: false,
             people: BTreeMap::new(),
         }
@@ -261,6 +264,7 @@ impl Audio {
 
     fn fit(&mut self) {
         let limit = self.limit();
+        self.film_volume = self.film_volume.min(100);
         for volume in [&mut self.input_volume, &mut self.output_volume]
             .into_iter()
             .chain(self.people.values_mut())

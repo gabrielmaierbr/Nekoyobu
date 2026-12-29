@@ -8,8 +8,8 @@ use crate::block::{SAMPLE_RATE, samples_to_nanos};
 use crate::microphone::soften;
 
 const RATE: u64 = SAMPLE_RATE as u64;
-/// Um pouco mais do que se salva.
-const KEPT: Duration = Duration::from_secs(33);
+/// O que se salva começa em uma imagem completa, que pode ter vindo bem antes: um pouco mais do que isso.
+const KEPT: Duration = Duration::from_secs(63);
 /// Diferença entre o relógio e a contagem que ainda é só imprecisão, em amostras.
 const LOOSE: usize = 960;
 
@@ -162,6 +162,6 @@ mod tests {
         for step in 0..10_000_u64 {
             memory.hear(step * 10_000_000, &[0.0; SIDES]);
         }
-        assert!((3_290..=3_310).contains(&memory.heard.pieces.len()));
+        assert!((6_290..=6_310).contains(&memory.heard.pieces.len()));
     }
 }

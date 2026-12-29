@@ -597,6 +597,12 @@ impl<'a> HubView<'a> {
     /// Onde ele fica.
     fn connection(self, saved: &'a SavedServer, live: &'a HubLive) -> Element<'a, Message> {
         let t = &self.t.hub;
+        // Enquanto ele não existe em lugar nenhum, não há endereço nem o que levar para outro.
+        let is_blank = saved.folder.is_none() && saved.seen.is_empty();
+        if is_blank && super::hubs::can_host(saved, live) {
+            let content = column![head(Icon::Link, t.connection)];
+            return sheet(content.push(self.hosting(saved, live)).spacing(16)).into();
+        }
         let place = read_place(&self.hubs.address).filter(|place| *place != saved.address);
         let ready = place.map(|_| send(HubMessage::SaveAddress));
         let address = input(t.address_hint, &self.hubs.address, |it| send(HubMessage::Address(it)));

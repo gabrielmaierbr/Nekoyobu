@@ -437,6 +437,9 @@ impl<'a> Files<'a> {
             part: state.position.as_secs_f32() / state.length.as_secs_f32().max(0.001),
             label: format!("{} / {}", clock(state.position), clock(state.length)),
             on_seek: Box::new(|part| send(ChatMessage::GoTo(part))),
+            volume: f32::from(self.chat.volume.0) / 100.0,
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            on_volume: Box::new(|part| send(ChatMessage::Volume((part * 100.0).round() as u16))),
         });
         let is_playing = open.is_some_and(|state| !state.paused);
         let icon = if is_playing { Icon::Pause } else { Icon::Play };
