@@ -53,6 +53,9 @@ struct Load {
     over: Arc<Mutex<Option<bool>>>,
 }
 
+/// Uma versão pequena que chegou, ou não.
+type Came = (FileId, Option<Vec<u8>>);
+
 #[derive(Default)]
 pub struct Shelf {
     /// Só os arquivos, no formato que a conversa da chamada entende.
@@ -71,7 +74,7 @@ pub struct Shelf {
     smalls: HashMap<FileId, String>,
     coming: HashSet<FileId>,
     asking: HashSet<FileId>,
-    came: Arc<Mutex<Vec<(FileId, Option<Vec<u8>>)>>>,
+    came: Arc<Mutex<Vec<Came>>>,
     light: VecDeque<(FileId, Arc<[u8]>)>,
     /// Das que eu mandei daqui: a pequena de cada uma.
     pub made: Arc<Mutex<HashMap<String, String>>>,
