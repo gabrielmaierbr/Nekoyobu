@@ -3,6 +3,7 @@
 //! O wgpu entra em pânico quando não consegue memória, ou quando o Windows reinicia a placa. Aqui o
 //! pânico é contido, tudo o que a janela tem na placa é solto e, um pouco depois, criado de novo.
 use crate::graphics::compositor::Information;
+use crate::graphics::text::font_system;
 
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -61,15 +62,32 @@ pub fn pretend() {
 pub(crate) fn contain<T>(work: impl FnOnce() -> T) -> Option<T> {
     DRAWING.set(true);
     let result = catch_unwind(AssertUnwindSafe(|| {
-        assert!(
-            !PRETEND.swap(false, Ordering::Relaxed),
-            "wgpu error: Out of Memory (de teste)"
-        );
+        if PRETEND.swap(false, Ordering::Relaxed) {
+            // No pior momento: levando as letras à placa.
+            let _held = font_system().write();
+            panic!("wgpu error: Out of Memory (de teste)");
+        }
         work()
     }));
     DRAWING.set(false);
     if result.is_err() {
+        // Se foi ao levar as letras à placa, a trava delas ficou marcada, e o próximo texto fecharia o
+        // programa. As fontes em si estão inteiras: quem falhou foi a placa.
+        font_system().clear_poison();
         FALLS.with_borrow_mut(|falls| falls.push(Instant::now()));
     }
     result.ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fall_in_the_middle_of_a_text_does_not_hold_the_letters() {
+        pretend();
+        assert!(contain(|| ()).is_none());
+        assert!(font_system().read().is_ok() && font_system().write().is_ok());
+        assert_eq!(contain(|| 7), Some(7));
+    }
 }

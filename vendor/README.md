@@ -14,6 +14,10 @@ chegam sem parar. Com `SO_A_VISTA=1`, mede só a janela à vista.
 Também devolve à placa o que é das janelas que ninguém vê, quando o programa pede: `rescue::rest`.
 Voltam sozinhas ao aparecer.
 
+Quando a placa falha no meio de um texto, `rescue::contain` também solta a trava das fontes. Até a
+0.33.0 ela ficava marcada, e o texto seguinte fechava o programa. Para provar: `NEKO_FALHA=placa`, ou o
+teste em `src/rescue.rs`, com `cargo test -p iced_winit rescue`.
+
 `iced_wgpu` é a 0.14.0 do mesmo Iced, com a mesma licença, e estas mudanças: as imagens
 que ninguém desenha há uns segundos saem da placa mesmo sem chegar outra, e o espaço delas encolhe
 depois. Sem isto, as fotos de uma conversa já fechada ficavam na placa até o programa fechar.

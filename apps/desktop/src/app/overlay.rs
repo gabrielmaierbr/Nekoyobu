@@ -1,4 +1,4 @@
-//! Quem está falando, por cima do jogo. A janela só fica na tela enquanto alguém fala: no resto do
+//! Quem está falando, por cima do jogo, ou de qualquer programa para quem quer. A janela só fica na tela enquanto alguém fala: no resto do
 //! tempo o jogo desenha direto no monitor, como se ela não existisse.
 
 use std::time::{Duration, Instant};
@@ -21,6 +21,8 @@ pub enum OverlayMessage {
     /// A janela abriu, com este identificador do sistema.
     Ready(window::Id, u64),
     Enable(bool),
+    /// Também sem jogo nenhum.
+    Always(bool),
     Corner(Corner),
     /// Em porcentagem.
     Opacity(u8),
@@ -56,7 +58,7 @@ impl Overlay {
         }
     }
 
-    /// Acaba junto com a chamada ou com o jogo.
+    /// Acaba junto com a chamada, ou com o jogo se for só para ele.
     pub fn close(&mut self) -> Task<Message> {
         let window = self.window;
         *self = Self::default();
@@ -65,7 +67,7 @@ impl Overlay {
 }
 
 impl App {
-    /// Há uma chamada e um jogo, e a pessoa quer ver quem fala.
+    /// Há uma chamada, e a pessoa quer ver quem fala.
     pub(super) fn wants_overlay(&self) -> bool {
         self.settings.interface.overlay && matches!(self.stage, Stage::Call(_))
     }
@@ -75,9 +77,10 @@ impl App {
             SourceId::Window(window) => Some(window),
             _ => None,
         });
-        let Some(game) = game.filter(|_| self.wants_overlay()) else {
+        let is_always = self.settings.interface.overlay_always;
+        if !self.wants_overlay() || (game.is_none() && !is_always) {
             return self.overlay.close();
-        };
+        }
         let Some(id) = self.overlay.window else {
             let (id, opening) = window::open(overlay_settings(overlay::size(1)));
             self.overlay.window = Some(id);
@@ -87,8 +90,12 @@ impl App {
         };
         let speaking = self.talkers();
         self.overlay.hear(&speaking, Instant::now());
-        let front = nekoyobu_window::in_front(game).filter(|_| !self.overlay.talked.is_empty());
-        let (Some(front), Some(handle)) = (front, self.overlay.handle) else {
+        let place = || {
+            let front = game.and_then(nekoyobu_window::in_front);
+            front.or_else(|| is_always.then(|| nekoyobu_window::desktop(self.shown_monitor()))?)
+        };
+        let place = (!self.overlay.talked.is_empty()).then(place).flatten();
+        let (Some(place), Some(handle)) = (place, self.overlay.handle) else {
             self.overlay.hide();
             return Task::none();
         };
@@ -100,9 +107,15 @@ impl App {
         }
         let interface = &self.settings.interface;
         let corner = Corner::from_code(&interface.overlay_corner);
-        nekoyobu_window::hover(handle, front, corner, interface.overlay_opacity);
+        nekoyobu_window::hover(handle, place, corner, interface.overlay_opacity);
         self.overlay.is_shown = true;
         Task::none()
+    }
+
+    /// O monitor que compartilho: é para ele que estou olhando em uma apresentação.
+    fn shown_monitor(&self) -> Option<[i32; 4]> {
+        let Stage::Call(call) = &self.stage else { return None };
+        nekoyobu_video::place_of(call.sharing()?.choice.source.id)
     }
 
     /// Quem fala neste instante, eu também. Quem silenciei não aparece.
@@ -141,6 +154,7 @@ impl App {
                 return;
             }
             OverlayMessage::Enable(on) => interface.overlay = on,
+            OverlayMessage::Always(on) => interface.overlay_always = on,
             OverlayMessage::Corner(corner) => {
                 corner.code().clone_into(&mut interface.overlay_corner)
             }
@@ -175,6 +189,10 @@ mod tests {
         let _ = ana.update(Message::Game(super::super::GameMessage::Found(None)));
         assert!(!shows(&mut ana));
         ana.moods_play_for_test("Counter-Strike 2", 60);
+        assert!(shows(&mut ana));
+        // Quem quer sempre a tem sem jogo nenhum.
+        let _ = ana.update(Message::Game(super::super::GameMessage::Found(None)));
+        let _ = ana.update(Message::Overlay(OverlayMessage::Always(true)));
         assert!(shows(&mut ana));
         let id = ana.overlay.window.unwrap();
         let _ = ana.update(Message::Overlay(OverlayMessage::Ready(id, 1)));

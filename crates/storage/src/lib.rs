@@ -79,6 +79,8 @@ pub struct Interface {
     pub mood_until: Option<u64>,
     /// Mostrar quem fala por cima do jogo, em que canto dele e com quanta opacidade, em porcentagem.
     pub overlay: bool,
+    /// E também sem jogo nenhum, por cima de qualquer programa.
+    pub overlay_always: bool,
     pub overlay_corner: String,
     pub overlay_opacity: u8,
     /// A frase do perfil. Vazia, não há.
@@ -167,6 +169,7 @@ impl Default for Interface {
             mood: String::new(),
             mood_until: None,
             overlay: false,
+            overlay_always: false,
             overlay_corner: "cima-esquerda".into(),
             overlay_opacity: 70,
             phrase: String::new(),
@@ -1431,6 +1434,7 @@ mod tests {
                 mood: "ocupado".into(),
                 mood_until: Some(1_800_000_000),
                 overlay: true,
+                overlay_always: true,
                 overlay_corner: "baixo-direita".into(),
                 overlay_opacity: 45,
                 phrase: "Já volto “rápido”".into(),

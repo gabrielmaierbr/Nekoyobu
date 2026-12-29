@@ -550,6 +550,8 @@ pub struct OverlayTexts {
     pub top_right: &'static str,
     pub bottom_left: &'static str,
     pub bottom_right: &'static str,
+    pub always: &'static str,
+    pub always_hint: &'static str,
 }
 
 /// Compartilhar a tela e assistir às dos outros.

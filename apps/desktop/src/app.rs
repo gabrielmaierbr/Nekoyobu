@@ -5280,7 +5280,8 @@ impl App {
                 computers: &self.computers.shown,
                 overlay: self.settings.interface.overlay.then(|| {
                     let it = &self.settings.interface;
-                    (nekoyobu_window::Corner::from_code(&it.overlay_corner), it.overlay_opacity)
+                    let corner = nekoyobu_window::Corner::from_code(&it.overlay_corner);
+                    (corner, it.overlay_opacity, it.overlay_always)
                 }),
                 cards: &self.cards,
                 tallest: self.tallest,

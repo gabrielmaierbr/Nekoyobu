@@ -6591,7 +6591,7 @@ fn photos() {
     let asked = crate::app::Computers { waiting: Some(waiting), ..main.clone() };
     photo("computadores-codigo-novo", true, TALL, of(pt, &asked).view());
     photo("computadores-outro-es", false, TALL, of(es, &guest).view());
-    let over = Some((nekoyobu_window::Corner::TopRight, 70));
+    let over = Some((nekoyobu_window::Corner::TopRight, 70, true));
     for (name, t, size) in [
         ("pref-overlay", pt, USUAL),
         ("pref-overlay-larga-en", en, WIDE),

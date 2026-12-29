@@ -87,7 +87,7 @@ mod instance;
 pub use instance::{Instance, only};
 pub mod music;
 mod overlay;
-pub use overlay::{Corner, hover, in_front, vanish};
+pub use overlay::{Area, Corner, desktop, hover, in_front, vanish};
 mod startup;
 pub use startup::{HIDDEN, follow_folder, start_with_system, starts_with_system};
 #[cfg(target_os = "linux")]
