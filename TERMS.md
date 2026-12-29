@@ -4,13 +4,16 @@ Valem desde 23 de dezembro de 2026, para a versão 0.10.0 ou mais nova. Última 
 
 O Nekoyobu é um programa gratuito e de código aberto, sem fins comerciais, para conversar por voz, tela e câmera com quem você conhece.
 
+**Ao usar o Nekoyobu, você aceita estes termos.** Cada comunidade pode ter regras adicionais, desde que respeite as regras gerais.
+
 ## O que você aceita ao usar
 
 1. **Nada ilegal.** Não use o programa para crimes, ameaças, assédio, golpes, invasão de privacidade nem para material de abuso ou exploração de crianças e adolescentes.
-2. **Você responde pelo que faz.** Quem escreve, mostra ou envia algo é o responsável por isso.
+2. **Você responde pelo que guarda e compartilha,** incluindo ameaças, assédio, conteúdo impróprio e violações de direitos autorais. O autor do programa não se responsabiliza por essas ações.
 3. **Respeite os outros.** Não grave nem divulgue a voz, a imagem ou as mensagens de alguém sem poder fazer isso.
 4. **Obras dos outros.** Só transmita, assista junto, envie ou use como som, sticker ou imagem aquilo que você tem o direito de usar. Ter um arquivo, ou pagar por um serviço, não dá sempre o direito de mostrá-lo a outras pessoas.
-5. **Idade.** Menores de 18 anos só podem usar com autorização e acompanhamento de um responsável.
+5. **Idade.** Menores de 18 anos precisam da autorização dos pais ou responsáveis, e do acompanhamento deles. Um servidor ou canal marcado como **+18** é só para adultos, e quem confirma a idade responde por ela.
+6. **Ligações diretas.** Fora de um servidor na internet, voz, tela e câmera vão direto de um computador para o outro. Seus amigos e quem está na sala podem ver o seu IP.
 
 ## O papel do autor
 
@@ -42,7 +45,7 @@ O autor do projeto não recebe nem consegue ler nada disso. Veja a [política de
 
 ## Se você hospeda um servidor de grupo
 
-Em uma máquina alugada ou no seu computador, o que fica guardado nele está com você, e não com o autor do programa. Cabe a você decidir quem entra, apagar o que for ilegal e responder às autoridades.
+Em servidores próprios (self-hosted), **quem hospeda o servidor é totalmente responsável** pelo conteúdo armazenado ou compartilhado nele, em uma máquina alugada ou no seu computador. O que fica guardado está com você, e não com o autor do programa. Cabe a você decidir quem entra, marcar como **+18** o que for impróprio para menores, apagar o que for ilegal e responder às autoridades.
 
 ## Sem garantia
 

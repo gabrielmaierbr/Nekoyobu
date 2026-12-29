@@ -45,6 +45,10 @@ Grátis, sem cadastro e de código aberto.
     <td>Imagens, vídeos, links e arquivos de qualquer tamanho, com pausa e retomada.</td>
   </tr>
   <tr>
+    <td><b>Rádio</b></td>
+    <td>Peça músicas no chat e ouçam juntos, com a letra. Quem liga precisa do Windows. Quem ouve, não.</td>
+  </tr>
+  <tr>
     <td><b>Servidor&nbsp;do&nbsp;grupo</b></td>
     <td>Opcional. Canais, cargos, histórico, busca e <a href="BOTS.md">bots</a>, no seu computador ou em uma VPS. <a href="apps/server/docker/LEIA-ME.txt">Como hospedar</a>.</td>
   </tr>
