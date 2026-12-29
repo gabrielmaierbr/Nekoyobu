@@ -131,6 +131,16 @@ pub fn bubble<'a>(
     when: Option<String>,
     widest: f32,
 ) -> Element<'a, Message> {
+    let inside = inside_of(inside, when, widest);
+    inside.style(theme::bubble(whose, is_mine, is_last)).into()
+}
+
+/// O que há em um balão, com a hora, sem a forma dele.
+pub fn inside_of<'a>(
+    inside: impl Into<Element<'a, Message>>,
+    when: Option<String>,
+    widest: f32,
+) -> iced::widget::Container<'a, Message> {
     let inside: Element<'a, Message> = match when {
         Some(when) => {
             let when = caption(when).wrapping(text::Wrapping::None);
@@ -140,8 +150,7 @@ pub fn bubble<'a>(
         }
         None => inside.into(),
     };
-    let inside = container(inside).padding([8, 14]).max_width(widest);
-    inside.style(theme::bubble(whose, is_mine, is_last)).into()
+    container(inside).padding(super::choose::INSIDE).max_width(widest)
 }
 
 fn send(message: ChatMessage) -> Message {
@@ -471,7 +480,12 @@ impl<'a> ChatView<'a> {
 
         let is_alone = self.snapshot.people.is_empty();
         let later = self.later.filter(|_| is_alone);
-        let ready = self.chat.ready(self.snapshot).or_else(|| later.and(self.chat.for_later()));
+        // Para um amigo que não está, só o que pode esperar por ele. Na sala, sozinho também se escreve.
+        let is_waiting = is_alone && self.friend.is_some();
+        let ready = match is_waiting {
+            true => later.and(self.chat.for_later()),
+            false => self.chat.ready(self.snapshot),
+        };
         let ready = ready.map(|_| send(ChatMessage::Send));
         let hint = match (self.friend, self.is_large) {
             (Some(name), true) => (t.hint_to)(&widgets::shorten(name, 24)),
@@ -479,14 +493,15 @@ impl<'a> ChatView<'a> {
         };
         let id = if self.friend.is_some() { TO_FRIEND } else { FIELD };
         let field = self.field(id, hint, ready.clone(), None);
-        let go = self.go(ready, !is_alone);
+        let go = self.go(ready, !is_waiting);
         let warning = match self.chat.lost_recipient(self.snapshot) {
             _ if self.friend.is_some() => None,
             Some(name) => Some((t.recipient_left)(name)),
             None if self.snapshot.people.is_empty() => Some(t.alone.to_owned()),
             None => None,
         };
-        let warning = warning.map(|words| caption(words).style(theme::tinted(|c| c.warning)));
+        let color: theme::Pick = if is_alone { |c| c.secondary } else { |c| c.warning };
+        let warning = warning.map(|words| caption(words).style(theme::tinted(color)));
         let note = later.zip(self.friend).map(|(words, name)| caption(words(name)));
         let files = (!self.chat.files.is_empty()).then(|| self.attachments(room));
         let to = row![caption(t.to), to].spacing(8).align_y(Center);

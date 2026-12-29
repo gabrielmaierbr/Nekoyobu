@@ -15,6 +15,7 @@ use super::button::{Button, button, mark};
 use super::call::hinted;
 use super::carry as seats;
 use super::chat::ChatView;
+use super::choose::{self, Pick as Choice};
 use super::dialog;
 use super::home::Home;
 use super::icons::Icon;
@@ -709,7 +710,9 @@ impl<'a> HubView<'a> {
         let stop = small(self.t.actions.cancel, Kind::Secondary, theme::MEDIUM);
         let stop = stop.on_press(send(HubMessage::StopPicking));
         let ask = send(HubMessage::Open(Some(HubDialog::DeletePicked)));
-        let delete = small(t.drop_picked, Kind::Danger, theme::MEDIUM);
+        let size = (theme::MEDIUM, theme::CONTROL_SMALL);
+        let delete =
+            super::widgets::with_icon(Icon::Trash, t.drop_picked, (12.0, 7.0), Kind::Danger, size);
         let delete = delete.on_press_maybe((count > 0).then_some(ask));
         let line = row![words, stop, delete].spacing(8).align_y(Center);
         container(container(line).padding([8, 12]).width(Fill).style(theme::writer))
@@ -1596,12 +1599,28 @@ impl<'a> HubView<'a> {
                 .interaction(iced::mouse::Interaction::Pointer);
             Element::from(words).map(move |message| to_other(Other::Hub(key), message))
         });
+        // Escolhendo o que apagar. Só com um balão, é ele que recua. Com anexos ou uma enquete, o
+        // contorno vai em volta de tudo.
+        let picked = live.picked.as_ref().filter(|_| channel.is_none());
+        let picking = picked.map(|picked| Choice {
+            can: self.can_drop(live, said),
+            is_in: picked.contains(&said.id),
+            is_first: picked.len() == 1,
+            is_mine,
+        });
+        let is_plain = poll.is_none() && line.is_none_or(|line| line.files.is_empty());
         let (quoted, kept) = (self.quoted(live, said), self.whose(live, said));
         let has_bubble = words.is_some() || quoted.is_some() || kept.is_some();
         let spoken = has_bubble.then(|| {
             let inside = column![].push(quoted).push(kept).push(words).spacing(5);
             let when = (is_mine && turn.is_last).then(|| moment.clone());
-            chat::bubble(inside, whose, (is_mine, turn.is_last), when, turn.widest)
+            match picking.filter(|_| is_plain) {
+                Some(pick) => {
+                    let inside = chat::inside_of(inside, when, turn.widest);
+                    choose::bubble(inside, (whose, turn.is_last), pick)
+                }
+                None => chat::bubble(inside, whose, (is_mine, turn.is_last), when, turn.widest),
+            }
         });
         let files = line.zip(key).filter(|(line, _)| !line.files.is_empty());
         let files = files.map(|(line, key)| {
@@ -1612,10 +1631,20 @@ impl<'a> HubView<'a> {
             files.map(move |message| to_other(Other::Hub(key), message))
         });
         let side = if is_mine { iced::Alignment::End } else { iced::Alignment::Start };
-        let body = column![].push(spoken).push(files).push(poll).push(self.reactions(live, said));
+        let body = column![].push(spoken).push(files).push(poll);
+        let body: Element<'a, Message> = match picking.filter(|_| !is_plain) {
+            Some(pick) => choose::whole(body.spacing(chat::NEAR).align_x(side), pick),
+            None => body.spacing(chat::NEAR).align_x(side).into(),
+        };
+        let body = column![body].push(self.reactions(live, said));
         let body = body.spacing(chat::NEAR).align_x(side);
         let body = if is_mine { row![].push(marks).push(body) } else { row![body].push(marks) };
-        let body = speech(body.spacing(6).align_y(Center), self.acts(live, said.id), is_mine);
+        let body = body.spacing(6).align_y(Center);
+        let body: Element<'a, Message> = match (picking.is_some(), is_mine) {
+            (true, true) => container(body).align_right(Fill).into(),
+            (true, false) => body.into(),
+            _ => speech(body, self.acts(live, said.id), is_mine),
+        };
         let content = column![].push(head).push(body).spacing(5);
         let line = if is_mine {
             container(content)
@@ -1628,26 +1657,9 @@ impl<'a> HubView<'a> {
             container(row![face, content].spacing(10))
         };
         let line = line.width(Fill);
-        if let Some(picked) = live.picked.as_ref().filter(|_| channel.is_none()) {
-            // A linha inteira escolhe, e nada dentro dela responde.
+        if picking.is_some() {
             let can = self.can_drop(live, said);
-            let is_in = picked.contains(&said.id);
-            let sign =
-                container(is_in.then(|| super::icons::icon(Icon::Check, 12.0, |c| c.on_accent)));
-            let sign = sign.center(20).style(theme::pick(is_in));
-            let sign = container(can.then_some(sign)).width(20);
-            let line = row![sign, line].spacing(10).padding([4, 6]).align_y(Center);
-            let over = container(space()).width(Fill).height(Fill);
-            let over = over.style(theme::picked(is_in));
-            // Por cima, o mouse não chega aos links nem às imagens.
-            let over: Element<'a, Message> = if can {
-                let over = iced::widget::mouse_area(over).on_press(send(HubMessage::Pick(said.id)));
-                over.interaction(iced::mouse::Interaction::Pointer).into()
-            } else {
-                iced::widget::opaque(over)
-            };
-            let line = iced::widget::stack![line, over];
-            return line.into();
+            return choose::line(line, can.then(|| send(HubMessage::Pick(said.id))));
         }
         menu::spot(line, Target::Post(said.id))
     }

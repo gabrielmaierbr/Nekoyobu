@@ -45,6 +45,11 @@ pub const fn pick(_: bool) -> crate::Result<Option<SourceId>> {
     Ok(None)
 }
 
+/// A altura do maior monitor. Mais que isto não há o que mostrar.
+pub fn tallest() -> Option<u32> {
+    monitors().iter().map(|it| it.size.1).max()
+}
+
 fn monitors() -> Vec<Source> {
     let primary = Monitor::primary().map(|monitor| monitor.as_raw_hmonitor() as isize).ok();
     let mut monitors: Vec<_> = Monitor::enumerate()

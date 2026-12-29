@@ -584,25 +584,6 @@ pub fn writer(theme: &Theme) -> container::Style {
     container::Style { border, ..container::background(c.surface) }
 }
 
-/// O quadradinho de uma mensagem que dá para escolher.
-pub fn pick(is_in: bool) -> impl Fn(&Theme) -> container::Style {
-    move |theme| {
-        let c = colors(theme);
-        let (fill, edge) = if is_in { (c.accent, c.accent) } else { (c.inset, c.strong_edge) };
-        let border = border::rounded(SMALL_RADIUS).width(1).color(edge);
-        container::Style { border, ..container::background(fill) }
-    }
-}
-
-/// Por cima da linha escolhida.
-pub fn picked(is_in: bool) -> impl Fn(&Theme) -> container::Style {
-    move |theme| {
-        let fill = colors(theme).accent.scale_alpha(if is_in { 0.1 } else { 0.0 });
-        let border = border::rounded(SMALL_RADIUS);
-        container::Style { border, ..container::background(fill) }
-    }
-}
-
 /// O texto dentro dele, sem contorno próprio.
 pub fn bare(
     theme: &Theme,

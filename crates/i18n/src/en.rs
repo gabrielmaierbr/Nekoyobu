@@ -234,6 +234,7 @@ pub(crate) static TEXTS: Texts = Texts {
         silent_text: "You cannot hear anyone. Others can still hear you.",
         choose_other: "Choose another",
         locked_hint: "Unmute all audio to use the microphone again.",
+        renewed: "New invite. The old one no longer opens the room.",
     },
     end: EndTexts {
         closed: "The host closed the room.",
@@ -631,7 +632,7 @@ pub(crate) static TEXTS: Texts = Texts {
         link_hint: "Click copies the link. Ctrl + click opens it in the browser.",
         not_delivered: |a0| format!("Not delivered to {a0} yet"),
         recipient_left: |a0| format!("{a0} left. Choose who to send to."),
-        alone: "No one in the room to read it yet.",
+        alone: "You are alone in the room. People who join later won't see earlier messages.",
         style: "Text style",
         bold: "Bold",
         italic: "Italic",
@@ -1138,6 +1139,7 @@ pub(crate) static TEXTS: Texts = Texts {
         delete_many: |a0| format!("Delete {a0} messages?"),
         delete_many_text: "They are removed for everyone and cannot be recovered.",
         drop_picked: "Delete",
+        show_call: "Show",
     },
     justice: JusticeTexts {
         punish: "Punish…",

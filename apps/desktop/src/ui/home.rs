@@ -648,7 +648,7 @@ impl<'a> Home<'a> {
             let icon = icons::icon(Icon::Sound, 18.0, |c| c.success);
             (container(icon).center(LARGE).into(), room, time)
         };
-        let press = (self.t.hub.back_to_call, Message::PlaceCall(CallPlace::Large));
+        let press = (self.t.hub.show_call, Message::PlaceCall(CallPlace::Large));
         let glimpse = mini.place.and_then(|(index, voice)| {
             let live = self.hubs.lives.get(index)?;
             self.glimpse(live, live.state.voices.iter().find(|it| it.id == voice)?)

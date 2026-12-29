@@ -35,6 +35,11 @@ pub fn list() -> Vec<Source> {
     picks().iter().rev().map(|pick| pick.source.clone()).collect()
 }
 
+/// O sistema só conta de um monitor depois de a pessoa o escolher.
+pub const fn tallest() -> Option<u32> {
+    None
+}
+
 /// Abre a janela do sistema para escolher uma tela, ou uma janela. `None` se a pessoa desistir.
 ///
 /// Demora o quanto ela demorar: chame fora da thread da janela.

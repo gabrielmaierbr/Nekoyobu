@@ -450,6 +450,14 @@ impl<'a> CallView<'a> {
                 let person = self.who(id)?;
                 (person.name.clone(), self.safety_options(person).into())
             }
+            Target::Invite => {
+                let t = &self.t.room;
+                let has_one = self.snapshot.invite.is_some();
+                let copy = has_one.then(|| Item::Action(t.copy, Message::CopyInvite));
+                let renew = self.role().can(Action::RenewInvite);
+                let renew = renew.then(|| Item::Action(t.renew, Message::RenewInvite));
+                (t.invite.to_owned(), copy.into_iter().chain(renew).collect())
+            }
             // Quem mostra é a lista deles.
             Target::Friend(_)
             | Target::Quiet(_)
@@ -686,7 +694,15 @@ impl<'a> CallView<'a> {
             Kind::Secondary,
             (theme::SMALL, theme::CONTROL_SMALL),
         );
-        let copy = self.server.is_none().then(|| copy.on_press(Message::CopyInvite));
+        // Quem pode trocar o convite escolhe entre isso e copiar, mesmo com gente na sala.
+        let copy = self.server.is_none().then(|| -> Element<'a, Message> {
+            if !self.role().can(Action::RenewInvite) {
+                return copy.on_press(Message::CopyInvite).into();
+            }
+            let target = Target::Invite;
+            let open = Message::Menu(Some(menu::Menu { target, at: None }));
+            menu::opener(copy.on_press(open), target)
+        });
         let is_roomy = size.width >= ROOMY;
         let side = |icon, label: &'a str, count, side| {
             let kind = if self.side == Some(side) { Kind::Selected } else { Kind::Secondary };

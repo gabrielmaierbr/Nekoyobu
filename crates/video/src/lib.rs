@@ -52,7 +52,7 @@ pub use player::Player;
 #[cfg(windows)]
 pub use publisher::{Publisher, cards, playable, preferred_adapter, settle};
 #[cfg(windows)]
-pub use sources::{list, measure, pick, preview};
+pub use sources::{list, measure, pick, preview, tallest};
 #[cfg(windows)]
 pub use texture::{adapter, import, refresh};
 #[cfg(windows)]
@@ -63,7 +63,7 @@ mod linux;
 #[cfg(not(windows))]
 pub use linux::{
     Camera, Player, Publisher, Viewer, adapter, cameras, cards, import, list, measure, pick,
-    playable, preferred_adapter, preview, refresh, settle,
+    playable, preferred_adapter, preview, refresh, settle, tallest,
 };
 
 pub use codec::{

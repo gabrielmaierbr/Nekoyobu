@@ -21,7 +21,7 @@ mod viewer;
 use crate::{Codec, Preview, Source};
 
 pub use camera::{Camera, cameras};
-pub use picks::{list, measure, pick};
+pub use picks::{list, measure, pick, tallest};
 pub use picture::{SharedTexture, import, refresh};
 pub use player::Player;
 pub use publisher::Publisher;

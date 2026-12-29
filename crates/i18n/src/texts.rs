@@ -263,6 +263,7 @@ pub struct RoomTexts {
     pub silent_text: &'static str,
     pub choose_other: &'static str,
     pub locked_hint: &'static str,
+    pub renewed: &'static str,
 }
 
 /// Por que a chamada acabou.
@@ -1203,6 +1204,7 @@ pub struct HubTexts {
     pub delete_many: fn(&str) -> String,
     pub delete_many_text: &'static str,
     pub drop_picked: &'static str,
+    pub show_call: &'static str,
 }
 
 /// As regras de um servidor, e as punições.

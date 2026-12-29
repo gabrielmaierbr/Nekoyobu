@@ -28,7 +28,8 @@ pub struct Place {
     /// O canal aberto nele.
     channel: Option<i64>,
     friends: bool,
-    call: CallPlace,
+    /// Onde a chamada aparece. `None` fora de uma.
+    call: Option<CallPlace>,
 }
 
 impl PartialEq for Place {
@@ -61,6 +62,30 @@ pub struct Trail {
 }
 
 impl Trail {
+    /// Entrei em uma chamada: por onde andei antes continua lá, agora com ela no canto. A tela de
+    /// conferir o som não volta: já passou.
+    fn enter_call(&mut self) {
+        self.keep(|place| {
+            place.call = Some(CallPlace::Small);
+            place.lobby.is_none()
+        });
+    }
+
+    /// Saí dela. Voltar não entra de novo.
+    fn leave_call(&mut self) {
+        self.keep(|place| {
+            let was_there = place.call.take() == Some(CallPlace::Large);
+            !was_there && place.lobby.is_none()
+        });
+    }
+
+    fn keep(&mut self, mut change: impl FnMut(&mut Place) -> bool) {
+        for all in [&mut self.past, &mut self.future] {
+            all.retain_mut(&mut change);
+            all.dedup_by(|a, b| a == b);
+        }
+    }
+
     /// Os servidores mudaram de lugar na lista: os passos dados seguem com eles.
     pub fn shuffle(&mut self, moved: impl Fn(HubPage) -> HubPage) {
         for place in self.past.iter_mut().chain(&mut self.future) {
@@ -89,17 +114,32 @@ impl App {
                 _ => None,
             },
             friends: self.hubs.friends,
-            call: self.call_place,
+            call: matches!(self.stage, Stage::Call(_)).then_some(self.call_place),
         }
     }
 
     /// Anota o passo dado desde `before`. Voltar a um lugar por qualquer botão é voltar: o caminho
     /// não dá voltas.
-    pub(super) fn track(&mut self, before: Place, was_in_call: bool) {
-        // Entrar em uma sala e sair dela não se desfaz com o mouse.
-        if was_in_call != matches!(self.stage, Stage::Call(_)) {
-            self.trail = Trail::default();
+    pub(super) fn track(&mut self, mut before: Place, was_in_call: bool) {
+        // Sair de uma chamada, ou entrar nela, não se desfaz com o mouse. As telas, sim.
+        let is_in_call = matches!(self.stage, Stage::Call(_));
+        if was_in_call && !is_in_call {
+            self.trail.leave_call();
+            let now = self.place();
+            // Onde já estou não é um passo.
+            for all in [&mut self.trail.past, &mut self.trail.future] {
+                while all.last() == Some(&now) {
+                    all.pop();
+                }
+            }
             return;
+        }
+        if is_in_call && !was_in_call {
+            self.trail.enter_call();
+            before.call = Some(CallPlace::Small);
+            if before.lobby.take().is_some() {
+                return;
+            }
         }
         let now = self.place();
         if now == before {
@@ -242,7 +282,7 @@ impl App {
         if let Some(id) = place.channel.filter(|id| self.place().channel != Some(*id)) {
             tasks.push(self.hub(HubMessage::Channel(id)));
         }
-        self.call_place = place.call;
+        self.call_place = place.call.unwrap_or_default();
         self.side = place.side;
         self.hubs.friends = place.friends;
         if self.side == Some(Side::Chat) {
@@ -337,6 +377,39 @@ mod tests {
             say(&mut app, back());
             assert!(app.gate.is_some());
         }
+    }
+
+    /// A chamada também é uma tela: entrar nela, voltar ao que se via e avançar para ela, sem sair.
+    #[test]
+    fn the_call_is_one_of_the_steps() {
+        let mut app = app("Ana");
+        app.settings.interface.skip_lobby = true;
+        let go = |app: &mut App, forward| {
+            let _ = app.handle(Message::Go(forward));
+            (matches!(app.stage, Stage::Call(_)), app.call_place, app.tab)
+        };
+        let _ = app.handle(Message::OpenSettings);
+        let _ = app.handle(Message::CloseSettings);
+        let _ = app.handle(Message::PrepareRoom);
+        let (large, small) = (CallPlace::Large, CallPlace::Small);
+        assert_eq!(app.place().call, Some(large));
+        assert_eq!(go(&mut app, false), (true, small, None), "a tela de antes, na chamada");
+        assert_eq!(go(&mut app, true), (true, large, None), "e ela de volta");
+        // Reduzida pela própria pessoa, vale o mesmo.
+        let _ = app.handle(Message::PlaceCall(small));
+        assert_eq!(go(&mut app, true), (true, large, None));
+        let _ = app.handle(Message::OpenSettings);
+        assert!(app.tab.is_some());
+        assert_eq!(go(&mut app, false), (true, large, None));
+        for _ in 0..4 {
+            assert!(go(&mut app, false).0, "voltar nunca sai dela");
+        }
+        // Fora dela, ela não é mais um lugar.
+        let _ = app.handle(Message::Leave);
+        for forward in [true, true, true, false, false, false] {
+            assert!(!go(&mut app, forward).0);
+        }
+        assert!(app.trail.past.iter().chain(&app.trail.future).all(|it| it.call.is_none()));
     }
 
     #[test]

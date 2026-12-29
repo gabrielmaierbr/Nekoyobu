@@ -343,12 +343,24 @@ pub fn height_name(t: &Texts, height: u32) -> String {
     }
 }
 
-/// Resolução e taxa de quadros, iguais aqui e em Preferências.
-pub fn quality<'a>(t: &'a Texts, video: &Video) -> Element<'a, Message> {
-    let heights = Video::HEIGHTS.map(|height| (height, height_name(t, height)));
+/// O que vale do que foi escolhido, em um monitor desta altura: a imagem nunca aumenta.
+pub fn within(height: u32, most: Option<u32>) -> u32 {
+    let fits = |it: &u32| most.is_none_or(|most| *it <= most);
+    if height == 0 || fits(&height) {
+        return height;
+    }
+    Video::HEIGHTS.into_iter().filter(|it| *it > 0 && fits(it)).max().unwrap_or(0)
+}
+
+/// Resolução e taxa de quadros, iguais aqui e em Preferências. `most`: a altura do monitor. Um tamanho
+/// maior que ele não se oferece.
+pub fn quality<'a>(t: &'a Texts, video: &Video, most: Option<u32>) -> Element<'a, Message> {
+    let heights = Video::HEIGHTS.into_iter().filter(|it| within(*it, most) == *it);
+    let heights = heights.map(|height| (height, height_name(t, height)));
+    let height = within(video.height, most);
     let rates = Video::RATES.map(|rate| (rate, format!("{rate} FPS")));
     row![
-        named(t.share.resolution, heights, &video.height, ShareMessage::Height),
+        named(t.share.resolution, heights, &height, ShareMessage::Height),
         named(t.share.rate, rates, &video.fps, ShareMessage::Rate),
     ]
     .spacing(12)
@@ -389,6 +401,8 @@ pub struct Share<'a> {
     pub page: &'a Page,
     pub video: &'a Video,
     pub cards: &'a [String],
+    /// A altura do maior monitor.
+    pub tallest: Option<u32>,
     /// Já está compartilhando.
     pub live: bool,
     /// Outras pessoas na sala.
@@ -720,11 +734,18 @@ impl<'a> Share<'a> {
         row![icon, super::widgets::level(words)].spacing(10).align_y(Center).into()
     }
 
+    /// A altura do monitor escolhido. De uma janela, a do maior: ela pode ir para ele.
+    fn most(self) -> Option<u32> {
+        let chosen = self.page.chosen().map(|it| &it.source);
+        let monitor = chosen.filter(|it| matches!(it.id, SourceId::Monitor(_)));
+        monitor.map(|it| it.size.1).filter(|it| *it > 0).or(self.tallest)
+    }
+
     /// O som, a qualidade e o que o servidor mostra.
     fn right(self) -> Element<'a, Message> {
         let quality = column![
             Self::heading(Icon::Sliders, self.t.share.quality),
-            quality(self.t, self.video),
+            quality(self.t, self.video, self.most()),
             bitrate(self.t, self.video),
             encoder(self.t, self.video, self.cards),
         ];
@@ -777,8 +798,9 @@ impl<'a> Share<'a> {
             SoundChoice::Computer => t.sound_all,
             SoundChoice::Programs => t.sound_pick,
         };
-        let height = height_name(self.t, video.height);
-        let height = if video.height == 0 { height } else { (t.up_to)(&height) };
+        let shown = within(video.height, self.most());
+        let height = height_name(self.t, shown);
+        let height = if shown == 0 { height } else { (t.up_to)(&height) };
         let detail = format!("{sound} · {height} · {} FPS", video.fps);
         let one = |words: text::Text<'a, iced::Theme>| words.wrapping(text::Wrapping::None);
         let words = column![one(text(name).size(14).font(fonts::BOLD)), one(caption(detail))];

@@ -33,12 +33,11 @@ pub fn meet(
         None => Meeting::New,
     };
     // O volume que valia para o apelido passa a ser da pessoa.
-    let blocked = old.as_ref().is_some_and(|known| known.blocked);
-    let checked = old.as_ref().is_some_and(|known| known.checked);
-    let silenced = old.as_ref().is_some_and(|known| known.silenced);
-    let volume = old.map_or_else(|| audio.volume_of(&person.name), |known| known.volume);
-    let name = person.name.clone();
-    people.insert(0, KnownPerson { key, name, last: now, volume, blocked, silenced, checked });
+    let old = old.unwrap_or_else(|| {
+        let volume = audio.volume_of(&person.name);
+        KnownPerson { volume, ..KnownPerson::default() }
+    });
+    people.insert(0, KnownPerson { key, name: person.name.clone(), last: now, ..old });
     // Um bloqueio não some com o tempo, nem conhecendo muita gente. O ID conferido também não.
     let mut room = KnownPerson::MOST;
     people.retain(|known| {
@@ -208,6 +207,13 @@ mod tests {
         silence(&mut people, &mut audio, &leo, true);
         set_volume_of(&mut people, &mut audio, &leo, 60);
         assert_eq!(volume_of(&people, &audio, &leo), 60);
+        // O da transmissão também fica de uma chamada para outra.
+        (people[0].screen, people[0].screen_off) = (Some(35), true);
+        meet(&mut people, &leo, &audio, 3);
+        assert_eq!(
+            (people[0].screen, people[0].screen_off, people[0].volume),
+            (Some(35), true, 60)
+        );
         // Sem provar quem é, vale o apelido.
         let nobody = crate::ui::tests::person(PeerId(2), "Eva");
         silence(&mut people, &mut audio, &nobody, true);

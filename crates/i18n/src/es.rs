@@ -236,6 +236,7 @@ pub(crate) static TEXTS: Texts = Texts {
         silent_text: "No oyes a nadie. Los demás siguen oyéndote.",
         choose_other: "Elegir otro",
         locked_hint: "Reactiva el Audio total para volver a usar el micrófono.",
+        renewed: "Invitación nueva. La anterior ya no abre la sala.",
     },
     end: EndTexts {
         closed: "El anfitrión cerró la sala.",
@@ -635,7 +636,7 @@ pub(crate) static TEXTS: Texts = Texts {
         link_hint: "Clic copia el enlace. Ctrl + clic lo abre en el navegador.",
         not_delivered: |a0| format!("Aún no le llegó a {a0}"),
         recipient_left: |a0| format!("{a0} salió. Elige a quién enviar."),
-        alone: "Aún no hay nadie en la sala para leerlo.",
+        alone: "Estás a solas en la sala. Quien entre después no ve lo escrito antes.",
         style: "Estilo del texto",
         bold: "Negrita",
         italic: "Cursiva",
@@ -1144,6 +1145,7 @@ pub(crate) static TEXTS: Texts = Texts {
         delete_many: |a0| format!("¿Borrar {a0} mensajes?"),
         delete_many_text: "Desaparecen para todos, y no se puede deshacer.",
         drop_picked: "Borrar",
+        show_call: "Mostrar",
     },
     justice: JusticeTexts {
         punish: "Sancionar…",

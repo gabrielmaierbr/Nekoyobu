@@ -256,8 +256,8 @@ impl App {
         self.rings.is_private = false;
     }
 
-    /// Uma chamada entre dois amigos não fica salva. Com a terceira pessoa ela virou uma sala, e passa a
-    /// aparecer nas recentes de todos.
+    /// Uma chamada entre dois amigos: só entra nela quem foi chamado. Com a terceira pessoa ela virou uma
+    /// sala como as outras.
     pub(super) fn follow_company(&mut self) {
         let Stage::Call(call) = &self.stage else { return };
         let snapshot = &call.snapshot;
@@ -367,8 +367,8 @@ mod tests {
         assert!(app.rings.calling.is_empty() && app.news.is_some());
     }
 
-    /// Só os dois, ela não fica salva. Quando chega a terceira pessoa, fica para todos, e só quem a abriu
-    /// a reabre.
+    /// Mesmo só com os dois, ela fica nas recentes de cada um. Quando chega a terceira pessoa, continua a
+    /// mesma, e só quem a abriu a reabre.
     #[test]
     fn a_call_that_becomes_a_group_is_remembered() {
         use super::super::tests::{call, until};
@@ -388,9 +388,12 @@ mod tests {
             |app: &App| call(app).snapshot.people.iter().filter(|person| person.connected).count();
         enter(&mut leo);
         until([&mut ana, &mut leo], "os dois", |ana, leo| present(ana) == 1 && present(leo) == 1);
-        let start = Instant::now();
-        until([&mut ana, &mut leo], "um tempo", |_, _| start.elapsed().as_millis() > 400);
-        assert!(ana.settings.rooms.is_empty() && leo.settings.rooms.is_empty());
+        until([&mut ana, &mut leo], "salva para os dois", |ana, leo| {
+            [ana, leo].iter().all(|it| it.settings.rooms.len() == 1)
+        });
+        assert!(leo.settings.rooms[0].is_locked() && !ana.settings.rooms[0].is_locked());
+        // Quem não quer guardar as que cria continua sem a dela. Quem entrou, tem.
+        assert!([&ana, &leo].iter().all(|it| !it.settings.rooms[0].passing));
         enter(&mut bia);
         until([&mut ana, &mut bia], "a terceira", |_, bia| {
             let _ = leo.update(Message::Tick);
@@ -405,6 +408,57 @@ mod tests {
         for app in [&mut bia, &mut leo, &mut ana] {
             app.close_call(false);
             assert!(app.settings.rooms.len() == 1 && !app.settings.rooms[0].passing);
+        }
+    }
+
+    /// Trocar o convite com gente na sala: ninguém sai, o de antes não abre mais nada, e a sala salva por
+    /// cada um acompanha o novo.
+    #[test]
+    fn the_invite_changes_with_people_inside() {
+        use super::super::tests::{call, until};
+        let (mut ana, mut leo, mut bia) = (app("Ana"), app("Leo"), app("Bia"));
+        ana.prepare(Goal::Create);
+        ana.enter();
+        until([&mut ana, &mut leo], "convite", |ana, _| call(ana).snapshot.invite.is_some());
+        let old = call(&ana).snapshot.invite.clone().unwrap();
+        let enter = |app: &mut App, invite: &Invite| {
+            app.prepare(Goal::Join(invite.clone()));
+            app.enter();
+        };
+        let present =
+            |app: &App| call(app).snapshot.people.iter().filter(|person| person.connected).count();
+        enter(&mut leo, &old);
+        until([&mut ana, &mut leo], "os dois", |ana, leo| present(ana) == 1 && present(leo) == 1);
+        let _ = ana.update(Message::RenewInvite);
+        until([&mut ana, &mut leo], "o novo", |ana, leo| {
+            [ana, leo].iter().all(|it| {
+                let now = call(it).snapshot.invite.as_ref();
+                now.is_some_and(|now| now.secret != old.secret)
+            })
+        });
+        assert!(present(&ana) == 1 && present(&leo) == 1, "ninguém sai");
+        let new = call(&ana).snapshot.invite.clone().unwrap();
+        enter(&mut bia, &old);
+        let start = Instant::now();
+        until([&mut ana, &mut bia], "um tempo", |_, _| {
+            let _ = leo.update(Message::Tick);
+            start.elapsed().as_millis() > 1500
+        });
+        assert_eq!(present(&ana), 1, "o antigo não abre");
+        bia.close_call(false);
+        enter(&mut bia, &new);
+        until([&mut ana, &mut bia], "com o novo", |ana, _| {
+            let _ = leo.update(Message::Tick);
+            present(ana) == 2
+        });
+        for app in [&mut bia, &mut leo, &mut ana] {
+            app.close_call(false);
+        }
+        for app in [&ana, &leo] {
+            let rooms = &app.settings.rooms;
+            assert_eq!(rooms.len(), 1);
+            let key: nekoyobu_network::Key = rooms[0].key.parse().unwrap();
+            assert_eq!(key.invite.secret, new.secret, "a salva acompanha");
         }
     }
 

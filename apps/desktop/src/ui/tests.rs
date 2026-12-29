@@ -3236,7 +3236,7 @@ fn my_call_comes_first_among_what_is_happening() {
             let mini = Some(Mini { place, ..mini(false) });
             Home { mini, servers: &servers, hubs: &hubs, ..home(t) }.view()
         };
-        let sent = click(view(Some((0, 1))), USUAL, t.hub.back_to_call);
+        let sent = click(view(Some((0, 1))), USUAL, t.hub.show_call);
         assert!(matches!(sent[..], [Message::PlaceCall(CallPlace::Large)]), "{sent:?}");
         // Em uma sala, os canais de voz com gente continuam depois dela. No canal em que estou, só
         // a lista da esquerda o mostra de novo.
@@ -3251,7 +3251,7 @@ fn my_call_comes_first_among_what_is_happening() {
         };
         assert_eq!(order(view(None)), (2, true));
         assert_eq!(order(view(Some((0, 1)))).0, 1);
-        assert!(simulate(home(t).view(), USUAL).find(t.hub.back_to_call).is_err());
+        assert!(simulate(home(t).view(), USUAL).find(t.hub.show_call).is_err());
         assert!(simulate(view(Some((0, 1))), USUAL).find(t.home.quiet).is_err());
     }
 }
@@ -3584,6 +3584,7 @@ fn preferences<'a>(
         computers: Box::leak(Box::default()),
         overlay: None,
         cards: &[],
+        tallest: None,
         auto_update: true,
         update: &Status::Latest,
         in_call: false,
@@ -3660,6 +3661,7 @@ fn share<'a>(t: &'static Texts, page: &'a Page) -> Share<'a> {
         page,
         video: video(),
         cards: &[],
+        tallest: None,
         live: true,
         others: 4,
         glimpse: Some(true),
@@ -4078,6 +4080,17 @@ fn a_still_mouse_hides_what_covers_a_film() {
     std::thread::sleep(std::time::Duration::from_millis(250));
     assert!(shot(&mut screen, "nada").0, "parado, somem");
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Em um monitor 1440p, 4K não aparece, e quem o tinha escolhido vê o que vale.
+#[test]
+fn only_what_the_monitor_has_is_offered() {
+    use super::share::within;
+    assert_eq!([2160, 1440, 1080, 0].map(|it| within(it, Some(1440))), [1440, 1440, 1080, 0]);
+    assert_eq!([within(2160, None), within(2160, Some(2160))], [2160, 2160]);
+    assert_eq!([within(1440, Some(1600)), within(2160, Some(1600))], [1440, 1440]);
+    // Menor que todos: só a própria tela.
+    assert_eq!(within(1080, Some(600)), 0);
 }
 
 /// Dois cliques na barra maximizam, e só. Mover depende de o mouse andar com o botão apertado.
@@ -5657,6 +5670,16 @@ fn photos() {
         hubs.lives[0].picked = Some(all.iter().rev().skip(1).step_by(2).copied().collect());
         let view = hub_view(pt, &servers, &hubs);
         photo("conversa-escolher", true, USUAL, view.view(HubPage::Talk(0)));
+        // Com o mouse em uma que ainda não foi escolhida.
+        if wanted("conversa-escolher-mouse") {
+            let mut screen = simulate(view.view(HubPage::Talk(0)), USUAL);
+            let position = iced::Point::new(620.0, 290.0);
+            screen.point_at(position);
+            let moved = iced::mouse::Event::CursorMoved { position };
+            let _ = screen.simulate([iced::Event::Mouse(moved)]);
+            let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
+            assert!(shot.matches_image(folder.join("conversa-escolher-mouse")).unwrap());
+        }
         photo(
             "conversa-escolher-larga",
             false,

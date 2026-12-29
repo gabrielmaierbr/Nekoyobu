@@ -482,6 +482,12 @@ pub struct KnownPerson {
     /// Última vez, em segundos desde 1970.
     pub last: u64,
     pub volume: u16,
+    /// O da transmissão dela.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screen: Option<u16>,
+    /// Sem o som da transmissão, sem perder o volume que escolhi.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub screen_off: bool,
     /// Não a ouço, não a leio e não a vejo.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub blocked: bool,
@@ -504,6 +510,8 @@ impl Default for KnownPerson {
             name: String::new(),
             last: 0,
             volume: 100,
+            screen: None,
+            screen_off: false,
             blocked: false,
             silenced: false,
             checked: false,

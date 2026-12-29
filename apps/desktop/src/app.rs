@@ -657,6 +657,8 @@ pub struct App {
     page: Option<Page>,
     /// Placas de vídeo do computador.
     cards: Vec<String>,
+    /// A altura do maior monitor.
+    tallest: Option<u32>,
     tiles: Vec<Tile>,
     faces: Vec<Face>,
     /// Escolhendo a câmera.
@@ -1015,6 +1017,7 @@ impl App {
             cues,
             page: None,
             cards: Vec::new(),
+            tallest: None,
             tiles: Vec::new(),
             faces: Vec::new(),
             camera_page: None,
@@ -1494,6 +1497,7 @@ impl App {
                 if let Stage::Call(call) = &self.stage {
                     call.room().renew_invite();
                     self.copied = None;
+                    self.news = Topic::Done.tell(self.t().room.renewed);
                 }
             }
             Message::Leave => {
@@ -2071,6 +2075,7 @@ impl App {
             page,
             video: &self.settings.video,
             cards: &self.cards,
+            tallest: self.tallest,
             live: call.sharing().is_some(),
             others: call.snapshot.people.len(),
             glimpse: self.voice.is_some().then_some(self.settings.video.glimpse),
@@ -2087,7 +2092,8 @@ impl App {
                     let Stage::Call(call) = &self.stage else { return Task::none() };
                     let current = call.sharing().map(|sharing| &sharing.choice);
                     self.page = Some(Page::new(video.sound, current));
-                    self.cards = nekoyobu_video::cards();
+                    (self.cards, self.tallest) =
+                        (nekoyobu_video::cards(), nekoyobu_video::tallest());
                 }
                 // As miniaturas demoram um pouco: roda fora da tela.
                 return in_background(share::find)
@@ -2164,7 +2170,8 @@ impl App {
                 page.update(ShareMessage::Found(found));
                 // A janela sumiu: a pessoa escolhe, em vez de o clique não fazer nada.
                 if !has_it {
-                    self.cards = nekoyobu_video::cards();
+                    (self.cards, self.tallest) =
+                        (nekoyobu_video::cards(), nekoyobu_video::tallest());
                     self.page = Some(page);
                     return Task::none();
                 }
@@ -2359,6 +2366,7 @@ impl App {
                 } else {
                     self.hushed_screens.remove(&id);
                 }
+                self.keep_screen_volume(id);
             }
             StageMessage::Keep(id) => return self.keep_moment(id),
             StageMessage::PlacePip(spot) => self.pip_spot = spot,
@@ -2371,6 +2379,7 @@ impl App {
                 self.hushed_screens.remove(&id);
                 call.screen_volume(id).set_percent(percent);
                 self.screen_volumes.insert(id, percent);
+                self.keep_screen_volume(id);
             }
             StageMessage::Who(id) => {
                 let person = call.snapshot.people.iter().find(|person| Some(person.id) == id);
@@ -2387,6 +2396,45 @@ impl App {
         }
         self.refresh_tiles();
         Task::none()
+    }
+
+    /// O volume da transmissão dela fica para as próximas. De quem não provou quem é, só agora.
+    fn keep_screen_volume(&mut self, id: PeerId) {
+        let Stage::Call(call) = &self.stage else { return };
+        let person = call.snapshot.people.iter().find(|it| it.id == id);
+        let key = person.and_then(|it| it.identity).map(|key| key.to_string());
+        let mut people = self.settings.people.iter_mut();
+        if let Some(known) = people.find(|it| Some(&it.key) == key.as_ref()) {
+            known.screen = self.screen_volumes.get(&id).copied();
+            known.screen_off = self.hushed_screens.contains(&id);
+        }
+    }
+
+    /// Traz o que escolhi da outra vez, assim que se sabe quem é.
+    fn recall_screen_volumes(&mut self) {
+        let Stage::Call(call) = &self.stage else { return };
+        let limit = self.settings.audio.limit();
+        for person in &call.snapshot.people {
+            let Some(key) = person.identity.filter(|_| person.stream.screen.is_some()) else {
+                continue;
+            };
+            if self.screen_volumes.contains_key(&person.id)
+                || self.hushed_screens.contains(&person.id)
+            {
+                continue;
+            }
+            let key = key.to_string();
+            let Some(known) = self.settings.people.iter().find(|it| it.key == key) else {
+                continue;
+            };
+            let percent = known.screen.unwrap_or(100).min(limit);
+            self.screen_volumes.insert(person.id, percent);
+            if known.screen_off {
+                self.hushed_screens.insert(person.id);
+            }
+            let now = if known.screen_off { 0 } else { percent };
+            call.screen_volume(person.id).set_percent(now);
+        }
     }
 
     fn write(&mut self, message: ChatMessage) -> Task<Message> {
@@ -3233,6 +3281,7 @@ impl App {
 
     /// O que está no palco: todas as pessoas, com câmera ou sem, e as telas, em quadros iguais.
     fn refresh_tiles(&mut self) {
+        self.recall_screen_volumes();
         self.tiles.clear();
         let Stage::Call(call) = &self.stage else { return };
         let known = &self.settings.people;
@@ -3700,7 +3749,7 @@ impl App {
     }
 
     fn open_settings(&mut self, tab: Tab) {
-        self.cards = nekoyobu_video::cards();
+        (self.cards, self.tallest) = (nekoyobu_video::cards(), nekoyobu_video::tallest());
         self.list_devices();
         self.starts = nekoyobu_window::starts_with_system();
         self.tab = Some(tab);
@@ -3911,13 +3960,15 @@ impl App {
         let snapshot = &call.snapshot;
         let Some(key) = snapshot.key.clone() else { return };
         let is_mine = self.is_mine(snapshot.owner);
-        let passing = snapshot.keeping == Keeping::Nobody;
-        // Só para voltar depois de uma atualização, se quem criou não quis guardar.
+        // Toda sala de que se sai fica na lista. Só não fica a minha, se eu não quis guardar as que
+        // crio: essa é só para voltar depois de uma atualização.
+        let is_unwanted = is_mine && !self.settings.interface.keep_rooms;
+        let passing = snapshot.keeping == Keeping::Nobody && is_unwanted;
         if passing && !self.updating {
             return;
         }
-        // Quem não pode abrir a sala nem guarda com o que ela se abre.
-        let only_owner = snapshot.keeping == Keeping::Owner;
+        // Quem não pode abrir a sala nem guarda com o que ela se abre: só entra com ela aberta.
+        let only_owner = snapshot.keeping != Keeping::Everyone;
         let pass = if only_owner && !is_mine { SavedRoom::LOCKED.to_owned() } else { key.pass };
         let key = RoomKey { pass, ..key }.to_string();
         let was_asked = is_mine && self.created;
@@ -3931,8 +3982,9 @@ impl App {
             invite(&room.key) == invite(&key) || self.saved_as.as_ref() == Some(&room.key)
         };
         let position = rooms.iter().position(known);
-        // Sem um pedido para guardar, a sala em que ninguém esteve não faz falta.
-        if position.is_none() && snapshot.people.is_empty() && !self.invited && !was_asked {
+        // Só bati na porta, e ninguém abriu: ainda não estive nela.
+        let was_in = snapshot.is_host || !snapshot.people.is_empty();
+        if position.is_none() && !was_in && !self.invited && !was_asked {
             return;
         }
         let old = position.map(|index| rooms[index].clone()).unwrap_or_default();
@@ -5024,6 +5076,7 @@ impl App {
                     (nekoyobu_window::Corner::from_code(&it.overlay_corner), it.overlay_opacity)
                 }),
                 cards: &self.cards,
+                tallest: self.tallest,
                 auto_update: self.settings.interface.auto_update,
                 update: &self.update,
                 in_call: matches!(self.stage, Stage::Call(_)),

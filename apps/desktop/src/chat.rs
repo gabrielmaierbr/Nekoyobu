@@ -332,7 +332,8 @@ impl Chat {
     /// O texto a mandar agora, se der para mandar. Só com anexos, vem vazio.
     pub fn ready(&self, snapshot: &Snapshot) -> Option<String> {
         let text = clean_text(&self.draft);
-        let can = !snapshot.people.is_empty() && self.lost_recipient(snapshot).is_none();
+        // Sozinho na sala também se escreve: fica no registro daqui.
+        let can = self.lost_recipient(snapshot).is_none();
         (can && !(text.is_empty() && self.files.is_empty())).then_some(text)
     }
 
@@ -530,9 +531,9 @@ mod tests {
         // Dez de uma vez, e o resto fica de fora.
         assert!(chat.attach(vec![file.clone(); 9]) && !chat.attach(vec![file]));
         assert_eq!(chat.files.len(), MOST_FILES);
-        // Sozinho, ninguém leria.
+        // Sozinho na sala, também se escreve.
         room.people.clear();
-        assert!(chat.ready(&room).is_none());
+        assert!(chat.ready(&room).is_some());
         chat.write(&"a".repeat(MAX_TEXT_LETTERS + 5));
         assert_eq!(chat.draft.len(), MAX_TEXT_LETTERS);
     }

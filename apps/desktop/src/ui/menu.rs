@@ -109,6 +109,8 @@ pub enum Target {
     Game,
     /// A minha transmissão, na chamada minimizada.
     Sharing,
+    /// O convite da sala: copiar, ou trocar.
+    Invite,
 }
 
 impl Target {

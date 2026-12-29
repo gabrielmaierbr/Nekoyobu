@@ -32,6 +32,12 @@ pub fn list() -> Vec<Source> {
     all
 }
 
+/// A altura do maior monitor.
+pub fn tallest() -> Option<u32> {
+    let is_monitor = |it: &Source| matches!(it.id, SourceId::Monitor(_));
+    list().iter().filter(|it| is_monitor(it)).map(|it| it.size.1).max()
+}
+
 /// Quem escolhe na própria lista não precisa disto.
 ///
 /// # Errors

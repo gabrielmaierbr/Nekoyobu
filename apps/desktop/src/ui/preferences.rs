@@ -284,6 +284,8 @@ pub struct Preferences<'a> {
     pub robbed: Option<Action>,
     pub devices: Lobby<'a>,
     pub video: &'a Video,
+    /// A altura do maior monitor.
+    pub tallest: Option<u32>,
     /// Os amigos veem o jogo aberto.
     pub show_game: bool,
     /// E o que ouço no Spotify.
@@ -984,7 +986,7 @@ impl<'a> Preferences<'a> {
         let mega = format!("{mega}").replace('.', self.t.files.decimal);
         let picture = column![
             head(Icon::Screen, p.picture),
-            share::quality(self.t, video),
+            share::quality(self.t, video, self.tallest),
             share::bitrate(self.t, video),
             caption((p.picture_hint)(&mega)),
         ];
@@ -1005,7 +1007,10 @@ impl<'a> Preferences<'a> {
             row![edge, words].spacing(10).height(44).width(Fill).into()
         };
         let parts = row([
-            part(t.resolution, share::height_name(self.t, video.height)),
+            part(
+                t.resolution,
+                share::height_name(self.t, share::within(video.height, self.tallest)),
+            ),
             part(p.frames, format!("{} FPS", video.fps)),
             part(t.bitrate, format!("{mega} Mbps")),
         ]);
