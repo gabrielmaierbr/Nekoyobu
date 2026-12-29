@@ -37,12 +37,14 @@ pub async fn next() -> TrayEvent {
 }
 
 pub fn open(t: &Texts) -> Option<Tray> {
-    Tray::open(menu(t, None, false), send)
+    Tray::open(menu(t, None, false, false), send)
 }
 
 /// O que o ícone oferece. `mute` só existe em uma chamada, e `has_profile`, com um perfil aberto. Dele só
 /// se sai fora de uma chamada, como em Preferências.
-pub fn menu(t: &Texts, mute: Option<MuteState>, has_profile: bool) -> TrayMenu {
+///
+/// No Windows quem o desenha é o programa. Ver [`crate::ui::tray`].
+pub fn menu(t: &Texts, mute: Option<MuteState>, is_sharing: bool, has_profile: bool) -> TrayMenu {
     let t = &t.tray;
     let mut all = vec![(t.open, TrayEvent::Open)];
     if let Some(mute) = mute {
@@ -50,9 +52,15 @@ pub fn menu(t: &Texts, mute: Option<MuteState>, has_profile: bool) -> TrayMenu {
         let sound = if mute.is_deafened() { t.all_on } else { t.all_off };
         all.push((mic, TrayEvent::ToggleMic));
         all.push((sound, TrayEvent::ToggleAll));
+        if is_sharing {
+            all.push((t.stop_sharing, TrayEvent::StopSharing));
+        }
         all.push((t.leave, TrayEvent::Leave));
     } else if has_profile {
         all.push((t.leave_profile, TrayEvent::LeaveProfile));
+    }
+    if has_profile {
+        all.push((t.settings, TrayEvent::Settings));
     }
     all.push((t.quit, TrayEvent::Quit));
     all.into_iter().map(|(label, event)| (label.to_owned(), event)).collect()

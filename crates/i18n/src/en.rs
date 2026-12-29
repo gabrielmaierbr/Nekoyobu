@@ -450,6 +450,12 @@ pub(crate) static TEXTS: Texts = Texts {
         starts_hint: "The app starts in the tray and your friends see you online.",
         option: "Close to tray",
         option_hint: "Closing the window keeps the call. To quit, use the icon next to the clock.",
+        status: "Status",
+        settings: "Settings",
+        stop_sharing: "Stop streaming",
+        mic_locked: "Microphone locked",
+        quit_ask: "Quit and leave the call?",
+        quit_go: "Quit",
     },
     actions: ActionTexts { cancel: "Cancel", close: "Close", dismiss: "Got it" },
     over: OverlayTexts {

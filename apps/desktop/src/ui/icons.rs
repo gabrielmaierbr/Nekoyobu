@@ -63,6 +63,7 @@ icons! {
     Aa => r#"<path d="M2 18 7 6l5 12M3.8 14h6.4"/><circle cx="17.5" cy="14.5" r="3.5"/><path d="M21 11v7"/>"#,
     Servers => r#"<rect x="3" y="4" width="18" height="7" rx="1.500"/><rect x="3" y="13" width="18" height="7" rx="1.500"/><path d="M6.500 7.500h.01M6.500 16.500h.01M10 7.500h3M10 16.500h3"/>"#,
     Log => r#"<path d="M11 18H8l-4 3.500V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4M8 7.500h8M8 11.500h3"/><circle cx="17" cy="16" r="4.500"/><path d="M17 14v2l1.300 1"/>"#,
+    Leap => r#"<path d="M7 17 17 7M9 7h8v8"/>"#,
     Power => r#"<path d="M12 2.500v9M18 6.500a8.500 8.500 0 1 1-12 0"/>"#,
     Wave => r#"<path d="M3 10v4M7.500 6.500v11M12 3v18M16.500 7.500v9M21 10v4"/>"#,
     Shield => r#"<path d="M12 2.5 4 5.5v6c0 5 3.4 8.6 8 10 4.6-1.4 8-5 8-10v-6z"/>"#,

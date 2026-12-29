@@ -423,6 +423,9 @@ pub enum Message {
     Frame(FrameMessage),
     /// Pedido pelo ícone ao lado do relógio, ou por quem tentou abrir outra cópia.
     Tray(TrayEvent),
+    /// O menu do ícone mostra outra página, e o status escolhido nele.
+    TrayPage(ui_tray::Page),
+    TrayMood(Mood),
     CloseToTray(bool),
     /// Nos canais de voz da tela inicial, só quem é amigo.
     OnlyFriends(bool),
@@ -686,6 +689,7 @@ pub struct App {
     tray_window: Option<window::Id>,
     /// O que o menu dizia da última vez.
     tray_menu: TrayMenu,
+    tray_page: ui_tray::Page,
     float: Option<window::Id>,
     overlay: overlay::Overlay,
     /// Onde a flutuante ficou.
@@ -1039,6 +1043,7 @@ impl App {
             starts: false,
             tray_window: None,
             tray_menu: TrayMenu::new(),
+            tray_page: ui_tray::Page::Main,
             float: None,
             overlay: overlay::Overlay::default(),
             float_place: None,
@@ -1873,6 +1878,11 @@ impl App {
                 self.starts = nekoyobu_window::starts_with_system();
             }
             Message::Tray(event) => return self.choose_in_tray(event),
+            Message::TrayPage(page) => self.tray_page = page,
+            Message::TrayMood(mood) => {
+                self.set_mood(mood);
+                return self.close_tray_menu();
+            }
             #[cfg(windows)]
             Message::HasWindow(handle) => {
                 // O que já esperava aparece assim que há onde.
@@ -1910,7 +1920,8 @@ impl App {
             TrayEvent::LeaveProfile => Task::none(),
             TrayEvent::Menu(x, y) => {
                 self.follow_tray();
-                let size = ui_tray::size(&self.tray_menu);
+                self.tray_page = ui_tray::Page::Main;
+                let size = self.tray_view().size();
                 let (id, opening) = window::open(menu_settings((x, y), size));
                 self.tray_window = Some(id);
                 opening.then(window::gain_focus)
@@ -1918,6 +1929,11 @@ impl App {
             TrayEvent::ToggleMic => self.update(Message::ToggleMic),
             TrayEvent::ToggleAll => self.update(Message::ToggleDeafen),
             TrayEvent::Leave => self.update(Message::Leave),
+            TrayEvent::StopSharing => self.share(ShareMessage::Stop),
+            TrayEvent::Settings => {
+                self.open_settings(Tab::ALL[0]);
+                self.come_forward()
+            }
             TrayEvent::Quit => return self.quit(),
         };
         Task::batch([close, then])
@@ -1936,6 +1952,26 @@ impl App {
         self.tray_window.take().map_or_else(Task::none, window::close)
     }
 
+    fn tray_view(&self) -> ui_tray::Menu<'_> {
+        let call = match &self.stage {
+            Stage::Call(call) => Some(ui_tray::Call {
+                room: &call.snapshot.room,
+                lasted: call.since.elapsed(),
+                mute: call.mute(),
+                is_sharing: call.sharing().is_some(),
+            }),
+            _ => None,
+        };
+        ui_tray::Menu {
+            t: self.t(),
+            dark: self.tone().is_dark(),
+            call,
+            has_profile: self.gate.is_none(),
+            mood: self.chosen_mood(),
+            page: self.tray_page,
+        }
+    }
+
     /// O menu diz o que cada opção faz agora: silenciar, ou reativar.
     fn follow_tray(&mut self) {
         let mute = match &self.stage {
@@ -1949,7 +1985,8 @@ impl App {
                 thumbs.show(mute.map(|mute| tray::thumbs::buttons(self.t(), mute)));
             }
         }
-        let menu = tray::menu(self.t(), mute, self.gate.is_none());
+        let is_sharing = matches!(&self.stage, Stage::Call(call) if call.sharing().is_some());
+        let menu = tray::menu(self.t(), mute, is_sharing, self.gate.is_none());
         if menu != self.tray_menu {
             self.tray_menu.clone_from(&menu);
             if let Some(tray) = &self.tray {
@@ -4937,7 +4974,7 @@ impl App {
             }
             .view(),
             _ if self.overlay.window == Some(id) => self.overlay_view(),
-            _ if self.tray_window == Some(id) => ui_tray::view(self.tray_menu.clone()),
+            _ if self.tray_window == Some(id) => self.tray_view().view(),
             _ if self.rings.window == Some(id) => {
                 self.ringing().map_or_else(|| iced::widget::space().into(), Ring::alone)
             }

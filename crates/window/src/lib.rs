@@ -175,6 +175,10 @@ pub enum TrayEvent {
     Leave,
     /// Fecha o perfil, e volta à escolha de quem está usando.
     LeaveProfile,
+    /// Abre as preferências.
+    Settings,
+    /// Para de compartilhar a tela, e continua na sala.
+    StopSharing,
     Quit,
 }
 

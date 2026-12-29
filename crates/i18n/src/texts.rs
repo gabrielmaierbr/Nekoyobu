@@ -497,6 +497,12 @@ pub struct TrayTexts {
     pub starts_hint: &'static str,
     pub option: &'static str,
     pub option_hint: &'static str,
+    pub status: &'static str,
+    pub settings: &'static str,
+    pub stop_sharing: &'static str,
+    pub mic_locked: &'static str,
+    pub quit_ask: &'static str,
+    pub quit_go: &'static str,
 }
 
 /// Botões que se repetem.

@@ -6801,13 +6801,27 @@ fn photos() {
     };
     photo("firewall-pref", true, USUAL, page.view());
     // O menu do ícone ao lado do relógio, na janela dele.
-    for (name, mute, is_dark) in [
-        ("bandeja", None, true),
-        ("bandeja-chamada", Some(MuteState::new(false)), true),
-        ("bandeja-chamada-es", Some(MuteState::new(true)), false),
-    ] {
-        let menu = crate::tray::menu(if is_dark { pt } else { es }, mute, true);
-        photo(name, is_dark, super::tray::size(&menu), super::tray::view(menu));
+    {
+        use super::tray::{Call, Menu, Page};
+        let mut deaf = MuteState::new(false);
+        deaf.toggle_deafen();
+        let call = |mute, is_sharing| {
+            let lasted = std::time::Duration::from_secs(1452);
+            Some(Call { room: "Sala de Gabriel", lasted, mute, is_sharing })
+        };
+        let quiet = MuteState::new(false);
+        for (name, call, dark, page) in [
+            ("bandeja", None, true, Page::Main),
+            ("bandeja-status", None, true, Page::Moods),
+            ("bandeja-chamada", call(quiet, false), true, Page::Main),
+            ("bandeja-chamada-es", call(MuteState::new(true), true), false, Page::Main),
+            ("bandeja-surda", call(deaf, false), true, Page::Main),
+            ("bandeja-encerrar", call(quiet, false), true, Page::Quit),
+        ] {
+            let t = if dark { pt } else { es };
+            let menu = Menu { t, dark, call, has_profile: true, mood: Mood::Online, page };
+            photo(name, dark, menu.size(), menu.view());
+        }
     }
     // Privacidade, denúncia e termos.
     let (log, about) = threat();
