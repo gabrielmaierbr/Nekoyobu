@@ -27,6 +27,8 @@ const REVIEW: Duration = Duration::from_millis(100);
 const EXPLORING: f64 = 0.2;
 /// O mesmo, com os próprios pedaços do arquivo dizendo quanto demoram: o aviso de que encheu vem logo.
 const SPRINTING: f64 = 0.6;
+/// Até este ritmo. Acima dele, passar do ponto derrubaria muitos pacotes de uma vez, também os da voz.
+const SPRINT_LIMIT: f64 = 5_000_000.0;
 const CAREFUL: f64 = 0.05;
 /// Ao achar o limite, já passou dele: esvazia a fila que criou.
 const OVERSHOT: f64 = -0.5;
@@ -178,7 +180,10 @@ impl Pace {
             // Quem limita é o disco ou a outra ponta: crescer não provaria nada.
             0.0
         } else {
-            let growth = match (self.is_exploring, is_sure && self.image.is_none()) {
+            let growth = match (
+                self.is_exploring,
+                is_sure && self.image.is_none() && self.rate < SPRINT_LIMIT,
+            ) {
                 (false, _) => CAREFUL,
                 (true, true) => SPRINTING,
                 (true, false) => EXPLORING,
