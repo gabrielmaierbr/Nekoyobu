@@ -4,6 +4,9 @@
 set -eu
 image="system-images;android-$1;default;x86_64"
 tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+# Sem isto, uma ferramenta o cria em um lugar, e a outra o procura em outro.
+export ANDROID_AVD_HOME="$HOME/.android/avd"
+mkdir -p "$ANDROID_AVD_HOME"
 echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
 sudo udevadm control --reload-rules
 sudo udevadm trigger --name-match=kvm
