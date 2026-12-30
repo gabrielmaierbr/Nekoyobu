@@ -133,6 +133,8 @@ impl Tray {
 
     /// Avisos do sistema pedem uma permissão. O ícone já basta.
     pub const fn notify(&self, _: &str, _: &str) {}
+
+    pub const fn notify_message(&self, _: &str, _: &str) {}
 }
 
 impl Drop for Tray {

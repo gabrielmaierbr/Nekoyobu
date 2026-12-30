@@ -744,6 +744,8 @@ pub struct App {
     focused: bool,
     /// Chegou mensagem com outro programa na frente.
     is_calling: bool,
+    /// O último aviso do Windows, e aonde ele leva.
+    noticed: Option<(String, String, alerts::Lead)>,
     /// Escolhendo as teclas desta ação. O sinal cancela a espera.
     recording: Option<(Action, Arc<AtomicBool>)>,
     /// A ação que perdeu o atalho para outra.
@@ -1127,6 +1129,7 @@ impl App {
             away_turn: 0,
             focused: true,
             is_calling: false,
+            noticed: None,
             recording: None,
             robbed: None,
             forgetting: None,
@@ -2008,6 +2011,11 @@ impl App {
         let close = self.close_tray_menu();
         let then = match event {
             TrayEvent::Open => self.come_forward(),
+            TrayEvent::Notice => {
+                let lead = self.noticed.take().filter(|_| self.gate.is_none());
+                let there = lead.map_or_else(Task::none, |(.., lead)| self.follow_lead(lead));
+                Task::batch([self.come_forward(), there])
+            }
             // A escolha de quem está usando aparece, para entrar em outro ou deixar trancado.
             TrayEvent::LeaveProfile if self.gate.is_none() => {
                 Task::batch([self.leave_profile(), self.come_forward()])
@@ -3390,6 +3398,14 @@ impl App {
             Some(Other::Friend(key)) => self.is_quiet(key),
             _ => identity.is_some_and(|key| self.is_quiet(key)),
         };
+        let lead = match self.talking {
+            Some(Other::Friend(key)) => Some(Lead::Friend(key)),
+            Some(_) => None,
+            None => private.then_some(Lead::Call),
+        };
+        if let Some(lead) = lead.filter(|_| !is_quiet) {
+            self.notify_private(&name, sent.as_deref().unwrap_or(&text), lead);
+        }
         if !self.is_chat_open() {
             let words = sent.as_deref().unwrap_or(&text);
             let in_call = matches!(self.stage, Stage::Call(_));

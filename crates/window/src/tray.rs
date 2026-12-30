@@ -8,9 +8,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NIM_SETVERSION, NIN_SELECT, NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4,
-    NOTIFYICONDATAW, NOTIFYICONDATAW_0, Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIIF_NOSOUND,
+    NIIF_RESPECT_QUIET_TIME, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_SELECT,
+    NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONDATAW_0,
+    Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateIconFromResourceEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
@@ -27,12 +28,16 @@ const CLICK: u32 = WM_APP + 1;
 const NOTICE: u32 = WM_APP + 2;
 const NEWS: u32 = WM_APP + 3;
 const MARKED: &[u8] = include_bytes!("../../../assets/brand/icone-aviso-32.png");
+/// Clicaram no aviso do sistema.
+const NIN_BALLOONUSERCLICK: u32 = WM_USER + 5;
 /// O mesmo que escolher com o mouse, pelo teclado.
 const NIN_KEYSELECT: u32 = WM_USER + 1;
 
 #[derive(Default)]
 struct Shared {
     notice: Option<(String, String)>,
+    /// O programa já toca o som dele.
+    is_silent: bool,
     /// Há algo novo para ver: o ícone ganha um ponto vermelho.
     has_news: bool,
 }
@@ -74,7 +79,20 @@ impl Tray {
 
     /// Aviso do sistema, ao lado do ícone.
     pub fn notify(&self, title: &str, text: &str) {
-        lock(&self.shared).notice = Some((title.to_owned(), text.to_owned()));
+        self.put_notice(title, text, false);
+    }
+
+    /// De uma mensagem: sem o som do sistema, e só fora do "Não perturbe" dele. Clicar manda
+    /// [`TrayEvent::Notice`].
+    pub fn notify_message(&self, title: &str, text: &str) {
+        self.put_notice(title, text, true);
+    }
+
+    fn put_notice(&self, title: &str, text: &str, is_silent: bool) {
+        let mut shared = lock(&self.shared);
+        shared.notice = Some((title.to_owned(), text.to_owned()));
+        shared.is_silent = is_silent;
+        drop(shared);
         self.post(NOTICE);
     }
 
@@ -189,11 +207,15 @@ fn own_icon() -> HICON {
 }
 
 fn show_notice(window: HWND) {
-    let notice = STATE.with_borrow(|state| lock(&state.as_ref()?.shared).notice.take());
-    let Some((title, text)) = notice else { return };
+    let notice = STATE.with_borrow(|state| {
+        let mut shared = lock(&state.as_ref()?.shared);
+        Some((shared.notice.take()?, shared.is_silent))
+    });
+    let Some(((title, text), is_silent)) = notice else { return };
     let mut icon = data(window);
     icon.uFlags = NIF_INFO;
-    icon.dwInfoFlags = NIIF_NONE;
+    let silent = NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
+    icon.dwInfoFlags = if is_silent { silent } else { NIIF_NONE };
     put(&title, &mut icon.szInfoTitle);
     put(&text, &mut icon.szInfo);
     tell(NIM_MODIFY, &icon);
@@ -216,6 +238,7 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
         }
         CLICK => match (l.0 & 0xffff) as u32 {
             NIN_SELECT | NIN_KEYSELECT => send(TrayEvent::Open),
+            NIN_BALLOONUSERCLICK => send(TrayEvent::Notice),
             WM_CONTEXTMENU => {
                 // Onde o mouse está, com sinal: o monitor pode ficar à esquerda do principal.
                 let (x, y) = (w.0 as u16 as i16, (w.0 >> 16) as u16 as i16);

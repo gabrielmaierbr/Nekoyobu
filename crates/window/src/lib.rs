@@ -167,6 +167,8 @@ fn is_web(link: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayEvent {
     Open,
+    /// O último aviso do sistema. Só no Windows.
+    Notice,
     /// O menu, com o mouse neste ponto da tela. Só no Windows, onde quem o desenha é o programa.
     Menu(i32, i32),
     ToggleMic,

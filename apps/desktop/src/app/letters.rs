@@ -152,6 +152,7 @@ impl App {
     fn receive_letter(&mut self, key: PublicKey, proof: Proof) {
         let Content::Text(text) = proof.statement.content.clone() else { return };
         let (name, at) = (self.name_of(key), proof.statement.at);
+        let who_wrote = name.clone();
         self.with_other(Other::Friend(key), |app| {
             let who = Who { name: name.clone(), key: Some(key), address: None, mine: false };
             app.talk.journal.start();
@@ -177,6 +178,7 @@ impl App {
                 app.talk.chat.announce(name, &text);
             }
             if !app.is_quiet(key) {
+                app.notify_private(&who_wrote, &text, super::alerts::Lead::Friend(key));
                 app.is_calling |= !app.focused;
                 app.shine(crate::ui::glow::Place::Friend(key));
                 app.play(Cue::MessagePrivate);

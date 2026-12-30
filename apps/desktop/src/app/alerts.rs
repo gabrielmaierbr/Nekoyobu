@@ -266,6 +266,21 @@ impl App {
     }
 
     /// Leva ao lugar de que o aviso falava.
+    /// Uma mensagem só para mim, com outro programa na frente: também avisa fora da janela. Na tela, ou
+    /// ocupado, não.
+    pub(super) fn notify_private(&mut self, name: &str, words: &str, lead: Lead) {
+        if self.focused || self.is_busy() {
+            return;
+        }
+        let name = if name.is_empty() { "Nekoyobu" } else { name };
+        let words = crate::marks::plain(words).split_whitespace().collect::<Vec<_>>().join(" ");
+        let (title, text) = (shorten(name, 40), shorten(&words, 120));
+        if let Some(tray) = &self.tray {
+            tray.notify_message(&title, &text);
+        }
+        self.noticed = Some((title, text, lead));
+    }
+
     pub(super) fn follow_lead(&mut self, lead: Lead) -> Task<Message> {
         self.news = self.news.take().filter(|(_, since)| since.lead != Some(lead));
         if self.tab.is_some() {
