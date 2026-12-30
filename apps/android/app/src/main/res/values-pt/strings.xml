@@ -90,4 +90,24 @@
     <string name="bad_id">Isto não é um ID.</string>
     <string name="own_id">Este é o seu ID.</string>
     <string name="already">Já está na sua lista.</string>
+    <string name="texts">Texto</string>
+    <string name="other_device">Em outro dispositivo</string>
+    <string name="no_messages">Nenhuma mensagem ainda.</string>
+    <string name="only_reads">Aqui você só pode ler.</string>
+    <string name="friends_want">Pedidos de amizade</string>
+    <string name="friends_asked">Pedidos enviados</string>
+    <string name="alerts">Avisos</string>
+    <string name="alerts_on">Avisando com o app fechado</string>
+    <string name="alerts_off">Avisar com o app fechado</string>
+    <string name="needs_notices">O Android está bloqueando os avisos.</string>
+    <string name="needs_battery">Com a tela apagada, o Android pode cortar a ligação.</string>
+    <string name="allow">Permitir</string>
+    <string name="watching">Pronto para avisar você</string>
+    <string name="unread_count">%1$d mensagens</string>
+    <string name="channel_rings">Chamadas de amigos</string>
+    <string name="channel_friends">Mensagens de amigos</string>
+    <string name="channel_mentions">Menções nos servidores</string>
+    <string name="channel_hubs">Mensagens nos servidores</string>
+    <string name="channel_wants">Pedidos de amizade</string>
+    <string name="channel_fixed">Continuar ligado</string>
 </resources>

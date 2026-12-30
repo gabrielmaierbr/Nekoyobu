@@ -1,0 +1,272 @@
+package io.github.gabrielmaierbr.nekoyobu
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
+import java.util.UUID
+import kotlin.concurrent.thread
+
+/**
+ * Continua ligado aos amigos e aos servidores com o app fechado, e avisa do que chegar. Não há um serviço
+ * do Google no meio: o Android só deixa isso a quem mostra um aviso fixo.
+ */
+class WatchService : Service() {
+    @Volatile
+    private var isOn = false
+    private val notices by lazy { getSystemService(NotificationManager::class.java) }
+    private val stamps by lazy { getSharedPreferences("avisos", MODE_PRIVATE) }
+
+    /** Os que pus na tela, ou que a pessoa já viu, desde que o programa abriu. */
+    private val known = mutableMapOf<String, Long>()
+    private val ringing = mutableSetOf<String>()
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == REFUSE) {
+            val code = intent.getStringExtra(CODE).orEmpty()
+            thread { Native.pickUp(code, false) }
+        }
+        return if (begin()) START_STICKY else START_NOT_STICKY
+    }
+
+    private fun begin(): Boolean {
+        if (isOn) return true
+        channels()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(ID, fixed(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(ID, fixed())
+            }
+        } catch (error: IllegalStateException) {
+            // Reaberto pelo Android em uma hora em que ele mesmo não deixa.
+            Log.w("nekoyobu", "sem o aviso fixo", error)
+            stopSelf()
+            return false
+        }
+        isOn = true
+        thread(name = "avisos") { watch() }
+        return true
+    }
+
+    private fun watch() {
+        // Aberto pelo Android, sem nenhuma tela antes.
+        if (Native.open(this).me == null) return stopSelf()
+        if (!isVisible) Native.away(true, true)
+        val awake = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nekoyobu:avisos")
+        awake.setReferenceCounted(false)
+        try {
+            while (isOn && isWanted(this)) {
+                val now = Native.look()
+                if (now.me == null) break
+                if (!isVisible) awake.acquire(AWAKE)
+                follow(now.alerts)
+                ring(now.rings)
+                Thread.sleep(PAUSE)
+            }
+        } finally {
+            if (awake.isHeld) awake.release()
+        }
+        (known.keys + ringing).forEach { notices.cancel(it, ALERT) }
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        isOn = false
+        super.onDestroy()
+    }
+
+    private fun follow(alerts: List<Alert>) {
+        for (alert in alerts) {
+            if (known[alert.place] == alert.stamp) continue
+            val isNew = stamps.getLong(alert.place, 0) != alert.stamp
+            // Com o app na tela, o número ao lado da conversa já conta.
+            if (isVisible) {
+                notices.cancel(alert.place, ALERT)
+            } else {
+                notices.notify(alert.place, ALERT, notice(alert, isNew))
+            }
+            known[alert.place] = alert.stamp
+            if (isNew) stamps.edit().putLong(alert.place, alert.stamp).apply()
+        }
+        // Lido, aqui ou em outro dispositivo.
+        val places = alerts.map { it.place }.toSet()
+        for (place in known.keys - places) {
+            notices.cancel(place, ALERT)
+            known.remove(place)
+        }
+    }
+
+    private fun ring(rings: List<Ring>) {
+        val all = if (isVisible) emptyList() else rings
+        for (ring in all) {
+            if (ringing.add("ring:${ring.code}")) notices.notify("ring:${ring.code}", ALERT, notice(ring))
+        }
+        val now = all.map { "ring:${it.code}" }.toSet()
+        for (gone in ringing - now) {
+            notices.cancel(gone, ALERT)
+            ringing.remove(gone)
+        }
+    }
+
+    private fun open(place: String, fill: Intent.() -> Unit = {}): PendingIntent {
+        // O endereço só serve para o Android não misturar um aviso com outro.
+        val intent = Intent(this, MainActivity::class.java).setData(Uri.fromParts("nekoyobu", place, null)).apply(fill)
+        return PendingIntent.getActivity(
+            this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+
+    private fun fixed() = Notification.Builder(this, FIXED)
+        .setSmallIcon(R.drawable.notice)
+        .setContentTitle(getString(R.string.watching))
+        .setContentIntent(open("inicio"))
+        .setOngoing(true)
+        .setShowWhen(false)
+        .build()
+
+    private fun notice(alert: Alert, isNew: Boolean): Notification {
+        val channel = when (alert.about) {
+            "hub" -> HUBS
+            "wants" -> WANTS
+            "mention" -> MENTIONS
+            else -> FRIENDS
+        }
+        val words = if (alert.about == "wants") getString(R.string.friend_wants) else alert.text
+        val builder = Notification.Builder(this, channel)
+            .setSmallIcon(R.drawable.notice)
+            .setContentTitle(alert.title)
+            .setContentText(words)
+            .setStyle(Notification.BigTextStyle().bigText(words))
+            .setCategory(if (alert.about == "wants") Notification.CATEGORY_SOCIAL else Notification.CATEGORY_MESSAGE)
+            .setAutoCancel(true)
+            // De novo na tela sem nada novo: em silêncio.
+            .setOnlyAlertOnce(!isNew)
+            .setContentIntent(
+                open(alert.place) {
+                    putExtra(CODE, alert.code)
+                    if (alert.hub != null && alert.channel != null) {
+                        putExtra(HUB, alert.hub).putExtra(CHANNEL, alert.channel)
+                    }
+                },
+            )
+        if (alert.count > 1) builder.setNumber(alert.count).setSubText(getString(R.string.unread_count, alert.count))
+        if (!isNew) builder.setGroup("lidos").setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+        alert.face?.let { Pictures.read(this, it) }?.let { builder.setLargeIcon(Icon.createWithBitmap(it)) }
+        return builder.build()
+    }
+
+    private fun notice(ring: Ring): Notification {
+        val refuse = PendingIntent.getService(
+            this, 0,
+            Intent(this, WatchService::class.java).setAction(REFUSE).setData(Uri.fromParts("nekoyobu", ring.code, null))
+                .putExtra(CODE, ring.code),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val accept = open("atender:${ring.code}") { putExtra(PICK, ring.code).putExtra(TOKEN, token) }
+        return Notification.Builder(this, RINGS)
+            .setSmallIcon(R.drawable.notice)
+            .setContentTitle(ring.name)
+            .setContentText(getString(R.string.calls_you))
+            .setCategory(Notification.CATEGORY_CALL)
+            .setOngoing(true)
+            .setContentIntent(open("chamada:${ring.code}"))
+            .addAction(Notification.Action.Builder(null, getString(R.string.refuse), refuse).build())
+            .addAction(Notification.Action.Builder(null, getString(R.string.accept), accept).build())
+            .build()
+            // Toca até a pessoa responder.
+            .apply { this.flags = this.flags or Notification.FLAG_INSISTENT }
+    }
+
+    private fun channels() {
+        fun channel(id: String, name: Int, importance: Int) = NotificationChannel(id, getString(name), importance)
+        val high = NotificationManager.IMPORTANCE_HIGH
+        val sound = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        val rings = channel(RINGS, R.string.channel_rings, high).apply {
+            setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), sound)
+            enableVibration(true)
+        }
+        val fixed = channel(FIXED, R.string.channel_fixed, NotificationManager.IMPORTANCE_LOW)
+            .apply { setShowBadge(false) }
+        notices.createNotificationChannels(
+            listOf(
+                rings,
+                channel(FRIENDS, R.string.channel_friends, high),
+                channel(MENTIONS, R.string.channel_mentions, high),
+                channel(HUBS, R.string.channel_hubs, NotificationManager.IMPORTANCE_DEFAULT),
+                channel(WANTS, R.string.channel_wants, NotificationManager.IMPORTANCE_DEFAULT),
+                fixed,
+            ),
+        )
+    }
+
+    companion object {
+        const val CODE = "amigo"
+        const val HUB = "servidor"
+        const val CHANNEL = "canal"
+        const val PICK = "atender"
+        const val TOKEN = "prova"
+
+        /** Só um aviso deste programa atende uma chamada: outro app não conhece esta palavra. */
+        val token = UUID.randomUUID().toString()
+
+        /** O app está na tela. */
+        @Volatile
+        var isVisible = false
+
+        private const val REFUSE = "recusar"
+        private const val ID = 2
+        private const val ALERT = 3
+        private const val PAUSE = 1000L
+        private const val AWAKE = 60_000L
+        private const val RINGS = "chamadas"
+        private const val FRIENDS = "amigos"
+        private const val MENTIONS = "mencoes"
+        private const val HUBS = "servidores"
+        private const val WANTS = "pedidos"
+        private const val FIXED = "ligado"
+        private const val WANTED = "avisos"
+
+        private fun saved(context: Context) = context.getSharedPreferences("telas", MODE_PRIVATE)
+
+        fun isWanted(context: Context) = saved(context).getBoolean(WANTED, true)
+
+        fun want(context: Context, on: Boolean) {
+            saved(context).edit().putBoolean(WANTED, on).apply()
+            if (on) start(context)
+        }
+
+        /** Já ligado, não muda nada. */
+        fun start(context: Context) {
+            if (isWanted(context)) context.startForegroundService(Intent(context, WatchService::class.java))
+        }
+    }
+}
+
+/** O celular acabou de ligar, ou o app foi atualizado. */
+class Starter : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            WatchService.start(context)
+        }
+    }
+}

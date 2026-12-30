@@ -1,6 +1,7 @@
 package io.github.gabrielmaierbr.nekoyobu
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,9 +9,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -68,7 +72,7 @@ fun HubList(hubs: List<Hub>, onOpen: (Int) -> Unit) = Column(
             Arrangement.spacedBy(12.dp),
             Alignment.CenterVertically,
         ) {
-            Avatar(name, index + 1, 46.dp)
+            Portrait(name, index + 1, 46.dp, hub.image)
             Column(Modifier.weight(1f)) {
                 Words(name, weight = FontWeight.Bold, size = 16, lines = 1)
                 Words(words, color = color, size = 13, lines = 1)
@@ -78,34 +82,42 @@ fun HubList(hubs: List<Hub>, onOpen: (Int) -> Unit) = Column(
                 Icon(Icons.sound, null, Modifier.size(17.dp), Dark.success)
                 Words("$talking", color = Dark.success, size = 14, weight = FontWeight.SemiBold)
             }
+            if (hub.unread > 0) Unread(hub.unread)
         }
     }
 }
 
-/** Dentro de um servidor: os canais de voz, e quem está em cada um. */
+/** Dentro de um servidor: os canais, e quem está nos de voz. */
 @Composable
 fun HubPage(
     hub: Hub,
     trouble: String?,
-    onSit: (VoiceRoom) -> Unit,
-    onUnlock: (VoiceRoom, String) -> Unit,
+    onRoom: (Room) -> Unit,
+    onUnlock: (Room, String) -> Unit,
     onProve: (String) -> Unit,
     onBack: () -> Unit,
 ) {
-    var locked by remember { mutableStateOf<VoiceRoom?>(null) }
+    var locked by remember { mutableStateOf<Room?>(null) }
     Column(Modifier.fillMaxSize().imePadding()) {
-        Top(hub.name.ifEmpty { "Nekoyobu" }, onBack)
+        val name = hub.name.ifEmpty { "Nekoyobu" }
+        Top(name, onBack)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             Arrangement.spacedBy(9.dp),
         ) {
+            picture(hub.banner)?.let {
+                Image(it, null, Modifier.fillMaxWidth().aspectRatio(3f).clip(shape), contentScale = ContentScale.Crop)
+            }
             val (words, color) = standing(hub)
-            Words(words, color = color, size = 14)
+            Row(Modifier, Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {
+                Portrait(name, 1, 40.dp, hub.image)
+                Words(words, color = color, size = 14)
+            }
             if (trouble != null) Words(trouble, color = Dark.danger, size = 14)
             if (hub.standing == "guarded") Prove(onProve)
             hub.groups.forEach { group ->
                 Words(
-                    group.name ?: stringResource(R.string.voice),
+                    group.name ?: stringResource(if (group.isText) R.string.texts else R.string.voice),
                     Modifier.padding(top = 8.dp),
                     color = Dark.muted,
                     size = 13,
@@ -113,7 +125,7 @@ fun HubPage(
                     lines = 1,
                 )
                 group.rooms.forEach { room ->
-                    Room(room, hub.isOpen) { if (room.isLocked) locked = room else onSit(room) }
+                    Channel(room, hub.isOpen) { if (room.isLocked) locked = room else onRoom(room) }
                 }
             }
         }
@@ -127,30 +139,60 @@ fun HubPage(
 }
 
 @Composable
-private fun Room(room: VoiceRoom, isOpen: Boolean, onPress: () -> Unit) = Column(
+private fun Channel(room: Room, isOpen: Boolean, onPress: () -> Unit) = Column(
     Modifier.fillMaxWidth().clip(shape).background(Dark.surface)
         .border(BorderStroke(2.dp, if (room.isHere) Dark.success else Dark.edge), shape)
-        .clickable(isOpen, role = Role.Button, onClick = onPress).padding(horizontal = 14.dp, vertical = 12.dp),
-    Arrangement.spacedBy(9.dp),
+        .clickable(isOpen, role = Role.Button, onClick = onPress),
 ) {
-    Row(Modifier, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        Icon(if (room.isLocked) Icons.lock else Icons.sound, null, Modifier.size(19.dp), Dark.secondary)
-        Words(room.name, Modifier.weight(1f), weight = FontWeight.SemiBold, size = 16, lines = 1)
-    }
-    room.people.forEachIndexed { index, one ->
+    Box(Modifier.fillMaxWidth()) {
+        Behind(room.banner, Modifier.matchParentSize())
         Row(
-            Modifier.padding(start = 29.dp),
-            Arrangement.spacedBy(9.dp),
+            Modifier.fillMaxWidth().heightIn(min = if (room.banner == null) 48.dp else 64.dp)
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            Arrangement.spacedBy(10.dp),
             Alignment.CenterVertically,
         ) {
-            Avatar(one.name, index + 1, 26.dp)
-            Words(one.name, Modifier.weight(1f), size = 14, color = Dark.secondary, lines = 1)
-            if (one.shares) Icon(Icons.screen, null, Modifier.size(16.dp), Dark.accent)
-            when {
-                one.deafened -> Icon(Icons.headphonesOff, null, Modifier.size(16.dp), Dark.danger)
-                one.muted -> Icon(Icons.micOff, null, Modifier.size(16.dp), Dark.hushed)
+            val icon = when {
+                room.isLocked -> Icons.lock
+                room.isText -> Icons.text
+                else -> Icons.sound
             }
+            val color = if (room.banner == null) Dark.secondary else Dark.text
+            Icon(icon, null, Modifier.size(19.dp), color)
+            Words(room.name, Modifier.weight(1f), weight = FontWeight.SemiBold, size = 16, lines = 1)
+            if (room.unread > 0) Unread(room.unread)
         }
+    }
+    if (room.people.isNotEmpty()) {
+        Column(
+            Modifier.padding(start = 14.dp, end = 14.dp, top = if (room.banner == null) 0.dp else 10.dp, bottom = 12.dp),
+            Arrangement.spacedBy(8.dp),
+        ) { room.people.forEachIndexed { index, one -> InVoice(one, index, room.isHere) } }
+    }
+}
+
+/** Quem está em um canal de voz. `isHere`: a minha voz sai deste celular. */
+@Composable
+private fun InVoice(one: Talker, index: Int, isHere: Boolean) {
+    val isElsewhere = one.isMe && !isHere
+    val row = Modifier.padding(start = 21.dp).fillMaxWidth()
+    Row(
+        if (isElsewhere) row.background(Dark.accent.copy(alpha = .13f), RoundedCornerShape(9.dp)).padding(8.dp) else row.padding(horizontal = 8.dp),
+        Arrangement.spacedBy(9.dp),
+        Alignment.CenterVertically,
+    ) {
+        Portrait(one.name, index + 1, 28.dp, one.face)
+        Column(Modifier.weight(1f)) {
+            val color = if (one.isMe) Dark.text else Dark.secondary
+            Words(one.name, size = 14, color = color, weight = if (one.isMe) FontWeight.SemiBold else FontWeight.Normal, lines = 1)
+            if (isElsewhere) Words(stringResource(R.string.other_device), size = 12, color = Dark.accent, lines = 1)
+        }
+        if (one.shares) Icon(Icons.screen, null, Modifier.size(16.dp), Dark.accent)
+        when {
+            one.deafened -> Icon(Icons.headphonesOff, null, Modifier.size(16.dp), Dark.danger)
+            one.muted -> Icon(Icons.micOff, null, Modifier.size(16.dp), Dark.hushed)
+        }
+        if (isElsewhere) Icon(Icons.devices, stringResource(R.string.other_device), Modifier.size(19.dp), Dark.accent)
     }
 }
 
@@ -184,7 +226,7 @@ enum class Tab { Start, Friends, Hubs, Me }
 
 /** Ao alcance do dedão. */
 @Composable
-fun Tabs(now: Tab, unread: Int, onPick: (Tab) -> Unit) = Column {
+fun Tabs(now: Tab, unread: Map<Tab, Int>, onPick: (Tab) -> Unit) = Column {
     Line()
     Row(Modifier.fillMaxWidth().background(Dark.subtle)) {
         val all = listOf(
@@ -202,7 +244,7 @@ fun Tabs(now: Tab, unread: Int, onPick: (Tab) -> Unit) = Column {
             ) {
                 Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
                     Icon(icon, null, Modifier.size(22.dp), color)
-                    if (tab == Tab.Friends && unread > 0) Unread(unread)
+                    unread[tab]?.takeIf { it > 0 }?.let { Unread(it) }
                 }
                 Words(stringResource(label), color = color, size = 12, weight = FontWeight.SemiBold, lines = 1)
             }

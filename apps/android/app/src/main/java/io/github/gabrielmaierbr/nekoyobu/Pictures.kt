@@ -1,0 +1,98 @@
+package io.github.gabrielmaierbr.nekoyobu
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** As imagens que o Rust salvou, pelo resumo de cada uma. */
+object Pictures {
+    /** Nada na tela precisa de mais que isto. */
+    private const val SIDE = 1080
+    private val ready = object : LruCache<String, Bitmap>(24 shl 20) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+
+    fun kept(hash: String): Bitmap? = ready.get(hash)
+
+    /** Lê do armazenamento: não chamar da tela. */
+    fun read(context: Context, hash: String): Bitmap? = kept(hash) ?: runCatching {
+        val path = File(context.noBackupFilesDir, "Data/Cache/$hash").path
+        val about = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, about)
+        var less = 1
+        while (maxOf(about.outWidth, about.outHeight) / less > SIDE * 2) less *= 2
+        BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = less })
+    }.getOrNull()?.also { ready.put(hash, it) }
+}
+
+/** A imagem, assim que estiver pronta. */
+@Composable
+fun picture(hash: String?): ImageBitmap? {
+    val context = LocalContext.current.applicationContext
+    val found = produceState(hash?.let(Pictures::kept)?.asImageBitmap(), hash) {
+        value = hash?.let { withContext(Dispatchers.IO) { Pictures.read(context, it) } }?.asImageBitmap()
+    }
+    return found.value
+}
+
+/** A foto de alguém ou, sem ela, as letras do nome. */
+@Composable
+fun Portrait(name: String, index: Int, size: Dp, face: String?) {
+    val photo = picture(face)
+    if (photo == null) {
+        Avatar(name, index, size)
+    } else {
+        Image(photo, null, Modifier.size(size).clip(RoundedCornerShape(11.dp)), contentScale = ContentScale.Crop)
+    }
+}
+
+/** Uma imagem larga atrás de um nome, escurecida para ele ser lido. */
+@Composable
+fun Behind(banner: String?, modifier: Modifier) {
+    val picture = picture(banner) ?: return
+    Box(modifier) {
+        Image(picture, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        Box(Modifier.matchParentSize().background(Dark.background.copy(alpha = .55f)))
+    }
+}
+
+/** Como alguém está: um quadradinho ou, só pelo celular, um celular da mesma cor. */
+@Composable
+fun MoodMark(mood: String?, onPhone: Boolean, modifier: Modifier = Modifier) {
+    val color = moodColor(mood)
+    val edge = modifier.background(Dark.surface, RoundedCornerShape(5.dp)).padding(2.dp)
+    if (!onPhone || mood == null) {
+        Box(edge.size(10.dp).background(color, RoundedCornerShape(3.dp)))
+        return
+    }
+    Box(edge.width(10.dp).height(15.dp).background(color, RoundedCornerShape(3.dp))) {
+        Box(
+            Modifier.align(Alignment.TopCenter).padding(horizontal = 2.dp).padding(top = 2.dp)
+                .fillMaxWidth().height(8.dp).background(Dark.surface, RoundedCornerShape(1.dp)),
+        )
+    }
+}

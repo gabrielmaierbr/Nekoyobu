@@ -90,4 +90,24 @@
     <string name="bad_id">This is not an ID.</string>
     <string name="own_id">This is your own ID.</string>
     <string name="already">Already on your list.</string>
+    <string name="texts">Text</string>
+    <string name="other_device">On another device</string>
+    <string name="no_messages">No messages yet.</string>
+    <string name="only_reads">You can only read here.</string>
+    <string name="friends_want">Friend requests</string>
+    <string name="friends_asked">Sent requests</string>
+    <string name="alerts">Notifications</string>
+    <string name="alerts_on">Notifying with the app closed</string>
+    <string name="alerts_off">Notify with the app closed</string>
+    <string name="needs_notices">Android is blocking the notifications.</string>
+    <string name="needs_battery">With the screen off, Android may cut the connection.</string>
+    <string name="allow">Allow</string>
+    <string name="watching">Ready to notify you</string>
+    <string name="unread_count">%1$d messages</string>
+    <string name="channel_rings">Friend calls</string>
+    <string name="channel_friends">Messages from friends</string>
+    <string name="channel_mentions">Mentions in servers</string>
+    <string name="channel_hubs">Messages in servers</string>
+    <string name="channel_wants">Friend requests</string>
+    <string name="channel_fixed">Staying connected</string>
 </resources>

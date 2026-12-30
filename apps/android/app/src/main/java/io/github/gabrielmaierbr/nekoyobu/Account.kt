@@ -130,22 +130,11 @@ fun Bring(isBusy: Boolean, sees: Boolean, trouble: String?, onCode: (String) -> 
     }
 }
 
-/** A minha foto, ou as letras do nome. */
-@Composable
-fun MyFace(me: Me, size: Dp) {
-    val photo by produceState<ImageBitmap?>(null, me.id) {
-        value = withContext(Dispatchers.IO) {
-            Native.photo()?.let { Base64.decode(it, Base64.DEFAULT) }
-                ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.asImageBitmap()
-        }
-    }
-    photo?.let {
-        Image(it, null, Modifier.size(size).clip(RoundedCornerShape(11.dp)), contentScale = ContentScale.Crop)
-    } ?: Avatar(me.name, 0, size)
-}
+/** Os avisos com o app fechado. `lacks`: o que o Android ainda não deixou. */
+class Watch(val isOn: Boolean, val lacks: Int?, val onTurn: (Boolean) -> Unit, val onAllow: () -> Unit)
 
 @Composable
-fun AccountPage(me: Me, onForget: () -> Unit) {
+fun AccountPage(me: Me, watch: Watch, onForget: () -> Unit) {
     var asks by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Column(
@@ -153,7 +142,7 @@ fun AccountPage(me: Me, onForget: () -> Unit) {
             Arrangement.spacedBy(10.dp),
         ) {
             Row(Modifier, Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-                MyFace(me, 64.dp)
+                Portrait(me.name, 0, 64.dp, me.face)
                 Column {
                     Words(me.name, weight = FontWeight.Bold, size = 19, lines = 1)
                     Words(me.id, color = Dark.muted, size = 13, lines = 1)
@@ -179,6 +168,18 @@ fun AccountPage(me: Me, onForget: () -> Unit) {
                         }
                     }
                 }
+            }
+            Spacer(Modifier.height(8.dp))
+            Words(stringResource(R.string.alerts), color = Dark.muted, size = 13, weight = FontWeight.SemiBold)
+            Press(
+                stringResource(if (watch.isOn) R.string.alerts_on else R.string.alerts_off),
+                Modifier.fillMaxWidth(),
+                Icons.bell,
+                if (watch.isOn) Kind.Main else Kind.Plain,
+            ) { watch.onTurn(!watch.isOn) }
+            if (watch.isOn && watch.lacks != null) {
+                Words(stringResource(watch.lacks), color = Dark.secondary, size = 14)
+                Press(stringResource(R.string.allow), Modifier.fillMaxWidth(), onPress = watch.onAllow)
             }
             Spacer(Modifier.height(8.dp))
             Press(stringResource(R.string.forget), Modifier.fillMaxWidth(), Icons.exit, Kind.Danger) { asks = true }

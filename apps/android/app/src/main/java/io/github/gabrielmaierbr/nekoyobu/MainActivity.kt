@@ -1,11 +1,17 @@
 package io.github.gabrielmaierbr.nekoyobu
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.app.NotificationManager
 import android.content.ClipboardManager
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -60,6 +66,8 @@ import kotlinx.coroutines.delay
 
 private enum class Page { Start, Bring, Invite }
 
+private class Goal(val code: String = "", val hub: Int = -1, val text: Long = 0)
+
 private val ADDING = listOf("bad_id", "own_id", "already")
 private val BRINGING = listOf("bad_code", "not_for_linking", "offline", "not_saved")
 
@@ -81,6 +89,18 @@ class MainActivity : ComponentActivity() {
     private val camera =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { sees = it }
 
+    /** O que o Android ainda não deixou, para os avisos. */
+    private var lacks by mutableStateOf<Int?>(null)
+    private val alerts =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+            if (!it) saved.edit().putBoolean("negou", true).apply()
+            lacks = lacking()
+            askBattery()
+        }
+
+    /** Aonde um aviso leva. */
+    private var goes by mutableStateOf<Goal?>(null)
+
     private val saved by lazy { getSharedPreferences("telas", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -88,6 +108,7 @@ class MainActivity : ComponentActivity() {
         val clear = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(clear, clear)
         shown = Native.open(this)
+        heed(intent)
         setContent {
             CompositionLocalProvider(LocalFont provides remember { figtree(this) }) {
                 val life = LocalLifecycleOwner.current
@@ -102,6 +123,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Box(Modifier.fillMaxSize().background(Dark.background).systemBarsPadding()) {
                     if (shown.isHome) Outside() else InCall(shown)
+                    LaunchedEffect(shown.me?.id) { if (shown.me != null) watch() }
                     shown.rings.firstOrNull()?.let { ring ->
                         Ringing(ring) { yes ->
                             if (yes) call { Native.pickUp(ring.code, true) } else shown = Native.pickUp(ring.code, false)
@@ -114,12 +136,82 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        thread { Native.away(false) }
+        WatchService.isVisible = true
+        lacks = lacking()
+        thread { Native.away(false, false) }
     }
 
     override fun onStop() {
         super.onStop()
-        thread { Native.away(true) }
+        WatchService.isVisible = false
+        val listens = WatchService.isWanted(this)
+        thread { Native.away(true, listens) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        heed(intent)
+    }
+
+    /** Um aviso foi tocado: abre a conversa dele, ou atende a chamada. */
+    private fun heed(intent: Intent?) {
+        intent ?: return
+        // Refeita a tela, o mesmo pedido não vale de novo.
+        setIntent(Intent())
+        val pick = intent.getStringExtra(WatchService.PICK)
+        if (pick != null && intent.getStringExtra(WatchService.TOKEN) == WatchService.token) {
+            call { Native.pickUp(pick, true) }
+            return
+        }
+        val code = intent.getStringExtra(WatchService.CODE).orEmpty()
+        val hub = intent.getIntExtra(WatchService.HUB, -1)
+        if (hub >= 0) {
+            goes = Goal(hub = hub, text = intent.getLongExtra(WatchService.CHANNEL, 0))
+        } else if (code.isNotEmpty()) {
+            goes = Goal(code = code)
+        }
+    }
+
+    /** O que ainda falta para os avisos funcionarem com o app fechado. */
+    private fun lacking(): Int? {
+        val notices = getSystemService(NotificationManager::class.java)
+        val power = getSystemService(PowerManager::class.java)
+        return when {
+            !notices.areNotificationsEnabled() -> R.string.needs_notices
+            !power.isIgnoringBatteryOptimizations(packageName) -> R.string.needs_battery
+            else -> null
+        }
+    }
+
+    /** Com uma conta aqui, avisa do que chegar. O Android pergunta uma vez se pode. */
+    private fun watch() {
+        WatchService.start(this)
+        lacks = lacking()
+        if (lacks == null || !WatchService.isWanted(this) || saved.getBoolean("pediu", false)) return
+        saved.edit().putBoolean("pediu", true).apply()
+        allow()
+    }
+
+    private fun allow() {
+        if (lacking() != R.string.needs_notices) return askBattery()
+        val permission = Manifest.permission.POST_NOTIFICATIONS
+        val canAsk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            (!saved.getBoolean("negou", false) || shouldShowRequestPermissionRationale(permission))
+        if (canAsk) {
+            alerts.launch(permission)
+        } else {
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+            )
+        }
+    }
+
+    // Sem isto, o Android corta a rede do app com a tela apagada, e nada chegaria.
+    @SuppressLint("BatteryLife")
+    private fun askBattery() {
+        if (lacking() != R.string.needs_battery) return
+        val ask = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", packageName, null))
+        runCatching { startActivity(ask) }
     }
 
     private fun hasMicrophone() =
@@ -186,7 +278,23 @@ class MainActivity : ComponentActivity() {
         var talk by rememberSaveable { mutableStateOf<String?>(null) }
         val friend = shown.friends.find { it.code == talk }
         var direct by remember { mutableStateOf<(() -> Unit)?>(null) }
+        // O canal de texto aberto no servidor.
+        var text by rememberSaveable { mutableStateOf<Long?>(null) }
         val hub = open?.let(shown.hubs::getOrNull)
+        LaunchedEffect(goes) {
+            val goal = goes ?: return@LaunchedEffect
+            goes = null
+            if (goal.hub >= 0) {
+                tab = Tab.Hubs
+                open = goal.hub
+                text = goal.text
+            } else {
+                tab = Tab.Friends
+                talk = goal.code.takeIf { code -> shown.friends.any { it.code == code && it.bond == "friends" } }
+            }
+        }
+        val page = if (tab == Tab.Hubs) open else null
+        LaunchedEffect(page, text) { shown = Native.page(page, text) }
         val leaveTalk = {
             talk = null
             shown = Native.talk("")
@@ -194,6 +302,7 @@ class MainActivity : ComponentActivity() {
         BackHandler(tab != Tab.Start) {
             when {
                 tab == Tab.Friends && friend != null -> leaveTalk()
+                tab == Tab.Hubs && hub != null && text != null -> text = null
                 tab == Tab.Hubs && hub != null -> open = null
                 else -> tab = Tab.Start
             }
@@ -228,28 +337,65 @@ class MainActivity : ComponentActivity() {
                             onBack = leaveTalk,
                         )
                     }
-                    Tab.Me -> AccountPage(me) { shown = Native.forget() }
+                    Tab.Me -> {
+                        var isOn by remember { mutableStateOf(WatchService.isWanted(this@MainActivity)) }
+                        val watch = Watch(
+                            isOn,
+                            lacks,
+                            onTurn = {
+                                isOn = it
+                                WatchService.want(this@MainActivity, it)
+                                if (it) allow()
+                            },
+                            onAllow = ::allow,
+                        )
+                        AccountPage(me, watch) { shown = Native.forget() }
+                    }
                     Tab.Hubs -> if (hub == null) {
-                        HubList(shown.hubs) { open = it }
+                        HubList(shown.hubs) {
+                            text = null
+                            open = it
+                        }
                     } else {
                         val at = open ?: 0
                         val wrong = (if (lacksMicrophone) R.string.needs_microphone else trouble(hub.trouble ?: shown.trouble))
                             ?.let { stringResource(it) }
-                        HubPage(
-                            hub,
-                            wrong,
-                            onSit = { room ->
-                                val sit = { call { Native.sit(at, room.id) } }
-                                if (hub.isDirect) direct = sit else sit()
-                            },
-                            onUnlock = { room, pin -> shown = Native.unlock(at, room.id, pin) },
-                            onProve = { shown = Native.prove(at, it) },
-                        ) { open = null }
+                        val written = shown.talk
+                        if (text != null && written != null) {
+                            HubTalk(
+                                written,
+                                wrong,
+                                onSay = { shown = Native.post(it) },
+                                onOlder = { shown = Native.older() },
+                            ) { text = null }
+                        } else {
+                            HubPage(
+                                hub,
+                                wrong,
+                                onRoom = { room ->
+                                    val sit = { call { Native.sit(at, room.id) } }
+                                    when {
+                                        room.isText -> text = room.id
+                                        hub.isDirect -> direct = sit
+                                        else -> sit()
+                                    }
+                                },
+                                onUnlock = { room, pin -> shown = Native.unlock(at, room, pin) },
+                                onProve = { shown = Native.prove(at, it) },
+                            ) { open = null }
+                        }
                     }
                 }
             }
-            Tabs(tab, shown.friends.sumOf { it.unread }) {
-                if (it == tab) open = null
+            val unread = mapOf(
+                Tab.Friends to shown.friends.sumOf { it.unread + if (it.bond == "wants") 1 else 0 },
+                Tab.Hubs to shown.hubs.sumOf { it.unread },
+            )
+            Tabs(tab, unread) {
+                if (it == tab) {
+                    open = null
+                    text = null
+                }
                 if (talk != null) leaveTalk()
                 tab = it
             }
@@ -429,7 +575,7 @@ class MainActivity : ComponentActivity() {
                 else -> stringResource(R.string.connecting)
             }
             Words(about, size = 12, weight = FontWeight.SemiBold, color = delayColor(face))
-            Box(Modifier.align(Alignment.Center)) { Avatar(face.name, index, 60.dp) }
+            Box(Modifier.align(Alignment.Center)) { Portrait(face.name, index, 60.dp, face.face) }
             Words(
                 face.name,
                 Modifier.align(Alignment.BottomStart).padding(end = 24.dp),

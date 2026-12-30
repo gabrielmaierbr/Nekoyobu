@@ -45,7 +45,7 @@ import java.util.Locale
 private val shape = RoundedCornerShape(14.dp)
 private val amber = Color(0xFFFFD60A)
 
-private fun moodColor(mood: String?) = when (mood) {
+fun moodColor(mood: String?) = when (mood) {
     null -> Dark.muted
     "ausente" -> Color(0xFFF5A623)
     "ocupado" -> Dark.danger
@@ -55,14 +55,27 @@ private fun moodColor(mood: String?) = when (mood) {
 /** O quadrado de alguém, com a cor de como está. */
 @Composable
 private fun Face(friend: Friend, index: Int) = Box(Modifier.size(46.dp)) {
-    Avatar(friend.name, index + 1, 46.dp)
-    if (friend.bond == "friends") {
-        Box(
-            Modifier.align(Alignment.BottomEnd).size(14.dp).background(Dark.surface, RoundedCornerShape(5.dp))
-                .padding(2.dp).background(moodColor(friend.mood), RoundedCornerShape(3.dp)),
-        )
-    }
+    Portrait(friend.name, index + 1, 46.dp, friend.face)
+    if (friend.bond == "friends") MoodMark(friend.mood, friend.onPhone, Modifier.align(Alignment.BottomEnd))
 }
+
+/** A hora, de hoje. De antes, a data inteira também. */
+@Composable
+fun moment(at: Long): String {
+    val date = Date(at * 1000)
+    val form = if (DateUtils.isToday(date.time)) "HH:mm" else "dd/MM/yyyy - HH:mm"
+    return remember(at, form) { SimpleDateFormat(form, Locale.ROOT).format(date) }
+}
+
+/** Em que parte da lista a pessoa fica. */
+private fun part(friend: Friend) = when {
+    friend.bond == "wants" -> R.string.friends_want
+    friend.bond == "asked" -> R.string.friends_asked
+    friend.mood != null -> R.string.friend_here
+    else -> R.string.friend_away
+}
+
+private val PARTS = listOf(R.string.friends_want, R.string.friend_here, R.string.friend_away, R.string.friends_asked)
 
 @Composable
 fun FriendList(
@@ -87,38 +100,52 @@ fun FriendList(
         }
         if (trouble != null) Words(trouble, color = Dark.danger, size = 14)
         if (friends.isEmpty()) Words(stringResource(R.string.no_friends), color = Dark.muted)
-        friends.forEachIndexed { index, friend ->
-            Row(
-                Modifier.fillMaxWidth().clip(shape).background(Dark.surface)
-                    .border(BorderStroke(2.dp, if (friend.bond == "wants") Dark.accent else Dark.edge), shape)
-                    .clickable(friend.bond == "friends", role = Role.Button) { onTalk(friend) }.padding(12.dp),
-                Arrangement.spacedBy(12.dp),
-                Alignment.CenterVertically,
-            ) {
-                Face(friend, index)
-                Column(Modifier.weight(1f)) {
-                    Words(friend.name, weight = FontWeight.Bold, size = 16, lines = 1)
-                    val about = when {
-                        friend.bond == "wants" -> stringResource(R.string.friend_wants)
-                        friend.bond == "asked" -> stringResource(R.string.friend_asked)
-                        friend.mood == null -> stringResource(R.string.friend_away)
-                        else -> friend.about.ifEmpty { stringResource(R.string.friend_here) }
-                    }
-                    Words(about, color = Dark.muted, size = 13, lines = 1)
-                }
-                when {
-                    friend.bond == "wants" -> {
-                        Tool(Icons.close, stringResource(R.string.refuse), Modifier.size(46.dp)) { onAnswer(friend, false) }
-                        Tool(Icons.check, stringResource(R.string.accept), Modifier.size(46.dp), Kind.Main) { onAnswer(friend, true) }
-                    }
-                    friend.bond == "asked" ->
-                        Tool(Icons.close, stringResource(R.string.cancel), Modifier.size(46.dp)) { onAnswer(friend, false) }
-                    friend.unread > 0 -> Unread(friend.unread)
-                }
-            }
+        for (part in PARTS) {
+            val here = friends.withIndex().filter { part(it.value) == part }
+            if (here.isEmpty()) continue
+            Words(
+                "${stringResource(part)} · ${here.size}",
+                Modifier.padding(top = 6.dp),
+                color = if (part == R.string.friends_want) Dark.accent else Dark.muted,
+                size = 13,
+                weight = FontWeight.SemiBold,
+                lines = 1,
+            )
+            for ((index, friend) in here) Friendly(friend, index, onTalk, onAnswer)
         }
     }
 }
+
+@Composable
+private fun Friendly(friend: Friend, index: Int, onTalk: (Friend) -> Unit, onAnswer: (Friend, Boolean) -> Unit) =
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(Dark.surface)
+            .border(BorderStroke(2.dp, if (friend.bond == "wants") Dark.accent else Dark.edge), shape)
+            .clickable(friend.bond == "friends", role = Role.Button) { onTalk(friend) }.padding(12.dp),
+        Arrangement.spacedBy(12.dp),
+        Alignment.CenterVertically,
+    ) {
+        Face(friend, index)
+        Column(Modifier.weight(1f)) {
+            Words(friend.name, weight = FontWeight.Bold, size = 16, lines = 1)
+            val about = when {
+                friend.bond == "wants" -> stringResource(R.string.friend_wants)
+                friend.bond == "asked" -> stringResource(R.string.friend_asked)
+                friend.mood == null -> stringResource(R.string.friend_away)
+                else -> friend.about.ifEmpty { stringResource(R.string.friend_here) }
+            }
+            Words(about, color = Dark.muted, size = 13, lines = 1)
+        }
+        when {
+            friend.bond == "wants" -> {
+                Tool(Icons.close, stringResource(R.string.refuse), Modifier.size(46.dp)) { onAnswer(friend, false) }
+                Tool(Icons.check, stringResource(R.string.accept), Modifier.size(46.dp), Kind.Main) { onAnswer(friend, true) }
+            }
+            friend.bond == "asked" ->
+                Tool(Icons.close, stringResource(R.string.cancel), Modifier.size(46.dp)) { onAnswer(friend, false) }
+            friend.unread > 0 -> Unread(friend.unread)
+        }
+    }
 
 /** Quantas mensagens há por ler, em amarelo. */
 @Composable
@@ -167,10 +194,7 @@ fun Talk(friend: Friend, lines: List<Said>, onSay: (String) -> Unit, onRemove: (
 
 @Composable
 private fun Bubble(line: Said) {
-    // De hoje, só a hora. De antes, a data inteira também.
-    val date = Date(line.at * 1000)
-    val form = if (DateUtils.isToday(date.time)) "HH:mm" else "dd/MM/yyyy - HH:mm"
-    val at = remember(line.at, form) { SimpleDateFormat(form, Locale.ROOT).format(date) }
+    val at = moment(line.at)
     Box(Modifier.fillMaxWidth(), if (line.isMine) Alignment.CenterEnd else Alignment.CenterStart) {
         Column(
             Modifier.widthIn(max = 300.dp)
