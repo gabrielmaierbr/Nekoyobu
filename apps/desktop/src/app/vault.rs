@@ -356,6 +356,105 @@ mod tests {
         }
     }
 
+    /// O app do celular, de verdade, lê os quadradinhos: vira a mesma conta, e entra nas salas com ela.
+    #[test]
+    fn the_phone_app_reads_the_squares_and_is_the_same_person() {
+        use nekoyobu_mobile::{App as Phone, Ask, Shown, Stage as Place, Trouble};
+        use nekoyobu_network::{Network, Room, Sink};
+        struct Deaf;
+        impl Sink for Deaf {
+            fn voice(&mut self, _: u64, _: &[u8], _: u64) -> u32 {
+                0
+            }
+        }
+        fn until(phone: &mut Phone, what: &str, done: impl Fn(&Shown) -> bool) -> Shown {
+            let start = Instant::now();
+            loop {
+                let shown = phone.answer(Ask::Look);
+                if done(&shown) {
+                    return shown;
+                }
+                assert!(
+                    start.elapsed() < Duration::from_secs(20),
+                    "não aconteceu: {what} {shown:?}"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        nekoyobu_audio::silence();
+        let server = nekoyobu_meeting_point::Server::start();
+        let servers = [server.address.clone()];
+        let (mut ana, old) = someone("Ana", "app-mesa", &servers);
+        let seed = ana.seed.unwrap();
+        let secret = nekoyobu_network::PublicKey(seed).to_string();
+        ana.store.as_ref().unwrap().adopt(&secret).unwrap();
+        ana.settings.interface.phrase = "Já volto".into();
+        let links = ana.computers.first(seed, "aqui");
+        assert!(ana.set_links(links));
+        for message in
+            [CarryMessage::Link, CarryMessage::Name("Celular".into()), CarryMessage::Show]
+        {
+            run(&mut ana, |app| app.update(Message::Carry(message)));
+        }
+        let Carry::Showing { code, .. } = &ana.carrying else { panic!("{:?}", ana.carrying) };
+        let squares = super::super::carry::Code::words(code);
+
+        let new = old.with_extension("celular");
+        let _ = std::fs::remove_dir_all(&new);
+        let folder = || Ask::Open { folder: new.to_str().unwrap().to_owned() };
+        let mut phone = Phone::at(server.address.clone());
+        assert_eq!(phone.answer(folder()).me, None);
+        let bring = |code: &str| Ask::Bring { code: code.to_owned() };
+        assert_eq!(phone.answer(bring("qualquer coisa")).trouble, Some(Trouble::BadCode));
+        assert!(phone.answer(bring("AAAA-BBBB-CCCC-DDDD")).is_bringing);
+        until(&mut phone, "de ninguém", |it| it.trouble == Some(Trouble::BadCode));
+        assert!(phone.answer(bring(&squares)).is_bringing);
+        let shown = until(&mut phone, "chegar", |it| !it.is_bringing);
+        let me = shown.me.expect("a conta");
+        assert_eq!((me.name.as_str(), Some(&me.id)), ("Ana", ana.code.as_ref()));
+        let devices: Vec<_> = me.devices.iter().map(|it| (&*it.name, it.is_here)).collect();
+        assert!(devices.len() == 2 && devices[1] == ("Celular", true) && !devices[0].1);
+        let start = Instant::now();
+        while Vault::of(code).unwrap().find(&servers) != Found::Nothing {
+            assert!(start.elapsed() < Duration::from_secs(10), "continuou lá depois de lido");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(phone);
+
+        // Fecha e abre: continua sendo ela, e quem está na sala sabe disso.
+        let mut phone = Phone::at(server.address.clone());
+        assert_eq!(phone.answer(folder()).me, Some(me));
+        let network = Network { meeting: servers.to_vec(), ..Network::default() };
+        let sinks = Box::new(|_| Box::new(Deaf) as Box<dyn Sink>);
+        let leo = Room::host("Leo", "Sala", (false, false), network, sinks).unwrap();
+        let invite = loop {
+            if let Some(invite) = leo.snapshot().invite {
+                break invite.to_string();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        phone.answer(Ask::Join { invite, name: "outro nome".into() });
+        until(&mut phone, "entrar", |it| it.stage == Place::InCall && it.people.len() == 2);
+        let start = Instant::now();
+        let key = ana.identity.as_ref().unwrap().key();
+        loop {
+            let people = leo.snapshot().people;
+            if people.iter().any(|it| it.identity == Some(key) && it.phrase == "Já volto") {
+                assert_eq!(people[0].name, "Ana");
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "{people:#?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Em chamada, a conta não sai. Fora dela, sai, e não sobra nada na pasta.
+        assert!(phone.answer(Ask::Forget).me.is_some());
+        phone.answer(Ask::Leave);
+        assert_eq!(phone.answer(Ask::Forget).me, None);
+        assert!(!new.exists() && phone.answer(folder()).me.is_none());
+        drop(ana);
+        let _ = std::fs::remove_dir_all(old);
+    }
+
     #[test]
     fn a_formatted_computer_gets_the_profile_back() {
         let server = nekoyobu_meeting_point::Server::start();

@@ -2,12 +2,13 @@
 //! outros computadores da conta ficam sabendo por quem viu o pedido, e qualquer um deles pode cancelar. Sem a
 //! espera, quem copiasse a pasta ficaria com a conta.
 
+use nekoyobu_core::devices::{change_of, pair};
 use nekoyobu_network::{CHANGE_WAIT, Change, Pair, Roster};
 use nekoyobu_storage::Links;
 use serde::{Deserialize, Serialize};
 
 use super::alerts::Topic;
-use super::computers::{Computers, pair};
+use super::computers::Computers;
 use super::{App, now};
 
 const DAY: u64 = 24 * 60 * 60;
@@ -29,10 +30,6 @@ pub struct Waiting {
     pub is_doubtful: bool,
 }
 
-fn change_of(links: &Links) -> Option<Change> {
-    serde_json::from_str(links.change.as_ref()?).ok()
-}
-
 /// O pedido que não foi cancelado.
 pub fn waiting(links: &Links, now: u64) -> Option<Waiting> {
     let change = change_of(links).filter(|it| !it.is_cancel())?;
@@ -45,11 +42,6 @@ pub fn waiting(links: &Links, now: u64) -> Option<Waiting> {
     let is_mine = links.next.is_some();
     let is_doubtful = !is_mine && links.change_ok != change.at;
     Some(Waiting { days: left.div_ceil(DAY), is_mine, is_doubtful })
-}
-
-/// Ele vai em todo crachá deste computador, até haver outro.
-pub fn known(links: &Links) -> Option<Change> {
-    change_of(links)
 }
 
 impl App {

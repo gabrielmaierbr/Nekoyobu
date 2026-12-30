@@ -1,15 +1,19 @@
 //! O app do celular, sem telas. Quem as desenha é o Kotlin, em `apps/android`: ele pede algo, em JSON, e
 //! recebe como tudo está. Assim a mesma parte roda nas provas, em qualquer computador.
 
+mod account;
 #[cfg(target_os = "android")]
 mod bridge;
 mod call;
 
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use nekoyobu_network::{End, Invite, MEETING_POINTS, Network, Phase, STUN, STUN_TOO};
 use serde::{Deserialize, Serialize};
 
+use account::Bringing;
+pub use account::{Account, Device, Me};
 use call::Call;
 
 /// O que a tela pede.
@@ -18,6 +22,18 @@ use call::Call;
 pub enum Ask {
     /// Só quer saber como está.
     Look,
+    /// A pasta do app. Sem ela, não há conta.
+    Open {
+        folder: String,
+    },
+    /// Traz a conta com o que o computador mostra.
+    Bring {
+        code: String,
+    },
+    /// Tira a conta daqui.
+    Forget,
+    /// Também a minha foto, que não vai sempre.
+    Photo,
     Join {
         invite: String,
         name: String,
@@ -44,6 +60,12 @@ pub struct Shown {
     pub has_microphone: bool,
     /// Por que a última chamada acabou, ou não começou.
     pub trouble: Option<Trouble>,
+    /// `None` sem uma conta neste celular.
+    pub me: Option<Me>,
+    /// A conta está vindo do computador.
+    pub is_bringing: bool,
+    /// Em base64, e só quando pedida.
+    pub photo: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -69,6 +91,12 @@ pub enum Trouble {
     Closed,
     Lost,
     NoSound,
+    /// Não é um código, ou não há nada à espera com ele.
+    BadCode,
+    /// É o de recuperação, e não o de vincular.
+    NotForLinking,
+    Offline,
+    NotSaved,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -89,6 +117,9 @@ pub struct App {
     trouble: Option<Trouble>,
     /// Outros pontos de encontro, nas provas.
     meeting: Vec<String>,
+    folder: Option<PathBuf>,
+    account: Option<Account>,
+    bringing: Option<Bringing>,
 }
 
 const fn why(end: &End) -> Option<Trouble> {
@@ -118,12 +149,34 @@ impl App {
         } else {
             (self.meeting.clone(), Vec::new())
         };
-        Network { meeting, stun, ..Network::default() }
+        let network = Network { meeting, stun, ..Network::default() };
+        match &self.account {
+            Some(account) => account.dress(network),
+            None => network,
+        }
     }
 
     pub fn answer(&mut self, ask: Ask) -> Shown {
         match ask {
             Ask::Look => {}
+            Ask::Open { folder } => {
+                let folder = PathBuf::from(folder);
+                self.account = Account::open(&folder);
+                self.folder = Some(folder);
+            }
+            Ask::Bring { code } => self.bring(&code),
+            Ask::Forget => {
+                if self.call.is_none()
+                    && self.account.take().is_some()
+                    && !self.folder.as_deref().is_some_and(Account::forget)
+                {
+                    self.trouble = Some(Trouble::NotSaved);
+                }
+            }
+            Ask::Photo => {
+                let photo = self.account.as_ref().and_then(Account::photo);
+                return Shown { photo, ..self.look() };
+            }
             Ask::Join { invite, name } => self.join(&invite, &name),
             Ask::Mute { on } => {
                 if let Some(call) = &mut self.call {
@@ -145,6 +198,28 @@ impl App {
         self.look()
     }
 
+    fn bring(&mut self, code: &str) {
+        // Uma por vez, e nunca por cima de outra.
+        if self.bringing.is_some() || self.account.is_some() || self.folder.is_none() {
+            return;
+        }
+        self.trouble = None;
+        match Bringing::start(code, self.network().meeting) {
+            Ok(bringing) => self.bringing = Some(bringing),
+            Err(trouble) => self.trouble = Some(trouble),
+        }
+    }
+
+    fn follow_bringing(&mut self) {
+        let Some(result) = self.bringing.as_ref().and_then(Bringing::look) else { return };
+        let (Some(bringing), Some(folder)) = (self.bringing.take(), &self.folder) else { return };
+        let servers = self.network().meeting;
+        match result.and_then(|content| bringing.settle(&content, folder, servers)) {
+            Ok(account) => self.account = Some(account),
+            Err(trouble) => self.trouble = Some(trouble),
+        }
+    }
+
     fn join(&mut self, invite: &str, name: &str) {
         self.trouble = None;
         if let Some(call) = self.call.take() {
@@ -154,6 +229,8 @@ impl App {
             self.trouble = Some(Trouble::BadInvite);
             return;
         };
+        // Com uma conta, o nome é o dela.
+        let name = self.account.as_ref().map_or(name, |it| &it.me.name);
         match Call::join(invite, name, self.network()) {
             Some(call) => self.call = Some(call),
             None => self.trouble = Some(Trouble::NoSound),
@@ -161,6 +238,13 @@ impl App {
     }
 
     fn look(&mut self) -> Shown {
+        self.follow_bringing();
+        let (me, is_bringing) =
+            (self.account.as_ref().map(|it| it.me.clone()), self.bringing.is_some());
+        Shown { me, is_bringing, ..self.look_at_call() }
+    }
+
+    fn look_at_call(&mut self) -> Shown {
         if let Some(end) = self.call.as_mut().and_then(Call::follow) {
             self.trouble = why(&end);
             self.call = None;
@@ -181,6 +265,7 @@ impl App {
             deafened: call.is_deafened,
             has_microphone: call.has_microphone(),
             trouble: None,
+            ..Shown::default()
         }
     }
 }
@@ -278,7 +363,7 @@ mod tests {
         let shown = call(r#"{"do":"join","invite":"x","name":"Lia"}"#);
         assert_eq!(
             shown,
-            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite"}"#
+            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"photo":null}"#
         );
         assert_eq!(call(r#"{"do":"algo novo"}"#), shown);
     }

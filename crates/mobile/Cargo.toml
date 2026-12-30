@@ -11,8 +11,12 @@ description = "O que o app do celular usa do resto do programa."
 crate-type = ["lib", "cdylib"]
 
 [dependencies]
+base64 = "0.22"
+brand = { path = "../brand" }
 nekoyobu-audio = { path = "../audio" }
+nekoyobu-core = { path = "../core" }
 nekoyobu-network = { path = "../network" }
+nekoyobu-storage = { path = "../storage" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

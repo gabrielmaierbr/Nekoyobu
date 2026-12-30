@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use iced::Task;
+use nekoyobu_core::devices::{hex, linked as read, pair};
 use nekoyobu_core::same_list::{Account, SameList};
 use nekoyobu_network::{Linked, Pair, PublicKey, Roster, Rosters, clean_name};
 use nekoyobu_storage::{Computer, KnownRoster, Links, Store};
@@ -68,26 +69,6 @@ impl Default for Shown {
     fn default() -> Self {
         Self { all: Vec::new(), is_main: true, is_locked: false, waiting: None }
     }
-}
-
-fn seed(hex: &str) -> Option<[u8; 32]> {
-    Some(hex.parse::<PublicKey>().ok()?.0)
-}
-
-pub(super) fn pair(hex: &str) -> Option<Pair> {
-    Pair::from_seed(seed(hex)?)
-}
-
-fn hex(seed: [u8; 32]) -> String {
-    PublicKey(seed).to_string()
-}
-
-fn read(links: &Links, account: PublicKey) -> Option<Arc<Linked>> {
-    let roster: Roster = serde_json::from_str(&links.roster).ok()?;
-    // Uma lista de outra conta não serve para esta.
-    let device = pair(&links.device).filter(|_| roster.is_from(account))?;
-    let change = super::keeper::known(links);
-    Some(Arc::new(Linked { device, roster, change }))
 }
 
 /// O nome que o sistema dá a este computador.

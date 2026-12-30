@@ -53,6 +53,7 @@ winresource = "0.1.31"
 
 [dev-dependencies]
 nekoyobu-meeting-point = { path = "../../crates/meeting-point" }
+nekoyobu-mobile = { path = "../../crates/mobile" }
 iced_test = "0.14"
 ttf-parser = "0.25.1"
 

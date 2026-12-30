@@ -2814,6 +2814,7 @@ dependencies = [
  "nekoyobu-i18n",
  "nekoyobu-links",
  "nekoyobu-meeting-point",
+ "nekoyobu-mobile",
  "nekoyobu-network",
  "nekoyobu-patience",
  "nekoyobu-server",
@@ -2956,10 +2957,14 @@ dependencies = [
 name = "nekoyobu-mobile"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
+ "brand",
  "jni",
  "nekoyobu-audio",
+ "nekoyobu-core",
  "nekoyobu-meeting-point",
  "nekoyobu-network",
+ "nekoyobu-storage",
  "serde",
  "serde_json",
 ]

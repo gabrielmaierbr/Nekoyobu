@@ -94,9 +94,12 @@ impl std::fmt::Debug for Code {
 
 impl Code {
     /// O que o celular lê: de quem é o código, para outro programa não o confundir, e ele.
+    pub fn words(code: &str) -> String {
+        format!("{}:perfil:{code}", brand::NOW.name)
+    }
+
     pub fn of(code: &str) -> Option<Self> {
-        let words = format!("{}:perfil:{code}", brand::NOW.name);
-        iced::widget::qr_code::Data::new(words).ok().map(|it| Self(Rc::new(it)))
+        iced::widget::qr_code::Data::new(Self::words(code)).ok().map(|it| Self(Rc::new(it)))
     }
 }
 

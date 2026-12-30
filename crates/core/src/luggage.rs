@@ -140,6 +140,29 @@ impl Luggage {
         Some(vec![first, second, serde_json::to_vec(&self).ok()?])
     }
 
+    /// Vira a conta de um lugar em que ainda não havia nenhuma. `None` se não dá para salvar, ou se não é
+    /// um perfil. O PIN de lá não vem.
+    pub fn settle(mut self, store: &Store) -> Option<Settings> {
+        self.identity()?;
+        let mut settings = store.load();
+        let worn = self.wear(&mut settings);
+        settings.interface.looks = worn.looks;
+        self.unpack_into(&mut settings);
+        store.adopt(&self.secret).ok()?;
+        store.save_links(self.links.as_ref()).ok()?;
+        store.save(&settings).ok()?;
+        // Sem as imagens, a conta é a mesma.
+        let part = |it: &Option<Image>| {
+            it.as_ref()
+                .map_or((None, None), |(still, moving)| (Some(still.clone()), moving.clone()))
+        };
+        let (photo, banner, effect) = (part(&worn.photo), part(&worn.banner), part(&worn.effect));
+        let _ = store.save_photo(photo.0.as_deref(), photo.1.as_deref());
+        let _ = store.save_banner(banner.0.as_deref(), banner.1.as_deref());
+        let _ = store.save_effect(effect.0.as_deref(), effect.1.as_deref());
+        Some(settings)
+    }
+
     pub const fn take_links(&mut self) -> Option<Links> {
         self.links.take()
     }
