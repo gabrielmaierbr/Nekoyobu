@@ -1,0 +1,541 @@
+//! Os amigos no celular: quem está online, os pedidos, as conversas e as chamadas deles.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use nekoyobu_core::journal::{Journal, What, Who, seconds};
+use nekoyobu_core::past::{entries, partner};
+use nekoyobu_i18n::Language;
+use nekoyobu_network::{
+    Book, Contact, Content, End, Event, FriendEvent, Friends, Invite, Mood, Network, PeerId,
+    PublicKey, Room, Snapshot, clean_name, clean_text, code, read_code, shown_code,
+};
+use nekoyobu_storage::{Bond, Friend};
+use serde::Serialize;
+
+use crate::Trouble;
+use crate::account::Account;
+use crate::hubs::Hubs;
+
+/// Quanto de cada conversa fica à mão.
+const MOST: usize = 200;
+/// Pedidos à espera de resposta.
+const MOST_WANTS: usize = 50;
+/// Quanto tempo uma chamada toca.
+const RINGS: Duration = Duration::from_secs(45);
+
+/// Uma mensagem de uma conversa.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Line {
+    pub is_mine: bool,
+    pub text: String,
+    /// Em segundos desde 1970.
+    pub at: u64,
+    /// Ainda não chegou à pessoa.
+    pub is_waiting: bool,
+    /// O número dela nesta ligação, das minhas.
+    #[serde(skip)]
+    number: u32,
+}
+
+/// Alguém da lista.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Shown {
+    /// Com ele se pede qualquer coisa sobre a pessoa.
+    pub code: String,
+    /// Como aparece para quem lê.
+    pub id: String,
+    pub name: String,
+    pub bond: Standing,
+    /// `None` está fora.
+    pub mood: Option<&'static str>,
+    /// O que joga, ou a frase dela.
+    pub about: String,
+    pub unread: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Standing {
+    Friends,
+    /// Eu pedi.
+    Asked,
+    /// Ela pediu.
+    Wants,
+}
+
+/// Um amigo me chama para uma sala.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Ring {
+    pub code: String,
+    pub name: String,
+    pub room: String,
+}
+
+#[derive(Default)]
+struct Live {
+    link: Option<(u64, Room)>,
+    /// Só com ela, e só depois de provar quem é.
+    snapshot: Snapshot,
+    peer: Option<PeerId>,
+    lines: Vec<Line>,
+    unread: u32,
+    journal: Journal,
+}
+
+impl Live {
+    fn mood(&self) -> Option<Mood> {
+        let person = self.snapshot.people.iter().find(|person| person.connected)?;
+        Some(person.mood).filter(|mood| mood.is_visible())
+    }
+
+    fn add(&mut self, line: Line) {
+        self.lines.push(line);
+        let over = self.lines.len().saturating_sub(MOST);
+        self.lines.drain(..over);
+    }
+}
+
+struct Called {
+    key: PublicKey,
+    room: String,
+    invite: Invite,
+    at: Instant,
+}
+
+#[derive(Default)]
+pub struct Circle {
+    desk: Option<Friends>,
+    lives: HashMap<PublicKey, Live>,
+    /// A conversa à vista.
+    open: Option<PublicKey>,
+    called: Vec<Called>,
+    /// O que os outros dispositivos sabem da minha voz.
+    told: Option<String>,
+    /// A sala em que outro dispositivo meu acaba de entrar.
+    pub speaks: Option<String>,
+    pub is_unlinked: bool,
+    has_changed: bool,
+}
+
+fn key_of(friend: &Friend) -> Option<PublicKey> {
+    friend.key.parse().ok()
+}
+
+/// Como a conversa particular se chama no registro.
+fn place() -> &'static str {
+    Language::PortugueseBrazil.texts().friends.room
+}
+
+impl Circle {
+    /// Fica fora. As despedidas não seguram ninguém.
+    pub fn close(&mut self) {
+        self.desk = None;
+        self.told = None;
+        for live in self.lives.values_mut() {
+            Self::unlink(live);
+            if let Some((_, room)) = live.link.take() {
+                std::thread::spawn(move || room.leave());
+            }
+        }
+    }
+
+    /// A ligação acabou: o que não chegou espera pela próxima.
+    fn unlink(live: &mut Live) {
+        let late = std::mem::take(&mut live.snapshot).undelivered;
+        for line in live.lines.iter_mut().filter(|line| line.number > 0) {
+            line.is_waiting |= late.iter().any(|(number, _)| *number == line.number);
+            line.number = 0;
+        }
+        live.peer = None;
+    }
+
+    /// Põe em dia quem está na lista.
+    fn sync(&mut self, account: &Account) {
+        let all = &account.settings.friends;
+        let is_shown = |it: &&Friend| matches!(it.bond, Bond::Friends | Bond::Asked | Bond::Wants);
+        let keys: Vec<_> = all.iter().filter(is_shown).filter_map(key_of).collect();
+        self.lives.retain(|key, _| keys.contains(key));
+        let new: Vec<_> = keys.into_iter().filter(|key| !self.lives.contains_key(key)).collect();
+        if !new.is_empty() {
+            let mut past = recall(account);
+            for key in new {
+                let mut lines = past.remove(&key).unwrap_or_default();
+                let friend = all.iter().find(|friend| key_of(friend) == Some(key));
+                // O que ficou esperando da última vez.
+                lines.extend(friend.into_iter().flat_map(|it| &it.waiting).map(|text| Line {
+                    is_mine: true,
+                    text: text.clone(),
+                    at: seconds(),
+                    is_waiting: true,
+                    number: 0,
+                }));
+                let journal = Journal::at(account.record(), Vec::new());
+                self.lives.insert(key, Live { lines, journal, ..Live::default() });
+            }
+        }
+        if let Some(desk) = &self.desk {
+            desk.set_book(book(account));
+        }
+    }
+
+    /// Liga-se aos amigos, e ouve o que eles contam. `room` é onde a minha voz está.
+    pub fn follow(
+        &mut self,
+        account: &mut Account,
+        network: &Network,
+        hubs: &mut Hubs,
+        (room, is_away): (Option<String>, bool),
+    ) {
+        if self.lives.is_empty() && !account.settings.friends.is_empty() {
+            self.sync(account);
+        }
+        // Fora da tela e sem chamada, nada fica ligado: é a bateria da pessoa.
+        if is_away && room.is_none() {
+            if self.desk.is_some() {
+                self.close();
+            }
+            return;
+        }
+        let news = account.follow_list(&network.meeting);
+        self.has_changed |= news.is_new;
+        if self.desk.is_none() {
+            let network = Network { photo: network.photo.clone(), ..network.clone() };
+            self.desk = Friends::open(&account.me.name, network, book(account));
+            self.told = None;
+            hubs.forget_reach();
+        }
+        let Some(desk) = &self.desk else { return };
+        if self.told != room {
+            desk.speak(room.clone());
+            self.told = room;
+        }
+        news.pages.into_iter().for_each(|page| desk.note(page));
+        hubs.reach(desk);
+        let events: Vec<_> = std::iter::from_fn(|| desk.poll()).collect();
+        for event in events {
+            self.heed(event, account, hubs);
+        }
+        let keys: Vec<_> = self.lives.keys().copied().collect();
+        for key in keys {
+            self.follow_friend(key, account);
+        }
+        self.called.retain(|called| called.at.elapsed() < RINGS);
+        if std::mem::take(&mut self.has_changed) {
+            account.save();
+            self.sync(account);
+        }
+    }
+
+    fn heed(&mut self, event: FriendEvent, account: &mut Account, hubs: &Hubs) {
+        match event {
+            FriendEvent::Wants(contact) => self.wanted(&contact, account),
+            FriendEvent::Accepted(contact) => {
+                let id = code(contact.key);
+                let friend = account.settings.friends.iter_mut().find(|it| it.code == id);
+                if let Some(friend) = friend {
+                    friend.key = contact.key.to_string();
+                    friend.mailbox = contact.mailbox.to_string();
+                    friend.name.clone_from(&contact.name);
+                    friend.bond = Bond::Friends;
+                    self.has_changed = true;
+                }
+            }
+            FriendEvent::Carry { to, data } => hubs.whisper(to, &data),
+            FriendEvent::Speaks(room) => self.speaks = room,
+            FriendEvent::Note(page) => self.has_changed |= account.hear_note(page),
+            FriendEvent::Unlinked(roster) => self.is_unlinked |= account.is_out(&roster),
+            FriendEvent::Linked { key, link, room } => match self.lives.get_mut(&key) {
+                Some(live) => {
+                    Self::unlink(live);
+                    live.link = Some((link, room));
+                }
+                None => drop(room),
+            },
+            FriendEvent::Delivered(_)
+            | FriendEvent::Elsewhere(_)
+            | FriendEvent::Changing(_)
+            | FriendEvent::Medals(_)
+            | FriendEvent::Full(_) => {}
+        }
+    }
+
+    /// Quem recusei não volta a aparecer, e quem já está na lista a rede resolve.
+    fn wanted(&mut self, contact: &Contact, account: &mut Account) {
+        let id = code(contact.key);
+        let all = &mut account.settings.friends;
+        let wants = all.iter().filter(|friend| friend.bond == Bond::Wants).count();
+        if all.iter().any(|it| it.code == id) || wants >= MOST_WANTS || all.len() >= Friend::MOST {
+            return;
+        }
+        all.push(Friend {
+            code: id,
+            key: contact.key.to_string(),
+            mailbox: contact.mailbox.to_string(),
+            name: contact.name.clone(),
+            bond: Bond::Wants,
+            ..Friend::default()
+        });
+        self.has_changed = true;
+    }
+
+    fn follow_friend(&mut self, key: PublicKey, account: &mut Account) {
+        let is_open = self.open == Some(key);
+        let Some(live) = self.lives.get_mut(&key) else { return };
+        let Some((link, room)) = &live.link else { return };
+        let link = *link;
+        // Nesta ordem, o retrato nunca é mais velho que o que aconteceu.
+        let events: Vec<_> = std::iter::from_fn(|| room.poll()).collect();
+        let mut snapshot = room.snapshot();
+        // Só vale quem provou ter a chave do meu amigo.
+        snapshot.people.retain(|person| person.identity == Some(key));
+        snapshot.people.truncate(1);
+        live.snapshot = snapshot;
+        if let Some(person) = live.snapshot.people.first().cloned()
+            && live.peer != Some(person.id)
+        {
+            live.peer = Some(person.id);
+            // O que ficou pelo caminho na ligação anterior.
+            for line in live.lines.iter_mut().filter(|line| line.is_waiting) {
+                line.is_waiting = false;
+                line.number = room.say(Some(person.id), line.text.clone());
+            }
+            let hex = key.to_string();
+            let friend = account.settings.friends.iter_mut().find(|it| it.key == hex);
+            if let Some(friend) = friend
+                && (friend.name != person.name || !friend.waiting.is_empty())
+            {
+                friend.name = person.name;
+                friend.waiting.clear();
+                self.has_changed = true;
+            }
+        }
+        let peer = live.peer;
+        for event in events {
+            match event {
+                Event::Said { from, text, proof, .. } if Some(from) == peer => {
+                    live.journal.start();
+                    live.journal.follow(place(), &live.snapshot.people);
+                    if let Some(who) = live.journal.who(from).cloned() {
+                        let to = Some(account.who());
+                        live.journal
+                            .note(place(), What::Said { who, to, text: text.clone(), proof });
+                    }
+                    let (is_mine, at) = (false, seconds());
+                    live.add(Line { is_mine, text, at, is_waiting: false, number: 0 });
+                    live.unread += u32::from(!is_open);
+                }
+                // Escrita em outro dispositivo meu.
+                Event::Echoed { text, .. } => {
+                    let (is_mine, at) = (true, seconds());
+                    live.add(Line { is_mine, text, at, is_waiting: false, number: 0 });
+                }
+                Event::Spoke { to: Some(to), proof } if Some(to) == peer => {
+                    live.journal.start();
+                    live.journal.follow(place(), &live.snapshot.people);
+                    if let Content::Text(text) = proof.statement.content.clone() {
+                        let (who, to) = (account.who(), live.journal.who(to).cloned());
+                        live.journal
+                            .note(place(), What::Said { who, to, text, proof: Some(proof) });
+                    }
+                }
+                Event::Called { invite, room } if peer.is_some() => {
+                    self.called.retain(|called| called.key != key);
+                    self.called.push(Called { key, room, invite, at: Instant::now() });
+                }
+                // Desistiu, ou atendi em outro dispositivo.
+                Event::CallOff | Event::Answered => self.called.retain(|it| it.key != key),
+                Event::Listed(key, roster) => account.know(key, *roster),
+                Event::Unlinked(roster) => self.is_unlinked |= account.is_out(&roster),
+                Event::Over(end) => {
+                    self.called.retain(|called| called.key != key);
+                    if let Some(desk) = &self.desk {
+                        desk.ended(key, link, peer.is_some(), end == End::Closed);
+                    }
+                    live.journal.leave(place());
+                    Self::unlink(live);
+                    live.link = None;
+                    return;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn shown(&self, account: &Account) -> Vec<Shown> {
+        let mut all: Vec<_> = account
+            .settings
+            .friends
+            .iter()
+            .filter_map(|friend| {
+                let bond = match friend.bond {
+                    Bond::Friends => Standing::Friends,
+                    Bond::Asked => Standing::Asked,
+                    Bond::Wants => Standing::Wants,
+                    Bond::Refused => return None,
+                };
+                let live = key_of(friend).and_then(|key| self.lives.get(&key));
+                let mood = live.and_then(Live::mood);
+                let person =
+                    live.and_then(|it| it.snapshot.people.first()).filter(|_| mood.is_some());
+                let about = person.map(|it| match &it.playing {
+                    Some(playing) => playing.name.clone(),
+                    None => it.phrase.clone(),
+                });
+                let id = shown_code(&friend.code).to_owned();
+                Some(Shown {
+                    code: friend.code.clone(),
+                    name: if friend.name.is_empty() { id.clone() } else { friend.name.clone() },
+                    id,
+                    bond,
+                    mood: mood.map(Mood::code),
+                    about: about.unwrap_or_default(),
+                    unread: live.map_or(0, |live| live.unread),
+                })
+            })
+            .collect();
+        // Quem espera resposta, quem está aqui, e o resto. Dentro de cada parte, pelo nome.
+        all.sort_by_cached_key(|it| {
+            let part = match (it.bond, it.mood) {
+                (Standing::Wants, _) => 0,
+                (Standing::Friends, Some(_)) => 1,
+                (Standing::Friends, None) => 2,
+                (Standing::Asked, _) => 3,
+            };
+            (part, it.name.to_lowercase())
+        });
+        all
+    }
+
+    /// A conversa à vista.
+    pub fn lines(&self) -> Vec<Line> {
+        let live = self.open.and_then(|key| self.lives.get(&key));
+        live.map(|live| live.lines.clone()).unwrap_or_default()
+    }
+
+    pub fn rings(&self, account: &Account) -> Vec<Ring> {
+        let ring = |called: &Called| {
+            let id = code(called.key);
+            let friend = account.settings.friends.iter().find(|it| it.code == id)?;
+            Some(Ring { code: id, name: friend.name.clone(), room: called.room.clone() })
+        };
+        self.called.iter().filter_map(ring).collect()
+    }
+
+    fn key(account: &Account, id: &str) -> Option<PublicKey> {
+        key_of(account.settings.friends.iter().find(|friend| friend.code == id)?)
+    }
+
+    /// Abre a conversa com esta pessoa. Vazio, fecha a que houver.
+    pub fn talk(&mut self, account: &Account, id: &str) {
+        self.open = Self::key(account, id);
+        if let Some(live) = self.open.and_then(|key| self.lives.get_mut(&key)) {
+            live.unread = 0;
+        }
+    }
+
+    /// Escreve na conversa aberta. Com a pessoa fora, espera por ela.
+    pub fn say(&mut self, account: &mut Account, text: &str) {
+        let text = clean_text(text);
+        let Some(live) = self.open.and_then(|key| self.lives.get_mut(&key)) else { return };
+        if text.is_empty() {
+            return;
+        }
+        let line = live.link.as_ref().zip(live.peer);
+        let number = line.map_or(0, |((_, room), peer)| room.say(Some(peer), text.clone()));
+        let is_waiting = number == 0;
+        if is_waiting {
+            let hex = self.open.map(|key| key.to_string()).unwrap_or_default();
+            let friend = account.settings.friends.iter_mut().find(|it| it.key == hex);
+            let Some(friend) = friend.filter(|it| it.waiting.len() < Friend::MOST_WAITING) else {
+                return;
+            };
+            friend.waiting.push(text.clone());
+            account.save();
+        }
+        live.add(Line { is_mine: true, text, at: seconds(), is_waiting, number });
+    }
+
+    /// Pede amizade a quem tem este ID.
+    pub fn befriend(&mut self, account: &mut Account, words: &str) -> Result<(), Trouble> {
+        let id = read_code(words).ok_or(Trouble::BadId)?;
+        if id == code(account.key()) {
+            return Err(Trouble::OwnId);
+        }
+        let all = &mut account.settings.friends;
+        let is_full = all.len() >= Friend::MOST;
+        match all.iter_mut().find(|friend| friend.code == id) {
+            // Ela já tinha pedido: basta aceitar.
+            Some(friend) if matches!(friend.bond, Bond::Wants | Bond::Refused) => {
+                friend.bond = Bond::Friends;
+            }
+            Some(_) => return Err(Trouble::Already),
+            None if is_full => return Err(Trouble::NotSaved),
+            None => all.push(Friend { code: id, bond: Bond::Asked, ..Friend::default() }),
+        }
+        account.save();
+        self.sync(account);
+        Ok(())
+    }
+
+    /// Responde a um pedido, desiste do meu, ou desfaz a amizade.
+    pub fn answer(&mut self, account: &mut Account, id: &str, yes: bool) {
+        let all = &mut account.settings.friends;
+        let Some(at) = all.iter().position(|friend| friend.code == id) else { return };
+        match (all[at].bond, yes) {
+            (Bond::Wants, true) => all[at].bond = Bond::Friends,
+            // Lembrado, para o mesmo pedido não voltar.
+            (Bond::Wants, false) => all[at].bond = Bond::Refused,
+            (Bond::Asked | Bond::Friends, false) => drop(all.remove(at)),
+            _ => return,
+        }
+        account.save();
+        self.sync(account);
+    }
+
+    /// Atende a chamada deste amigo, ou não. Devolve por onde entrar.
+    pub fn pick_up(&mut self, account: &Account, id: &str, yes: bool) -> Option<Invite> {
+        let key = Self::key(account, id)?;
+        let at = self.called.iter().position(|called| called.key == key)?;
+        let called = self.called.remove(at);
+        if let Some((_, room)) = self.lives.get(&key).and_then(|live| live.link.as_ref()) {
+            if yes { room.answered() } else { room.decline() }
+        }
+        yes.then_some(called.invite)
+    }
+}
+
+fn book(account: &Account) -> Book {
+    let all = &account.settings.friends;
+    let friends = all.iter().filter(|friend| friend.bond == Bond::Friends);
+    let friends = friends.filter_map(|it| Some((key_of(it)?, it.mailbox.parse().ok()?)));
+    let asked = all.iter().filter(|friend| friend.bond == Bond::Asked);
+    Book {
+        friends: friends.collect(),
+        asked: asked.map(|friend| friend.code.clone()).collect(),
+        blocked: account.blocked(),
+    }
+}
+
+/// O que já se conversou neste celular, com cada pessoa.
+fn recall(account: &Account) -> HashMap<PublicKey, Vec<Line>> {
+    let me = account.key();
+    let mut all: HashMap<PublicKey, Vec<Line>> = HashMap::new();
+    for entry in entries(&account.record()) {
+        let Some(key) = partner(&entry, me) else { continue };
+        let What::Said { who, text, .. } = entry.what else { continue };
+        let is_mine = who.key == Some(me);
+        let line = Line { is_mine, text, at: entry.at / 1000, is_waiting: false, number: 0 };
+        all.entry(key).or_default().push(line);
+    }
+    for lines in all.values_mut() {
+        let over = lines.len().saturating_sub(MOST);
+        lines.drain(..over);
+    }
+    all
+}
+
+/// Eu, como o registro me conhece.
+pub fn myself(name: &str, key: PublicKey) -> Who {
+    Who { name: clean_name(name), key: Some(key), address: None, mine: true }
+}

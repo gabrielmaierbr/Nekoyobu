@@ -59,6 +59,8 @@ pub enum Own {
     },
     /// Que dispositivo está em uma chamada, e em que sala. A quem atende, cada um só fala de si.
     Speaks(Option<(PublicKey, String)>),
+    /// Um pedaço da lista da conta, em hexadecimal: algo mudou nela agora.
+    Note(String),
     /// A quem atende: faça isto na conversa com este amigo.
     Do(PublicKey, Act),
 }

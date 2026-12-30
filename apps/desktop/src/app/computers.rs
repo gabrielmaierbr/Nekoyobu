@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use iced::Task;
 use nekoyobu_core::devices::{hex, linked as read, pair};
-use nekoyobu_core::same_list::{Account, SameList};
+use nekoyobu_core::same_list::{Account, News, SameList};
 use nekoyobu_network::{Linked, Pair, PublicKey, Roster, Rosters, clean_name};
 use nekoyobu_storage::{Computer, KnownRoster, Links, Store};
 
@@ -55,6 +55,22 @@ impl App {
         let is_answering = computers.links.is_some() && !computers.elsewhere && !computers.is_out();
         let account = Account { me, blocked: &self.blocked, servers: &self.servers, is_answering };
         let news = computers.list.follow(&mut self.settings, &account);
+        self.heard_list_news(news);
+    }
+
+    /// Outro dispositivo aberto mudou a lista agora.
+    pub(super) fn heard_note(&mut self, page: Vec<u8>) {
+        let Some(me) = &self.identity else { return };
+        let account =
+            Account { me, blocked: &self.blocked, servers: &self.servers, is_answering: true };
+        let news = self.computers.list.hear(&mut self.settings, &account, page);
+        self.heard_list_news(news);
+    }
+
+    fn heard_list_news(&mut self, news: News) {
+        if let Some(desk) = &self.circle.desk {
+            news.pages.into_iter().for_each(|page| desk.note(page));
+        }
         for code in &news.gone {
             self.circle.delivered.remove(code);
         }
@@ -373,7 +389,7 @@ impl App {
 mod tests {
     use super::super::HubMessage;
     use crate::chat::{Attachment, Author, ChatMessage};
-    use nekoyobu_network::Identity;
+    use nekoyobu_network::{Identity, Mood};
     use nekoyobu_storage::{Bond, Friend};
 
     use super::super::carry::{Carry, CarryMessage, Luggage};
@@ -438,6 +454,124 @@ mod tests {
         assert!(matches!(&main.carrying, Carry::Saved { links: true, .. }));
         say(main, CarryMessage::Close);
         (file, code)
+    }
+
+    /// Ana usa o computador e o celular. Leo é amigo dela, e Bia pede amizade.
+    #[test]
+    fn friends_and_talks_are_the_same_on_the_phone() {
+        use nekoyobu_mobile::{App as Phone, Ask as Tap, Bond as Tie, Shown, Stage as Place};
+        nekoyobu_audio::silence();
+        let folders = ["mesa", "app", "leo", "bia"].map(|it| place(&format!("bolso-{it}")));
+        let mut ana = someone("Ana", &folders[0]);
+        let mut leo = someone("Leo", &folders[2]);
+        let (a, l) = (ana.identity.as_ref().unwrap().key(), leo.identity.as_ref().unwrap().key());
+        let id = |app: &App| app.code.clone().unwrap();
+        let ask = |app: &mut App, to: String| {
+            let _ = app.update(Message::Friends(Said::Draft(to)));
+            let _ = app.update(Message::Friends(Said::Add));
+        };
+        ask(&mut ana, id(&leo));
+        let wants = |app: &App| app.settings.friends.iter().any(|it| it.bond == Bond::Wants);
+        until([&mut ana, &mut leo], "pedido", |_, leo| wants(leo));
+        let _ = leo.update(Message::Friends(Said::Answer(id(&ana), true)));
+        let online = |app: &App, key| app.circle.lives.get(&key).is_some_and(|it| it.is_online());
+        until([&mut ana, &mut leo], "amigos", |ana, leo| online(ana, l) && online(leo, a));
+        let (file, code) = link(&mut ana, "Celular");
+        assert!(Luggage::open(&file, &code).unwrap().settle(&Store::at(&folders[1])).is_some());
+
+        let phone = std::cell::RefCell::new(Phone::at(ana.servers[0].clone()));
+        let tap = |tap: Tap| phone.borrow_mut().answer(tap);
+        let sees = |done: &dyn Fn(&Shown) -> bool| done(&tap(Tap::Look));
+        let open = || tap(Tap::Open { folder: folders[1].to_str().unwrap().to_owned() });
+        open();
+        until([&mut ana, &mut leo], "Leo online no celular", |_, _| {
+            sees(&|it| it.friends.len() == 1 && it.friends[0].mood == Some(Mood::Online.code()))
+        });
+        // Do celular para Leo: também aparece no computador de Ana.
+        tap(Tap::Talk { code: id(&leo) });
+        tap(Tap::Say { text: "do celular".into() });
+        let texts = |app: &App, with| -> Vec<String> {
+            let lines = app.circle.talk(with).unwrap().chat.lines.iter();
+            lines.map(|line| line.text.clone()).collect()
+        };
+        until([&mut ana, &mut leo], "chegar aos dois", |ana, leo| {
+            tap(Tap::Look);
+            texts(leo, a) == ["do celular"] && texts(ana, l) == ["do celular"]
+        });
+        // De Leo, e do computador de Ana: os dois chegam ao celular, cada um do seu lado.
+        let write = |app: &mut App, to, text: &str| {
+            for message in [ChatMessage::Draft(text.into()), ChatMessage::Send] {
+                let _ = app.update(Message::Friend(to, message));
+            }
+        };
+        write(&mut leo, a, "oi Ana");
+        until([&mut ana, &mut leo], "a resposta", |_, _| sees(&|it| it.lines.len() == 2));
+        write(&mut ana, l, "da mesa");
+        until([&mut ana, &mut leo], "a da mesa", |_, _| sees(&|it| it.lines.len() == 3));
+        let lines = tap(Tap::Look).lines;
+        let all: Vec<_> = lines.iter().map(|it| (it.is_mine, it.text.as_str())).collect();
+        assert_eq!(all, [(true, "do celular"), (false, "oi Ana"), (true, "da mesa")]);
+        assert!(lines.iter().all(|line| !line.is_waiting));
+
+        // Leo chama, e Ana atende pelo celular.
+        let _ = leo.update(Message::PrepareRoom);
+        let _ = leo.update(Message::Enter);
+        until([&mut ana, &mut leo], "abrir a sala", |_, leo| {
+            tap(Tap::Look);
+            matches!(&leo.stage, Stage::Call(call) if call.snapshot.invite.is_some())
+        });
+        leo.call_friend(a);
+        until([&mut ana, &mut leo], "tocar", |_, _| sees(&|it| it.rings.len() == 1));
+        assert_eq!(tap(Tap::Look).rings[0].name, "Leo");
+        tap(Tap::PickUp { code: id(&leo), yes: true });
+        until([&mut ana, &mut leo], "atender", |_, _| {
+            sees(&|it| it.stage == Place::InCall && it.people.len() == 2 && it.rings.is_empty())
+        });
+        tap(Tap::Leave);
+
+        // Leo fecha o programa. O que Ana escreve espera por ele, também com o app fechado no meio.
+        let _ = leo.update(Message::Leave);
+        let him = id(&leo);
+        leo.circle.close();
+        drop(leo);
+        let mut bia = someone("Bia", &folders[3]);
+        let start = std::time::Instant::now();
+        until([&mut ana, &mut bia], "Leo sair", |ana, _| {
+            if start.elapsed().as_secs() > 12 {
+                let it = tap(Tap::Look);
+                panic!("PC vê {} / celular {:?} {:?}", online(ana, l), it.friends, it.stage);
+            }
+            sees(&|it| it.friends.iter().all(|it| it.mood.is_none()))
+        });
+        tap(Tap::Say { text: "quando voltar".into() });
+        assert!(tap(Tap::Look).lines.last().unwrap().is_waiting);
+        phone.replace(Phone::at(ana.servers[0].clone()));
+        open();
+        tap(Tap::Talk { code: him });
+        assert_eq!(tap(Tap::Look).lines.len(), 4, "a conversa de antes");
+        let mut leo = again(&folders[2]);
+        until([&mut ana, &mut leo], "chegar a Leo", |_, leo| {
+            let shown = tap(Tap::Look);
+            let talk = leo.circle.talk(a);
+            let mut lines = talk.into_iter().flat_map(|talk| &talk.chat.lines);
+            lines.any(|line| line.text == "quando voltar")
+                && shown.lines.last().is_some_and(|it| !it.is_waiting)
+        });
+
+        // Bia pede amizade a Ana, que aceita pelo celular. O computador fica sabendo.
+        ask(&mut bia, id(&ana));
+        until([&mut ana, &mut bia], "o pedido de Bia", |_, _| {
+            sees(&|it| it.friends.iter().any(|it| it.bond == Tie::Wants && it.name == "Bia"))
+        });
+        tap(Tap::Answer { code: id(&bia), yes: true });
+        until([&mut ana, &mut bia], "Bia online", |_, bia| {
+            online(bia, a)
+                && sees(&|it| it.friends.iter().any(|it| it.name == "Bia" && it.mood.is_some()))
+        });
+        drop((phone, ana, leo, bia));
+        for folder in folders {
+            let _ = std::fs::remove_dir_all(folder);
+        }
     }
 
     #[test]

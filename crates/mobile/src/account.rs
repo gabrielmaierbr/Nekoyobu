@@ -1,20 +1,27 @@
 //! A conta neste celular: vem do computador, por um código que ele mostra, e fica na pasta do app.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use nekoyobu_core::devices::linked;
+use nekoyobu_core::journal::{Who, seconds};
 use nekoyobu_core::luggage::Luggage;
 use nekoyobu_core::people::{blocked, known};
+use nekoyobu_core::same_list::{Account as State, News, SameList};
 use nekoyobu_hub::Key;
-use nekoyobu_network::{Found, Identity, Linked, Network, PublicKey, Roster, Vault, shown_id};
-use nekoyobu_storage::{Bond, Settings, Store};
+use nekoyobu_network::{
+    Found, Identity, Linked, Mood, Network, PublicKey, Roster, Standing, Vault, shown_id,
+};
+use nekoyobu_storage::{Bond, KnownRoster, Record, Settings, Store};
 use serde::Serialize;
 
 use crate::Trouble;
+
+/// Contas de que se guarda a lista de dispositivos. As mais antigas saem.
+const MOST_ROSTERS: usize = 300;
 
 /// Um dispositivo da conta.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -32,6 +39,7 @@ pub struct Me {
 }
 
 pub struct Account {
+    folder: PathBuf,
     store: Store,
     pub settings: Settings,
     pub seed: [u8; 32],
@@ -39,6 +47,8 @@ pub struct Account {
     /// Por onde um servidor reconhece este celular.
     device: String,
     linked: Option<Arc<Linked>>,
+    /// A lista de amigos, igual em todos os dispositivos.
+    list: SameList,
     pub me: Me,
 }
 
@@ -62,7 +72,18 @@ impl Account {
             devices: devices.collect(),
         };
         let device = store.device()?;
-        Some(Self { store, settings, seed, identity, device, linked, me })
+        let folder = folder.to_owned();
+        Some(Self {
+            folder,
+            store,
+            settings,
+            seed,
+            identity,
+            device,
+            linked,
+            list: SameList::default(),
+            me,
+        })
     }
 
     /// Tira a conta deste celular. Na lista dela, ele continua até alguém o desvincular.
@@ -88,6 +109,7 @@ impl Account {
 
     /// Não deu para salvar: vale até o app fechar.
     pub fn save(&mut self) {
+        self.list.mark(&mut self.settings);
         let _ = self.store.save(&self.settings);
         self.settings.interface.nickname.trim().clone_into(&mut self.me.name);
     }
@@ -96,10 +118,55 @@ impl Account {
         self.store.photo().map(|photo| STANDARD.encode(photo))
     }
 
+    /// Outro dispositivo aberto mudou a lista agora. Verdadeiro se ela mudou aqui também.
+    pub fn hear_note(&mut self, page: Vec<u8>) -> bool {
+        let (me, blocked) = (self.identity.clone(), blocked(&self.settings.people));
+        let state = State { me: &me, blocked: &blocked, servers: &[], is_answering: true };
+        self.list.hear(&mut self.settings, &state, page).is_new
+    }
+
+    /// Lê o que mudou na lista em outro dispositivo, e deixa o que mudou aqui. O que devolve é para contar
+    /// já aos que estão abertos.
+    pub fn follow_list(&mut self, servers: &[String]) -> News {
+        let is_answering = self.linked.is_some();
+        let (me, blocked) = (self.identity.clone(), blocked(&self.settings.people));
+        let state = State { me: &me, blocked: &blocked, servers, is_answering };
+        self.list.follow(&mut self.settings, &state)
+    }
+
+    /// Onde ficam as conversas.
+    pub fn record(&self) -> Record {
+        Record::at(&self.folder)
+    }
+
+    pub fn who(&self) -> Who {
+        crate::circle::myself(&self.me.name, self.key())
+    }
+
+    pub fn blocked(&self) -> Vec<PublicKey> {
+        blocked(&self.settings.people).into_iter().map(|(key, _)| key).collect()
+    }
+
+    /// A lista de dispositivos de outra conta. Já veio conferida.
+    pub fn know(&mut self, key: PublicKey, roster: Roster) {
+        let mut all = self.store.rosters();
+        let hex = key.to_string();
+        let old = all.iter().position(|it| it.key == hex);
+        let known = old.and_then(|at| serde_json::from_str::<Roster>(&all[at].roster).ok());
+        if known.is_some_and(|known| !roster.follows(&known, seconds())) {
+            return;
+        }
+        let Ok(roster) = serde_json::to_string(&roster) else { return };
+        old.map(|at| all.remove(at));
+        all.push(KnownRoster { key: hex, roster });
+        let over = all.len().saturating_sub(MOST_ROSTERS);
+        all.drain(..over);
+        let _ = self.store.save_rosters(all);
+    }
+
     /// Com ela, os outros sabem quem entrou.
     pub fn dress(&self, network: Network) -> Network {
-        let blocked: Vec<_> =
-            blocked(&self.settings.people).into_iter().map(|(key, _)| key).collect();
+        let blocked = self.blocked();
         let friends = self.settings.friends.iter().filter(|it| it.bond == Bond::Friends);
         let friends = friends.map(|it| &it.key);
         let checked = self.settings.people.iter().filter(|it| it.checked).map(|it| &it.key);
@@ -116,6 +183,10 @@ impl Account {
             blocked,
             photo: self.store.photo().map(Into::into),
             phrase: self.settings.interface.phrase.clone(),
+            presence: Standing {
+                mood: Mood::from_code(&self.settings.interface.mood),
+                ..Standing::default()
+            },
             rosters: rosters.collect(),
             ..network
         }

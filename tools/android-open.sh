@@ -164,6 +164,8 @@ alive "ao trazer a conta"
 "$adb" shell am start -W -n $id/.MainActivity
 sleep 3
 photo 9-com-conta
+tap "Friends"
+photo 9b-amigos
 tap "Servers"
 sleep 5
 photo 10a-servidores

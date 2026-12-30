@@ -5,6 +5,7 @@ mod account;
 #[cfg(target_os = "android")]
 mod bridge;
 mod call;
+mod circle;
 mod hubs;
 
 use std::path::PathBuf;
@@ -16,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use account::Bringing;
 pub use account::{Account, Device, Me};
 use call::Call;
+use circle::Circle;
+pub use circle::{Line, Ring, Shown as FriendShown, Standing as Bond};
 use hubs::{Change, Hubs};
 pub use hubs::{Group, Shown as HubShown, Standing, Talker, VoiceRoom};
 
@@ -51,6 +54,28 @@ pub enum Ask {
         hub: usize,
         channel: i64,
         pin: String,
+    },
+    /// Abre a conversa com o amigo deste ID. Vazio, fecha.
+    Talk {
+        code: String,
+    },
+    /// Escreve na conversa aberta.
+    Say {
+        text: String,
+    },
+    /// Pede amizade.
+    Befriend {
+        code: String,
+    },
+    /// Aceita ou recusa um pedido. Com `yes` falso, também desfaz a amizade ou desiste do meu.
+    Answer {
+        code: String,
+        yes: bool,
+    },
+    /// Atende a chamada de um amigo, ou não.
+    PickUp {
+        code: String,
+        yes: bool,
     },
     /// O código da segunda verificação de um servidor.
     Prove {
@@ -90,6 +115,11 @@ pub struct Shown {
     /// Em base64, e só quando pedida.
     pub photo: Option<String>,
     pub hubs: Vec<HubShown>,
+    pub friends: Vec<FriendShown>,
+    /// A conversa aberta.
+    pub lines: Vec<Line>,
+    /// Amigos me chamando.
+    pub rings: Vec<Ring>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -130,6 +160,9 @@ pub enum Trouble {
     Expelled,
     /// A conta foi desvinculada deste celular.
     Unlinked,
+    BadId,
+    OwnId,
+    Already,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -154,6 +187,9 @@ pub struct App {
     account: Option<Account>,
     bringing: Option<Bringing>,
     hubs: Hubs,
+    circle: Circle,
+    /// Fora da tela.
+    is_away: bool,
 }
 
 const fn why(end: &End) -> Option<Trouble> {
@@ -207,7 +243,37 @@ impl App {
                     self.forget();
                 }
             }
-            Ask::Away { on } => self.hubs.set_away(on),
+            Ask::Away { on } => {
+                self.is_away = on;
+                self.hubs.set_away(on);
+            }
+            Ask::Talk { code } => {
+                if let Some(account) = &self.account {
+                    self.circle.talk(account, &code);
+                }
+            }
+            Ask::Say { text } => {
+                if let Some(account) = &mut self.account {
+                    self.circle.say(account, &text);
+                }
+            }
+            Ask::Befriend { code } => {
+                if let Some(account) = &mut self.account {
+                    self.trouble = self.circle.befriend(account, &code).err();
+                }
+            }
+            Ask::Answer { code, yes } => {
+                if let Some(account) = &mut self.account {
+                    self.circle.answer(account, &code, yes);
+                }
+            }
+            Ask::PickUp { code, yes } => {
+                let account = self.account.as_ref();
+                let invite = account.and_then(|it| self.circle.pick_up(it, &code, yes));
+                if let Some(invite) = invite {
+                    self.join(&invite.to_string(), "");
+                }
+            }
             Ask::Sit { hub, channel } => self.sit(hub, channel),
             Ask::Unlock { hub, channel, pin } => self.hubs.unlock(hub, channel, pin),
             Ask::Prove { hub, code } => self.hubs.prove(hub, code),
@@ -247,6 +313,8 @@ impl App {
 
     fn forget(&mut self) {
         self.hubs = Hubs::default();
+        self.circle.close();
+        self.circle = Circle::default();
         let is_gone = || self.folder.as_deref().is_some_and(Account::forget);
         if self.account.take().is_some() && !is_gone() {
             self.trouble = Some(Trouble::NotSaved);
@@ -274,7 +342,8 @@ impl App {
         if let Some(account) = &mut self.account {
             self.hubs.follow(account, &network);
         }
-        if self.hubs.is_unlinked {
+        self.follow_circle(&network);
+        if self.hubs.is_unlinked || self.circle.is_unlinked {
             self.hang_up();
             self.forget();
             self.trouble = Some(Trouble::Unlinked);
@@ -297,6 +366,18 @@ impl App {
             }
             Some(Change::Move(hub, channel)) => self.sit(hub, channel),
             None => {}
+        }
+    }
+
+    fn follow_circle(&mut self, network: &Network) {
+        let Some(account) = &mut self.account else { return };
+        // Só conta aos outros depois de entrar: antes, a chamada pode nem se formar.
+        let room = self.call.as_ref().map(|call| call.snapshot().room);
+        let state = (room, self.is_away);
+        self.circle.follow(account, network, &mut self.hubs, state);
+        if self.circle.speaks.take().is_some() && self.call.is_some() {
+            self.hang_up();
+            self.trouble = Some(Trouble::Elsewhere);
         }
     }
 
@@ -343,7 +424,16 @@ impl App {
         let shown = self.look_at_call();
         let me = self.account.as_ref().map(|it| it.me.clone());
         let hubs = self.account.as_ref().map(|it| self.hubs.shown(it)).unwrap_or_default();
-        Shown { me, is_bringing: self.bringing.is_some(), hubs, ..shown }
+        let account = self.account.as_ref();
+        Shown {
+            me,
+            is_bringing: self.bringing.is_some(),
+            hubs,
+            friends: account.map(|it| self.circle.shown(it)).unwrap_or_default(),
+            lines: self.circle.lines(),
+            rings: account.map(|it| self.circle.rings(it)).unwrap_or_default(),
+            ..shown
+        }
     }
 
     fn look_at_call(&mut self) -> Shown {
@@ -466,7 +556,7 @@ mod tests {
         let shown = call(r#"{"do":"join","invite":"x","name":"Lia"}"#);
         assert_eq!(
             shown,
-            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"photo":null,"hubs":[]}"#
+            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"photo":null,"hubs":[],"friends":[],"lines":[],"rings":[]}"#
         );
         assert_eq!(call(r#"{"do":"algo novo"}"#), shown);
     }

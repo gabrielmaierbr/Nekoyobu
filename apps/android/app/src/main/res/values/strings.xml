@@ -71,4 +71,23 @@
     <string name="elsewhere">Your voice moved to another device.</string>
     <string name="expelled">You were removed from the channel.</string>
     <string name="unlinked">This account was unlinked from this phone.</string>
+    <string name="friends">Friends</string>
+    <string name="friend_id">Friend ID</string>
+    <string name="friend_add">Add</string>
+    <string name="no_friends">No friends yet.</string>
+    <string name="friend_wants">Wants to be your friend</string>
+    <string name="friend_asked">Request sent</string>
+    <string name="friend_away">Offline</string>
+    <string name="friend_here">Online</string>
+    <string name="accept">Accept</string>
+    <string name="refuse">Decline</string>
+    <string name="write">Message</string>
+    <string name="send">Send</string>
+    <string name="waits">Waiting for them</string>
+    <string name="unfriend">Remove friend</string>
+    <string name="unfriend_title">Remove %1$s?</string>
+    <string name="calls_you">is calling you</string>
+    <string name="bad_id">This is not an ID.</string>
+    <string name="own_id">This is your own ID.</string>
+    <string name="already">Already on your list.</string>
 </resources>

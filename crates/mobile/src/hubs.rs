@@ -1,5 +1,6 @@
 //! Os servidores da conta no celular: a ligação com cada um, os canais, e a voz de um deles.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use nekoyobu_core::looks;
@@ -7,8 +8,8 @@ use nekoyobu_hub::{
     Address, Ask, Client, Doing, Event, Key, Phase, Sign, State, VoiceChannel, is_pin,
 };
 use nekoyobu_network::{
-    About, Invite, Keeping, Key as RoomKey, Mood, Network, PublicKey, RelayPass, Roster, Ticket,
-    Tunnel, Way, clean_name, clean_phrase, read_code,
+    About, Friends, Invite, Keeping, Key as RoomKey, Mood, Network, PublicKey, RelayPass, Roster,
+    Ticket, Tunnel, Way, clean_name, clean_phrase, hex, read_code, unhex,
 };
 use serde::Serialize;
 
@@ -139,6 +140,11 @@ impl Hub {
         voice.allowed.clone()
     }
 
+    /// Leva recados entre os membros.
+    fn whispers(&self) -> bool {
+        self.state.phase == Phase::Open && self.state.my_letters.is_some()
+    }
+
     fn ask(&self, ask: Ask) {
         if let Some(client) = &self.client {
             client.ask(ask);
@@ -228,6 +234,9 @@ pub struct Hubs {
     fell: Option<(String, Instant)>,
     /// Com o app fora da tela, só fica o servidor da chamada.
     is_away: bool,
+    /// Recados fechados de amigos que os servidores trouxeram.
+    whispers: Vec<(PublicKey, Vec<u8>)>,
+    reached: Option<(HashSet<PublicKey>, bool)>,
     /// A conta deixou de valer neste celular.
     pub is_unlinked: bool,
 }
@@ -329,6 +338,9 @@ impl Hubs {
                 }
                 Event::Expelled(_) if is_mine => {
                     self.order = Some(Change::Over(Some(Trouble::Expelled)));
+                }
+                Event::Whispered(from, data) => {
+                    self.whispers.extend(unhex(&data).map(|data| (from, data)));
                 }
                 Event::Carried(channel, ..) if is_mine => {
                     self.order = Some(Change::Move(index, channel));
@@ -466,6 +478,36 @@ impl Hubs {
         let Some(Change::Over(why)) = self.order.take() else { return None };
         self.fell = None;
         why
+    }
+
+    /// Quem está em um servidor comigo se acha por ele, sem gastar o ponto de encontro.
+    pub fn reach(&mut self, desk: &Friends) {
+        for (from, data) in std::mem::take(&mut self.whispers) {
+            desk.carried(from, data);
+        }
+        let open = self.all.iter().filter(|hub| hub.whispers());
+        let members = open.flat_map(|hub| &hub.state.members).filter(|it| it.whispers);
+        let here: HashSet<_> = members.map(|member| member.key).collect();
+        let is_connecting =
+            |hub: &Hub| hub.client.is_some() && hub.state.phase == Phase::Connecting;
+        let reach = (here, self.all.iter().any(is_connecting));
+        if self.reached.as_ref() != Some(&reach) {
+            desk.set_reach(reach.0.clone(), reach.1);
+            self.reached = Some(reach);
+        }
+    }
+
+    /// Outra mesa de amigos ainda não sabe de ninguém.
+    pub fn forget_reach(&mut self) {
+        self.reached = None;
+    }
+
+    /// Manda um recado fechado por um servidor em que os dois estão.
+    pub fn whisper(&self, to: PublicKey, data: &[u8]) {
+        let knows = |hub: &&Hub| hub.state.members.iter().any(|it| it.key == to && it.whispers);
+        if let Some(hub) = self.all.iter().filter(|hub| hub.whispers()).find(knows) {
+            hub.ask(Ask::Whisper { to, data: hex(data) });
+        }
     }
 
     /// Mantém a chamada em dia com o servidor. `shown` é a senha que ela usa, se fui eu que a abri.

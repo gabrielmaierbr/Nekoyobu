@@ -80,6 +80,8 @@ pub enum FriendEvent {
     Changing(Box<nekoyobu_protocol::Change>),
     /// Outro dispositivo meu entrou em uma chamada, nesta sala, ou não há mais nenhum em uma.
     Speaks(Option<String>),
+    /// A lista da conta mudou agora em outro dispositivo meu: um pedaço dela.
+    Note(Vec<u8>),
     /// Uma insígnia que pedi, ou outra notícia delas.
     Medals(nekoyobu_protocol::Tidings),
     /// A cota do dia dos pontos de encontro acabou, ou voltou.
@@ -108,6 +110,8 @@ enum Ask {
     Claim,
     /// Entrei em uma chamada, nesta sala, ou saí.
     Speak(Option<String>),
+    /// Mudei a lista da conta.
+    Note(Vec<u8>),
     /// Quem está em um servidor comigo, e se há algum em que se espera entrar.
     Reach(HashSet<PublicKey>, bool),
     /// O servidor trouxe um recado desta pessoa.
@@ -386,6 +390,11 @@ impl Friends {
         let _ = self.asks.send(Ask::Speak(room));
     }
 
+    /// Conta aos meus outros dispositivos abertos o que mudou na lista da conta.
+    pub fn note(&self, page: Vec<u8>) {
+        let _ = self.asks.send(Ask::Note(page));
+    }
+
     /// As insígnias, para as próximas ligações.
     pub fn set_medals(&self, medals: &nekoyobu_protocol::Medals) {
         let _ = self.asks.send(Ask::Medals(medals.clone()));
@@ -576,11 +585,19 @@ impl Desk {
                 }
                 self.heard_speaker(me, mine);
             }
+            // Só quem atende está ligado a todos.
+            Ask::Note(page) => {
+                self.send_kin(self.front.iter().chain(&self.kin), &Own::Note(hex(&page)));
+            }
             Ask::Ended { key, link, connected, farewell } => {
                 if self.links.get(&key).is_none_or(|known| known.number != link) {
                     return;
                 }
-                self.links.remove(&key);
+                // Os meus outros dispositivos também deixam de o ver, se ainda não souberam.
+                let was_shown = self.links.remove(&key).is_some_and(|link| link.shown.is_some());
+                if was_shown {
+                    self.send_kin(self.kin.iter(), &Own::Gone(key));
+                }
                 if connected || farewell {
                     self.falls.remove(&key);
                 }
@@ -1020,6 +1037,13 @@ impl Desk {
             Event::Own(device, Some(words)) => match serde_json::from_str(&words) {
                 Ok(Own::Do(key, act)) if !is_front => self.act_for(device, key, act),
                 Ok(Own::Speaks(now)) if !is_front => self.heard_speaker(device, now),
+                Ok(Own::Note(page)) => {
+                    let others = self.kin.iter().filter(|kin| kin.number != number);
+                    self.send_kin(others.filter(|_| !is_front), &Own::Note(page.clone()));
+                    if let Some(page) = unhex(&page) {
+                        let _ = self.events.send(FriendEvent::Note(page));
+                    }
+                }
                 Ok(own) if is_front => self.mirror(own),
                 // De uma versão mais nova.
                 _ => {}
@@ -1354,7 +1378,7 @@ impl Desk {
                 }
             }
             Own::Speaks(now) => self.set_speaker(now),
-            Own::Do(..) => {}
+            Own::Do(..) | Own::Note(_) => {}
         }
     }
 

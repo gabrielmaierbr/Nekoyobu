@@ -332,6 +332,7 @@ impl App {
                 FriendEvent::Carry { to, data } => self.whisper(to, &data),
                 FriendEvent::Medals(news) => self.hear_news(news),
                 FriendEvent::Speaks(room) => self.heard_speaks(room),
+                FriendEvent::Note(page) => self.heard_note(page),
                 FriendEvent::Unlinked(roster) => self.heard_unlinked(&roster),
                 FriendEvent::Changing(change) => self.heard_change(&change),
                 FriendEvent::Full(on) => self.meeting_is_full(on),

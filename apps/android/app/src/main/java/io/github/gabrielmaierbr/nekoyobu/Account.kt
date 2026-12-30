@@ -48,15 +48,20 @@ import kotlinx.coroutines.withContext
 
 /** O alto de uma tela, com o caminho de volta. */
 @Composable
-fun Top(title: String, onBack: () -> Unit) = Column {
+fun Top(title: String, onBack: () -> Unit, onMore: (() -> Unit)? = null) = Column {
     Row(
-        Modifier.fillMaxWidth().height(58.dp).padding(end = 18.dp),
+        Modifier.fillMaxWidth().height(58.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(58.dp).clickable(role = Role.Button, onClick = onBack), Alignment.Center) {
             Icon(Icons.back, stringResource(R.string.back), Modifier.size(22.dp), Dark.text)
         }
-        Words(title, size = 18, weight = FontWeight.Bold, lines = 1)
+        Words(title, Modifier.weight(1f), size = 18, weight = FontWeight.Bold, lines = 1)
+        if (onMore != null) {
+            Box(Modifier.size(58.dp).clickable(role = Role.Button, onClick = onMore), Alignment.Center) {
+                Icon(Icons.trash, stringResource(R.string.unfriend), Modifier.size(20.dp), Dark.muted)
+            }
+        }
     }
     Line()
 }

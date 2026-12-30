@@ -49,6 +49,8 @@ pub struct SameList {
     is_heard: bool,
     /// Há mudança que eles ainda não têm.
     is_dirty: bool,
+    /// Os que estão abertos agora ainda não sabem.
+    is_untold: bool,
     due: Option<Instant>,
     trip: Option<Receiver<Back>>,
 }
@@ -218,6 +220,8 @@ pub struct News {
     pub is_new: bool,
     /// Os IDs de quem saiu dela.
     pub gone: Vec<String>,
+    /// A lista, em pedaços, para contar já aos dispositivos abertos.
+    pub pages: Vec<Vec<u8>>,
 }
 
 fn entries(settings: &Settings) -> Vec<Entry> {
@@ -243,16 +247,18 @@ impl SameList {
         let mut is_changed = false;
         for friend in &mut settings.friends {
             if old.get(&friend.code) != Some(&friend.bond) {
-                friend.changed = now;
+                // No mesmo segundo da mudança que veio de outro, a daqui ainda é a mais nova.
+                friend.changed = now.max(friend.changed + 1);
                 is_changed = true;
             }
         }
         let friends = &settings.friends;
         let gone = old.keys().filter(|code| friends.iter().all(|it| it.code != **code));
-        let gone: Vec<_> = gone.map(|code| Gone { code: code.clone(), at: now }).collect();
+        let gone: Vec<_> = gone.map(|code| Gone { code: code.clone(), at: now + 1 }).collect();
         is_changed |= !gone.is_empty();
         if is_changed {
             (self.is_dirty, self.due) = (true, Some(Instant::now() + SETTLE));
+            self.is_untold = true;
             let all = &mut settings.gone;
             all.retain(|it| friends.iter().all(|friend| friend.code != it.code));
             all.extend(gone);
@@ -270,6 +276,10 @@ impl SameList {
         if !account.is_answering {
             self.is_heard = false;
             return News::default();
+        }
+        if std::mem::take(&mut self.is_untold) {
+            let pages = pages(&entries(settings), now());
+            return News { pages, ..News::default() };
         }
         if let Some(trip) = &self.trip {
             let Ok(back) = trip.try_recv() else { return News::default() };
@@ -300,6 +310,15 @@ impl SameList {
             std::thread::spawn(move || sender.send(Back::Heard(gather_notes(&servers, &me))));
         }
         News::default()
+    }
+
+    /// Outro dispositivo aberto contou o que mudou nele. Quem o deixa nos pontos de encontro é ele.
+    pub fn hear(&mut self, settings: &mut Settings, account: &Account<'_>, page: Vec<u8>) -> News {
+        if self.marks.is_none() {
+            self.mark(settings);
+        }
+        let (_, theirs) = read_pages(&[page]);
+        self.merge(settings, (&code(account.me.key()), account.blocked), &theirs)
     }
 
     fn heard(&mut self, settings: &mut Settings, account: &Account<'_>, notes: &[Vec<u8>]) -> News {
@@ -460,7 +479,10 @@ mod tests {
             Entry::of(&friend(6, Bond::Friends, 0)),
         ];
         let news = list.merge(&mut here, ("", &[]), &theirs);
-        assert_eq!(news, News { is_new: true, gone: vec![code(PublicKey([4; 32]))] });
+        assert_eq!(
+            news,
+            News { is_new: true, gone: vec![code(PublicKey([4; 32]))], pages: Vec::new() }
+        );
         let has: Vec<_> = here.friends.iter().map(|it| (&it.name[12..], it.bond)).collect();
         let friends = Bond::Friends;
         assert_eq!(has, [("1", friends), ("2", friends), ("3", friends), ("6", friends)]);

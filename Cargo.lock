@@ -2876,6 +2876,7 @@ version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
  "nekoyobu-hub",
+ "nekoyobu-i18n",
  "nekoyobu-links",
  "nekoyobu-network",
  "nekoyobu-storage",
@@ -2963,6 +2964,7 @@ dependencies = [
  "nekoyobu-audio",
  "nekoyobu-core",
  "nekoyobu-hub",
+ "nekoyobu-i18n",
  "nekoyobu-meeting-point",
  "nekoyobu-network",
  "nekoyobu-storage",

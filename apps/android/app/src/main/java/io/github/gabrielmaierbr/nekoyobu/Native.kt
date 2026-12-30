@@ -40,6 +40,19 @@ object Native {
     fun unlock(hub: Int, channel: Long, pin: String) =
         ask("unlock") { put("hub", hub).put("channel", channel).put("pin", pin) }
 
+    /** Abre a conversa com este amigo. Vazio, fecha. */
+    fun talk(code: String) = ask("talk") { put("code", code) }
+
+    fun say(text: String) = ask("say") { put("text", text) }
+
+    fun befriend(code: String) = ask("befriend") { put("code", code) }
+
+    /** Responde a um pedido. Com `yes` falso, também desfaz a amizade. */
+    fun answer(code: String, yes: Boolean) = ask("answer") { put("code", code).put("yes", yes) }
+
+    /** Atende a chamada de um amigo, ou não. */
+    fun pickUp(code: String, yes: Boolean) = ask("pick_up") { put("code", code).put("yes", yes) }
+
     fun prove(hub: Int, code: String) = ask("prove") { put("hub", hub).put("code", code) }
 
     /** Em base64. */
@@ -127,6 +140,23 @@ private fun readHub(it: JSONObject) = Hub(
     trouble = it.word("trouble"),
 )
 
+/** `mood` é vazio para quem está fora. */
+data class Friend(
+    val code: String,
+    val id: String,
+    val name: String,
+    val bond: String,
+    val mood: String?,
+    val about: String,
+    val unread: Int,
+)
+
+/** Uma mensagem. `at` em segundos desde 1970. */
+data class Said(val isMine: Boolean, val text: String, val at: Long, val isWaiting: Boolean)
+
+/** Um amigo me chama para uma sala. */
+data class Ring(val code: String, val name: String, val room: String)
+
 data class Shown(
     val stage: String = "home",
     val room: String = "",
@@ -139,6 +169,9 @@ data class Shown(
     val isBringing: Boolean = false,
     val photo: String? = null,
     val hubs: List<Hub> = emptyList(),
+    val friends: List<Friend> = emptyList(),
+    val lines: List<Said> = emptyList(),
+    val rings: List<Ring> = emptyList(),
 ) {
     val isHome get() = stage == "home"
 
@@ -179,6 +212,28 @@ data class Shown(
                 isBringing = it.getBoolean("is_bringing"),
                 photo = it.word("photo"),
                 hubs = it.getJSONArray("hubs").each(::readHub),
+                friends = it.getJSONArray("friends").each { one ->
+                    Friend(
+                        code = one.getString("code"),
+                        id = one.getString("id"),
+                        name = one.getString("name"),
+                        bond = one.getString("bond"),
+                        mood = one.word("mood"),
+                        about = one.getString("about"),
+                        unread = one.getInt("unread"),
+                    )
+                },
+                lines = it.getJSONArray("lines").each { one ->
+                    Said(
+                        isMine = one.getBoolean("is_mine"),
+                        text = one.getString("text"),
+                        at = one.getLong("at"),
+                        isWaiting = one.getBoolean("is_waiting"),
+                    )
+                },
+                rings = it.getJSONArray("rings").each { one ->
+                    Ring(one.getString("code"), one.getString("name"), one.getString("room"))
+                },
             )
         }
     }

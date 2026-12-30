@@ -60,6 +60,7 @@ import kotlinx.coroutines.delay
 
 private enum class Page { Start, Bring, Invite }
 
+private val ADDING = listOf("bad_id", "own_id", "already")
 private val BRINGING = listOf("bad_code", "not_for_linking", "offline", "not_saved")
 
 class MainActivity : ComponentActivity() {
@@ -101,6 +102,11 @@ class MainActivity : ComponentActivity() {
                 }
                 Box(Modifier.fillMaxSize().background(Dark.background).systemBarsPadding()) {
                     if (shown.isHome) Outside() else InCall(shown)
+                    shown.rings.firstOrNull()?.let { ring ->
+                        Ringing(ring) { yes ->
+                            if (yes) call { Native.pickUp(ring.code, true) } else shown = Native.pickUp(ring.code, false)
+                        }
+                    }
                 }
             }
         }
@@ -177,13 +183,51 @@ class MainActivity : ComponentActivity() {
     private fun Inside(me: Me) {
         var tab by rememberSaveable { mutableStateOf(Tab.Start) }
         var open by rememberSaveable { mutableStateOf<Int?>(null) }
+        var talk by rememberSaveable { mutableStateOf<String?>(null) }
+        val friend = shown.friends.find { it.code == talk }
         var direct by remember { mutableStateOf<(() -> Unit)?>(null) }
         val hub = open?.let(shown.hubs::getOrNull)
-        BackHandler(tab != Tab.Start || hub != null) { if (hub != null) open = null else tab = Tab.Start }
+        val leaveTalk = {
+            talk = null
+            shown = Native.talk("")
+        }
+        BackHandler(tab != Tab.Start) {
+            when {
+                tab == Tab.Friends && friend != null -> leaveTalk()
+                tab == Tab.Hubs && hub != null -> open = null
+                else -> tab = Tab.Start
+            }
+        }
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
                 when (tab) {
                     Tab.Start -> Home(me)
+                    Tab.Friends -> if (friend == null) {
+                        val wrong = shown.trouble?.takeIf { it in ADDING }?.let(::trouble)?.let { stringResource(it) }
+                        FriendList(
+                            shown.friends,
+                            wrong,
+                            onTalk = {
+                                talk = it.code
+                                shown = Native.talk(it.code)
+                            },
+                            onAdd = { shown = Native.befriend(it) },
+                            onAnswer = { one, yes -> shown = Native.answer(one.code, yes) },
+                        )
+                    } else {
+                        // Refeita a tela, a conversa continua aberta.
+                        LaunchedEffect(friend.code) { shown = Native.talk(friend.code) }
+                        Talk(
+                            friend,
+                            shown.lines,
+                            onSay = { shown = Native.say(it) },
+                            onRemove = {
+                                shown = Native.answer(friend.code, false)
+                                leaveTalk()
+                            },
+                            onBack = leaveTalk,
+                        )
+                    }
                     Tab.Me -> AccountPage(me) { shown = Native.forget() }
                     Tab.Hubs -> if (hub == null) {
                         HubList(shown.hubs) { open = it }
@@ -204,8 +248,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            Tabs(tab) {
+            Tabs(tab, shown.friends.sumOf { it.unread }) {
                 if (it == tab) open = null
+                if (talk != null) leaveTalk()
                 tab = it
             }
         }
@@ -425,6 +470,9 @@ class MainActivity : ComponentActivity() {
         "elsewhere" -> R.string.elsewhere
         "expelled" -> R.string.expelled
         "unlinked" -> R.string.unlinked
+        "bad_id" -> R.string.bad_id
+        "own_id" -> R.string.own_id
+        "already" -> R.string.already
         else -> R.string.lost
     }
 }

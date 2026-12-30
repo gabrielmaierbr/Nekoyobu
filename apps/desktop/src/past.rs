@@ -1,16 +1,16 @@
 //! As conversas com amigos de outros dias, lidas do registro deste computador.
 
-use std::collections::{HashMap, HashSet};
-use std::io;
+use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use nekoyobu_i18n::Language;
+pub use nekoyobu_core::past::erase;
+use nekoyobu_core::past::{entries, partner};
 use nekoyobu_network::{FileId, PeerId, PublicKey};
 use nekoyobu_storage::Record;
 
 use crate::chat::{Author, FileCard, Line, MOST, MOST_FILES};
-use crate::journal::{Entry, What, Who};
+use crate::journal::What;
 
 /// Dono dos arquivos de outros dias, de que só se sabe o nome. Nenhuma pessoa tem este número.
 pub const OLD: PeerId = PeerId(2);
@@ -26,25 +26,6 @@ pub struct Past {
     pub lines: Vec<Line>,
     /// A última vez, para uma denúncia.
     pub call: u64,
-}
-
-/// Com quem foi esta conversa particular, se eu, `me`, estava nela.
-fn partner(entry: &Entry, me: PublicKey) -> Option<PublicKey> {
-    // Uma mensagem particular dentro de uma sala fica com a sala.
-    if Language::ALL.iter().all(|language| language.texts().friends.room != entry.room) {
-        return None;
-    }
-    let key = |who: Option<&Who>| who.and_then(|who| who.key);
-    let (who, to) = entry.what.ends()?;
-    match (key(Some(who))?, key(to)?) {
-        (from, to) if from == me => Some(to),
-        (from, to) if to == me => Some(from),
-        _ => None,
-    }
-}
-
-fn entries(record: &Record) -> impl Iterator<Item = Entry> {
-    record.read().into_iter().filter_map(|line| serde_json::from_str(&line).ok())
 }
 
 /// As últimas mensagens com cada pessoa, até `before`, em milésimos desde 1970. Demora: chame fora
@@ -113,22 +94,12 @@ fn author_of(past: &Past) -> Option<Author> {
     past.lines.last().map(|line| line.author)
 }
 
-/// Apaga do registro tudo o que eu, `me`, conversei em particular com `key`, com quem estava lá e
-/// os endereços. Demora: chame fora da janela.
-///
-/// # Errors
-/// Quando algum arquivo não pôde ser escrito.
-pub fn erase(record: &Record, me: PublicKey, key: PublicKey) -> io::Result<()> {
-    let ours = entries(record).filter(|entry| partner(entry, me) == Some(key));
-    let calls: HashSet<_> = ours.map(|entry| entry.call).collect();
-    record.erase(|line| {
-        serde_json::from_str::<Entry>(line).is_ok_and(|entry| calls.contains(&entry.call))
-    })
-}
-
 #[cfg(test)]
 mod tests {
+    use nekoyobu_i18n::Language;
+
     use super::*;
+    use crate::journal::{Entry, Who};
 
     fn who(name: &str, key: u8) -> Who {
         Who { name: name.into(), key: Some(PublicKey([key; 32])), address: None, mine: key == 1 }

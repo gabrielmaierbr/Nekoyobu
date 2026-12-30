@@ -71,4 +71,23 @@
     <string name="elsewhere">Sua voz passou para outro dispositivo.</string>
     <string name="expelled">Você foi tirado do canal.</string>
     <string name="unlinked">Esta conta foi desvinculada deste celular.</string>
+    <string name="friends">Amigos</string>
+    <string name="friend_id">ID do amigo</string>
+    <string name="friend_add">Adicionar</string>
+    <string name="no_friends">Nenhum amigo ainda.</string>
+    <string name="friend_wants">Quer ser seu amigo</string>
+    <string name="friend_asked">Pedido enviado</string>
+    <string name="friend_away">Offline</string>
+    <string name="friend_here">Online</string>
+    <string name="accept">Aceitar</string>
+    <string name="refuse">Recusar</string>
+    <string name="write">Mensagem</string>
+    <string name="send">Enviar</string>
+    <string name="waits">Esperando a pessoa</string>
+    <string name="unfriend">Remover amigo</string>
+    <string name="unfriend_title">Remover %1$s?</string>
+    <string name="calls_you">está chamando você</string>
+    <string name="bad_id">Isto não é um ID.</string>
+    <string name="own_id">Este é o seu ID.</string>
+    <string name="already">Já está na sua lista.</string>
 </resources>

@@ -180,15 +180,16 @@ private fun Pin(name: String, onNo: () -> Unit, onPin: (String) -> Unit) {
     )
 }
 
-enum class Tab { Start, Hubs, Me }
+enum class Tab { Start, Friends, Hubs, Me }
 
 /** Ao alcance do dedão. */
 @Composable
-fun Tabs(now: Tab, onPick: (Tab) -> Unit) = Column {
+fun Tabs(now: Tab, unread: Int, onPick: (Tab) -> Unit) = Column {
     Line()
     Row(Modifier.fillMaxWidth().background(Dark.subtle)) {
         val all = listOf(
             Triple(Tab.Start, Icons.home, R.string.tab_start),
+            Triple(Tab.Friends, Icons.friends, R.string.friends),
             Triple(Tab.Hubs, Icons.servers, R.string.hubs),
             Triple(Tab.Me, Icons.person, R.string.tab_me),
         )
@@ -199,7 +200,10 @@ fun Tabs(now: Tab, onPick: (Tab) -> Unit) = Column {
                 Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                 Alignment.CenterHorizontally,
             ) {
-                Icon(icon, null, Modifier.size(22.dp), color)
+                Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                    Icon(icon, null, Modifier.size(22.dp), color)
+                    if (tab == Tab.Friends && unread > 0) Unread(unread)
+                }
                 Words(stringResource(label), color = color, size = 12, weight = FontWeight.SemiBold, lines = 1)
             }
         }

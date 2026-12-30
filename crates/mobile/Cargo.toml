@@ -16,6 +16,7 @@ brand = { path = "../brand" }
 nekoyobu-audio = { path = "../audio" }
 nekoyobu-core = { path = "../core" }
 nekoyobu-hub = { path = "../hub" }
+nekoyobu-i18n = { path = "../i18n" }
 nekoyobu-network = { path = "../network" }
 nekoyobu-storage = { path = "../storage" }
 serde = { version = "1", features = ["derive"] }
