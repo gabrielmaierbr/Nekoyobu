@@ -133,7 +133,6 @@ mod reach;
 mod recovery;
 mod rest;
 mod rings;
-mod same_list;
 mod shelf;
 #[cfg(feature = "aeri")]
 mod station;
@@ -3955,7 +3954,7 @@ impl App {
     }
 
     fn persist(&mut self) {
-        self.mark_friends();
+        self.computers.list.mark(&mut self.settings);
         let saved = self.store.as_ref().is_some_and(|store| store.save(&self.settings).is_ok());
         self.not_saved = !saved;
     }

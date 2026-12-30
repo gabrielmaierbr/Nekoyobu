@@ -26,4 +26,6 @@ for _ in $(seq 90); do
     sleep 2
 done
 [ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ] || { tail -40 emulador.txt; exit 1; }
+# Lento, o próprio Android às vezes diz que não responde, e o aviso cobriria o app. Um app que cai é visto à parte.
+"$adb" shell settings put global hide_error_dialogs 1
 "$adb" shell 'getprop ro.build.version.release; nproc; df /data | tail -1'

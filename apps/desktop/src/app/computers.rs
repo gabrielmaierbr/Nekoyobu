@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use iced::Task;
+use nekoyobu_core::same_list::{Account, SameList};
 use nekoyobu_network::{Linked, Pair, PublicKey, Roster, Rosters, clean_name};
 use nekoyobu_storage::{Computer, KnownRoster, Links, Store};
 
@@ -29,7 +30,7 @@ pub struct Computers {
     told: Option<String>,
     /// Esta conta não vale mais aqui.
     is_out: bool,
-    pub list: super::same_list::SameList,
+    pub list: SameList,
 }
 
 /// O que a tela mostra.
@@ -43,6 +44,24 @@ pub struct Shown {
     pub is_locked: bool,
     /// Um código novo à espera.
     pub waiting: Option<super::keeper::Waiting>,
+}
+
+impl App {
+    /// Lê o que os outros computadores da conta deixaram, e deixa o que mudou aqui.
+    pub(super) fn follow_notes(&mut self) {
+        let Some(me) = &self.identity else { return };
+        let computers = &mut self.computers;
+        let is_answering = computers.links.is_some() && !computers.elsewhere && !computers.is_out();
+        let account = Account { me, blocked: &self.blocked, servers: &self.servers, is_answering };
+        let news = computers.list.follow(&mut self.settings, &account);
+        for code in &news.gone {
+            self.circle.delivered.remove(code);
+        }
+        if news.is_new {
+            self.sync_friends();
+            self.persist();
+        }
+    }
 }
 
 impl Default for Shown {

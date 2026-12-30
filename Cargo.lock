@@ -2873,6 +2873,7 @@ dependencies = [
 name = "nekoyobu-core"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
  "nekoyobu-hub",
  "nekoyobu-links",
  "nekoyobu-network",

@@ -2,8 +2,11 @@
 //! do celular.
 
 pub mod journal;
+pub mod looks;
+pub mod luggage;
 pub mod marks;
 pub mod mention;
 pub mod people;
+pub mod same_list;
 #[doc(hidden)]
 pub mod trial;

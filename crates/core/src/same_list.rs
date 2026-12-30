@@ -5,13 +5,15 @@
 //! Vale a mudança mais nova de cada pessoa.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use nekoyobu_network::{PublicKey, clean_name, code, gather_notes, leave_notes, read_code};
-use nekoyobu_storage::{Bond, Friend, Gone};
+use nekoyobu_network::{
+    Identity, PublicKey, clean_name, code, gather_notes, leave_notes, read_code,
+};
+use nekoyobu_storage::{Bond, Friend, Gone, Settings};
 
-use super::App;
 use crate::journal::now;
 
 /// Mudanças seguidas vão juntas.
@@ -54,7 +56,7 @@ impl std::fmt::Debug for SameList {
 
 impl SameList {
     /// Os outros computadores já têm onde ler tudo daqui.
-    #[cfg(test)]
+    #[must_use]
     pub const fn is_told(&self) -> bool {
         self.is_heard && !self.is_dirty && self.trip.is_none()
     }
@@ -191,27 +193,56 @@ fn read_pages(pages: &[Vec<u8>]) -> (Option<u64>, Vec<Entry>) {
     (oldest, all)
 }
 
-impl App {
+/// O que é preciso saber da conta para seguir a lista.
+pub struct Account<'a> {
+    pub me: &'a Arc<Identity>,
+    pub blocked: &'a [(PublicKey, String)],
+    pub servers: &'a [String],
+    /// Há outros dispositivos, e quem atende agora é este.
+    pub is_answering: bool,
+}
+
+/// O que veio de outro dispositivo.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct News {
+    /// A lista mudou, e precisa ser salva.
+    pub is_new: bool,
+    /// Os IDs de quem saiu dela.
+    pub gone: Vec<String>,
+}
+
+fn entries(settings: &Settings) -> Vec<Entry> {
+    let gone = settings.gone.iter();
+    let gone = gone.map(|it| Entry { code: it.code.clone(), at: it.at, is: None });
+    let mut all: Vec<_> = settings.friends.iter().map(Entry::of).chain(gone).collect();
+    // Se não couber tudo, ficam as mudanças mais novas.
+    all.sort_by_key(|it| std::cmp::Reverse(it.at));
+    all
+}
+
+fn marks(settings: &Settings) -> HashMap<String, Bond> {
+    settings.friends.iter().map(|it| (it.code.clone(), it.bond)).collect()
+}
+
+impl SameList {
     /// Anota quando cada um mudou. Chamado antes de salvar.
-    pub(super) fn mark_friends(&mut self) {
-        let marks = self.settings.friends.iter().map(|it| (it.code.clone(), it.bond)).collect();
-        let list = &mut self.computers.list;
-        let Some(old) = list.marks.replace(marks) else { return };
+    pub fn mark(&mut self, settings: &mut Settings) {
+        let Some(old) = self.marks.replace(marks(settings)) else { return };
         let now = now();
         let mut is_changed = false;
-        for friend in &mut self.settings.friends {
+        for friend in &mut settings.friends {
             if old.get(&friend.code) != Some(&friend.bond) {
                 friend.changed = now;
                 is_changed = true;
             }
         }
-        let friends = &self.settings.friends;
+        let friends = &settings.friends;
         let gone = old.keys().filter(|code| friends.iter().all(|it| it.code != **code));
         let gone: Vec<_> = gone.map(|code| Gone { code: code.clone(), at: now }).collect();
         is_changed |= !gone.is_empty();
         if is_changed {
-            (list.is_dirty, list.due) = (true, Some(Instant::now() + SETTLE));
-            let all = &mut self.settings.gone;
+            (self.is_dirty, self.due) = (true, Some(Instant::now() + SETTLE));
+            let all = &mut settings.gone;
             all.retain(|it| friends.iter().all(|friend| friend.code != it.code));
             all.extend(gone);
             all.retain(|it| it.at + REMEMBER > now);
@@ -219,95 +250,87 @@ impl App {
         }
     }
 
-    fn entries(&self) -> Vec<Entry> {
-        let gone = self.settings.gone.iter();
-        let gone = gone.map(|it| Entry { code: it.code.clone(), at: it.at, is: None });
-        let mut all: Vec<_> = self.settings.friends.iter().map(Entry::of).chain(gone).collect();
-        // Se não couber tudo, ficam as mudanças mais novas.
-        all.sort_by_key(|it| std::cmp::Reverse(it.at));
-        all
-    }
-
-    /// Lê o que os outros computadores da conta deixaram, e deixa o que mudou aqui.
-    pub(super) fn follow_notes(&mut self) {
-        if self.computers.list.marks.is_none() {
-            self.mark_friends();
+    /// Lê o que os outros dispositivos da conta deixaram, e deixa o que mudou aqui.
+    pub fn follow(&mut self, settings: &mut Settings, account: &Account<'_>) -> News {
+        if self.marks.is_none() {
+            self.mark(settings);
         }
-        // Com um computador só, ninguém leria. E quando outro atende, a vez é dele.
-        if self.computers.links.is_none() || self.computers.elsewhere || self.computers.is_out() {
-            self.computers.list.is_heard = false;
-            return;
+        // Com um dispositivo só, ninguém leria. E quando outro atende, a vez é dele.
+        if !account.is_answering {
+            self.is_heard = false;
+            return News::default();
         }
-        let Some(me) = self.identity.clone() else { return };
-        let list = &mut self.computers.list;
-        if let Some(trip) = &list.trip {
-            let Ok(back) = trip.try_recv() else { return };
-            list.trip = None;
+        if let Some(trip) = &self.trip {
+            let Ok(back) = trip.try_recv() else { return News::default() };
+            self.trip = None;
             match back {
-                Back::Heard(Some(pages)) => self.heard_notes(&pages),
-                Back::Heard(None) => list.due = Some(Instant::now() + AGAIN),
+                Back::Heard(Some(pages)) => return self.heard(settings, account, &pages),
+                Back::Heard(None) => self.due = Some(Instant::now() + AGAIN),
                 Back::Told(true) => {}
                 Back::Told(false) => {
-                    (list.is_dirty, list.due) = (true, Some(Instant::now() + AGAIN));
+                    (self.is_dirty, self.due) = (true, Some(Instant::now() + AGAIN));
                 }
             }
-            return;
+            return News::default();
         }
-        let is_idle = list.is_heard && !list.is_dirty;
-        if is_idle || list.due.is_some_and(|due| due > Instant::now()) {
-            return;
+        let is_idle = self.is_heard && !self.is_dirty;
+        if is_idle || self.due.is_some_and(|due| due > Instant::now()) {
+            return News::default();
         }
         let (sender, trip) = channel();
-        list.trip = Some(trip);
-        let servers = self.servers.clone();
+        self.trip = Some(trip);
+        let (servers, me) = (account.servers.to_vec(), account.me.clone());
         // Sem ler antes, uma lista velha daqui não apaga nada, mas gastaria uma ida a mais.
-        if list.is_heard {
-            list.is_dirty = false;
-            let pages = pages(&self.entries(), now());
+        if self.is_heard {
+            self.is_dirty = false;
+            let pages = pages(&entries(settings), now());
             std::thread::spawn(move || sender.send(Back::Told(leave_notes(&servers, &me, &pages))));
         } else {
             std::thread::spawn(move || sender.send(Back::Heard(gather_notes(&servers, &me))));
         }
+        News::default()
     }
 
-    fn heard_notes(&mut self, notes: &[Vec<u8>]) {
+    fn heard(&mut self, settings: &mut Settings, account: &Account<'_>, notes: &[Vec<u8>]) -> News {
         let (written, theirs) = read_pages(notes);
-        let is_new = self.merge_friends(&theirs);
-        let mine = self.entries();
+        let me = code(account.me.key());
+        let news = self.merge(settings, (&me, account.blocked), &theirs);
+        let mine = entries(settings);
         let knows = |it: &Entry| theirs.iter().any(|other| other.says_the_same(it));
         let is_old = written.is_none_or(|at| at + FRESH < now());
-        let list = &mut self.computers.list;
-        list.is_heard = true;
+        self.is_heard = true;
         if is_old || !mine.iter().all(knows) {
-            (list.is_dirty, list.due) = (true, None);
+            (self.is_dirty, self.due) = (true, None);
         }
-        if is_new {
-            self.sync_friends();
-            self.persist();
-        }
+        news
     }
 
-    /// Fica com o mais novo de cada um. Devolve se algo mudou aqui.
-    fn merge_friends(&mut self, theirs: &[Entry]) -> bool {
-        let mut is_new = false;
+    /// Fica com o mais novo de cada um. `me` é o meu ID.
+    fn merge(
+        &mut self,
+        settings: &mut Settings,
+        (me, blocked): (&str, &[(PublicKey, String)]),
+        theirs: &[Entry],
+    ) -> News {
+        let mut news = News::default();
         for it in theirs {
-            let friends = &mut self.settings.friends;
+            let friends = &mut settings.friends;
             let known = friends.iter().position(|friend| friend.code == it.code);
-            let gone = self.settings.gone.iter().find(|gone| gone.code == it.code);
+            let gone = settings.gone.iter().find(|gone| gone.code == it.code);
             let here = known.map(|at| friends[at].changed).or(gone.map(|gone| gone.at));
-            if here.is_some_and(|here| here >= it.at) || self.code.as_ref() == Some(&it.code) {
+            if here.is_some_and(|here| here >= it.at) || me == it.code {
                 continue;
             }
             match &it.is {
                 None if known.is_none() => continue,
                 None => {
                     friends.retain(|friend| friend.code != it.code);
-                    self.settings.gone.push(Gone { code: it.code.clone(), at: it.at });
-                    self.circle.delivered.remove(&it.code);
+                    settings.gone.push(Gone { code: it.code.clone(), at: it.at });
+                    news.gone.push(it.code.clone());
                 }
                 Some(is) => {
                     let is_blocked =
-                        is.keys.is_some_and(|(key, _)| self.blocked.iter().any(|it| it.0 == key));
+                        is.keys.is_some_and(|(key, _)| blocked.iter().any(|it| it.0 == key));
                     if is_blocked || (known.is_none() && friends.len() >= Friend::MOST) {
                         continue;
                     }
@@ -324,23 +347,21 @@ impl App {
                     if friend.name.is_empty() {
                         friend.name.clone_from(&is.name);
                     }
-                    self.settings.gone.retain(|gone| gone.code != it.code);
+                    settings.gone.retain(|gone| gone.code != it.code);
                 }
             }
-            is_new = true;
+            news.is_new = true;
         }
-        if is_new {
+        if news.is_new {
             // Estas mudanças já têm hora: não são minhas.
-            let all = self.settings.friends.iter();
-            self.computers.list.marks = Some(all.map(|it| (it.code.clone(), it.bond)).collect());
+            self.marks = Some(marks(settings));
         }
-        is_new
+        news
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::app;
     use super::*;
 
     fn friend(seed: u8, bond: Bond, changed: u64) -> Friend {
@@ -376,14 +397,15 @@ mod tests {
 
     #[test]
     fn the_newest_change_of_each_one_wins() {
-        let mut here = app("Ana");
-        here.settings.friends = vec![
+        let (mut list, mut here) = (SameList::default(), Settings::default());
+        list.mark(&mut here);
+        here.friends = vec![
             friend(1, Bond::Friends, 0),
             friend(2, Bond::Asked, 10),
             friend(3, Bond::Friends, 30),
             friend(4, Bond::Friends, 10),
         ];
-        here.settings.gone = vec![Gone { code: code(PublicKey([5; 32])), at: 40 }];
+        here.gone = vec![Gone { code: code(PublicKey([5; 32])), at: 40 }];
         let gone = |seed, at| Entry { code: code(PublicKey([seed; 32])), at, is: None };
         let theirs = [
             Entry::of(&friend(1, Bond::Friends, 0)),
@@ -395,19 +417,19 @@ mod tests {
             Entry::of(&friend(5, Bond::Friends, 30)),
             Entry::of(&friend(6, Bond::Friends, 0)),
         ];
-        assert!(here.merge_friends(&theirs));
-        let has: Vec<_> =
-            here.settings.friends.iter().map(|it| (&it.name[12..], it.bond)).collect();
+        let news = list.merge(&mut here, ("", &[]), &theirs);
+        assert_eq!(news, News { is_new: true, gone: vec![code(PublicKey([4; 32]))] });
+        let has: Vec<_> = here.friends.iter().map(|it| (&it.name[12..], it.bond)).collect();
         let friends = Bond::Friends;
         assert_eq!(has, [("1", friends), ("2", friends), ("3", friends), ("6", friends)]);
         // De novo, nada muda. E o que mudou por lá não passa por mudança daqui.
-        assert!(!here.merge_friends(&theirs));
-        here.mark_friends();
-        assert!(!here.computers.list.is_dirty);
-        here.settings.friends.remove(0);
-        here.mark_friends();
+        assert_eq!(list.merge(&mut here, ("", &[]), &theirs), News::default());
+        list.mark(&mut here);
+        assert!(!list.is_dirty);
+        here.friends.remove(0);
+        list.mark(&mut here);
         // Quem saiu há muito tempo já foi esquecido.
-        let gone: Vec<_> = here.settings.gone.iter().map(|it| it.code.clone()).collect();
-        assert!(here.computers.list.is_dirty && gone == [code(PublicKey([1; 32]))]);
+        let gone: Vec<_> = here.gone.iter().map(|it| it.code.clone()).collect();
+        assert!(list.is_dirty && gone == [code(PublicKey([1; 32]))]);
     }
 }

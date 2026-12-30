@@ -14,15 +14,8 @@ use nekoyobu_storage::Stamp;
 
 use super::{App, now};
 use crate::portraits::Made;
+pub use nekoyobu_core::looks::*;
 
-pub const NAME: &str = "nome";
-pub const PHRASE: &str = "frase";
-pub const MOOD: &str = "status";
-pub const GAME: &str = "jogo";
-pub const MUSIC: &str = "musica";
-pub const PHOTO: &str = "foto";
-pub const BANNER: &str = "banner";
-pub const EFFECT: &str = "efeito";
 const ALL: [&str; 8] = [NAME, PHRASE, MOOD, GAME, MUSIC, PHOTO, BANNER, EFFECT];
 
 /// Quem ainda está escrevendo não conta letra por letra.
