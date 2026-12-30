@@ -4226,7 +4226,6 @@ impl App {
             return;
         }
         let snapshot = &call.snapshot;
-        let Some(key) = snapshot.key.clone() else { return };
         let is_mine = self.is_mine(snapshot.owner);
         // Toda sala de que se sai fica na lista. Só não fica a minha, se eu não quis guardar as que
         // crio: essa é só para voltar depois de uma atualização.
@@ -4235,67 +4234,12 @@ impl App {
         if passing && !self.updating {
             return;
         }
-        // Quem não pode abrir a sala nem guarda com o que ela se abre: só entra com ela aberta.
-        let only_owner = snapshot.keeping != Keeping::Everyone;
-        let pass = if only_owner && !is_mine { SavedRoom::LOCKED.to_owned() } else { key.pass };
-        let key = RoomKey { pass, ..key }.to_string();
-        let was_asked = is_mine && self.created;
-        let rooms = &mut self.settings.rooms;
-        // O mesmo convite é a mesma sala, mesmo que a regra de quem a abre tenha mudado.
-        let invite = |key: &str| {
-            let (invite, _) = key.rsplit_once(' ')?;
-            Some(brand::bare_invite(invite).unwrap_or(invite).to_owned())
-        };
-        let known = |room: &SavedRoom| {
-            invite(&room.key) == invite(&key) || self.saved_as.as_ref() == Some(&room.key)
-        };
-        let position = rooms.iter().position(known);
         // Só bati na porta, e ninguém abriu: ainda não estive nela.
         // Chamei um amigo, e ele não atendeu: também não.
         let was_in = snapshot.is_host && !self.rings.is_between_two || !snapshot.people.is_empty();
-        if position.is_none() && !was_in && !self.invited && !was_asked {
-            return;
-        }
-        let old = position.map(|index| rooms[index].clone()).unwrap_or_default();
-        let mut people = old.people.clone();
-        for person in snapshot.people.iter().filter(|person| !old.people.contains(&person.name)) {
-            people.insert(0, person.name.clone());
-        }
-        people.truncate(SavedRoom::MOST_PEOPLE);
-        let mut keys = old.keys.clone();
-        for key in snapshot.people.iter().filter_map(|person| person.identity) {
-            let key = key.to_string();
-            if !keys.contains(&key) {
-                keys.insert(0, key);
-            }
-        }
-        keys.truncate(SavedRoom::MOST_PEOPLE);
-        let is_first = self.saved_as.is_none();
-        let last = if is_first || leaving { now() } else { old.last };
-        let room = SavedRoom {
-            name: snapshot.room.clone(),
-            people,
-            keys,
-            last,
-            key,
-            favorite: old.favorite,
-            // Quem já se sabe que é o dono não muda porque outro anfitrião disse.
-            owner: old.owner.clone().or_else(|| snapshot.owner.map(|key| key.to_string())),
-            only_owner,
-            pin: snapshot.pin.clone(),
-            // Fixada, ela fica mesmo que desta vez fosse só de passagem.
-            passing: passing && !old.favorite,
-        };
-        self.saved_as = Some(room.key.clone());
-        let before = rooms.clone();
-        if let Some(index) = position {
-            rooms.remove(index);
-        }
-        // Uma fixada continua no lugar dela. As recentes começam pela última.
-        let place = position.filter(|_| room.favorite).unwrap_or(0);
-        rooms.insert(place, room);
-        self.settings.sort_rooms();
-        if self.settings.rooms != before {
+        let was_in = was_in || self.invited || is_mine && self.created;
+        let visit = nekoyobu_core::rooms::Visit { is_mine, was_in, passing, leaving, now: now() };
+        if nekoyobu_core::rooms::remember(&mut self.settings, &mut self.saved_as, snapshot, visit) {
             self.persist();
         }
     }
@@ -5585,19 +5529,7 @@ fn identity(store: Option<&Store>) -> Option<(Identity, [u8; 32])> {
 
 /// `None` quando o que foi guardado não dá para entender.
 fn reopening(room: &SavedRoom) -> Option<Goal> {
-    let key = room.key.parse().ok()?;
-    let owner = room.owner.as_ref().and_then(|owner| owner.parse().ok());
-    let keeping = if room.passing {
-        Keeping::Nobody
-    } else if room.only_owner {
-        Keeping::Owner
-    } else {
-        Keeping::Everyone
-    };
-    Some(Goal::Reopen(
-        key,
-        About { name: room.name.clone(), owner, keeping, pin: room.pin.clone() },
-    ))
+    nekoyobu_core::rooms::reopening(room).map(|(key, about)| Goal::Reopen(key, about))
 }
 
 /// Faz algo demorado sem travar a tela.

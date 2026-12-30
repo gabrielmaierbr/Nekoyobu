@@ -7,9 +7,10 @@ quem pede e quem controla.
     !joingroup        só quem ligou: toca no canal de voz dele, para todos
     !tocar <nome>     põe na fila a música do YouTube Music com esse nome, ou a de um link dele
     !buscar <nome>    mostra cinco, e !tocar 2 escolhe
-    !pular            um voto: pula quando mais da metade do canal quiser
+    !pular            um voto: pula quando mais da metade do canal quiser. Sem outra na fila, é o mesmo que !parar
+    !parar            interrompe a música, que não volta. Quem a pediu, na hora. Os outros votam
     !fila
-    !pausar  !parar   só quem ligou
+    !pausar           só quem ligou
 
 O Aeri já precisa estar aberto neste computador, com o controle remoto ligado. Ver `entrar.sh`.
 """
@@ -148,6 +149,7 @@ class Aeri:
 
     def __init__(self):
         self.now, self.wire, self.asked = {}, None, None
+        self.halted, self.is_quiet = None, False  # a música interrompida, e se ele já contou que parou
         self.lock = threading.Lock()
         threading.Thread(target=self.follow, daemon=True).start()
 
@@ -199,6 +201,22 @@ class Aeri:
         ahead = [it.get("id") for it in self.now.get("up_next", [])]
         return ahead.count(song) + (self.now.get("id") == song)
 
+    def live(self):
+        """A música de agora. Uma interrompida não conta: ela não volta."""
+        return None if self.halted else self.now.get("id")
+
+    def halt(self):
+        """Ele só sabe pausar: o resto é não o deixar continuar."""
+        self.halted, self.is_quiet, self.asked = self.now.get("id"), not self.now.get("playing"), None
+        if not self.is_quiet:
+            self.send(cmd="toggle")
+
+    def follow_halt(self):
+        """Volta a valer o que ele toca, quando for outra coisa."""
+        self.is_quiet = self.is_quiet or not self.now.get("playing")
+        if self.now.get("id") != self.halted or (self.is_quiet and self.now.get("playing")):
+            self.halted = None
+
     def nudge(self):
         """Parado, ele não começa sozinho a música que chega."""
         if self.now.get("playing"):
@@ -207,7 +225,7 @@ class Aeri:
             self.asked = time.time()
             if self.now.get("up_next"):
                 self.send(cmd="next")
-            elif self.now.get("id"):
+            elif self.live():
                 self.send(cmd="toggle")
 
     def follow(self):
@@ -231,7 +249,7 @@ class Aeri:
                     data = self.read(data + more)
             except OSError:
                 log("Aeri: caiu, tento de novo")
-                self.wire, self.now = None, {}
+                self.wire, self.now, self.halted = None, {}, None
 
     def read(self, data):
         while len(data) >= 2:
@@ -246,6 +264,8 @@ class Aeri:
                 break
             if data[0] & 15 == 1:
                 self.now = json.loads(data[start : start + size])
+                if self.halted:
+                    self.follow_halt()
             data = data[start + size :]
         return data
 
@@ -271,8 +291,9 @@ def main():
     aeri, box = Aeri(), inbox()
     voice = channel = None  # onde a rádio está, e onde se conta o que toca
     owner = None  # quem ligou: a chave e o nome
-    told, listed = "", []
-    shown, votes = [], set()
+    told, heard, listed = "", "", []
+    shown, votes = [], {"!pular": set(), "!parar": set()}
+    owners = []  # a chave de quem pediu cada música, na ordem em que entraram
     mine, places = None, {}  # o canal que é só meu, e em qual cada pessoa está
     empty = idle = time.monotonic()  # a última vez em que havia alguém, e em que tocava
     chats, only_here = {}, None  # a conversa de cada canal de voz, e o canal da rádio, se há um só
@@ -284,22 +305,60 @@ def main():
         if aeri.now.get("playing"):
             aeri.send(cmd="toggle")
         voice = owner = None
-        votes.clear()
+        forget_votes()
 
-    def count(tells, at=None):
-        """Só contam os que estão no canal agora. `at`: de onde veio o voto, se foi escrito."""
-        people = {key for key, place in places.items() if place == voice}
-        yes, needed = len(votes & people), len(people) // 2 + 1
-        if people and yes >= needed:
-            votes.clear()
+    def forget_votes():
+        for all in votes.values():
+            all.clear()
+
+    def decide(what):
+        """Faz, e devolve o que contar."""
+        nonlocal told
+        forget_votes()
+        if what == "!pular":
             aeri.send(cmd="next")
-            words = "Música pulada."
-        elif tells:
-            words = f"Pular esta música? {yes} de {needed} votos. Escreva **!pular** para votar."
-        else:
-            return
+            return "Música pulada."
+        aeri.halt()
+        # Pedida de novo, conta outra vez que toca.
+        told = ""
+        return "Música interrompida."
+
+    def tell(words, at=None):
         for place in {channel, at or channel}:
             do("say", channel=place, text=words)
+
+    def count(what, tells, at=None):
+        """Só contam os que estão no canal agora. `at`: de onde veio o voto, se foi escrito."""
+        people = {key for key, place in places.items() if place == voice}
+        yes, needed = len(votes[what] & people), len(people) // 2 + 1
+        if people and yes >= needed:
+            tell(decide(what), at)
+        elif tells:
+            ask = "Pular" if what == "!pular" else "Parar"
+            tell(f"{ask} esta música? {yes} de {needed} votos. Escreva **{what}** para votar.", at)
+
+    def interrupt(what, key, may, at=None):
+        """Pular, ou parar. `at`: onde se escreveu, se não foi pela barra."""
+        is_boss = may["control"] or (owner and owner[0] == key)
+        has_next = bool(aeri.now.get("up_next"))
+        if what == "!pular" and not has_next:
+            what = "!parar"
+        if not aeri.live():
+            # Parada, com outras esperando: segue para a próxima.
+            if what == "!pular" and (may["ask"] or is_boss):
+                decide(what)
+            elif at:
+                do("say", channel=at, text="Nada está tocando.")
+        elif what == "!parar" and any(it == (aeri.live(), key) for it in owners[:1]):
+            tell(decide(what), at)
+        elif may["votes"]:
+            if (may["ask"] or is_boss) and key not in votes[what]:
+                votes[what].add(key)
+                count(what, True, at)
+        elif is_boss:
+            tell(decide(what), at)
+        elif at:
+            do("say", channel=at, text="Neste servidor, só quem controla a rádio pula músicas.")
 
     while True:
         try:
@@ -329,15 +388,8 @@ def main():
             log("erro:", event["why"])
         elif kind == "music_end" and event.get("voice") == voice:
             voice = owner = None
-        elif kind == "skip" and event.get("voice") == voice and who.get("key") not in votes:
-            may = event.get("radio") or ALL
-            is_boss = may["control"] or (owner and owner[0] == who.get("key"))
-            if may["votes"] and (may["ask"] or is_boss):
-                votes.add(who.get("key"))
-                count(True)
-            elif not may["votes"] and is_boss:
-                aeri.send(cmd="next")
-                do("say", channel=channel, text="Música pulada.")
+        elif kind == "skip" and voice is not None and event.get("voice") == voice:
+            interrupt("!pular", who.get("key"), event.get("radio") or ALL)
         elif kind == "message" and text.startswith("!"):
             command, _, rest = text.partition(" ")
             command = OTHERS.get(command.lower(), command.lower())
@@ -346,8 +398,8 @@ def main():
             say = lambda words: do("say", channel=event["channel"], text=words, reply_to=event["id"])
             may = event.get("radio") or ALL
             is_boss = may["control"] or (owner and owner[0] == key)
-            orders = ("!radio", "!join", "!joingroup", "!pausar", "!parar")
-            asks = ("!tocar", "!buscar", "!pular", "!fila")
+            orders = ("!radio", "!join", "!joingroup", "!pausar")
+            asks = ("!tocar", "!buscar", "!pular", "!parar", "!fila")
             # Outra rádio cuida do canal desta pessoa.
             if command not in orders + asks or (ONLY and theirs != mine):
                 continue
@@ -361,7 +413,7 @@ def main():
                 say(f"Só quem ligou a rádio pode fazer isso: {owner[1]}.")
             elif command == "!radio" and not owner and not may["start"]:
                 say("Neste servidor, só algumas pessoas podem ligar a rádio.")
-            elif command in asks and not may["ask"] and not is_boss:
+            elif command in asks and not may["ask"] and not is_boss and command != "!parar":
                 say("Neste servidor, só algumas pessoas podem pedir músicas.")
             elif command == "!radio" and owner:
                 stop()
@@ -375,7 +427,7 @@ def main():
                     say("O tocador da rádio não está respondendo.")
                 else:
                     owner = (key, author.get("name", ""))
-                    say("Rádio ligada. **!joingroup** toca para todos deste canal. Qualquer um pede com **!tocar** e o nome da música, e **!pular** abre uma votação.")
+                    say("Rádio ligada. **!joingroup** toca para todos deste canal. Qualquer um pede com **!tocar** e o nome da música. **!pular** e **!parar** abrem uma votação. Para desligar, **!radio** de novo.")
             elif command in orders and not owner:
                 say("Ligue a rádio com **!radio**.")
             elif command in ("!join", "!joingroup"):
@@ -386,9 +438,12 @@ def main():
                         do("stop", voice=voice)
                     voice, channel, told, listed = theirs, only_here or chats.get(theirs) or event["channel"], "", []
                     do("play", voice=voice, live=SOUND, title="Rádio")
-            elif command == "!parar":
-                stop()
-                say("Rádio desligada.")
+            elif command == "!pausar" and aeri.halted:
+                # Uma interrompida não volta. Se há outra na fila, é ela que toca.
+                if aeri.now.get("up_next"):
+                    aeri.send(cmd="next")
+                else:
+                    say("Nada está tocando.")
             elif command == "!pausar":
                 aeri.send(cmd="toggle")
             elif voice is None or theirs != voice:
@@ -411,6 +466,8 @@ def main():
                         song = found[0][0]
                 if song:
                     at = aeri.play(song)
+                    if at is not None:
+                        owners.append((song, key))
                     if at is None:
                         say("O YouTube Music não respondeu.")
                     elif at:
@@ -419,15 +476,8 @@ def main():
                 shown = (search(rest) or [])[:5] if rest else []
                 lines = [f"{at}. {it[1]} · {it[2]}" for at, it in enumerate(shown, 1)]
                 say("\n".join([*lines, "Escolha com **!tocar** e o número."]) if lines else "Não achei nenhuma.")
-            elif command == "!pular" and not may["votes"]:
-                if is_boss:
-                    aeri.send(cmd="next")
-                    say("Música pulada.")
-                else:
-                    say("Neste servidor, só quem controla a rádio pula músicas.")
-            elif command == "!pular" and key not in votes and aeri.now.get("id"):
-                votes.add(key)
-                count(True, event["channel"])
+            elif command in votes:
+                interrupt(command, key, may, event["channel"])
             elif command == "!fila":
                 songs = [named(it) for it in aeri.now.get("up_next", [])[:10]]
                 say("\n".join(f"{at}. {it}" for at, it in enumerate(songs, 1)) or "A fila está vazia.")
@@ -445,15 +495,20 @@ def main():
         if voice is None:
             continue
         song = aeri.now.get("id") or ""
-        if aeri.now.get("playing") and song and song != told:
+        if song != heard:
+            heard = song
+            forget_votes()
+            # As de antes já tocaram.
+            del owners[: next((at for at, it in enumerate(owners) if it[0] == song), 0)]
+        if aeri.now.get("playing") and song and song != told and not aeri.halted:
             told = song
-            votes.clear()
             title, artist = aeri.now.get("title", ""), aeri.now.get("artist", "")
             do("say", channel=channel, text=f"♪ **{title}**" + (f" · {artist}" if artist else ""))
             # A barra mostra o nome da que toca. O som não para.
             do("play", voice=voice, live=SOUND, title=named(aeri.now))
-        if votes:
-            count(False)
+        for what in votes:
+            if votes[what]:
+                count(what, False)
         ahead = [named(it) for it in aeri.now.get("up_next", [])[:10]]
         if ahead != listed:
             listed = ahead

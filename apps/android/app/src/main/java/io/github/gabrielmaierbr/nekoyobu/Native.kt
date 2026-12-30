@@ -69,7 +69,18 @@ object Native {
 
     fun prove(hub: Int, code: String) = ask("prove") { put("hub", hub).put("code", code) }
 
-    fun join(invite: String, name: String) = ask("join") { put("invite", invite).put("name", name) }
+    fun join(invite: String, name: String, pin: String) = ask("join") {
+        put("invite", invite).put("name", name).put("pin", pin)
+    }
+
+    /** Volta a uma sala da lista. */
+    fun reopen(place: Place, pin: String) = ask("reopen") { put("room", place.id).put("pin", pin) }
+
+    /** Salva a sala, ou a tira das salvas. */
+    fun keep(place: Place, on: Boolean) = ask("keep") { put("room", place.id).put("on", on) }
+
+    /** Tira a sala da lista. */
+    fun drop(place: Place) = ask("drop") { put("room", place.id) }
 
     fun mute(on: Boolean) = ask("mute") { put("on", on) }
 
@@ -94,7 +105,13 @@ data class Face(
 data class Device(val name: String, val isHere: Boolean)
 
 /** A minha conta neste celular. */
-data class Me(val name: String, val id: String, val face: String?, val devices: List<Device>)
+data class Me(
+    val name: String,
+    val id: String,
+    val face: String?,
+    val motion: String?,
+    val devices: List<Device>,
+)
 
 /** Alguém em um canal de voz. `face` é o resumo da foto, como em todo lugar. */
 data class Talker(
@@ -277,6 +294,25 @@ data class Friend(
 /** Uma mensagem. `at` em segundos desde 1970. */
 data class Said(val isMine: Boolean, val text: String, val at: Long, val isWaiting: Boolean)
 
+/** Uma sala em que já estive. */
+data class Place(
+    val id: String,
+    val name: String,
+    val people: List<String>,
+    val last: Long,
+    val isSaved: Boolean,
+    val isDirect: Boolean,
+)
+
+private fun readPlace(it: JSONObject) = Place(
+    id = it.getString("id"),
+    name = it.getString("name"),
+    people = it.getJSONArray("people").let { all -> List(all.length(), all::getString) },
+    last = it.getLong("last"),
+    isSaved = it.getBoolean("is_saved"),
+    isDirect = it.getBoolean("is_direct"),
+)
+
 /** Um amigo me chama para uma sala. */
 data class Ring(val code: String, val name: String, val room: String)
 
@@ -298,6 +334,8 @@ data class Shown(
     val alerts: List<Alert> = emptyList(),
     /** A sala em que estou por outro dispositivo. */
     val elsewhere: String? = null,
+    /** As salvas, e depois as recentes. */
+    val rooms: List<Place> = emptyList(),
 ) {
     val isHome get() = stage == "home"
 
@@ -332,6 +370,7 @@ data class Shown(
                         name = me.getString("name"),
                         id = me.getString("id"),
                         face = me.word("face"),
+                        motion = me.word("motion"),
                         devices = List(devices.length()) { at ->
                             val one = devices.getJSONObject(at)
                             Device(one.getString("name"), one.getBoolean("is_here"))
@@ -367,6 +406,7 @@ data class Shown(
                 },
                 alerts = it.getJSONArray("alerts").each(::readAlert),
                 elsewhere = it.word("elsewhere"),
+                rooms = it.getJSONArray("rooms").each(::readPlace),
             )
         }
     }

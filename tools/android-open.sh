@@ -177,7 +177,19 @@ sleep 3
 photo 9-com-conta
 tap "Friends"
 photo 9b-amigos
-tap "Servers"
+tap "Leo"
+photo 9c-conversa
+"$adb" shell input keyevent KEYCODE_BACK
+tap "Rooms"
+photo 9d-salas
+seen() { "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null; "$adb" shell cat /sdcard/tela.xml | grep -q "$1"; }
+seen "Saved rooms" && seen "Recent rooms" || { echo "faltam as salas"; exit 1; }
+tap "Save this room"
+seen "Recent rooms" && { echo "a sala não foi salva"; exit 1; }
+tap "Jogatina"
+photo 9e-aviso-da-sala
+tap "Cancel"
+tap "Home"
 sleep 5
 photo 10a-servidores
 tap "Toca"

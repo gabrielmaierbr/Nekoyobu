@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -48,7 +49,13 @@ import kotlinx.coroutines.withContext
 
 /** O alto de uma tela, com o caminho de volta. */
 @Composable
-fun Top(title: String, onBack: () -> Unit, onMore: (() -> Unit)? = null) = Column {
+fun Top(
+    title: String,
+    onBack: () -> Unit,
+    onMore: (() -> Unit)? = null,
+    about: @Composable () -> Unit = {},
+    face: (@Composable () -> Unit)? = null,
+) = Column {
     Row(
         Modifier.fillMaxWidth().height(58.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -56,7 +63,14 @@ fun Top(title: String, onBack: () -> Unit, onMore: (() -> Unit)? = null) = Colum
         Box(Modifier.size(58.dp).clickable(role = Role.Button, onClick = onBack), Alignment.Center) {
             Icon(Icons.back, stringResource(R.string.back), Modifier.size(22.dp), Dark.text)
         }
-        Words(title, Modifier.weight(1f), size = 18, weight = FontWeight.Bold, lines = 1)
+        if (face != null) {
+            face()
+            Spacer(Modifier.width(11.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Words(title, size = if (face == null) 18 else 17, weight = FontWeight.Bold, lines = 1)
+            about()
+        }
         if (onMore != null) {
             Box(Modifier.size(58.dp).clickable(role = Role.Button, onClick = onMore), Alignment.Center) {
                 Icon(Icons.trash, stringResource(R.string.unfriend), Modifier.size(20.dp), Dark.muted)
@@ -142,7 +156,8 @@ fun AccountPage(me: Me, watch: Watch, onForget: () -> Unit) {
             Arrangement.spacedBy(10.dp),
         ) {
             Row(Modifier, Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-                Portrait(me.name, 0, 64.dp, me.face)
+                // É a minha: aqui ela se mexe sempre, mesmo a que só se mexe enquanto falo.
+                Moving(me.motion, true, 64.dp) { Portrait(me.name, 0, 64.dp, me.face) }
                 Column {
                     Words(me.name, weight = FontWeight.Bold, size = 19, lines = 1)
                     Words(me.id, color = Dark.muted, size = 13, lines = 1)

@@ -11,10 +11,11 @@ Precisa de um Linux x86-64 com Docker.
 No chat:
   !radio                liga a radio para quem escreveu, que manda nela. De novo, desliga
   !joingroup            so quem ligou: toca no canal de voz dele, para todos
-  !pausar  !parar       so quem ligou
+  !pausar               so quem ligou
   !tocar whistle        todos, pelo nome ou com um link do YouTube Music
   !buscar  !fila        todos
-  !pular                um voto: pula com mais da metade do canal
+  !pular                um voto: pula com mais da metade do canal. Sem outra na fila, para
+  !parar                interrompe a musica: quem a pediu, na hora. Os outros votam
 Um canal de texto so para ela, e quem liga, pede e controla: Gerenciar, Bots.
 Desligar: docker rm -f radio
 

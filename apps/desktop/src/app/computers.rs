@@ -85,6 +85,10 @@ impl App {
                 break;
             }
         }
+        if news.has_rooms {
+            // A pergunta era sobre a que estava naquele lugar.
+            (self.forgetting, self.renaming) = (None, None);
+        }
         if news.is_new {
             self.hubs.lives.resize_with(self.settings.servers.len(), Default::default);
             self.sync_friends();
@@ -820,6 +824,77 @@ mod tests {
             on_phone() == ["127.0.0.1:12", "127.0.0.1:13"]
         });
         drop((phone, ana, other, leo));
+        for folder in folders {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+
+    /// Uma sala em que se entra pelo celular aparece no computador, e o que se faz com ela em um vale no outro.
+    #[test]
+    fn rooms_are_the_same_on_every_device() {
+        use nekoyobu_mobile::{App as Phone, Ask as Tap, Place, Stage as Step};
+        use nekoyobu_network::{Network, Room, Sink};
+        struct Deaf;
+        impl Sink for Deaf {
+            fn voice(&mut self, _: u64, _: &[u8], _: u64) -> u32 {
+                0
+            }
+        }
+        let folders = ["mesa", "app"].map(|it| place(&format!("salas-{it}")));
+        let mut ana = someone("Ana", &folders[0]);
+        let mut leo = someone("Leo", &folders[1].join("leo"));
+        let network = Network { meeting: ana.servers.clone(), ..Network::default() };
+        let sinks = Box::new(|_| Box::new(Deaf) as Box<dyn Sink>);
+        let host = Room::host("Bia", "Jogatina", (false, false), network, sinks).unwrap();
+        until([&mut ana, &mut leo], "abrir", |_, _| host.snapshot().invite.is_some());
+        let invite = host.snapshot().invite.unwrap().to_string();
+
+        let (file, code) = link(&mut ana, "Celular");
+        assert!(Luggage::open(&file, &code).unwrap().settle(&Store::at(&folders[1])).is_some());
+        settle(&mut ana);
+        let phone = std::cell::RefCell::new(Phone::at(ana.servers[0].clone()));
+        let tap = |tap: Tap| phone.borrow_mut().answer(tap);
+        let on_phone = || -> Vec<Place> { tap(Tap::Look).rooms };
+        tap(Tap::Open { folder: folders[1].to_str().unwrap().to_owned() });
+        assert!(on_phone().is_empty());
+        let is_in = |it: &nekoyobu_mobile::Shown| it.stage == Step::InCall && it.people.len() == 2;
+        tap(Tap::Join { invite: invite.clone(), name: String::new(), pin: String::new() });
+        until([&mut ana, &mut leo], "entrar", |_, _| is_in(&tap(Tap::Look)));
+        tap(Tap::Leave);
+        let rooms = on_phone();
+        assert!(rooms.len() == 1 && rooms[0].name == "Jogatina" && rooms[0].people == ["Bia"]);
+        assert!(!rooms[0].is_saved && rooms[0].is_direct && rooms[0].last > 0);
+        until([&mut ana, &mut leo], "aparecer no computador", |ana, _| {
+            on_phone();
+            ana.settings.rooms.len() == 1 && ana.settings.rooms[0].name == "Jogatina"
+        });
+        // Salva pelo computador, com uma pergunta aberta sobre outra coisa.
+        let _ = ana.update(Message::Favorite(0));
+        until([&mut ana, &mut leo], "salva no celular", |_, _| on_phone()[0].is_saved);
+        ana.forgetting = Some(0);
+        let id = on_phone()[0].id.clone();
+        tap(Tap::Keep { room: id.clone(), on: false });
+        until([&mut ana, &mut leo], "tirar das salvas", |ana, _| {
+            on_phone();
+            !ana.settings.rooms[0].favorite
+        });
+        assert!(ana.forgetting.is_none());
+
+        // Pela lista, ou pelo mesmo convite, volta à mesma sala.
+        for again in [
+            Tap::Reopen { room: id.clone(), pin: String::new() },
+            Tap::Join { invite, name: String::new(), pin: String::new() },
+        ] {
+            tap(again);
+            until([&mut ana, &mut leo], "voltar", |_, _| is_in(&tap(Tap::Look)));
+            tap(Tap::Leave);
+            assert_eq!(on_phone().len(), 1);
+        }
+        let _ = ana.update(Message::Forget(0));
+        until([&mut ana, &mut leo], "sair do celular", |_, _| on_phone().is_empty());
+        let shown = tap(Tap::Reopen { room: id, pin: String::new() });
+        assert_eq!(shown.trouble, Some(nekoyobu_mobile::Trouble::NoRoom));
+        drop((phone, ana, leo, host));
         for folder in folders {
             let _ = std::fs::remove_dir_all(folder);
         }

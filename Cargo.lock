@@ -2875,6 +2875,7 @@ name = "nekoyobu-core"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
+ "brand",
  "nekoyobu-hub",
  "nekoyobu-i18n",
  "nekoyobu-links",

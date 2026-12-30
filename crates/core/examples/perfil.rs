@@ -9,8 +9,10 @@ use std::time::{Duration, Instant};
 use nekoyobu_core::devices::{hex, linked};
 use nekoyobu_core::luggage::Luggage;
 use nekoyobu_hub::{Address, Ask, Client, Doing, Key};
-use nekoyobu_network::{Linked, MEETING_POINTS, Pair, Roster, Vault, new_code};
-use nekoyobu_storage::{Computer, Links, SavedServer, Settings, Store};
+use nekoyobu_network::{
+    Invite, Key as RoomKey, Linked, MEETING_POINTS, Pair, Roster, Vault, code as code_of, new_code,
+};
+use nekoyobu_storage::{Bond, Computer, Friend, Links, SavedRoom, SavedServer, Settings, Store};
 
 fn main() {
     let folder = std::env::temp_dir().join(format!("nekoyobu-perfil-{}", std::process::id()));
@@ -26,6 +28,30 @@ fn main() {
     let servers = words.iter().cloned();
     let servers = servers.map(|address| SavedServer { address, ..SavedServer::default() });
     settings.servers = servers.collect();
+    // Uma sala salva, uma recente e um amigo, para a tela ter o que mostrar.
+    let room = |name: &str, favorite| {
+        let mut invite = Invite::new(Vec::new()).expect("sorteio");
+        invite.server = Some(MEETING_POINTS[0].to_owned());
+        let key = RoomKey { invite, pass: "senha".into() }.to_string();
+        let people = vec!["Leo".to_owned(), "Bia".to_owned()];
+        SavedRoom {
+            name: name.into(),
+            people,
+            last: 1_790_000_000,
+            key,
+            favorite,
+            ..SavedRoom::default()
+        }
+    };
+    settings.rooms = vec![room("Toca-da-Ana", true), room("Jogatina", false)];
+    let leo = Pair::random().expect("sorteio").public();
+    settings.friends = vec![Friend {
+        code: code_of(leo),
+        key: leo.to_string(),
+        name: "Leo".into(),
+        bond: Bond::Friends,
+        ..Friend::default()
+    }];
     let both = [(&here, "Mesa"), (&phone, "Celular")];
     let roster = both.map(|(pair, _)| pair.public()).to_vec();
     let links = Links {

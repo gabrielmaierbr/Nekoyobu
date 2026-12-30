@@ -9,6 +9,7 @@ mod call;
 mod circle;
 mod hubs;
 mod pictures;
+mod rooms;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
@@ -28,6 +29,7 @@ pub use hubs::{
 };
 use nekoyobu_hub::Sign;
 use pictures::Pictures;
+pub use rooms::Place;
 
 /// O que a tela pede.
 #[derive(Debug, Deserialize)]
@@ -112,6 +114,24 @@ pub enum Ask {
     Join {
         invite: String,
         name: String,
+        /// O PIN da sala, depois de ela o pedir.
+        #[serde(default)]
+        pin: String,
+    },
+    /// Volta a uma sala da lista.
+    Reopen {
+        room: String,
+        #[serde(default)]
+        pin: String,
+    },
+    /// Salva a sala, ou a tira das salvas.
+    Keep {
+        room: String,
+        on: bool,
+    },
+    /// Tira a sala da lista.
+    Drop {
+        room: String,
     },
     Mute {
         on: bool,
@@ -151,6 +171,8 @@ pub struct Shown {
     pub alerts: Vec<Alert>,
     /// A sala em que estou por outro dispositivo. O nome pode ser vazio.
     pub elsewhere: Option<String>,
+    /// As salas da conta: as salvas, e depois as recentes.
+    pub rooms: Vec<Place>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -183,6 +205,8 @@ pub enum Trouble {
     Offline,
     NotSaved,
     WrongPin,
+    /// A sala tem PIN.
+    RoomPin,
     WrongCode,
     NotAllowed,
     /// A voz passou para outro dispositivo meu.
@@ -224,6 +248,7 @@ pub struct App {
     hubs: Hubs,
     circle: Circle,
     pictures: Pictures,
+    visit: rooms::Visit,
     /// Fora da tela.
     is_away: bool,
     /// Fora da tela, e sem avisar de nada: só a chamada fica ligada.
@@ -236,6 +261,7 @@ const fn why(end: &End) -> Option<Trouble> {
         End::Refused(nekoyobu_network::Refusal::WrongInvite) | End::Unreachable | End::Asleep => {
             Trouble::NoRoom
         }
+        End::Refused(nekoyobu_network::Refusal::Pin) => Trouble::RoomPin,
         End::NoDirectPath(_) => Trouble::NoPath,
         End::Refused(_) | End::Removed => Trouble::Refused,
         End::Closed => Trouble::Closed,
@@ -311,7 +337,7 @@ impl App {
                 let account = self.account.as_ref();
                 let invite = account.and_then(|it| self.circle.pick_up(it, &code, yes));
                 if let Some(invite) = invite {
-                    self.join(&invite.to_string(), "");
+                    self.join(&invite.to_string(), "", String::new());
                 }
             }
             Ask::Sit { hub, channel, muted, deafened } => {
@@ -334,7 +360,10 @@ impl App {
                 }
             }
             Ask::Prove { hub, code } => self.hubs.prove(hub, code),
-            Ask::Join { invite, name } => self.join(&invite, &name),
+            Ask::Join { invite, name, pin } => self.join(&invite, &name, pin),
+            Ask::Reopen { room, pin } => self.reopen(&room, pin),
+            Ask::Keep { room, on } => self.keep_room(&room, on),
+            Ask::Drop { room } => self.drop_room(&room),
             Ask::Mute { on } => {
                 if let Some(call) = &mut self.call {
                     call.mute(on);
@@ -347,6 +376,8 @@ impl App {
             }
             Ask::Leave => {
                 self.trouble = None;
+                self.remember_room(true);
+                self.visit = rooms::Visit::default();
                 self.hubs.stand();
                 if let Some(call) = self.call.take() {
                     call.leave();
@@ -357,6 +388,8 @@ impl App {
     }
 
     fn hang_up(&mut self) {
+        self.remember_room(true);
+        self.visit = rooms::Visit::default();
         self.hubs.stand();
         if let Some(call) = self.call.take() {
             // A despedida leva um instante, e quem pediu pode ser a tela.
@@ -476,26 +509,31 @@ impl App {
         }
     }
 
-    fn join(&mut self, invite: &str, name: &str) {
+    fn join(&mut self, invite: &str, name: &str, pin: String) {
         self.trouble = None;
         self.hang_up();
         let Ok(invite) = invite.trim().parse::<Invite>() else {
             self.trouble = Some(Trouble::BadInvite);
             return;
         };
+        // De uma sala da lista, o mesmo convite serve também para abri-la.
+        if let Some(room) = self.known_room(&invite) {
+            return self.reopen(&room, pin);
+        }
         // Com uma conta, o nome é o dela.
         let name = self.account.as_ref().map_or(name, |it| &it.me.name);
-        match Call::join(invite, name, self.network()) {
-            Some(call) => self.call = Some(call),
-            None => self.trouble = Some(Trouble::NoSound),
-        }
+        self.enter(!pin.is_empty(), Call::join(invite, name, Network { pin, ..self.network() }));
     }
 
     fn look(&mut self) -> Shown {
         self.follow_bringing();
         self.follow_hubs();
+        self.remember_room(false);
         let shown = self.look_at_call();
-        let me = self.account.as_ref().map(|it| it.me.clone());
+        let me = self.account.as_ref().map(|it| Me {
+            motion: self.hubs.my_motion(it.key(), &self.pictures),
+            ..it.me.clone()
+        });
         let hubs =
             self.account.as_ref().map(|it| self.hubs.shown(it, &self.pictures)).unwrap_or_default();
         let account = self.account.as_ref();
@@ -518,6 +556,7 @@ impl App {
                 .map(|it| self.circle.shown(it, &self.hubs, &self.pictures))
                 .unwrap_or_default(),
             lines: self.circle.lines(),
+            rooms: account.map(Account::rooms).unwrap_or_default(),
             rings: account.map(|it| self.circle.rings(it)).unwrap_or_default(),
             ..shown
         }
@@ -526,6 +565,7 @@ impl App {
     fn look_at_call(&mut self) -> Shown {
         if let Some(end) = self.call.as_mut().and_then(Call::follow) {
             self.trouble = why(&end);
+            self.end_visit(&end);
             self.call = None;
             self.hubs.fall();
         }
@@ -618,7 +658,11 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("nekoyobu-app-{}", std::process::id()));
         let mut app = App::at(server.address.clone());
         assert_eq!(app.answer(Ask::Look), Shown::default());
-        let shown = app.answer(Ask::Join { invite: "isto não é".into(), name: "Lia".into() });
+        let shown = app.answer(Ask::Join {
+            invite: "isto não é".into(),
+            name: "Lia".into(),
+            pin: String::new(),
+        });
         assert_eq!(shown.trouble, Some(Trouble::BadInvite));
 
         let start = Instant::now();
@@ -628,7 +672,11 @@ mod tests {
             }
             assert!(start.elapsed() < Duration::from_secs(10));
         };
-        app.answer(Ask::Join { invite: format!(" {invite} \n"), name: "Lia".into() });
+        app.answer(Ask::Join {
+            invite: format!(" {invite} \n"),
+            name: "Lia".into(),
+            pin: String::new(),
+        });
         let shown = until(&mut app, "entrar", |it| {
             it.stage == Stage::InCall && it.people.len() == 2 && it.people[1].connected
         });
@@ -658,8 +706,28 @@ mod tests {
         assert!(!shown.muted && !shown.deafened);
         assert_eq!(app.answer(Ask::Leave), Shown::default());
 
+        // Com um PIN, ela o pede, e diz quando não é ele.
+        host.lock(nekoyobu_network::seal_pin("2468").ok());
+        for (pin, trouble) in [("", Trouble::RoomPin), ("1111", Trouble::WrongPin)] {
+            let invite = invite.to_string();
+            app.answer(Ask::Join { invite, name: "Lia".into(), pin: pin.into() });
+            let shown = until(&mut app, "pedir o PIN", |it| it.stage == Stage::Home);
+            assert_eq!(shown.trouble, Some(trouble));
+        }
+        app.answer(Ask::Join {
+            invite: invite.to_string(),
+            name: "Lia".into(),
+            pin: "2468".into(),
+        });
+        until(&mut app, "o PIN certo", |it| it.people.len() == 2 && it.people[1].connected);
+        app.answer(Ask::Leave);
+
         // A sala fecha com ele dentro: volta ao início, e diz por quê.
-        app.answer(Ask::Join { invite: invite.to_string(), name: "Lia".into() });
+        app.answer(Ask::Join {
+            invite: invite.to_string(),
+            name: "Lia".into(),
+            pin: "2468".into(),
+        });
         until(&mut app, "voltar", |it| it.people.len() == 2 && it.people[1].connected);
         host.close();
         let shown = until(&mut app, "fechar", |it| it.stage == Stage::Home);
@@ -672,7 +740,7 @@ mod tests {
         let shown = call(r#"{"do":"join","invite":"x","name":"Lia"}"#);
         assert_eq!(
             shown,
-            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"hubs":[],"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[],"elsewhere":null}"#
+            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"hubs":[],"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[],"elsewhere":null,"rooms":[]}"#
         );
         assert_eq!(call(r#"{"do":"algo novo"}"#), shown);
     }

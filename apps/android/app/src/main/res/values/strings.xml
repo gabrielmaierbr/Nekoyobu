@@ -114,4 +114,17 @@
     <string name="microphone">Microphone</string>
     <string name="switch_title">Switch calls?</string>
     <string name="switch_go">Switch</string>
+    <string name="rooms">Rooms</string>
+    <string name="rooms_saved">Saved rooms</string>
+    <string name="rooms_recent">Recent rooms</string>
+    <string name="no_rooms">No rooms yet.</string>
+    <string name="room_save">Save this room</string>
+    <string name="room_unsave">Remove from saved</string>
+    <string name="room_forget">Forget this room</string>
+    <string name="room_forget_title">Forget %1$s?</string>
+    <string name="room_forget_text">After that, you need an invite.</string>
+    <string name="room_forget_go">Forget</string>
+    <string name="room_pin">This room has a PIN.</string>
+    <string name="mood_away">Away</string>
+    <string name="mood_busy">Busy</string>
 </resources>

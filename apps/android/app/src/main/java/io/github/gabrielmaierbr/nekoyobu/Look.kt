@@ -127,6 +127,8 @@ object Icons {
     val bell = drawn("bell", "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9", "M13.7 21a2 2 0 0 1-3.4 0")
     val text = drawn("text", "M4 9h16M4 15h16M10 3 8 21M16 3l-2 18")
     val devices = drawn("devices", "M4 4h13a1.500 1.500 0 0 1 1.500 1.500V8M14 17H2.500M4 4a1.500 1.500 0 0 0-1.500 1.500V17", "M16 11h4.500a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H16a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z")
+    val star = drawn("star", "M12 2.500l2.940 5.960 6.580.960-4.760 4.640 1.120 6.550L12 17.520l-5.880 3.090 1.120-6.550L2.480 9.420l6.580-.960z")
+    val clock = drawn("clock", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M12 7.500V12l3 2")
     val back = drawn("back", "M19 12H5M12 19l-7-7 7-7")
     val download = drawn("download", "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3")
     val enter = drawn("enter", "M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3")

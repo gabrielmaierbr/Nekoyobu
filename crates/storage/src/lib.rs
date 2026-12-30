@@ -490,6 +490,9 @@ pub struct SavedRoom {
     /// Guardada só até voltar de uma atualização no meio da chamada.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub passing: bool,
+    /// Quando mudou aqui ou em outro dispositivo da conta, em segundos desde 1970.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub changed: u64,
 }
 
 impl SavedRoom {
@@ -886,6 +889,9 @@ pub struct Shortcuts {
 #[serde(default)]
 struct RoomsFile {
     rooms: Vec<SavedRoom>,
+    /// As que saíram da lista há pouco, por um resumo que não diz o convite.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    left: Vec<Gone>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -896,6 +902,8 @@ pub struct Settings {
     pub video: Video,
     pub shortcuts: Shortcuts,
     pub rooms: Vec<SavedRoom>,
+    /// As que saíram dela há pouco.
+    pub left_rooms: Vec<Gone>,
     /// As últimas primeiro.
     pub people: Vec<KnownPerson>,
     /// Quem não é amigo e não avisa, pela chave, e até quando, em segundos desde 1970.
@@ -991,13 +999,15 @@ impl Store {
         let MedalsFile { all: medals, to: decorated, by_hand: gives_by_hand, asks: medal_asks } =
             self.read("medals");
         let (servers, left) = self.read_servers();
+        let (rooms, left_rooms) = self.read_rooms();
         let mut settings = Settings {
             interface: self.read("interface"),
             audio: audio.checked(),
             sounds: alerts.unwrap_or_else(|| self.read(OLD_SOUNDS)),
             video: self.read::<Video>("video").checked(),
             shortcuts: self.read("hotkeys"),
-            rooms: self.read_rooms(),
+            rooms,
+            left_rooms,
             people,
             quiet,
             friends,
@@ -1041,7 +1051,7 @@ impl Store {
             let (by_hand, asks) = (settings.gives_by_hand, settings.medal_asks);
             self.write("medals", &MedalsFile { all, to, by_hand, asks })?;
         }
-        self.write_rooms(&settings.rooms)
+        self.write_rooms(&settings.rooms, &settings.left_rooms)
     }
 
     fn read_reminders(&self) -> Vec<Reminder> {
@@ -1270,16 +1280,16 @@ impl Store {
     }
 
     /// Sem as que vieram de outro computador, que aqui não abrem.
-    fn read_rooms(&self) -> Vec<SavedRoom> {
-        let RoomsFile { mut rooms } = self.read("rooms");
+    fn read_rooms(&self) -> (Vec<SavedRoom>, Vec<Gone>) {
+        let RoomsFile { mut rooms, left } = self.read("rooms");
         for room in &mut rooms {
             room.key = secret::unprotect(&room.key);
         }
         rooms.retain(|room| !room.key.is_empty());
-        rooms
+        (rooms, left)
     }
 
-    fn write_rooms(&self, rooms: &[SavedRoom]) -> io::Result<()> {
+    fn write_rooms(&self, rooms: &[SavedRoom], left: &[Gone]) -> io::Result<()> {
         // Como a senha acima: a cifra só muda quando a sala muda.
         let saved = self.read::<RoomsFile>("rooms").rooms.into_iter().map(|room| room.key);
         let saved: Vec<_> = saved.map(|hidden| (secret::unprotect(&hidden), hidden)).collect();
@@ -1293,7 +1303,7 @@ impl Store {
         if rooms.is_empty() && !self.path("rooms", "toml").exists() {
             return Ok(());
         }
-        self.write("rooms", &RoomsFile { rooms })
+        self.write("rooms", &RoomsFile { rooms, left: left.to_vec() })
     }
 
     fn read_servers(&self) -> (Vec<SavedServer>, Vec<Gone>) {
@@ -1538,7 +1548,9 @@ mod tests {
                 owner: Some("aa".into()),
                 only_owner: true,
                 passing: true,
+                changed: 1_800_000_000,
             }],
+            left_rooms: vec![Gone { code: "ab".into(), at: 1_800_000_000 }],
             people: vec![KnownPerson {
                 key: "aa".into(),
                 name: "Bia".into(),

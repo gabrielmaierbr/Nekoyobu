@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -54,9 +55,18 @@ fun moodColor(mood: String?) = when (mood) {
 
 /** O quadrado de alguém, com a cor de como está. */
 @Composable
-private fun Face(friend: Friend, index: Int) = Box(Modifier.size(46.dp)) {
-    Portrait(friend.name, index + 1, 46.dp, friend.face)
+private fun Face(friend: Friend, index: Int, size: Dp = 46.dp) = Box(Modifier.size(size)) {
+    Portrait(friend.name, index + 1, size, friend.face)
     if (friend.bond == "friends") MoodMark(friend.mood, friend.onPhone, Modifier.align(Alignment.BottomEnd))
+}
+
+/** Como a pessoa está, em palavras. */
+@Composable
+private fun standing(friend: Friend) = when (friend.mood) {
+    null -> stringResource(R.string.friend_away)
+    "ausente" -> stringResource(R.string.mood_away)
+    "ocupado" -> stringResource(R.string.mood_busy)
+    else -> stringResource(R.string.friend_here)
 }
 
 /** A hora, de hoje. De antes, a data inteira também. */
@@ -131,8 +141,8 @@ private fun Friendly(friend: Friend, index: Int, onTalk: (Friend) -> Unit, onAns
             val about = when {
                 friend.bond == "wants" -> stringResource(R.string.friend_wants)
                 friend.bond == "asked" -> stringResource(R.string.friend_asked)
-                friend.mood == null -> stringResource(R.string.friend_away)
-                else -> friend.about.ifEmpty { stringResource(R.string.friend_here) }
+                friend.mood == null -> standing(friend)
+                else -> friend.about.ifEmpty { standing(friend) }
             }
             Words(about, color = Dark.muted, size = 13, lines = 1)
         }
@@ -155,11 +165,23 @@ fun Unread(count: Int) = Box(
 
 /** A conversa com um amigo. As mais novas ficam embaixo. */
 @Composable
-fun Talk(friend: Friend, lines: List<Said>, onSay: (String) -> Unit, onRemove: () -> Unit, onBack: () -> Unit) {
+fun Talk(
+    friend: Friend,
+    index: Int,
+    lines: List<Said>,
+    onSay: (String) -> Unit,
+    onRemove: () -> Unit,
+    onBack: () -> Unit,
+) {
     var typed by rememberSaveable(friend.code) { mutableStateOf("") }
     var removes by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().imePadding()) {
-        Top(friend.name, onBack, onMore = { removes = true })
+        Top(
+            friend.name,
+            onBack,
+            onMore = { removes = true },
+            about = { Words(standing(friend), size = 13, color = moodColor(friend.mood), lines = 1) },
+        ) { Face(friend, index, 38.dp) }
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(14.dp),

@@ -114,4 +114,17 @@
     <string name="microphone">Micrófono</string>
     <string name="switch_title">¿Cambiar de llamada?</string>
     <string name="switch_go">Cambiar</string>
+    <string name="rooms">Salas</string>
+    <string name="rooms_saved">Salas guardadas</string>
+    <string name="rooms_recent">Salas recientes</string>
+    <string name="no_rooms">Ninguna sala todavía.</string>
+    <string name="room_save">Guardar esta sala</string>
+    <string name="room_unsave">Quitar de las guardadas</string>
+    <string name="room_forget">Olvidar esta sala</string>
+    <string name="room_forget_title">¿Olvidar %1$s?</string>
+    <string name="room_forget_text">Después, solo con una invitación.</string>
+    <string name="room_forget_go">Olvidar</string>
+    <string name="room_pin">Esta sala tiene un PIN.</string>
+    <string name="mood_away">Ausente</string>
+    <string name="mood_busy">Ocupado</string>
 </resources>

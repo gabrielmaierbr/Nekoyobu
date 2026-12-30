@@ -36,6 +36,8 @@ pub struct Me {
     pub name: String,
     pub id: String,
     pub face: Option<String>,
+    /// A animada, quando um servidor já a trouxe.
+    pub motion: Option<String>,
     pub devices: Vec<Device>,
 }
 
@@ -71,6 +73,7 @@ impl Account {
             name: settings.interface.nickname.trim().to_owned(),
             id: shown_id(identity.key()),
             face: None,
+            motion: None,
             devices: devices.collect(),
         };
         let device = store.device()?;

@@ -46,13 +46,13 @@ fn words(text: &str) -> &str {
     &text[..end.unwrap_or(0)]
 }
 
-fn put(out: &mut Vec<u8>, text: &str) {
+pub fn put(out: &mut Vec<u8>, text: &str) {
     let text = words(text);
     out.push(u8::try_from(text.len()).unwrap_or(0));
     out.extend(text.bytes());
 }
 
-fn get(from: &mut &[u8]) -> Option<String> {
+pub fn get(from: &mut &[u8]) -> Option<String> {
     let [len] = take(from)?;
     let (text, rest) = from.split_at_checked(len.into())?;
     *from = rest;

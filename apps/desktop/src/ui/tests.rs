@@ -1187,6 +1187,7 @@ fn saved_rooms() -> Vec<SavedRoom> {
         owner: (hours == 0).then(|| PublicKey([1; 32]).to_string()),
         only_owner: hours > 24,
         passing: false,
+        changed: 0,
     };
     vec![
         room("Sala de Gabriel", &["Leo", "Bia"], 0),

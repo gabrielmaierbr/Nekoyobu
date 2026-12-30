@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -54,13 +55,17 @@ private fun standing(hub: Hub): Pair<String, Color> = when (hub.standing) {
     else -> stringResource(R.string.connecting) to Dark.muted
 }
 
-/** Os servidores da conta. */
+/** O início: os servidores da conta. */
 @Composable
 fun HubList(hubs: List<Hub>, onOpen: (Int) -> Unit) = Column(
     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
     Arrangement.spacedBy(10.dp),
 ) {
-    Words(stringResource(R.string.hubs), size = 22, weight = FontWeight.Bold)
+    Row(Modifier.padding(bottom = 6.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Image(painterResource(R.drawable.symbol), null, Modifier.size(34.dp))
+        Words("Nekoyobu", size = 21, weight = FontWeight.Bold)
+    }
+    Words(stringResource(R.string.hubs), color = Dark.muted, size = 13, weight = FontWeight.SemiBold)
     if (hubs.isEmpty()) Words(stringResource(R.string.no_hubs), color = Dark.muted)
     hubs.forEachIndexed { index, hub ->
         val name = hub.name.ifEmpty { "Nekoyobu" }
@@ -213,14 +218,19 @@ private fun Prove(onProve: (String) -> Unit) {
 }
 
 @Composable
-private fun Pin(name: String, onNo: () -> Unit, onPin: (String) -> Unit) {
+fun Pin(name: String, trouble: String? = null, onNo: () -> Unit, onPin: (String) -> Unit) {
     var pin by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onNo,
         containerColor = Dark.surface,
         shape = RoundedCornerShape(16.dp),
         title = { Words(name, size = 19, weight = FontWeight.Bold, lines = 1) },
-        text = { Field("PIN", pin) { pin = it.take(12) } },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Field("PIN", pin) { pin = it.take(12) }
+                if (trouble != null) Words(trouble, color = Dark.danger, size = 14)
+            }
+        },
         dismissButton = { Press(stringResource(R.string.cancel), onPress = onNo) },
         confirmButton = {
             Press(stringResource(R.string.open), kind = Kind.Main, enabled = pin.isNotBlank()) { onPin(pin.trim()) }
@@ -228,7 +238,7 @@ private fun Pin(name: String, onNo: () -> Unit, onPin: (String) -> Unit) {
     )
 }
 
-enum class Tab { Start, Friends, Hubs, Me }
+enum class Tab { Start, Friends, Rooms, Me }
 
 /** Ao alcance do dedão. */
 @Composable
@@ -238,7 +248,7 @@ fun Tabs(now: Tab, unread: Map<Tab, Int>, onPick: (Tab) -> Unit) = Column {
         val all = listOf(
             Triple(Tab.Start, Icons.home, R.string.tab_start),
             Triple(Tab.Friends, Icons.friends, R.string.friends),
-            Triple(Tab.Hubs, Icons.servers, R.string.hubs),
+            Triple(Tab.Rooms, Icons.enter, R.string.rooms),
             Triple(Tab.Me, Icons.person, R.string.tab_me),
         )
         for ((tab, icon, label) in all) {

@@ -433,7 +433,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(10));
         };
-        phone.answer(Ask::Join { invite, name: "outro nome".into() });
+        phone.answer(Ask::Join { invite, name: "outro nome".into(), pin: String::new() });
         until(&mut phone, "entrar", |it| it.stage == Place::InCall && it.people.len() == 2);
         let start = Instant::now();
         let key = ana.identity.as_ref().unwrap().key();

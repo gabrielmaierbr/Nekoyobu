@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use nekoyobu_audio::{Engine, Level, Speaker, Speakers, Volume};
 use nekoyobu_hub::Doing;
 use nekoyobu_network::{
-    End, Event, Invite, Network, PeerId, PublicKey, Room, Sink, Sinks, Snapshot,
+    About, End, Event, Invite, Key, Network, PeerId, PublicKey, Room, Sink, Sinks, Snapshot,
 };
 
 use crate::Face;
@@ -53,6 +53,11 @@ impl Call {
     /// Entra com um convite. `None` se o som não abre.
     pub fn join(invite: Invite, name: &str, network: Network) -> Option<Self> {
         Self::open(name, |sinks| Room::join(invite, name, (false, false), network, sinks))
+    }
+
+    /// Volta a uma sala. Entra se houver alguém nela, e se não, a abre.
+    pub fn reopen((key, about): (Key, About), name: &str, network: Network) -> Option<Self> {
+        Self::open(name, |sinks| Room::reopen(key, about, name, (false, false), network, sinks))
     }
 
     /// Em um canal de voz. Quem chega primeiro abre a chamada.

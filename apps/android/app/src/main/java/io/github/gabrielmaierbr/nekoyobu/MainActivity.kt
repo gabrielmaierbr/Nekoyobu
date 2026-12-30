@@ -105,6 +105,9 @@ class MainActivity : ComponentActivity() {
     /** A chamada que espera a pessoa dizer que pode sair da outra. */
     private var switching by mutableStateOf<(() -> Shown)?>(null)
 
+    /** A sala em que tentei entrar, para tentar de novo com o PIN dela. */
+    private var again by mutableStateOf<((String) -> Shown)?>(null)
+
     /** Aonde um aviso leva. */
     private var goes by mutableStateOf<Goal?>(null)
 
@@ -136,6 +139,15 @@ class MainActivity : ComponentActivity() {
                     shown.rings.firstOrNull()?.let { ring ->
                         Ringing(ring) { yes ->
                             if (yes) switchTo { Native.pickUp(ring.code, true) } else shown = Native.pickUp(ring.code, false)
+                        }
+                    }
+                    val asksPin = shown.isHome && (shown.trouble == "room_pin" || shown.trouble == "wrong_pin")
+                    again?.takeIf { asksPin }?.let { go ->
+                        val wrong = if (shown.trouble == "wrong_pin") stringResource(R.string.wrong_pin) else null
+                        Pin(stringResource(R.string.room_pin), wrong, onNo = { again = null }) { pin ->
+                            // Até a resposta, a pergunta sai da tela.
+                            shown = shown.copy(trouble = null)
+                            switchTo { go(pin) }
                         }
                     }
                     switching?.let { go ->
@@ -234,7 +246,13 @@ class MainActivity : ComponentActivity() {
 
     private fun join(invite: String, name: String) {
         saved.edit().putString("nome", name).apply()
-        switchTo { Native.join(invite, name) }
+        attempt { pin -> Native.join(invite, name, pin) }
+    }
+
+    /** Entra em uma sala, que ainda pode pedir um PIN. */
+    private fun attempt(enter: (String) -> Shown) {
+        again = enter
+        switchTo { enter("") }
     }
 
     /** Em uma chamada por outro dispositivo, pergunta antes de tirá-la de lá. */
@@ -274,7 +292,7 @@ class MainActivity : ComponentActivity() {
                 val words = shown.trouble?.takeIf { it in BRINGING }?.let(::trouble)?.let { stringResource(it) }
                 Bring(shown.isBringing, sees, words, { shown = Native.bring(it) }) { page = Page.Start }
             }
-            page == Page.Invite -> Home(null)
+            page == Page.Invite -> Invited()
             else -> Column {
                 // A conta saiu daqui sem ninguém pedir.
                 if (shown.trouble == "unlinked") {
@@ -306,7 +324,7 @@ class MainActivity : ComponentActivity() {
             val goal = goes ?: return@LaunchedEffect
             goes = null
             if (goal.hub >= 0) {
-                tab = Tab.Hubs
+                tab = Tab.Start
                 open = goal.hub
                 text = goal.text
             } else {
@@ -314,17 +332,17 @@ class MainActivity : ComponentActivity() {
                 talk = goal.code.takeIf { code -> shown.friends.any { it.code == code && it.bond == "friends" } }
             }
         }
-        val page = if (tab == Tab.Hubs) open else null
+        val page = if (tab == Tab.Start) open else null
         LaunchedEffect(page, text) { shown = Native.page(page, text) }
         val leaveTalk = {
             talk = null
             shown = Native.talk("")
         }
-        BackHandler(tab != Tab.Start) {
+        BackHandler(tab != Tab.Start || hub != null) {
             when {
                 tab == Tab.Friends && friend != null -> leaveTalk()
-                tab == Tab.Hubs && hub != null && text != null -> text = null
-                tab == Tab.Hubs && hub != null -> open = null
+                tab == Tab.Start && text != null -> text = null
+                tab == Tab.Start -> open = null
                 else -> tab = Tab.Start
             }
         }
@@ -333,7 +351,15 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().imePadding()) {
             Box(Modifier.weight(1f)) {
                 when (tab) {
-                    Tab.Start -> Home(me)
+                    Tab.Rooms -> Rooms(
+                        shown.rooms,
+                        (if (lacksMicrophone) R.string.needs_microphone else trouble(shown.trouble))?.let { stringResource(it) },
+                        onPaste = ::pasted,
+                        onJoin = { join(it, me.name) },
+                        onOpen = { place -> attempt { pin -> Native.reopen(place, pin) } },
+                        onKeep = { place, on -> shown = Native.keep(place, on) },
+                        onDrop = { shown = Native.drop(it) },
+                    )
                     Tab.Friends -> if (friend == null) {
                         val wrong = shown.trouble?.takeIf { it in ADDING }?.let(::trouble)?.let { stringResource(it) }
                         FriendList(
@@ -351,6 +377,7 @@ class MainActivity : ComponentActivity() {
                         LaunchedEffect(friend.code) { shown = Native.talk(friend.code) }
                         Talk(
                             friend,
+                            shown.friends.indexOf(friend),
                             shown.lines,
                             onSay = { shown = Native.say(it) },
                             onRemove = {
@@ -374,7 +401,7 @@ class MainActivity : ComponentActivity() {
                         )
                         AccountPage(me, watch) { shown = Native.forget() }
                     }
-                    Tab.Hubs -> if (hub == null) {
+                    Tab.Start -> if (hub == null) {
                         HubList(shown.hubs) {
                             text = null
                             open = it
@@ -398,7 +425,10 @@ class MainActivity : ComponentActivity() {
                                 onRoom = { room ->
                                     if (room.isText) text = room.id else peek = room.id
                                 },
-                                onUnlock = { room, pin -> shown = Native.unlock(at, room, pin) },
+                                onUnlock = { room, pin ->
+                                    again = null
+                                    shown = Native.unlock(at, room, pin)
+                                },
                                 onProve = { shown = Native.prove(at, it) },
                             ) { open = null }
                         }
@@ -407,7 +437,7 @@ class MainActivity : ComponentActivity() {
             }
             val unread = mapOf(
                 Tab.Friends to shown.friends.sumOf { it.unread + if (it.bond == "wants") 1 else 0 },
-                Tab.Hubs to shown.hubs.sumOf { it.unread },
+                Tab.Start to shown.hubs.sumOf { it.unread },
             )
             if (!isTyping) Tabs(tab, unread) {
                 if (it == tab) {
@@ -419,7 +449,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val room = hub?.groups?.firstNotNullOfOrNull { group -> group.rooms.find { it.id == peek && !it.isText } }
-        if (hub != null && room != null && tab == Tab.Hubs) {
+        if (hub != null && room != null && tab == Tab.Start) {
             val wrong = if (lacksMicrophone) stringResource(R.string.needs_microphone) else null
             Lobby(room, hub.isDirect, shown.elsewhere != null, wrong, onClose = { peek = null }) { muted, deafened ->
                 val at = open ?: 0
@@ -431,8 +461,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun pasted(): String? {
+        val clip = getSystemService(ClipboardManager::class.java).primaryClip
+        return clip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+    }
+
+    /** Sem conta, só com o convite de uma sala. */
     @Composable
-    private fun Home(me: Me?) {
+    private fun Invited() {
         var name by rememberSaveable { mutableStateOf(saved.getString("nome", "").orEmpty()) }
         var invite by rememberSaveable { mutableStateOf("") }
         var asks by rememberSaveable { mutableStateOf(false) }
@@ -444,16 +480,15 @@ class MainActivity : ComponentActivity() {
             Image(painterResource(R.drawable.symbol), null, Modifier.size(104.dp))
             Words("Nekoyobu", size = 24, weight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
-            if (me == null) Field(stringResource(R.string.name), name) { name = it.take(32) }
+            Field(stringResource(R.string.name), name) { name = it.take(32) }
             Field(stringResource(R.string.invite), invite) { invite = it }
             val trouble = if (lacksMicrophone) R.string.needs_microphone else trouble(shown.trouble)
             if (trouble != null) Words(stringResource(trouble), color = Dark.danger, size = 14)
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
                 Press(stringResource(R.string.paste), Modifier.weight(1f)) {
-                    val clip = getSystemService(ClipboardManager::class.java).primaryClip
-                    clip?.getItemAt(0)?.coerceToText(this@MainActivity)?.let { invite = it.toString().trim() }
+                    pasted()?.let { invite = it }
                 }
-                val isReady = (me != null || name.isNotBlank()) && invite.isNotBlank()
+                val isReady = name.isNotBlank() && invite.isNotBlank()
                 Press(stringResource(R.string.join), Modifier.weight(1f), Icons.enter, Kind.Main, isReady) {
                     asks = true
                 }
@@ -466,18 +501,6 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-
-    /** Quem entra em uma ligação direta fica sabendo antes que os outros podem ver o IP. */
-    @Composable
-    private fun Caution(onNo: () -> Unit, onYes: () -> Unit) = AlertDialog(
-        onDismissRequest = onNo,
-        containerColor = Dark.surface,
-        shape = RoundedCornerShape(16.dp),
-        title = { Words(stringResource(R.string.direct_title), size = 19, weight = FontWeight.Bold) },
-        text = { Words(stringResource(R.string.direct_text), color = Dark.secondary) },
-        dismissButton = { Press(stringResource(R.string.cancel), onPress = onNo) },
-        confirmButton = { Press(stringResource(R.string.direct_go), kind = Kind.Main, onPress = onYes) },
-    )
 
     @Composable
     private fun Switching(onNo: () -> Unit, onYes: () -> Unit) = AlertDialog(
@@ -643,6 +666,7 @@ class MainActivity : ComponentActivity() {
         "not_for_linking" -> R.string.not_for_linking
         "offline" -> R.string.offline
         "not_saved" -> R.string.not_saved
+        "room_pin" -> R.string.room_pin
         "wrong_pin" -> R.string.wrong_pin
         "wrong_code" -> R.string.wrong_code
         "not_allowed" -> R.string.not_allowed

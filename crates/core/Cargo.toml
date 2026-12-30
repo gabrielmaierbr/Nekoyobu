@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 base64 = "0.22"
+brand = { path = "../brand" }
 nekoyobu-hub = { path = "../hub" }
 nekoyobu-i18n = { path = "../i18n" }
 nekoyobu-links = { path = "../links" }
