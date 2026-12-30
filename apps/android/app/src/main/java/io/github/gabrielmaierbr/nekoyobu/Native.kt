@@ -80,6 +80,7 @@ object Native {
 data class Face(
     val name: String,
     val face: String?,
+    val motion: String?,
     val isMe: Boolean,
     val connected: Boolean,
     val speaking: Boolean,
@@ -301,6 +302,7 @@ data class Shown(
                     Face(
                         name = one.getString("name"),
                         face = one.word("face"),
+                        motion = one.word("motion"),
                         isMe = one.getBoolean("is_me"),
                         connected = one.getBoolean("connected"),
                         speaking = one.getBoolean("speaking"),

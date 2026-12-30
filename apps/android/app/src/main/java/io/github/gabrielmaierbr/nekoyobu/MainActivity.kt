@@ -580,7 +580,9 @@ class MainActivity : ComponentActivity() {
                 else -> stringResource(R.string.connecting)
             }
             Words(about, size = 12, weight = FontWeight.SemiBold, color = delayColor(face))
-            Box(Modifier.align(Alignment.Center)) { Portrait(face.name, index, 60.dp, face.face) }
+            Box(Modifier.align(Alignment.Center)) {
+                Moving(face.motion, face.speaking, 60.dp) { Portrait(face.name, index, 60.dp, face.face) }
+            }
             Words(
                 face.name,
                 Modifier.align(Alignment.BottomStart).padding(end = 24.dp),

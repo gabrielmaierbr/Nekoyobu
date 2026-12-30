@@ -194,6 +194,8 @@ pub struct Face {
     pub name: String,
     /// A foto, pelo resumo: a tela abre o arquivo dela.
     pub face: Option<String>,
+    /// A animada, do mesmo jeito. O arquivo são os quadros do programa. Ver `portraits.rs` no computador.
+    pub motion: Option<String>,
     pub is_me: bool,
     pub connected: bool,
     pub speaking: bool,
@@ -522,7 +524,10 @@ impl App {
             },
             people: call.faces(
                 &snapshot,
-                self.account.as_ref().and_then(|it| it.me.face.clone()),
+                match &self.account {
+                    Some(it) => (it.me.face.clone(), self.hubs.my_motion(it.key(), &self.pictures)),
+                    None => (None, None),
+                },
                 &mut self.pictures,
             ),
             room: snapshot.room,
@@ -548,6 +553,7 @@ pub fn call(words: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use nekoyobu_meeting_point::Server;
@@ -580,9 +586,16 @@ mod tests {
     fn a_phone_joins_a_room_with_an_invite() {
         nekoyobu_audio::silence();
         let server = Server::start();
-        let network = Network { meeting: vec![server.address.clone()], ..Network::default() };
+        let (photo, motion): (Arc<[u8]>, Arc<[u8]>) = ((*b"parada").into(), (*b"quadros").into());
+        let network = Network {
+            meeting: vec![server.address.clone()],
+            photo: Some(photo.clone()),
+            motion: Some(motion.clone()),
+            ..Network::default()
+        };
         let sinks = Box::new(|_| Box::new(Deaf) as Box<dyn Sink>);
         let host = Room::host("Ana", "Sala", (false, false), network, sinks).unwrap();
+        let folder = std::env::temp_dir().join(format!("nekoyobu-app-{}", std::process::id()));
         let mut app = App::at(server.address.clone());
         assert_eq!(app.answer(Ask::Look), Shown::default());
         let shown = app.answer(Ask::Join { invite: "isto não é".into(), name: "Lia".into() });
@@ -601,6 +614,17 @@ mod tests {
         });
         assert_eq!((shown.room.as_str(), shown.people[1].name.as_str()), ("Sala", "Ana"));
         assert!(shown.people[0].is_me && shown.trouble.is_none());
+        // A foto e a animada chegam à tela pelo nome do arquivo em que ficaram.
+        app.pictures = Pictures::at(&folder);
+        let shown = until(&mut app, "as duas", |it| {
+            it.people[1].motion.is_some() && it.people[1].face.is_some()
+        });
+        let ana = &shown.people[1];
+        for (hash, data) in [(&ana.face, &photo), (&ana.motion, &motion)] {
+            let file = folder.join("Cache").join(hash.as_ref().unwrap());
+            assert_eq!(std::fs::read(file).unwrap(), **data);
+        }
+        let _ = std::fs::remove_dir_all(&folder);
         app.answer(Ask::Mute { on: true });
         let start = Instant::now();
         while !host.snapshot().people.iter().any(|it| it.name == "Lia" && it.mic_muted) {

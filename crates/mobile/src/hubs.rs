@@ -411,6 +411,11 @@ impl Hub {
         pictures: &mut Pictures,
         (is_shown, open): (bool, Option<i64>),
     ) {
+        // A minha animada não vem com o perfil: pesa demais para o QR.
+        let mine = self.state.members.iter().find(|member| member.key == from.me.public());
+        if let Some(motion) = mine.and_then(|it| it.face.as_ref()?.motion.as_ref()) {
+            pictures.want(from, motion, Face::MOST_MOTION);
+        }
         let mut want = |face: Option<&Face>| {
             if let Some(face) = face {
                 pictures.want(from, &face.still, Face::MOST_STILL);
@@ -754,6 +759,14 @@ impl Hubs {
         let saved = account.settings.servers.iter().filter(|it| !it.here).nth(index)?;
         let view = View { me: account.key(), pictures, saved, here: None };
         self.all[index].talk(self.text?, &view)
+    }
+
+    /// A minha foto animada, de um servidor em que ela esteja.
+    pub fn my_motion(&self, me: PublicKey, pictures: &Pictures) -> Option<String> {
+        self.all.iter().find_map(|hub| {
+            let member = hub.state.members.iter().find(|member| member.key == me)?;
+            pictures.ready(member.face.as_ref()?.motion.as_ref()?)
+        })
     }
 
     /// A foto desta pessoa, de um servidor em que ela esteja comigo.

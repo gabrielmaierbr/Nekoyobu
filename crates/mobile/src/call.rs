@@ -150,12 +150,13 @@ impl Call {
     pub fn faces(
         &self,
         snapshot: &Snapshot,
-        mine: Option<String>,
+        (mine, moving): (Option<String>, Option<String>),
         pictures: &mut Pictures,
     ) -> Vec<Face> {
         let me = Face {
             name: self.name.clone(),
             face: mine,
+            motion: moving,
             is_me: true,
             connected: true,
             speaking: !self.is_muted && self.engine.mic_level().is_speaking(),
@@ -167,6 +168,7 @@ impl Call {
         let others = snapshot.people.iter().map(|person| Face {
             name: person.name.clone(),
             face: person.photo.as_ref().and_then(|photo| pictures.keep(photo)),
+            motion: person.motion.as_ref().and_then(|motion| pictures.keep(motion)),
             is_me: false,
             connected: person.connected,
             speaking: !person.mic_muted && voices.get(&person.id).is_some_and(Level::is_speaking),
