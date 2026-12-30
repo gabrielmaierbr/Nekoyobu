@@ -12,7 +12,11 @@ val release = Regex("(?m)^version = \"(\\d+)\\.(\\d+)\\.(\\d+)\"")
 
 android {
     namespace = "io.github.gabrielmaierbr.nekoyobu"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "io.github.gabrielmaierbr.nekoyobu"

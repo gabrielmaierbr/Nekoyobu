@@ -11,7 +11,14 @@ use nekoyobu_network::{Event, FileId, Network, Phase, Room, Sink, Sinks, Transfe
 
 /// Nos Macs emprestados do GitHub, uma espera de 10 ms dura 35: o relógio do computador virtual é
 /// grosso, e o ritmo destes testes vem de esperas curtas.
-const SLACK: u32 = if cfg!(target_os = "macos") { 3 } else { 1 };
+const SLACK: u32 = if cfg!(target_os = "macos") {
+    3
+} else if cfg!(target_os = "android") {
+    // Um celular simulado, dentro de um computador emprestado.
+    2
+} else {
+    1
+};
 
 /// Quando cada pacote de voz chegou.
 type Heard = Arc<Mutex<Vec<Instant>>>;
