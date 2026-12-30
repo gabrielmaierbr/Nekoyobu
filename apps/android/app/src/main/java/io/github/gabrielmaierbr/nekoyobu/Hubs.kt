@@ -57,7 +57,37 @@ private fun standing(hub: Hub): Pair<String, Color> = when (hub.standing) {
 
 /** O início: os servidores da conta. */
 @Composable
-fun HubList(hubs: List<Hub>, onOpen: (Int) -> Unit) = Column(
+fun HubList(hubs: List<Hub>, trouble: String?, onPaste: () -> String?, onEnter: (String) -> Unit, onOpen: (Int) -> Unit) {
+    var enters by rememberSaveable { mutableStateOf(false) }
+    HubRows(hubs, onNew = { enters = true }, onOpen)
+    if (enters) Entering(trouble, onPaste, onNo = { enters = false }, onEnter)
+}
+
+/** O endereço ou o código de um servidor, com ou sem o convite dele. */
+@Composable
+private fun Entering(trouble: String?, onPaste: () -> String?, onNo: () -> Unit, onEnter: (String) -> Unit) {
+    var place by rememberSaveable { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onNo,
+        containerColor = Dark.surface,
+        shape = RoundedCornerShape(16.dp),
+        title = { Words(stringResource(R.string.hub_enter), size = 19, weight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Field(stringResource(R.string.hub_place), place) { place = it }
+                Press(stringResource(R.string.paste), Modifier.fillMaxWidth()) { onPaste()?.let { place = it } }
+                if (trouble != null) Words(trouble, color = Dark.danger, size = 14)
+            }
+        },
+        dismissButton = { Press(stringResource(R.string.cancel), onPress = onNo) },
+        confirmButton = {
+            Press(stringResource(R.string.join), kind = Kind.Main, enabled = place.isNotBlank()) { onEnter(place) }
+        },
+    )
+}
+
+@Composable
+private fun HubRows(hubs: List<Hub>, onNew: () -> Unit, onOpen: (Int) -> Unit) = Column(
     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
     Arrangement.spacedBy(10.dp),
 ) {
@@ -90,6 +120,7 @@ fun HubList(hubs: List<Hub>, onOpen: (Int) -> Unit) = Column(
             if (hub.unread > 0) Unread(hub.unread)
         }
     }
+    Press(stringResource(R.string.hub_enter), Modifier.fillMaxWidth(), Icons.plus, onPress = onNew)
 }
 
 /** Dentro de um servidor: os canais, e quem está nos de voz. */
@@ -100,12 +131,17 @@ fun HubPage(
     onRoom: (Room) -> Unit,
     onUnlock: (Room, String) -> Unit,
     onProve: (String) -> Unit,
+    onAgree: () -> Unit,
+    onQuit: () -> Unit,
     onBack: () -> Unit,
 ) {
+    var quits by remember { mutableStateOf(false) }
     var locked by remember { mutableStateOf<Room?>(null) }
     Column(Modifier.fillMaxSize().imePadding()) {
         val name = hub.name.ifEmpty { "Nekoyobu" }
-        Top(name, onBack)
+        Top(name, onBack) {
+            if (!hub.isMine) Mark(Icons.exit, stringResource(R.string.hub_leave), Dark.muted) { quits = true }
+        }
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             Arrangement.spacedBy(9.dp),
@@ -120,6 +156,7 @@ fun HubPage(
             }
             if (trouble != null) Words(trouble, color = Dark.danger, size = 14)
             if (hub.standing == "guarded") Prove(onProve)
+            hub.order?.let { Order(it, onAgree) }
             hub.groups.forEach { group ->
                 Words(
                     group.name ?: stringResource(if (group.isText) R.string.texts else R.string.voice),
@@ -134,6 +171,21 @@ fun HubPage(
                 }
             }
         }
+    }
+    if (quits) {
+        AlertDialog(
+            onDismissRequest = { quits = false },
+            containerColor = Dark.surface,
+            shape = RoundedCornerShape(16.dp),
+            title = { Words(stringResource(R.string.hub_leave_title, hub.name), size = 19, weight = FontWeight.Bold) },
+            dismissButton = { Press(stringResource(R.string.cancel)) { quits = false } },
+            confirmButton = {
+                Press(stringResource(R.string.leave), kind = Kind.Danger) {
+                    quits = false
+                    onQuit()
+                }
+            },
+        )
     }
     locked?.let { room ->
         Pin(room.name, onNo = { locked = null }) {
@@ -205,6 +257,17 @@ private fun InVoice(one: Talker, index: Int, isHere: Boolean) {
         }
         if (isElsewhere) Icon(Icons.devices, stringResource(R.string.other_device), Modifier.size(19.dp), Dark.accent)
     }
+}
+
+/** As regras de quem cuida do servidor. Sem aceitá-las, ele não deixa escrever nem falar. */
+@Composable
+private fun Order(text: String, onAgree: () -> Unit) = Column(
+    Modifier.fillMaxWidth().background(Dark.surface, shape).border(BorderStroke(2.dp, Dark.accent), shape).padding(14.dp),
+    Arrangement.spacedBy(10.dp),
+) {
+    Words(stringResource(R.string.order), weight = FontWeight.Bold, size = 16)
+    Words(text, color = Dark.secondary, size = 14)
+    Press(stringResource(R.string.order_accept), Modifier.fillMaxWidth(), Icons.check, Kind.Main, onPress = onAgree)
 }
 
 /** O código da segunda verificação. */

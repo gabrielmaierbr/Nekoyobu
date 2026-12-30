@@ -59,6 +59,7 @@ fun Lobby(
     isElsewhere: Boolean,
     trouble: String?,
     onClose: () -> Unit,
+    onChat: () -> Unit,
     onEnter: (Boolean, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
@@ -79,6 +80,10 @@ fun Lobby(
             Row(Modifier, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 Icon(Icons.sound, null, Modifier.size(20.dp), Dark.success)
                 Words(room.name, Modifier.weight(1f), size = 19, weight = FontWeight.Bold, lines = 1)
+                if (room.talk != null) {
+                    if (room.unread > 0) Unread(room.unread)
+                    Mark(Icons.chat, stringResource(R.string.chat), onPress = onChat)
+                }
             }
             room.player?.let {
                 Row(Modifier, Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {

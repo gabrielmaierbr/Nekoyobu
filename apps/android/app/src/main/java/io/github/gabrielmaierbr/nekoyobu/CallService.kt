@@ -131,7 +131,9 @@ class CallService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.notice)
             .setContentTitle(shown.room.ifEmpty { getString(R.string.entering) })
-            .setContentText(getString(R.string.in_call, shown.people.size))
+            .setContentText(
+                if (shown.calling != null) getString(R.string.calling) else getString(R.string.in_call, shown.people.size),
+            )
             .setContentIntent(open)
             .setCategory(Notification.CATEGORY_CALL)
             .setOngoing(true)

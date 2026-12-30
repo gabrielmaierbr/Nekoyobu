@@ -4,10 +4,16 @@
 //! Um servidor é o mesmo pela chave dele ou, antes da primeira visita, pelo endereço. O que fica no computador
 //! de quem o hospeda nunca sai da lista de lá por causa de outro dispositivo.
 
-use nekoyobu_network::{PublicKey, clean_name};
+use nekoyobu_hub::Address;
+use nekoyobu_network::{PublicKey, clean_name, read_code};
 use nekoyobu_storage::{Gone, SavedServer, Settings};
 
 use crate::same_list::take;
+
+/// O endereço ou o código, como o programa os guarda.
+pub fn read_place(text: &str) -> Option<String> {
+    read_code(text).or_else(|| Some(text.parse::<Address>().ok()?.to_string()))
+}
 
 /// Nenhum amigo começa assim: quem não conhece isto para de ler ali.
 pub const KIND: u8 = 0x20;

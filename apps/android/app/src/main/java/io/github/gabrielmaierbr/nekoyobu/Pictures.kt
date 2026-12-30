@@ -2,7 +2,7 @@ package io.github.gabrielmaierbr.nekoyobu
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -28,7 +28,7 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** As imagens que o Rust salvou, pelo resumo de cada uma. */
+/** As imagens que o Rust salvou, pelo resumo de cada uma ou, com barras, pelo caminho. */
 object Pictures {
     /** Nada na tela precisa de mais que isto. */
     private const val SIDE = 1080
@@ -40,13 +40,16 @@ object Pictures {
 
     /** Lê do armazenamento: não chamar da tela. */
     fun read(context: Context, hash: String): Bitmap? = kept(hash) ?: runCatching {
-        val path = File(context.noBackupFilesDir, "Data/Cache/$hash").path
-        val about = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(path, about)
-        var less = 1
-        while (maxOf(about.outWidth, about.outHeight) / less > SIDE * 2) less *= 2
-        BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = less })
+        open(if ('/' in hash) File(hash) else File(context.noBackupFilesDir, "Data/Cache/$hash"), SIDE * 2)
     }.getOrNull()?.also { ready.put(hash, it) }
+
+    /** Já de pé: as fotos de uma câmera dizem no arquivo para que lado são. `most`: o maior lado, por alto. */
+    fun open(file: File, most: Int): Bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, about, _ ->
+        var less = 1
+        while (maxOf(about.size.width, about.size.height) / less > most) less *= 2
+        decoder.setTargetSampleSize(less)
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+    }
 }
 
 /** A imagem, assim que estiver pronta. */

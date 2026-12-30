@@ -454,7 +454,15 @@ pub struct Smalls {
     pub signature: String,
 }
 
+/// A versão de um servidor, para comparar.
+pub fn version(text: &str) -> [u32; 3] {
+    let mut parts = text.split('.').map(|part| part.parse().unwrap_or(0));
+    [(); 3].map(|()| parts.next().unwrap_or(0))
+}
+
 impl Smalls {
+    /// O primeiro servidor que as entende.
+    pub const SINCE: [u32; 3] = [0, 33, 0];
     /// Tamanho de cada uma, em bytes.
     pub const MOST: u64 = 200 * 1024;
 

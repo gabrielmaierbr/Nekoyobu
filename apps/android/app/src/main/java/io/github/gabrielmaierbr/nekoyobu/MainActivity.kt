@@ -10,6 +10,8 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -72,6 +74,12 @@ private enum class Page { Start, Bring, Invite }
 
 private class Goal(val code: String = "", val hub: Int = -1, val text: Long = 0)
 
+/** Quanto alguém pode demorar escolhendo um arquivo, em milésimos. */
+private const val PICKING = 60_000L
+
+/** O que se mostra na conversa com um amigo, e em mais nenhum lugar. */
+private val TALKING = listOf("not_sent", "declined", "no_answer")
+private val ELSEWHERE = TALKING + "bad_server"
 private val ADDING = listOf("bad_id", "own_id", "already")
 private val BRINGING = listOf("bad_code", "not_for_linking", "offline", "not_saved")
 
@@ -111,13 +119,18 @@ class MainActivity : ComponentActivity() {
     /** Aonde um aviso leva. */
     private var goes by mutableStateOf<Goal?>(null)
 
+    /** Os termos já foram aceitos neste celular. */
+    private var agreed by mutableStateOf(false)
+
     private val saved by lazy { getSharedPreferences("telas", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val clear = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(clear, clear)
+        thread { Outbox.clean(applicationContext) }
         shown = Native.open(this)
+        agreed = saved.getInt("termos", 0) >= TERMS
         heed(intent)
         setContent {
             CompositionLocalProvider(LocalFont provides remember { figtree(this) }) {
@@ -127,11 +140,19 @@ class MainActivity : ComponentActivity() {
                     life.repeatOnLifecycle(Lifecycle.State.STARTED) {
                         while (true) {
                             shown = Native.look()
-                            delay(if (shown.isHome) 500 else 100)
+                            // A conversa por cima da chamada não precisa de tanta pressa.
+                            delay(if (shown.isHome) 500 else if (shown.talk != null) 250 else 100)
                         }
                     }
                 }
                 Box(Modifier.fillMaxSize().background(Dark.background).systemBarsPadding()) {
+                    if (!agreed) {
+                        Terms(onLeave = ::finish, onOpen = ::browse) {
+                            saved.edit().putInt("termos", TERMS).apply()
+                            agreed = true
+                        }
+                        return@Box
+                    }
                     // A chamada toma a tela, e ao sair dela tudo está onde estava.
                     val places = rememberSaveableStateHolder()
                     if (shown.isHome) places.SaveableStateProvider("fora") { Outside() } else InCall(shown)
@@ -161,8 +182,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun browse(page: String) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page))) }
+    }
+
     override fun onStart() {
         super.onStart()
+        hand.removeCallbacks(goAway)
+        Outbox.isPicking = false
         WatchService.isVisible = true
         lacks = lacking()
         thread { Native.away(false, false) }
@@ -170,8 +197,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        // Quem sai no meio da escolha também sai da conversa, só que depois.
+        if (Outbox.isPicking) hand.postDelayed(goAway, PICKING) else goAway.run()
+    }
+
+    private val hand = Handler(Looper.getMainLooper())
+    private val goAway = Runnable {
         WatchService.isVisible = false
-        val listens = WatchService.isWanted(this)
+        val listens = WatchService.isWanted(applicationContext)
         thread { Native.away(true, listens) }
     }
 
@@ -334,6 +367,19 @@ class MainActivity : ComponentActivity() {
         }
         val page = if (tab == Tab.Start) open else null
         LaunchedEffect(page, text) { shown = Native.page(page, text) }
+        // Acabei de entrar em um servidor: é para lá que se vai.
+        LaunchedEffect(shown.entered) {
+            val entered = shown.entered ?: return@LaunchedEffect
+            text = null
+            open = entered
+            shown = Native.page(entered, null)
+        }
+        // O amigo que quero chamar, até a pessoa saber que a ligação é direta.
+        var rings by rememberSaveable { mutableStateOf<String?>(null) }
+        val ring = { friend: Friend ->
+            val room = getString(R.string.together, me.name, friend.name)
+            switchTo { Native.ring(friend.code, room) }
+        }
         val leaveTalk = {
             talk = null
             shown = Native.talk("")
@@ -353,7 +399,7 @@ class MainActivity : ComponentActivity() {
                 when (tab) {
                     Tab.Rooms -> Rooms(
                         shown.rooms,
-                        (if (lacksMicrophone) R.string.needs_microphone else trouble(shown.trouble))?.let { stringResource(it) },
+                        (if (lacksMicrophone) R.string.needs_microphone else trouble(shown.trouble?.takeIf { it !in ELSEWHERE }))?.let { stringResource(it) },
                         onPaste = ::pasted,
                         onJoin = { join(it, me.name) },
                         onOpen = { place -> attempt { pin -> Native.reopen(place, pin) } },
@@ -379,7 +425,11 @@ class MainActivity : ComponentActivity() {
                             friend,
                             shown.friends.indexOf(friend),
                             shown.lines,
-                            onSay = { shown = Native.say(it) },
+                            (if (lacksMicrophone) R.string.needs_microphone else trouble(shown.trouble?.takeIf { it in TALKING }))
+                                ?.let { stringResource(it) },
+                            onSay = { words, files -> shown = Native.say(words, files) },
+                            onTake = { shown = Native.take(it) },
+                            onCall = { if (saved.getBoolean("avisou", false)) ring(friend) else rings = friend.code },
                             onRemove = {
                                 shown = Native.answer(friend.code, false)
                                 leaveTalk()
@@ -402,21 +452,25 @@ class MainActivity : ComponentActivity() {
                         AccountPage(me, watch) { shown = Native.forget() }
                     }
                     Tab.Start -> if (hub == null) {
-                        HubList(shown.hubs) {
+                        val wrong = if (shown.trouble == "bad_server") stringResource(R.string.bad_server) else null
+                        HubList(shown.hubs, wrong, ::pasted, onEnter = { shown = Native.enter(it) }) {
                             text = null
                             open = it
                         }
                     } else {
                         val at = open ?: 0
-                        val wrong = (if (lacksMicrophone) R.string.needs_microphone else trouble(hub.trouble ?: shown.trouble))
+                        val wrong = (if (lacksMicrophone) R.string.needs_microphone else trouble(hub.trouble ?: shown.trouble?.takeIf { it !in ELSEWHERE }))
                             ?.let { stringResource(it) }
                         val written = shown.talk
                         if (text != null && written != null) {
                             HubTalk(
                                 written,
                                 wrong,
-                                onSay = { shown = Native.post(it) },
+                                onSay = { words, files -> shown = Native.post(words, files) },
                                 onOlder = { shown = Native.older() },
+                                onTake = { shown = Native.take(it) },
+                                onRetry = { shown = Native.retry(it) },
+                                onGrow = { shown = Native.grow(at, text ?: 0, true) },
                             ) { text = null }
                         } else {
                             HubPage(
@@ -430,6 +484,11 @@ class MainActivity : ComponentActivity() {
                                     shown = Native.unlock(at, room, pin)
                                 },
                                 onProve = { shown = Native.prove(at, it) },
+                                onAgree = { shown = Native.agree(at) },
+                                onQuit = {
+                                    open = null
+                                    shown = Native.quit(at)
+                                },
                             ) { open = null }
                         }
                     }
@@ -449,9 +508,18 @@ class MainActivity : ComponentActivity() {
             }
         }
         val room = hub?.groups?.firstNotNullOfOrNull { group -> group.rooms.find { it.id == peek && !it.isText } }
-        if (hub != null && room != null && tab == Tab.Start) {
+        rings?.let { code ->
+            Caution(onNo = { rings = null }) {
+                rings = null
+                saved.edit().putBoolean("avisou", true).apply()
+                shown.friends.find { it.code == code }?.let(ring)
+            }
+        }
+        if (hub != null && room != null && text == null && tab == Tab.Start && room.asksAge) {
+            Sheet({ peek = null }) { Grown { shown = Native.grow(open ?: 0, room.id, false) } }
+        } else if (hub != null && room != null && text == null && tab == Tab.Start) {
             val wrong = if (lacksMicrophone) stringResource(R.string.needs_microphone) else null
-            Lobby(room, hub.isDirect, shown.elsewhere != null, wrong, onClose = { peek = null }) { muted, deafened ->
+            Lobby(room, hub.isDirect, shown.elsewhere != null, wrong, onClose = { peek = null }, onChat = { text = room.talk }) { muted, deafened ->
                 val at = open ?: 0
                 call {
                     peek = null
@@ -517,19 +585,44 @@ class MainActivity : ComponentActivity() {
     private fun InCall(call: Shown) {
         var picksOut by rememberSaveable { mutableStateOf(false) }
         if (picksOut) Outs { picksOut = false }
+        // A conversa do canal de voz, por cima da chamada.
+        var chats by rememberSaveable { mutableStateOf(false) }
+        val here = call.here
+        LaunchedEffect(chats, here?.hub, here?.talk) {
+            shown = if (chats && here?.talk != null) Native.page(here.hub, here.talk) else Native.page(null, null)
+        }
         // Voltar deixa a chamada seguindo, em vez de derrubá-la.
-        BackHandler { moveTaskToBack(true) }
+        BackHandler { if (chats) chats = false else moveTaskToBack(true) }
+        val talk = call.talk
+        if (chats && here?.talk != null && talk != null) {
+            HubTalk(
+                talk,
+                trouble(call.hubs.getOrNull(here.hub)?.trouble)?.let { stringResource(it) },
+                onSay = { words, files -> shown = Native.post(words, files) },
+                onOlder = { shown = Native.older() },
+                onTake = { shown = Native.take(it) },
+                onRetry = { shown = Native.retry(it) },
+                onGrow = { shown = Native.grow(here.hub, here.talk, true) },
+            ) { chats = false }
+            return
+        }
         Column(Modifier.fillMaxSize()) {
-            Column(Modifier.padding(horizontal = 18.dp, vertical = 11.dp)) {
-                Words(call.room.ifEmpty { "Nekoyobu" }, size = 18, weight = FontWeight.Bold, lines = 1)
-                val about = when (call.stage) {
-                    "in_call" -> stringResource(R.string.in_call, call.people.size)
-                    "waiting" -> stringResource(R.string.waiting)
-                    else -> stringResource(R.string.entering)
+            Row(Modifier.padding(start = 18.dp, end = 8.dp, top = 11.dp, bottom = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Words(call.room.ifEmpty { "Nekoyobu" }, size = 18, weight = FontWeight.Bold, lines = 1)
+                    val about = when (call.stage) {
+                        "in_call" -> stringResource(R.string.in_call, call.people.size)
+                        "waiting" -> stringResource(R.string.waiting)
+                        else -> stringResource(R.string.entering)
+                    }
+                    Words(about, size = 13, color = Dark.muted, lines = 1)
+                    if (call.stage == "in_call" && !call.hasMicrophone) {
+                        Words(stringResource(R.string.no_microphone), size = 13, color = Dark.danger)
+                    }
                 }
-                Words(about, size = 13, color = Dark.muted, lines = 1)
-                if (call.stage == "in_call" && !call.hasMicrophone) {
-                    Words(stringResource(R.string.no_microphone), size = 13, color = Dark.danger)
+                if (here?.talk != null) {
+                    if (here.unread > 0) Unread(here.unread)
+                    Mark(Icons.chat, stringResource(R.string.chat)) { chats = true }
                 }
             }
             Line()
@@ -541,6 +634,7 @@ class MainActivity : ComponentActivity() {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 itemsIndexed(call.people) { index, face -> Tile(face, index) }
+                call.calling?.let { item { Awaited(it) } }
             }
             Line()
             Row(
@@ -648,6 +742,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** O amigo que ainda não atendeu. */
+    @Composable
+    private fun Awaited(calling: Calling) {
+        val shape = RoundedCornerShape(14.dp)
+        Box(
+            Modifier.fillMaxWidth().height(172.dp).background(Dark.surface, shape)
+                .border(BorderStroke(2.dp, Dark.edge), shape).padding(11.dp),
+        ) {
+            val about = if (calling.isRinging) R.string.ringing else R.string.calling
+            Words(stringResource(about), size = 12, weight = FontWeight.SemiBold, color = Dark.accent, lines = 1)
+            Box(Modifier.align(Alignment.Center)) { Portrait(calling.name, 1, 60.dp, calling.face) }
+            Words(calling.name, Modifier.align(Alignment.BottomStart), weight = FontWeight.SemiBold, size = 14, lines = 1)
+        }
+    }
+
     private fun delayColor(face: Face): Color = when {
         !face.connected -> Dark.muted
         face.delay > 150 -> Dark.danger
@@ -673,6 +782,12 @@ class MainActivity : ComponentActivity() {
         "elsewhere" -> R.string.elsewhere
         "expelled" -> R.string.expelled
         "unlinked" -> R.string.unlinked
+        "bad_server" -> R.string.bad_server
+        "too_big" -> R.string.too_big
+        "too_fast" -> R.string.too_fast
+        "not_sent" -> R.string.not_sent
+        "declined" -> R.string.declined
+        "no_answer" -> R.string.no_answer
         "bad_id" -> R.string.bad_id
         "own_id" -> R.string.own_id
         "already" -> R.string.already

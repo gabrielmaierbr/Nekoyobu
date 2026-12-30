@@ -194,7 +194,7 @@ const OPEN_ROOMS: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(
 /// Com microfone aberto a tela acompanha a voz.
 const TICK: Duration = Duration::from_millis(50);
 /// Muda quando os termos de uso mudam, para a pessoa aceitar de novo.
-const TERMS: u32 = 7;
+pub const TERMS: u32 = 7;
 /// Ritmo das imagens animadas do chat.
 const FRAME: Duration = Duration::from_millis(33);
 /// E o das fotos de perfil, que ficam à vista o tempo todo.

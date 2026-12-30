@@ -1,6 +1,7 @@
 //! O que pode ser impróprio para menores: quem administra marca, e cada um confirma uma vez que pode ver.
 
 use iced::Task;
+use nekoyobu_core::adult;
 use nekoyobu_hub::{Ask, Sign};
 use nekoyobu_storage::SavedServer;
 
@@ -17,23 +18,9 @@ pub enum AdultMessage {
     Back,
 }
 
-/// Como a confirmação fica salva.
-fn name(of: Sign) -> String {
-    match of {
-        Sign::Server => SavedServer::WHOLE.to_owned(),
-        Sign::Text(id) => format!("t{id}"),
-        Sign::Voice(id) => format!("v{id}"),
-    }
-}
-
 /// O que ainda falta confirmar para ver isto: o servidor inteiro, se a marca é dele, ou só o canal.
 pub fn missing(saved: &SavedServer, live: &Live, of: Sign) -> Option<Sign> {
-    let rules = live.state.rules.as_ref()?;
-    let whole = rules.adult.as_ref()?.contains(&Sign::Server).then_some(Sign::Server);
-    let needed = whole.or_else(|| rules.is_adult(of).then_some(of))?;
-    // Quem confirmou o servidor não confirma cada canal.
-    let has = |of| saved.adult.contains(&name(of));
-    (!has(needed) && !has(Sign::Server)).then_some(needed)
+    adult::missing(saved, live.state.rules.as_ref(), of)
 }
 
 impl App {
@@ -70,8 +57,7 @@ impl App {
 
     fn confirm_adult(&mut self, index: usize, of: Sign) {
         let Some(saved) = self.settings.servers.get_mut(index) else { return };
-        if !saved.adult.contains(&name(of)) {
-            saved.adult.push(name(of));
+        if adult::confirm(saved, of) {
             self.persist();
         }
     }

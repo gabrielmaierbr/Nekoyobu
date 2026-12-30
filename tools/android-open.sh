@@ -39,8 +39,10 @@ tap() {
 service() { "$adb" shell dumpsys activity services $id | grep -c "isForeground=true" || true; }
 "$adb" shell am start -W -n $id/.MainActivity
 sleep 4
-photo 1-inicio
+photo 0-termos
 alive "ao abrir"
+tap "I read and accept"
+photo 1-inicio
 tap "Join with an invite"
 tap "Your name"
 "$adb" shell input text Lia
@@ -179,10 +181,12 @@ tap "Friends"
 photo 9b-amigos
 tap "Leo"
 photo 9c-conversa
+# Fora, ele não pode ser chamado nem receber um arquivo.
+seen() { "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null; "$adb" shell cat /sdcard/tela.xml | grep -q "$1"; }
+seen 'content-desc="Call"' && { echo "dá para chamar quem está fora"; exit 1; }
 "$adb" shell input keyevent KEYCODE_BACK
 tap "Rooms"
 photo 9d-salas
-seen() { "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null; "$adb" shell cat /sdcard/tela.xml | grep -q "$1"; }
 seen "Saved rooms" && seen "Recent rooms" || { echo "faltam as salas"; exit 1; }
 tap "Save this room"
 seen "Recent rooms" && { echo "a sala não foi salva"; exit 1; }
@@ -201,6 +205,38 @@ photo 10b-canais
 tap "geral"
 sleep 2
 photo 10b2-conversa
+# A imagem de Bia abre inteira e vai para a galeria. De lá, volta como um arquivo meu.
+tap "faixa.jpg"
+sleep 3
+photo 10b2c-imagem
+tap "Save"
+sleep 3
+"$adb" shell ls /sdcard/Pictures/Nekoyobu | grep -q "faixa.jpg" || { echo "a imagem não foi salva"; exit 1; }
+tap "Back"
+tap "Attach"
+photo 10b2d-anexar
+tap "Files"
+sleep 4
+# Os recentes do Android 10 simulado ficam vazios: aí, vai-se pela pasta.
+if ! seen 'text="faixa.jpg"'; then
+    "$adb" shell cp /sdcard/Pictures/Nekoyobu/faixa.jpg /sdcard/Download/faixa.jpg
+    tap "Show roots"
+    photo 10b2e-pastas
+    tap "Downloads"
+    sleep 3
+fi
+photo 10b2e-escolher
+tap "faixa.jpg"
+sleep 3
+photo 10b2f-escolhida
+tap "Send"
+for _ in $(seq 10); do
+    sleep 2
+    "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
+    [ "$("$adb" shell cat /sdcard/tela.xml | tr '>' '\n' | grep -c 'desc="faixa.jpg"')" -ge 2 ] && break
+done
+photo 10b2g-enviada
+[ "$("$adb" shell cat /sdcard/tela.xml | tr '>' '\n' | grep -c 'desc="faixa.jpg"')" -ge 2 ] || { echo "a imagem não foi enviada"; exit 1; }
 tap "Message"
 "$adb" shell input text "do-celular"
 photo 10b2b-teclado
@@ -247,11 +283,36 @@ sleep 8
 photo 10c-na-voz
 alive "no canal de voz"
 [ "$(service)" = 2 ] || { echo "o canal de voz não abriu"; cat casa.txt; exit 1; }
+tap "Chat"
+sleep 2
+photo 10c2-conversa-da-voz
+tap "Message"
+"$adb" shell input text "na-voz"
+tap "Send"
+"$adb" shell input keyevent KEYCODE_BACK
+sleep 2
+seen "na-voz" || { echo "a conversa da voz não recebeu"; exit 1; }
+tap "Back"
 tap "Leave"
 sleep 3
 photo 10d-de-volta-ao-servidor
 "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
 "$adb" shell cat /sdcard/tela.xml | grep -q "text=\"geral\"" || { echo "não voltou ao servidor"; exit 1; }
+# Sai do servidor, e entra nele outra vez pelo endereço.
+tap "Leave server"
+photo 10e-sair-do-servidor
+tap "Leave"
+sleep 2
+tap "Join a server"
+tap "Address, code or invite"
+"$adb" shell input text "10.0.2.2:47811"
+photo 10f-entrar
+tap "Join"
+sleep 6
+photo 10g-de-novo-nele
+seen 'text="geral"' || { echo "não entrou no servidor"; exit 1; }
+alive "ao entrar em um servidor"
+tap "Back"
 tap "You"
 photo 10-conta
 tap "This device"

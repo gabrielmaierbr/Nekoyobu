@@ -127,6 +127,12 @@ object Icons {
     val bell = drawn("bell", "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9", "M13.7 21a2 2 0 0 1-3.4 0")
     val text = drawn("text", "M4 9h16M4 15h16M10 3 8 21M16 3l-2 18")
     val devices = drawn("devices", "M4 4h13a1.500 1.500 0 0 1 1.500 1.500V8M14 17H2.500M4 4a1.500 1.500 0 0 0-1.500 1.500V17", "M16 11h4.500a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H16a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z")
+    val clip = drawn("clip", "M21.4 11.050l-9.200 9.200a6 6 0 0 1-8.500-8.500l9.200-9.200a4 4 0 0 1 5.660 5.660l-9.200 9.200a2 2 0 0 1-2.830-2.830l8.490-8.480")
+    val phone = drawn("phone", "M22 16.920v3a2 2 0 0 1-2.180 2 19.800 19.800 0 0 1-8.630-3.070 19.500 19.500 0 0 1-6-6 19.800 19.800 0 0 1-3.070-8.670A2 2 0 0 1 4.110 2h3a2 2 0 0 1 2 1.720c.130.960.360 1.900.700 2.810a2 2 0 0 1-.450 2.110L8.090 9.910a16 16 0 0 0 6 6l1.270-1.270a2 2 0 0 1 2.110-.450c.910.340 1.850.570 2.810.700A2 2 0 0 1 22 16.920z")
+    val chat = drawn("chat", "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z")
+    val plus = drawn("plus", "M12 5v14M5 12h14")
+    val picture = drawn("picture", "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M8.500 7a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3z", "M21 15l-5-5L5 21")
+    val file = drawn("file", "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z", "M14 2v6h6")
     val star = drawn("star", "M12 2.500l2.940 5.960 6.580.960-4.760 4.640 1.120 6.550L12 17.520l-5.880 3.090 1.120-6.550L2.480 9.420l6.580-.960z")
     val clock = drawn("clock", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M12 7.500V12l3 2")
     val back = drawn("back", "M19 12H5M12 19l-7-7 7-7")
@@ -217,6 +223,13 @@ fun Tool(
         Icon(icon, label, Modifier.size(24.dp), kind.ink)
     }
 }
+
+/** Um desenho que se toca, sem contorno: no alto das telas e nas linhas das listas. */
+@Composable
+fun Mark(icon: ImageVector, label: String, color: Color = Dark.secondary, onPress: () -> Unit) = Box(
+    Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = onPress),
+    Alignment.Center,
+) { Icon(icon, label, Modifier.size(21.dp), color) }
 
 @Composable
 fun Avatar(name: String, index: Int, size: Dp) {

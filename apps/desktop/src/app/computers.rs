@@ -505,7 +505,7 @@ mod tests {
         });
         // Do celular para Leo: também aparece no computador de Ana.
         tap(Tap::Talk { code: id(&leo) });
-        tap(Tap::Say { text: "do celular".into() });
+        tap(Tap::Say { text: "do celular".into(), files: Vec::new() });
         let texts = |app: &App, with| -> Vec<String> {
             let lines = app.circle.talk(with).unwrap().chat.lines.iter();
             lines.map(|line| line.text.clone()).collect()
@@ -584,6 +584,93 @@ mod tests {
         });
         tap(Tap::Leave);
 
+        // Do celular, uma foto e um arquivo. A foto aparece sozinha para Leo, e o arquivo espera ele aceitar.
+        let sent = tap(Tap::Look).lines.len();
+        let make = |name: &str, data: &[u8]| {
+            let path = folders[3].join(name);
+            std::fs::create_dir_all(&folders[3]).unwrap();
+            std::fs::write(&path, data).unwrap();
+            path
+        };
+        let outgoing = |path| nekoyobu_mobile::Outgoing { path, small: None };
+        let files = vec![outgoing(make("mar.png", b"mar")), outgoing(make("rota.gpx", b"rota"))];
+        let shown = tap(Tap::Say { text: "duas".into(), files });
+        assert!(shown.trouble.is_none() && shown.lines.len() == sent + 3);
+        until([&mut ana, &mut leo], "os arquivos", |_, leo| {
+            tap(Tap::Look);
+            let line = leo.circle.talk(a).unwrap().chat.lines.last().unwrap();
+            line.text == "duas" && line.files.len() == 2
+        });
+        let sent_files = &leo.circle.talk(a).unwrap().chat.lines.last().unwrap().files;
+        let gpx = sent_files.iter().find(|it| it.name == "rota.gpx").unwrap().id;
+        let target = folders[2].join("rota.gpx");
+        let line = leo.circle.lives[&a].link.as_ref().unwrap();
+        line.1.take_file(gpx, target.clone(), false);
+        until([&mut ana, &mut leo], "aceito", |_, _| {
+            tap(Tap::Look);
+            std::fs::read(&target).is_ok_and(|it| it == b"rota")
+        });
+        // De Leo: a imagem vem sozinha, e o outro só quando peço.
+        let files = [("lua.png", vec![1; 90_000]), ("som.zip", vec![2; 300_000])];
+        for (name, data) in &files {
+            let path = make(name, data);
+            let message = ChatMessage::Attached(vec![crate::app::attachment(path).unwrap()]);
+            let _ = leo.update(Message::Friend(a, message));
+        }
+        let _ = leo.update(Message::Friend(a, ChatMessage::Send));
+        let file = |at: usize| tap(Tap::Look).lines.get(sent + 3 + at)?.file.clone();
+        until([&mut ana, &mut leo], "os de Leo", |_, _| {
+            file(0).is_some_and(|it| it.picture.is_some()) && file(1).is_some()
+        });
+        assert_eq!(std::fs::read(file(0).unwrap().path.unwrap()).unwrap(), files[0].1);
+        let other = file(1).unwrap();
+        assert!(other.path.is_none() && !other.is_gone);
+        tap(Tap::Take { key: other.key });
+        until([&mut ana, &mut leo], "o que pedi", |_, _| file(1).unwrap().path.is_some());
+        assert_eq!(std::fs::read(file(1).unwrap().path.unwrap()).unwrap(), files[1].1);
+        // Um que ninguém aceitou deixa de poder ser pedido quando a ligação acaba.
+        let last = crate::app::attachment(make("fim.zip", b"fim")).unwrap();
+        let _ = leo.update(Message::Friend(a, ChatMessage::Attached(vec![last])));
+        let _ = leo.update(Message::Friend(a, ChatMessage::Send));
+        until([&mut ana, &mut leo], "o último", |_, _| file(2).is_some_and(|it| !it.is_gone));
+
+        // O celular chama Leo, que recusa. Na segunda vez, atende.
+        let rings = |app: &App| app.rings.called.iter().any(|it| it.key == a);
+        for yes in [false, true] {
+            let shown = tap(Tap::Ring { code: id(&leo), room: "Ana e Leo".into() });
+            assert!(shown.stage != Place::Home && shown.calling.is_some_and(|it| it.name == "Leo"));
+            until([&mut ana, &mut leo], "tocar para Leo", |_, leo| {
+                sees(&|it| it.calling.as_ref().is_some_and(|it| it.is_ringing)) && rings(leo)
+            });
+            let _ = leo.update(Message::AnswerCall(a, yes));
+            until([&mut ana, &mut leo], "a resposta de Leo", |_, _| {
+                sees(&|it| {
+                    it.calling.is_none()
+                        && if yes {
+                            it.people.len() == 2 && it.people[1].connected
+                        } else {
+                            it.stage == Place::Home
+                                && it.trouble == Some(nekoyobu_mobile::Trouble::Declined)
+                        }
+                })
+            });
+            // Quem não atendeu não vira uma sala recente.
+            assert_eq!(tap(Tap::Look).rooms.iter().any(|it| it.name == "Ana e Leo"), yes);
+        }
+        tap(Tap::Leave);
+        // Desistir faz parar de tocar lá.
+        let _ = leo.update(Message::Leave);
+        tap(Tap::Ring { code: id(&leo), room: "Ana e Leo".into() });
+        until([&mut ana, &mut leo], "tocar de novo", |_, leo| {
+            tap(Tap::Look);
+            rings(leo)
+        });
+        assert!(tap(Tap::Leave).calling.is_none());
+        until([&mut ana, &mut leo], "parar", |_, leo| {
+            tap(Tap::Look);
+            !rings(leo)
+        });
+
         // Leo fecha o programa. O que Ana escreve espera por ele, também com o app fechado no meio.
         let _ = leo.update(Message::Leave);
         let him = id(&leo);
@@ -598,12 +685,19 @@ mod tests {
             }
             sees(&|it| it.friends.iter().all(|it| it.mood.is_none()))
         });
-        tap(Tap::Say { text: "quando voltar".into() });
+        let shown = tap(Tap::Look);
+        assert!(shown.lines.last().unwrap().file.as_ref().unwrap().is_gone);
+        // Sem ele aqui, um arquivo não tem para onde ir. O texto espera.
+        let files = vec![outgoing(make("tarde.txt", b"tarde"))];
+        let shown = tap(Tap::Say { text: String::new(), files });
+        assert_eq!(shown.trouble, Some(nekoyobu_mobile::Trouble::NotSent));
+        let before = shown.lines.len();
+        tap(Tap::Say { text: "quando voltar".into(), files: Vec::new() });
         assert!(tap(Tap::Look).lines.last().unwrap().is_waiting);
         phone.replace(Phone::at(ana.servers[0].clone()));
         open();
         tap(Tap::Talk { code: him });
-        assert_eq!(tap(Tap::Look).lines.len(), 7, "a conversa de antes");
+        assert_eq!(tap(Tap::Look).lines.len(), before + 1, "a conversa de antes");
         let mut leo = again(&folders[2]);
         until([&mut ana, &mut leo], "chegar a Leo", |_, leo| {
             let shown = tap(Tap::Look);

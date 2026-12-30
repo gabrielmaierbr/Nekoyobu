@@ -1,13 +1,18 @@
 //! Os servidores da conta no celular: a ligação com cada um, os canais, e a voz de um deles.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use nekoyobu_core::journal::now;
-use nekoyobu_core::{looks, marks, mention};
+use nekoyobu_core::same_servers::read_place;
+use nekoyobu_core::{adult, looks, marks, mention};
 use nekoyobu_hub::{
-    Address, Ask, Channel, Client, Doing, Event, Face, Mode, Phase, Post, Power, Said, Sign,
-    Smalls, State, VoiceChannel, is_pin,
+    Address, Ask, Attached, Channel, Client, Doing, Event, Face, Invitation, Mode, Phase, Post,
+    Power, Role, Said, Sign, Smalls, State, VoiceChannel, is_pin, upload, upload_bytes, version,
 };
 use nekoyobu_network::{
     About, Friends, Invite, Keeping, Key as RoomKey, Mood, Network, PublicKey, RelayPass, Roster,
@@ -19,6 +24,7 @@ use serde::Serialize;
 use crate::Trouble;
 use crate::account::Account;
 use crate::alerts::{About as Matter, Alert, is_hushed, is_quiet};
+use crate::files::{File, Outgoing, Sending, is_picture};
 use crate::pictures::{Pictures, Source};
 
 /// Ligar e desligar o microfone várias vezes seguidas não vira uma mensagem a cada vez.
@@ -76,10 +82,14 @@ pub struct Room {
     pub people: Vec<Talker>,
     /// Quem toca música nele agora.
     pub player: Option<Player>,
-    /// Mensagens por ler.
+    /// Mensagens por ler, neste canal ou na conversa de um de voz.
     pub unread: u32,
+    /// A conversa de um canal de voz.
+    pub talk: Option<i64>,
     /// Falta digitar o PIN.
     pub is_locked: bool,
+    /// Falta dizer que pode ver o que é para maiores de 18.
+    pub asks_age: bool,
     /// A minha voz está nele, por este celular.
     pub is_here: bool,
 }
@@ -90,16 +100,6 @@ pub struct Player {
     pub name: String,
     pub face: Option<String>,
     pub title: String,
-}
-
-/// Um arquivo de uma mensagem.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct File {
-    pub name: String,
-    pub size: u64,
-    pub is_picture: bool,
-    /// O que mostrar dela, quando já chegou.
-    pub picture: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -125,6 +125,20 @@ pub struct Talk {
     pub is_ready: bool,
     /// Há outras antes destas.
     pub has_more: bool,
+    /// Falta dizer que pode ver: até lá, as mensagens não vêm.
+    pub asks_age: bool,
+    /// O maior arquivo que o servidor aceita. Zero, não disse.
+    pub most: u64,
+    /// O que está indo para ele.
+    pub sending: Option<Sending>,
+}
+
+/// O canal de voz em que estou, para a tela da chamada.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Here {
+    pub hub: usize,
+    pub talk: Option<i64>,
+    pub unread: u32,
 }
 
 /// Uma categoria, ou os canais que não estão em nenhuma.
@@ -147,6 +161,10 @@ pub struct Shown {
     /// Nos canais de voz, quem está neles pode ver o meu IP.
     pub is_direct: bool,
     pub groups: Vec<Group>,
+    /// As regras dele, enquanto não as aceito.
+    pub order: Option<String>,
+    /// Quem o criou não sai dele.
+    pub is_mine: bool,
     /// O último pedido não deu certo.
     pub trouble: Option<Trouble>,
 }
@@ -166,9 +184,108 @@ struct Hub {
     reads: nekoyobu_core::reads::Reads,
     ticket: u64,
     trouble: Option<Trouble>,
+    sending: Option<Bound>,
+}
+
+/// O que cada arquivo virou no servidor, com o resumo da versão leve.
+type Sent = Vec<(Attached, String)>;
+
+/// Uma mensagem com arquivos, a caminho de um canal.
+struct Bound {
+    channel: i64,
+    text: String,
+    files: Vec<Outgoing>,
+    percent: Arc<AtomicU32>,
+    /// `None` depois de falhar.
+    result: Option<Receiver<Option<Sent>>>,
+}
+
+impl Bound {
+    fn start(&mut self, from: Source, knows_small: bool) {
+        let (sender, receiver) = channel();
+        (self.percent, self.result) = (Arc::default(), Some(receiver));
+        let (files, percent) = (self.files.clone(), self.percent.clone());
+        std::thread::spawn(move || {
+            let place = (&from.address, &*from.me, from.server);
+            let count = files.len();
+            let send = |(at, file): (usize, &Outgoing)| {
+                #[allow(
+                    clippy::cast_precision_loss,
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss
+                )]
+                let step = |part: f32| {
+                    let all = (at as f32 + part) / count as f32 * 100.0;
+                    percent.store(all as u32, Ordering::Relaxed);
+                    true
+                };
+                let sent = upload(place, &file.path, file.name(), step).ok()?;
+                // Sem a leve, quem lê espera a inteira.
+                let small = file.small.as_ref().filter(|_| knows_small);
+                let small = small.and_then(|path| std::fs::read(path).ok());
+                let small = small.filter(|small| small.len() as u64 <= Smalls::MOST);
+                let small = small.and_then(|small| upload_bytes(place, &small).ok());
+                Some((sent, small.unwrap_or_default()))
+            };
+            // Quem desistiu não ouve mais.
+            let _ = sender.send(files.iter().enumerate().map(send).collect());
+        });
+    }
+
+    fn shown(&self) -> Sending {
+        Sending {
+            text: self.text.clone(),
+            count: self.files.len(),
+            percent: self.percent.load(Ordering::Relaxed),
+            has_failed: self.result.is_none(),
+        }
+    }
+}
+
+/// O servidor já tem o que foi mandado, ou a pessoa desistiu.
+fn drop_copies(files: &[Outgoing]) {
+    let all = files.iter().flat_map(|it| std::iter::once(&it.path).chain(&it.small));
+    all.for_each(|path: &PathBuf| _ = std::fs::remove_file(path));
 }
 
 impl Hub {
+    /// Por onde os arquivos vão e vêm.
+    fn source(&self, account: &Account) -> Option<Source> {
+        let server = self.state.key.filter(|_| self.state.phase == Phase::Open)?;
+        Some(Source { address: self.place()?, me: account.hub_key()?.into(), server })
+    }
+
+    fn asks_age(&self, saved: &SavedServer, of: Sign) -> bool {
+        adult::missing(saved, self.state.rules.as_ref(), of).is_some()
+    }
+
+    fn write(&mut self, account: &Account, (channel, text): (i64, String), files: Sent) {
+        let Some((me, server)) = account.hub_key().zip(self.state.key) else { return };
+        self.ticket += 1;
+        let (files, smalls) = files.into_iter().unzip();
+        let post = Post::write(&me, server, (channel, now()), text, files);
+        let post = post.with_smalls(&me, server, smalls);
+        self.ask(Ask::Say { ticket: self.ticket, post });
+    }
+
+    /// Os arquivos chegaram ao servidor: agora a mensagem pode citá-los.
+    fn follow_sending(&mut self, account: &Account) {
+        let Some(bound) = &mut self.sending else { return };
+        let result = match bound.result.as_ref().map(Receiver::try_recv) {
+            None | Some(Err(TryRecvError::Empty)) => return,
+            Some(Ok(sent)) => sent,
+            Some(Err(TryRecvError::Disconnected)) => None,
+        };
+        match result {
+            Some(sent) if self.state.phase == Phase::Open => {
+                let Some(bound) = self.sending.take() else { return };
+                self.write(account, (bound.channel, bound.text), sent);
+                drop_copies(&bound.files);
+            }
+            _ => bound.result = None,
+        }
+    }
+
     /// O endereço de verdade. `None` enquanto não há caminho.
     fn place(&self) -> Option<Address> {
         let Some(tunnel) = &self.tunnel else { return self.address.parse().ok() };
@@ -273,8 +390,10 @@ impl Hub {
                 .filter(|key| !view.has_left || **key != view.me)
                 .filter_map(talker)
                 .collect(),
-            unread: 0,
+            unread: voice.talk.as_ref().map_or(0, |talk| self.unread(talk, view)),
+            talk: voice.talk.as_ref().map(|talk| talk.id),
             is_locked: voice.locked == Some(true),
+            asks_age: self.asks_age(view.saved, Sign::Voice(voice.id)),
             is_here: view.here == Some(voice.id),
         }
     }
@@ -300,7 +419,9 @@ impl Hub {
             people: Vec::new(),
             player: None,
             unread: self.unread(channel, view),
+            talk: None,
             is_locked: channel.locked == Some(true),
+            asks_age: self.asks_age(view.saved, Sign::Text(channel.id)),
             is_here: false,
         }
     }
@@ -346,11 +467,9 @@ impl Hub {
 
     fn message(&self, said: &Said, view: &View<'_>) -> Message {
         let member = self.state.members.iter().find(|member| member.key == said.author);
-        let files = said.post.files.iter().enumerate().map(|(at, file)| File {
-            name: file.name.clone(),
-            size: file.size,
-            is_picture: is_picture(&file.name),
-            picture: Self::small(said, at).and_then(|(hash, _)| view.pictures.ready(hash)),
+        let files = said.post.files.iter().enumerate().map(|(at, file)| {
+            let small = Self::small(said, at).and_then(|(hash, _)| view.pictures.ready(hash));
+            view.pictures.files.shown(file, small)
         });
         Message {
             id: said.id,
@@ -366,7 +485,10 @@ impl Hub {
 
     fn talk(&self, channel: i64, view: &View<'_>) -> Option<Talk> {
         let about = self.state.channel(channel)?;
-        let pages = self.state.pages.get(&channel);
+        // A conversa de um canal de voz é dele: a marca é a do canal.
+        let of = self.state.voice_of(channel).map_or(Sign::Text(channel), |it| Sign::Voice(it.id));
+        let asks_age = self.asks_age(view.saved, of);
+        let pages = self.state.pages.get(&channel).filter(|_| !asks_age);
         let mut messages: Vec<_> =
             pages.into_iter().flat_map(|it| &it.all).map(|said| self.message(said, view)).collect();
         // O que escrevi e o servidor ainda não tem.
@@ -378,7 +500,7 @@ impl Hub {
             is_mine: true,
             text: marks::plain(&post.text),
             at: post.at / 1000,
-            files: Vec::new(),
+            files: post.files.iter().map(|it| view.pictures.files.shown(it, None)).collect(),
             is_waiting: true,
         }));
         let is_closed = matches!(about.mode, Some(Mode::Notices | Mode::Other));
@@ -388,6 +510,9 @@ impl Hub {
             can_write: !is_closed || self.state.can(Some(view.me), Power::Messages),
             is_ready: pages.is_some_and(|it| it.ready),
             has_more: pages.is_some_and(|it| it.more),
+            asks_age,
+            most: self.state.limits.map_or(0, |limits| limits.file),
+            sending: self.sending.as_ref().filter(|it| it.channel == channel).map(Bound::shown),
         })
     }
 
@@ -400,7 +525,9 @@ impl Hub {
         }
         let seen =
             |saved: &SavedServer, id: i64| saved.seen.get(&id.to_string()).copied().unwrap_or(0);
-        let new = self.state.channels.iter().filter(|it| it.last > seen(saved, it.id));
+        let talks = self.state.voices.iter().filter_map(|voice| voice.talk.as_ref());
+        let new = self.state.channels.iter().chain(talks);
+        let new = new.filter(|it| it.last > seen(saved, it.id));
         let new = new.map(|it| it.id).filter(|id| !self.opened.contains(id));
         // Uma de cada vez: nenhuma delas tem pressa.
         let next = open.filter(|id| !self.opened.contains(id)).or_else(|| new.take(1).next());
@@ -464,7 +591,8 @@ impl Hub {
         let seen = self.state.members.iter().filter(|member| seen.contains(&member.key));
         seen.for_each(|member| want(member.face.as_ref()));
         for said in said {
-            for at in 0..said.post.files.len() {
+            for (at, file) in said.post.files.iter().enumerate() {
+                pictures.files.look(file);
                 if let Some((hash, most)) = Self::small(said, at) {
                     pictures.want(from, hash, most);
                 }
@@ -486,11 +614,6 @@ struct View<'a> {
 
 /// Uma imagem que vem sozinha, sem gastar os dados de ninguém.
 const LIGHT: u64 = 400 * 1024;
-
-fn is_picture(name: &str) -> bool {
-    let kind = name.rsplit_once('.').map(|(_, kind)| kind.to_ascii_lowercase());
-    kind.is_some_and(|kind| ["png", "jpg", "jpeg", "gif", "webp", "bmp"].contains(&kind.as_str()))
-}
 
 /// O canal em que estou.
 struct Seat {
@@ -543,6 +666,10 @@ pub struct Hubs {
     /// Recados fechados de amigos que os servidores trouxeram.
     whispers: Vec<(PublicKey, Vec<u8>)>,
     reached: Option<(HashSet<PublicKey>, bool)>,
+    /// O servidor em que a pessoa acabou de pedir para entrar, até a tela o abrir.
+    entered: Option<String>,
+    /// O convite que veio com o endereço, ou o código de dono, até a primeira ligação.
+    invited: Option<(String, String)>,
     /// A conta deixou de valer neste celular.
     pub is_unlinked: bool,
 }
@@ -585,13 +712,19 @@ impl Hubs {
         Some((self.all.iter().find(|hub| hub.address == seat.address)?, seat))
     }
 
-    fn open_client(&self, account: &Account, address: Address, saved: &str) -> Option<Client> {
+    fn open_client(
+        &self,
+        account: &Account,
+        address: Address,
+        saved: &str,
+        code: Option<String>,
+    ) -> Option<Client> {
         let it = &account.settings.interface;
         let me = account.hub_key()?.in_mood(Mood::from_code(&it.mood));
         let me = me.with_phrase(&clean_phrase(&it.phrase)).looking(it.look_at);
         // Sem dizer a sessão: um servidor de antes da 0.34 só aceita uma por conta, e o celular e o
         // computador se tirariam de lá. A lista de dispositivos já diz quem pode entrar.
-        Some(Client::open(address, me, clean_name(&it.nickname), saved.parse().ok(), None))
+        Some(Client::open(address, me, clean_name(&it.nickname), saved.parse().ok(), code))
     }
 
     /// Liga-se aos servidores da conta, e ouve o que eles contam.
@@ -626,10 +759,13 @@ impl Hubs {
             if hub.client.is_none()
                 && let Some(place) = hub.place()
             {
-                let client = self.open_client(account, place, &saved.key);
+                let code = self.invited.take_if(|(address, _)| *address == saved.address);
+                let code = code.map(|(_, code)| code);
+                let client = self.open_client(account, place, &saved.key, code);
                 self.all[index].client = client;
             }
             has_changed |= self.listen(index, account);
+            self.all[index].follow_sending(account);
             has_changed |= self.follow_page(index, account, pictures);
         }
         if has_changed {
@@ -677,6 +813,10 @@ impl Hubs {
                     hub.trouble = Some(match trouble {
                         nekoyobu_hub::Trouble::WrongPin => Trouble::WrongPin,
                         nekoyobu_hub::Trouble::WrongCode => Trouble::WrongCode,
+                        nekoyobu_hub::Trouble::TooBig => Trouble::TooBig,
+                        nekoyobu_hub::Trouble::Slow(_) | nekoyobu_hub::Trouble::TooFast => {
+                            Trouble::TooFast
+                        }
                         _ => Trouble::NotAllowed,
                     });
                 }
@@ -741,7 +881,11 @@ impl Hubs {
             let seat = self.seat.as_ref().filter(|seat| seat.address == hub.address);
             let view = View { me, pictures, saved, here: seat.map(|seat| seat.channel), has_left };
             let groups = hub.groups(&view);
+            let is_open = hub.state.phase == Phase::Open;
+            let order = hub.state.order.as_ref().filter(|it| is_open && !it.agreed);
             Shown {
+                order: order.map(|it| it.text.clone()).filter(|text| !text.is_empty()),
+                is_mine: hub.state.role == Role::Owner,
                 name: saved.name.clone(),
                 standing: hub.standing(),
                 online: hub.state.online(),
@@ -768,7 +912,9 @@ impl Hubs {
                 let id = channel.id.to_string();
                 let seen = saved.seen.get(&id).copied().unwrap_or(0);
                 let pages = hub.state.pages.get(&channel.id).filter(|it| it.ready);
-                let Some(pages) = pages.filter(|_| !is_hushed(saved, &id)) else { continue };
+                let is_shown =
+                    !is_hushed(saved, &id) && !hub.asks_age(saved, Sign::Text(channel.id));
+                let Some(pages) = pages.filter(|_| is_shown) else { continue };
                 let is_new = |said: &&Said| {
                     said.id > seen
                         && said.author != me
@@ -829,7 +975,127 @@ impl Hubs {
         self.text = text.filter(|_| self.page.is_some());
         if let Some(hub) = index.and_then(|index| self.all.get_mut(index)) {
             hub.trouble = None;
+            self.entered = None;
         }
+    }
+
+    /// Onde está, na lista, o servidor em que a pessoa acabou de pedir para entrar.
+    pub fn entered(&self) -> Option<usize> {
+        let address = self.entered.as_ref()?;
+        self.all.iter().position(|hub| hub.address == *address)
+    }
+
+    /// Põe um servidor na lista da conta, pelo endereço ou código dele, com ou sem um convite.
+    pub fn enter(&mut self, account: &mut Account, words: &str) -> Result<(), Trouble> {
+        let (place, invite) = Invitation::split(words);
+        let address = read_place(place).ok_or(Trouble::BadServer)?;
+        let servers = &mut account.settings.servers;
+        if !servers.iter().any(|it| !it.here && it.address == address) {
+            if servers.len() >= SavedServer::MOST {
+                return Err(Trouble::NotSaved);
+            }
+            // Até ele contar o nome, vale o endereço.
+            let name = address.clone();
+            servers.push(SavedServer { address: address.clone(), name, ..SavedServer::default() });
+            account.save();
+        }
+        if let Some(code) = invite {
+            self.invited = Some((address.clone(), code.to_owned()));
+        }
+        // Já na lista, precisa se apresentar de novo: com o convite, ou porque antes não deu.
+        if let Some(hub) = self.all.iter_mut().find(|hub| hub.address == address)
+            && (invite.is_some() || hub.state.phase.is_over())
+        {
+            (hub.client, hub.state) = (None, State::default());
+        }
+        self.entered = Some(address);
+        Ok(())
+    }
+
+    /// Sai de um servidor, ou só o tira da lista, se não estou nele. Verdadeiro se a chamada era de lá.
+    pub fn quit(&mut self, account: &mut Account, index: usize) -> bool {
+        let Some(hub) = self.all.get_mut(index) else { return false };
+        if hub.state.phase == Phase::Open {
+            if hub.state.role == Role::Owner {
+                return false;
+            }
+            hub.ask(Ask::Leave { erase: false });
+        }
+        let (client, tunnel) = (hub.client.take(), hub.tunnel.take());
+        std::thread::spawn(move || {
+            // Dá tempo de o pedido sair antes de a ligação acabar.
+            std::thread::sleep(Duration::from_secs(3));
+            drop((client, tunnel));
+        });
+        let address = hub.address.clone();
+        account.settings.servers.retain(|it| it.here || it.address != address);
+        account.save();
+        self.all.remove(index);
+        (self.page, self.text) = (None, None);
+        self.seat.as_ref().is_some_and(|seat| seat.address == address)
+    }
+
+    /// Aceito as regras deste servidor.
+    pub fn agree(&self, index: usize) {
+        if let Some(hub) = self.all.get(index) {
+            hub.ask(Ask::Accept);
+        }
+    }
+
+    /// Posso ver o que há neste canal, ou no servidor inteiro, se a marca é dele.
+    pub fn grow(&self, account: &mut Account, index: usize, of: Sign) {
+        let saved = account.settings.servers.iter_mut().filter(|it| !it.here).nth(index);
+        let Some((hub, saved)) = self.all.get(index).zip(saved) else { return };
+        let of = match of {
+            Sign::Text(id) => hub.state.voice_of(id).map_or(of, |voice| Sign::Voice(voice.id)),
+            _ => of,
+        };
+        let needed = adult::missing(saved, hub.state.rules.as_ref(), of);
+        if needed.is_some_and(|needed| adult::confirm(saved, needed)) {
+            account.save();
+        }
+    }
+
+    /// Traz este arquivo do canal aberto.
+    pub fn take(&mut self, account: &Account, pictures: &mut Pictures, key: &str) {
+        let Some((hub, channel)) = self.opened() else { return };
+        let Some((from, pages)) = hub.source(account).zip(hub.state.pages.get(&channel)) else {
+            return;
+        };
+        let mut files = pages.all.iter().flat_map(|said| &said.post.files);
+        if let Some(file) = files.find(|file| file.sha256 == key) {
+            pictures.files.fetch(from, file);
+        }
+    }
+
+    /// Manda de novo o que não foi, ou desiste.
+    pub fn retry(&mut self, account: &Account, yes: bool) {
+        let Some((hub, _)) = self.opened() else { return };
+        let from = hub.source(account);
+        let knows_small = version(&hub.state.running) >= Smalls::SINCE;
+        match (&mut hub.sending, from) {
+            (Some(bound), Some(from)) if yes => {
+                if bound.result.is_none() {
+                    bound.start(from, knows_small);
+                }
+            }
+            (Some(_), _) if !yes => {
+                drop_copies(&hub.sending.take().map(|it| it.files).unwrap_or_default());
+            }
+            _ => {}
+        }
+    }
+
+    /// O canal de voz em que estou.
+    pub fn here(&self, account: &Account, pictures: &Pictures) -> Option<Here> {
+        let (hub, seat) = self.seated()?;
+        let index = self.all.iter().position(|it| it.address == hub.address)?;
+        let saved = account.settings.servers.iter().filter(|it| !it.here).nth(index)?;
+        let me = account.key();
+        let view = View { me, pictures, saved, here: Some(seat.channel), has_left: false };
+        let talk = hub.voice(seat.channel)?.talk.as_ref();
+        let unread = talk.map_or(0, |talk| hub.unread(talk, &view));
+        Some(Here { hub: index, talk: talk.map(|talk| talk.id), unread })
     }
 
     fn opened(&mut self) -> Option<(&mut Hub, i64)> {
@@ -846,15 +1112,30 @@ impl Hubs {
         }
     }
 
-    /// Escreve no canal aberto.
-    pub fn say(&mut self, account: &Account, text: &str) {
-        let (text, me) = (clean_text(text), account.hub_key());
-        let Some(((hub, channel), me)) = self.opened().zip(me) else { return };
-        let Some(server) = hub.state.key.filter(|_| !text.is_empty()) else { return };
-        hub.ticket += 1;
+    /// Escreve no canal aberto. Com arquivos, eles vão antes, e a mensagem depois deles.
+    pub fn say(&mut self, account: &Account, text: &str, files: Vec<Outgoing>) {
+        let text = clean_text(text);
+        let Some((hub, channel)) = self.opened() else { return drop_copies(&files) };
+        if hub.state.key.is_none() || (text.is_empty() && files.is_empty()) {
+            return drop_copies(&files);
+        }
         hub.trouble = None;
-        let post = Post::write(&me, server, (channel, now()), text, Vec::new());
-        hub.ask(Ask::Say { ticket: hub.ticket, post });
+        if files.is_empty() {
+            return hub.write(account, (channel, text), Vec::new());
+        }
+        let most = hub.state.limits.map_or(u64::MAX, |limits| limits.file);
+        let fits = |it: &Outgoing| it.size().is_some_and(|size| (1..=most).contains(&size));
+        // Uma de cada vez: a tela não deixa escolher outros enquanto estes vão.
+        if hub.sending.is_some() || !files.iter().all(fits) {
+            hub.trouble = Some(Trouble::TooBig);
+            return drop_copies(&files);
+        }
+        let mut bound = Bound { channel, text, files, percent: Arc::default(), result: None };
+        // Sem ligação agora, fica à espera de a pessoa tentar de novo.
+        if let Some(from) = hub.source(account) {
+            bound.start(from, version(&hub.state.running) >= Smalls::SINCE);
+        }
+        hub.sending = Some(bound);
     }
 
     /// O código da segunda verificação.

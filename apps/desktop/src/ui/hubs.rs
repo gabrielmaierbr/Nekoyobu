@@ -3,6 +3,7 @@
 use iced::widget::image::Handle;
 use iced::widget::{column, container, mouse_area, row, space, text};
 use iced::{Center, Element, Fill, Padding};
+pub use nekoyobu_hub::version;
 use nekoyobu_hub::{
     Access, Channel, Doing, Grade, Invitation, Member, Mode, Mood, Phase, Power, Refusal, Role,
     Said, Sign, VoiceChannel,
@@ -139,8 +140,6 @@ const MOODS: [u32; 3] = [0, 16, 1];
 pub const EDITS: [u32; 3] = [0, 15, 3];
 /// E desta, o efeito em volta da foto.
 pub const EFFECTS: [u32; 3] = [0, 23, 0];
-/// E desta, uma versão pequena de cada imagem, junto com a mensagem.
-pub const SMALLS: [u32; 3] = [0, 33, 0];
 /// E desta, contar o que falta ler.
 pub const COUNTS: [u32; 3] = [0, 23, 0];
 /// E desta, as imagens largas, e a administração também muda a do servidor.
@@ -193,11 +192,6 @@ fn plain<'a>(line: iced::widget::Row<'a, Message>, is_chosen: bool) -> Button<'a
 /// A marca de que dá para arrastar.
 fn grip<'a>(is_free: bool) -> Option<Element<'a, Message>> {
     is_free.then(|| super::icons::icon(Icon::Grip, 14.0, |c| c.muted).into())
-}
-
-pub fn version(text: &str) -> [u32; 3] {
-    let mut parts = text.split('.').map(|part| part.parse().unwrap_or(0));
-    [(); 3].map(|()| parts.next().unwrap_or(0))
 }
 
 /// Os cargos de uma pessoa, na ordem em que foram criados.

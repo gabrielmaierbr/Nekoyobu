@@ -1,6 +1,7 @@
 //! Os amigos no celular: quem está online, os pedidos, as conversas e as chamadas deles.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use nekoyobu_core::journal::{Journal, What, Who, seconds};
@@ -8,8 +9,9 @@ use nekoyobu_core::marks;
 use nekoyobu_core::past::{entries, partner};
 use nekoyobu_i18n::Language;
 use nekoyobu_network::{
-    Book, Contact, Content, End, Event, FriendEvent, Friends, Invite, Mood, Network, PeerId,
-    PublicKey, Room, Snapshot, clean_name, clean_text, code, read_code, shown_code,
+    Book, Contact, Content, End, Event, FileId, FriendEvent, Friends, Invite, Mood, Network,
+    PeerId, PublicKey, Room, Snapshot, Transfer, TransferState, clean_name, clean_text, code,
+    read_code, shown_code,
 };
 use nekoyobu_storage::{Bond, Friend};
 use serde::Serialize;
@@ -17,6 +19,7 @@ use serde::Serialize;
 use crate::Trouble;
 use crate::account::Account;
 use crate::alerts::{About, Alert, lasts};
+use crate::files::{File, Outgoing, of_friend, percent};
 use crate::hubs::Hubs;
 use crate::pictures::Pictures;
 
@@ -24,6 +27,8 @@ use crate::pictures::Pictures;
 const MOST: usize = 200;
 /// Pedidos à espera de resposta.
 const MOST_WANTS: usize = 50;
+/// Os arquivos de amigos se chamam assim. Os de servidores, pelo resumo.
+pub const MINE: &str = "a:";
 /// Quanto tempo uma chamada toca.
 const RINGS: Duration = Duration::from_secs(45);
 
@@ -36,9 +41,48 @@ pub struct Line {
     pub at: u64,
     /// Ainda não chegou à pessoa.
     pub is_waiting: bool,
+    pub file: Option<File>,
     /// O número dela nesta ligação, das minhas.
     #[serde(skip)]
     number: u32,
+    /// O arquivo dela nesta ligação, enquanto não chegou inteiro ao outro lado.
+    #[serde(skip)]
+    going: Option<FileId>,
+}
+
+impl Line {
+    fn new(is_mine: bool, text: String, at: u64) -> Self {
+        Self { is_mine, text, at, is_waiting: false, file: None, number: 0, going: None }
+    }
+
+    /// O arquivo não vai mais chegar.
+    fn lose(&mut self) {
+        if self.going.take().is_some()
+            && let Some(file) = &mut self.file
+        {
+            (file.percent, file.is_gone) = (None, true);
+        }
+    }
+
+    /// Em que ponto está o arquivo.
+    fn follow(&mut self, all: &[Transfer]) {
+        let Some((file, id)) = self.file.as_mut().zip(self.going) else { return };
+        let Some(now) = all.iter().find(|it| it.id == id) else { return };
+        match now.state {
+            TransferState::Offered => {}
+            TransferState::Running | TransferState::Paused { .. } => {
+                file.percent = Some(percent(now.done, file.size));
+            }
+            TransferState::Kept => {
+                if let Some(path) = &now.path {
+                    let key = std::mem::take(&mut file.key);
+                    *file = of_friend(key, (&file.name.clone(), file.size), Some(path));
+                }
+                (file.percent, self.going) = (None, None);
+            }
+            _ => self.lose(),
+        }
+    }
 }
 
 /// Alguém da lista.
@@ -88,6 +132,8 @@ struct Live {
     face: Option<String>,
     lines: Vec<Line>,
     unread: u32,
+    /// O número da última mensagem dela: os arquivos que vêm com o texto são a mesma.
+    heard: u32,
     journal: Journal,
 }
 
@@ -104,6 +150,24 @@ impl Live {
     }
 }
 
+/// O amigo que estou chamando.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Calling {
+    pub name: String,
+    pub face: Option<String>,
+    /// Está tocando lá.
+    pub is_ringing: bool,
+}
+
+struct Dialed {
+    key: PublicKey,
+    at: Instant,
+    /// O convite já foi.
+    is_sent: bool,
+    is_ringing: bool,
+    has_declined: bool,
+}
+
 struct Called {
     key: PublicKey,
     room: String,
@@ -118,6 +182,9 @@ pub struct Circle {
     /// A conversa à vista.
     open: Option<PublicKey>,
     called: Vec<Called>,
+    dialed: Option<Dialed>,
+    /// Quantos arquivos já apareceram, para cada um ter o seu nome na tela.
+    count: u32,
     /// O que os outros dispositivos sabem da minha voz.
     told: Option<String>,
     /// A sala em que outro dispositivo meu acaba de entrar.
@@ -163,7 +230,13 @@ impl Circle {
             line.is_waiting |= late.iter().any(|(number, _)| *number == line.number);
             line.number = 0;
         }
+        live.lines.iter_mut().for_each(Line::lose);
         live.peer = None;
+    }
+
+    fn next_key(count: &mut u32) -> String {
+        *count += 1;
+        format!("{MINE}{count}")
     }
 
     /// Põe em dia quem está na lista.
@@ -180,11 +253,8 @@ impl Circle {
                 let friend = all.iter().find(|friend| key_of(friend) == Some(key));
                 // O que ficou esperando da última vez.
                 lines.extend(friend.into_iter().flat_map(|it| &it.waiting).map(|text| Line {
-                    is_mine: true,
-                    text: text.clone(),
-                    at: seconds(),
                     is_waiting: true,
-                    number: 0,
+                    ..Line::new(true, text.clone(), seconds())
                 }));
                 let journal = Journal::at(account.record(), Vec::new());
                 self.lives.insert(key, Live { lines, journal, ..Live::default() });
@@ -235,7 +305,7 @@ impl Circle {
         }
         let keys: Vec<_> = self.lives.keys().copied().collect();
         for key in keys {
-            self.follow_friend(key, account, is_away);
+            self.follow_friend(key, account, pictures, is_away);
             if let Some(live) = self.lives.get_mut(&key) {
                 let photo = live.snapshot.people.first().and_then(|it| it.photo.clone());
                 live.face = photo.and_then(|it| pictures.keep(&it)).or(live.face.take());
@@ -309,7 +379,44 @@ impl Circle {
         self.has_changed = true;
     }
 
-    fn follow_friend(&mut self, key: PublicKey, account: &mut Account, is_away: bool) {
+    /// Um arquivo dela, ou meu, mandado por outro dispositivo. As imagens vêm sozinhas.
+    fn arrive(
+        live: &mut Live,
+        count: &mut u32,
+        pictures: &mut Pictures,
+        (id, name, size): (FileId, &str, u64),
+        (is_mine, path): (bool, Option<&Path>),
+    ) {
+        let place = path.is_none().then(|| pictures.files.for_friend(name, size, false)).flatten();
+        if let Some((place, (_, room))) = place.zip(live.link.as_ref()) {
+            room.take_file(id, place, false);
+        }
+        let file = of_friend(Self::next_key(count), (name, size), path);
+        let going = path.is_none().then_some(id);
+        live.add(Line { file: Some(file), going, ..Line::new(is_mine, String::new(), seconds()) });
+    }
+
+    /// Fica no registro, só o nome e o tamanho.
+    fn note_file(
+        live: &mut Live,
+        (who, to): (Option<Who>, Option<Who>),
+        (number, name, size): (u32, &str, u64),
+    ) {
+        live.journal.start();
+        live.journal.follow(place(), &live.snapshot.people);
+        if let Some(who) = who {
+            live.journal.note(place(), What::File { who, to, number, name: name.to_owned(), size });
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn follow_friend(
+        &mut self,
+        key: PublicKey,
+        account: &mut Account,
+        pictures: &mut Pictures,
+        is_away: bool,
+    ) {
         let is_open = self.open == Some(key) && !is_away;
         let Some(live) = self.lives.get_mut(&key) else { return };
         // De volta à tela, a conversa aberta está lida.
@@ -325,6 +432,9 @@ impl Circle {
         snapshot.people.retain(|person| person.identity == Some(key));
         snapshot.people.truncate(1);
         live.snapshot = snapshot;
+        for line in live.lines.iter_mut().filter(|line| line.going.is_some()) {
+            line.follow(&live.snapshot.transfers);
+        }
         if let Some(person) = live.snapshot.people.first().cloned()
             && live.peer != Some(person.id)
         {
@@ -347,7 +457,7 @@ impl Circle {
         let peer = live.peer;
         for event in events {
             match event {
-                Event::Said { from, text, proof, .. } if Some(from) == peer => {
+                Event::Said { from, number, text, proof, .. } if Some(from) == peer => {
                     live.journal.start();
                     live.journal.follow(place(), &live.snapshot.people);
                     if let Some(who) = live.journal.who(from).cloned() {
@@ -355,16 +465,49 @@ impl Circle {
                         live.journal
                             .note(place(), What::Said { who, to, text: text.clone(), proof });
                     }
-                    let (is_mine, at) = (false, seconds());
-                    live.add(Line { is_mine, text, at, is_waiting: false, number: 0 });
+                    live.heard = number;
+                    live.add(Line::new(false, text, seconds()));
                     live.unread += u32::from(!is_open);
                 }
                 // Escrita em outro dispositivo meu.
                 Event::Echoed { text, .. } => {
-                    let (is_mine, at) = (true, seconds());
                     // Quem responde já leu.
                     live.unread = 0;
-                    live.add(Line { is_mine, text, at, is_waiting: false, number: 0 });
+                    live.add(Line::new(true, text, seconds()));
+                }
+                Event::EchoedFile { id, name, size, path, .. } => {
+                    live.unread = 0;
+                    let to = peer.and_then(|peer| live.journal.who(peer).cloned());
+                    Self::note_file(live, (Some(account.who()), to), (id.number, &name, size));
+                    let how = (true, path.as_deref());
+                    Self::arrive(live, &mut self.count, pictures, (id, &name, size), how);
+                }
+                Event::FileOffered { id, name, size, group, .. }
+                    if peer.is_some() && id.owner == peer =>
+                {
+                    let to = Some(account.who());
+                    live.journal.start();
+                    live.journal.follow(place(), &live.snapshot.people);
+                    let who = peer.and_then(|peer| live.journal.who(peer).cloned());
+                    Self::note_file(live, (who, to), (id.number, &name, size));
+                    let part = if group == 0 { id.number } else { group };
+                    let is_new = std::mem::replace(&mut live.heard, part) != part;
+                    live.unread += u32::from(!is_open && is_new);
+                    let how = (false, None);
+                    Self::arrive(live, &mut self.count, pictures, (id, &name, size), how);
+                }
+                Event::FileProven { proof, .. } => {
+                    live.journal.note(place(), What::Proven(proof));
+                }
+                Event::Ringing => {
+                    if let Some(dialed) = self.dialed.as_mut().filter(|it| it.key == key) {
+                        dialed.is_ringing = true;
+                    }
+                }
+                Event::Declined => {
+                    if let Some(dialed) = self.dialed.as_mut().filter(|it| it.key == key) {
+                        dialed.has_declined = true;
+                    }
                 }
                 Event::Spoke { to: Some(to), proof } if Some(to) == peer => {
                     live.journal.start();
@@ -463,7 +606,10 @@ impl Circle {
                 Bond::Friends if !lasts(friend.quiet_until.as_ref()) => {
                     let live = live.filter(|live| live.unread > 0)?;
                     let last = live.lines.iter().rev().find(|line| !line.is_mine)?;
-                    let text = marks::plain(&last.text);
+                    let text = match &last.file {
+                        Some(file) => file.name.clone(),
+                        None => marks::plain(&last.text),
+                    };
                     // No mesmo segundo, a conta também muda.
                     let stamp = last.at * 1000 + u64::from(live.unread % 1000);
                     (About::Friend, "friend", text, live.unread, stamp)
@@ -512,26 +658,125 @@ impl Circle {
         }
     }
 
-    /// Escreve na conversa aberta. Com a pessoa fora, espera por ela.
-    pub fn say(&mut self, account: &mut Account, text: &str) {
+    /// Escreve na conversa aberta. Com a pessoa fora, o texto espera por ela. Os arquivos vão direto de um para
+    /// o outro: só com ela aqui.
+    pub fn say(
+        &mut self,
+        account: &mut Account,
+        text: &str,
+        files: Vec<Outgoing>,
+    ) -> Result<(), Trouble> {
         let text = clean_text(text);
+        let Some(live) = self.open.and_then(|key| self.lives.get_mut(&key)) else { return Ok(()) };
+        let peer = live.peer.filter(|_| live.link.is_some());
+        if !files.is_empty() && peer.is_none() {
+            return Err(Trouble::NotSent);
+        }
+        let mut group = 0;
+        if !text.is_empty() {
+            let line = live.link.as_ref().zip(peer);
+            group = line.map_or(0, |((_, room), peer)| room.say(Some(peer), text.clone()));
+            let is_waiting = group == 0;
+            if is_waiting {
+                let hex = self.open.map(|key| key.to_string()).unwrap_or_default();
+                let friend = account.settings.friends.iter_mut().find(|it| it.key == hex);
+                let friend = friend.filter(|it| it.waiting.len() < Friend::MOST_WAITING);
+                friend.ok_or(Trouble::NotSent)?.waiting.push(text.clone());
+                account.save();
+            }
+            live.add(Line { is_waiting, number: group, ..Line::new(true, text, seconds()) });
+        }
+        for file in files {
+            let Some(size) = file.size() else { return Err(Trouble::NotSent) };
+            let Some((_, room)) = &live.link else { break };
+            let id = room.offer_file(peer, file.path.clone(), size, group);
+            if group == 0 {
+                group = id.number;
+            }
+            let to = peer.and_then(|peer| live.journal.who(peer).cloned());
+            let name = file.name();
+            Self::note_file(live, (Some(account.who()), to), (id.number, &name, size));
+            let shown = of_friend(Self::next_key(&mut self.count), (&name, size), Some(&file.path));
+            let line = Line::new(true, String::new(), seconds());
+            live.add(Line { file: Some(shown), going: Some(id), ..line });
+        }
+        Ok(())
+    }
+
+    /// Aceita este arquivo da conversa aberta.
+    pub fn take(&mut self, pictures: &mut Pictures, key: &str) {
         let Some(live) = self.open.and_then(|key| self.lives.get_mut(&key)) else { return };
-        if text.is_empty() {
-            return;
+        let found = live.lines.iter().find_map(|line| {
+            let file = line.file.as_ref().filter(|file| file.key == key)?;
+            // O que mandei por outro dispositivo também se pede.
+            Some((line.going.filter(|_| file.path.is_none())?, file))
+        });
+        let Some(((id, file), (_, room))) = found.zip(live.link.as_ref()) else { return };
+        if file.percent.is_none()
+            && let Some(place) = pictures.files.for_friend(&file.name, file.size, true)
+        {
+            room.take_file(id, place, false);
         }
-        let line = live.link.as_ref().zip(live.peer);
-        let number = line.map_or(0, |((_, room), peer)| room.say(Some(peer), text.clone()));
-        let is_waiting = number == 0;
-        if is_waiting {
-            let hex = self.open.map(|key| key.to_string()).unwrap_or_default();
-            let friend = account.settings.friends.iter_mut().find(|it| it.key == hex);
-            let Some(friend) = friend.filter(|it| it.waiting.len() < Friend::MOST_WAITING) else {
-                return;
-            };
-            friend.waiting.push(text.clone());
-            account.save();
+    }
+
+    /// Chama este amigo para a sala que vai abrir. Falso se ele não está aqui.
+    pub fn dial(&mut self, account: &Account, id: &str) -> bool {
+        let key = Self::key(account, id);
+        let is_here = |key: &PublicKey| {
+            self.lives.get(key).is_some_and(|live| live.link.is_some() && live.peer.is_some())
+        };
+        let key = key.filter(is_here);
+        self.dialed = key.map(|key| Dialed {
+            key,
+            at: Instant::now(),
+            is_sent: false,
+            is_ringing: false,
+            has_declined: false,
+        });
+        key.is_some()
+    }
+
+    /// Leva a chamada até ele. `Err` diz por que ela acaba.
+    pub fn follow_dialed(&mut self, room: &Snapshot) -> Result<(), Trouble> {
+        let Some(dialed) = &mut self.dialed else { return Ok(()) };
+        if room.people.iter().any(|person| person.connected) {
+            self.dialed = None;
+            return Ok(());
         }
-        live.add(Line { is_mine: true, text, at: seconds(), is_waiting, number });
+        let line = self.lives.get(&dialed.key).and_then(|live| live.link.as_ref());
+        if let (false, Some(invite), Some((_, line))) = (dialed.is_sent, &room.invite, line) {
+            line.call(invite, &room.room);
+            dialed.is_sent = true;
+        }
+        if dialed.has_declined {
+            self.dialed = None;
+            return Err(Trouble::Declined);
+        }
+        if dialed.at.elapsed() > RINGS {
+            self.call_off();
+            return Err(Trouble::NoAnswer);
+        }
+        Ok(())
+    }
+
+    /// Desisto da chamada: lá, para de tocar.
+    pub fn call_off(&mut self) {
+        let Some(dialed) = self.dialed.take().filter(|it| it.is_sent) else { return };
+        if let Some((_, room)) = self.lives.get(&dialed.key).and_then(|live| live.link.as_ref()) {
+            room.call_off();
+        }
+    }
+
+    pub fn calling(&self, account: &Account, hubs: &Hubs, pictures: &Pictures) -> Option<Calling> {
+        let dialed = self.dialed.as_ref()?;
+        let id = code(dialed.key);
+        let friend = account.settings.friends.iter().find(|friend| friend.code == id)?;
+        let face = self.lives.get(&dialed.key).and_then(|live| live.face.clone());
+        Some(Calling {
+            name: friend.name.clone(),
+            face: face.or_else(|| hubs.face_of(dialed.key, pictures)),
+            is_ringing: dialed.is_ringing,
+        })
     }
 
     /// Pede amizade a quem tem este ID.
@@ -601,9 +846,16 @@ fn recall(account: &Account) -> HashMap<PublicKey, Vec<Line>> {
     let mut all: HashMap<PublicKey, Vec<Line>> = HashMap::new();
     for entry in entries(&account.record()) {
         let Some(key) = partner(&entry, me) else { continue };
-        let What::Said { who, text, .. } = entry.what else { continue };
-        let is_mine = who.key == Some(me);
-        let line = Line { is_mine, text, at: entry.at / 1000, is_waiting: false, number: 0 };
+        let (who, text, file) = match entry.what {
+            What::Said { who, text, .. } => (who, text, None),
+            // O registro nunca tem o conteúdo.
+            What::File { who, name, size, .. } => {
+                let file = of_friend(String::new(), (&name, size), None);
+                (who, String::new(), Some(File { is_gone: true, ..file }))
+            }
+            _ => continue,
+        };
+        let line = Line { file, ..Line::new(who.key == Some(me), text, entry.at / 1000) };
         all.entry(key).or_default().push(line);
     }
     for lines in all.values_mut() {

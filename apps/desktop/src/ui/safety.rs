@@ -442,6 +442,15 @@ mod tests {
     use nekoyobu_i18n::Language;
     use nekoyobu_storage::Record;
 
+    /// Quando os termos mudam, quem usa o celular também os lê de novo.
+    #[test]
+    fn the_phone_asks_for_the_same_terms() {
+        let page = include_str!(
+            "../../../android/app/src/main/java/io/github/gabrielmaierbr/nekoyobu/Terms.kt"
+        );
+        assert!(page.contains(&format!("const val TERMS = {}\n", crate::app::TERMS)));
+    }
+
     /// O prazo aparece nos termos, na política, no LEIA-ME e no programa. Todos precisam dizer o
     /// mesmo que o programa faz.
     #[test]

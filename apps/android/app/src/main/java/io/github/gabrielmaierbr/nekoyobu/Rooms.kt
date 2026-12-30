@@ -26,8 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -123,15 +121,9 @@ private fun Known(place: Place, onOpen: () -> Unit, onKeep: () -> Unit, onDrop: 
         Words(moment(place.last), color = Dark.muted, size = 12, lines = 1)
     }
     val keep = if (place.isSaved) R.string.room_unsave else R.string.room_save
-    Sign(Icons.star, stringResource(keep), if (place.isSaved) Dark.accent else Dark.muted, onKeep)
-    Sign(Icons.trash, stringResource(R.string.room_forget), Dark.muted, onDrop)
+    Mark(Icons.star, stringResource(keep), if (place.isSaved) Dark.accent else Dark.muted, onKeep)
+    Mark(Icons.trash, stringResource(R.string.room_forget), Dark.muted, onDrop)
 }
-
-@Composable
-private fun Sign(icon: ImageVector, label: String, color: Color, onPress: () -> Unit) = Box(
-    Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = onPress),
-    Alignment.Center,
-) { Icon(icon, label, Modifier.size(21.dp), color) }
 
 /** Quem entra em uma ligação direta fica sabendo antes que os outros podem ver o IP. */
 @Composable

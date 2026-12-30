@@ -32,6 +32,8 @@ pub struct Visit {
     is_on: bool,
     saved_as: Option<String>,
     has_pin: bool,
+    /// Uma chamada que fiz a um amigo: sem ele atender, não é uma sala em que estive.
+    pub is_between_two: bool,
 }
 
 impl Account {
@@ -94,7 +96,7 @@ impl App {
         let snapshot = call.snapshot();
         let visit = rooms::Visit {
             is_mine: snapshot.owner == Some(account.key()),
-            was_in: snapshot.is_host || !snapshot.people.is_empty(),
+            was_in: snapshot.is_host && !self.visit.is_between_two || !snapshot.people.is_empty(),
             passing: false,
             leaving,
             now: seconds(),

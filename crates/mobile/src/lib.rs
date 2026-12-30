@@ -7,6 +7,7 @@ mod alerts;
 mod bridge;
 mod call;
 mod circle;
+mod files;
 mod hubs;
 mod pictures;
 mod rooms;
@@ -14,7 +15,9 @@ mod rooms;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
-use nekoyobu_network::{End, Invite, MEETING_POINTS, Network, Phase, STUN, STUN_TOO};
+use nekoyobu_network::{
+    About as RoomAbout, End, Invite, Keeping, MEETING_POINTS, Network, Phase, STUN, STUN_TOO,
+};
 use serde::{Deserialize, Serialize};
 
 use account::Bringing;
@@ -22,10 +25,11 @@ pub use account::{Account, Device, Me};
 pub use alerts::{About, Alert};
 use call::Call;
 use circle::Circle;
-pub use circle::{Line, Ring, Shown as FriendShown, Standing as Bond};
+pub use circle::{Calling, Line, Ring, Shown as FriendShown, Standing as Bond};
+pub use files::{File, Outgoing, Sending};
 use hubs::{Change, Hubs};
 pub use hubs::{
-    File, Group, Kind, Message, Player, Room, Shown as HubShown, Standing, Talk as HubTalk, Talker,
+    Group, Here, Kind, Message, Player, Room, Shown as HubShown, Standing, Talk as HubTalk, Talker,
 };
 use nekoyobu_hub::Sign;
 use pictures::Pictures;
@@ -83,6 +87,40 @@ pub enum Ask {
     /// Escreve no canal aberto.
     Post {
         text: String,
+        #[serde(default)]
+        files: Vec<Outgoing>,
+    },
+    /// Manda de novo os arquivos que não foram, ou desiste deles.
+    Retry {
+        yes: bool,
+    },
+    /// Traz um arquivo da conversa aberta.
+    Take {
+        key: String,
+    },
+    /// Entra em um servidor, pelo endereço ou código dele.
+    Enter {
+        place: String,
+    },
+    /// Sai de um servidor, ou o tira da lista.
+    Quit {
+        hub: usize,
+    },
+    /// Aceita as regras de um servidor.
+    Agree {
+        hub: usize,
+    },
+    /// Posso ver o que é para maiores de 18, neste canal.
+    Grow {
+        hub: usize,
+        channel: i64,
+        #[serde(default)]
+        is_text: bool,
+    },
+    /// Chama um amigo. `room` é o nome da sala que se abre para os dois.
+    Ring {
+        code: String,
+        room: String,
     },
     /// Abre a conversa com o amigo deste ID. Vazio, fecha.
     Talk {
@@ -91,6 +129,8 @@ pub enum Ask {
     /// Escreve na conversa aberta.
     Say {
         text: String,
+        #[serde(default)]
+        files: Vec<Outgoing>,
     },
     /// Pede amizade.
     Befriend {
@@ -173,6 +213,12 @@ pub struct Shown {
     pub elsewhere: Option<String>,
     /// As salas da conta: as salvas, e depois as recentes.
     pub rooms: Vec<Place>,
+    /// O servidor em que acabei de pedir para entrar, até a tela o abrir.
+    pub entered: Option<usize>,
+    /// O canal de voz em que estou.
+    pub here: Option<Here>,
+    /// O amigo que estou chamando.
+    pub calling: Option<Calling>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -215,6 +261,14 @@ pub enum Trouble {
     Expelled,
     /// A conta foi desvinculada deste celular.
     Unlinked,
+    /// Não é o endereço nem o código de um servidor.
+    BadServer,
+    TooBig,
+    TooFast,
+    NotSent,
+    /// O amigo que chamei não quer vir agora, ou não respondeu.
+    Declined,
+    NoAnswer,
     BadId,
     OwnId,
     Already,
@@ -318,9 +372,36 @@ impl App {
                     self.circle.talk(account, &code);
                 }
             }
-            Ask::Say { text } => {
+            Ask::Say { text, files } => {
                 if let Some(account) = &mut self.account {
-                    self.circle.say(account, &text);
+                    self.trouble = self.circle.say(account, &text, files).err();
+                }
+            }
+            Ask::Ring { code, room } => self.ring(&code, &room),
+            Ask::Take { key } => {
+                if key.starts_with(circle::MINE) {
+                    self.circle.take(&mut self.pictures, &key);
+                } else if let Some(account) = &self.account {
+                    self.hubs.take(account, &mut self.pictures, &key);
+                }
+            }
+            Ask::Enter { place } => {
+                if let Some(account) = &mut self.account {
+                    self.trouble = self.hubs.enter(account, &place).err();
+                }
+            }
+            Ask::Quit { hub } => {
+                if let Some(account) = &mut self.account
+                    && self.hubs.quit(account, hub)
+                {
+                    self.hang_up();
+                }
+            }
+            Ask::Agree { hub } => self.hubs.agree(hub),
+            Ask::Grow { hub, channel, is_text } => {
+                let of = if is_text { Sign::Text(channel) } else { Sign::Voice(channel) };
+                if let Some(account) = &mut self.account {
+                    self.hubs.grow(account, hub, of);
                 }
             }
             Ask::Befriend { code } => {
@@ -354,9 +435,14 @@ impl App {
             }
             Ask::Page { hub, text } => self.hubs.open(hub, text),
             Ask::Older => self.hubs.older(),
-            Ask::Post { text } => {
+            Ask::Post { text, files } => {
                 if let Some(account) = &self.account {
-                    self.hubs.say(account, &text);
+                    self.hubs.say(account, &text, files);
+                }
+            }
+            Ask::Retry { yes } => {
+                if let Some(account) = &self.account {
+                    self.hubs.retry(account, yes);
                 }
             }
             Ask::Prove { hub, code } => self.hubs.prove(hub, code),
@@ -379,6 +465,7 @@ impl App {
                 self.remember_room(true);
                 self.visit = rooms::Visit::default();
                 self.hubs.stand();
+                self.circle.call_off();
                 if let Some(call) = self.call.take() {
                     call.leave();
                 }
@@ -391,6 +478,7 @@ impl App {
         self.remember_room(true);
         self.visit = rooms::Visit::default();
         self.hubs.stand();
+        self.circle.call_off();
         if let Some(call) = self.call.take() {
             // A despedida leva um instante, e quem pediu pode ser a tela.
             std::thread::spawn(move || call.leave());
@@ -404,6 +492,36 @@ impl App {
         let is_gone = || self.folder.as_deref().is_some_and(Account::forget);
         if self.account.take().is_some() && !is_gone() {
             self.trouble = Some(Trouble::NotSaved);
+        }
+    }
+
+    /// Abre uma sala só para nós dois, e o chama.
+    fn ring(&mut self, code: &str, room: &str) {
+        self.trouble = None;
+        self.hang_up();
+        let Some(account) = &self.account else { return };
+        if !self.circle.dial(account, code) {
+            self.trouble = Some(Trouble::NoAnswer);
+            return;
+        }
+        let about = RoomAbout { keeping: Keeping::Nobody, ..room.into() };
+        let call = Call::host(about, &account.me.name, self.network());
+        self.enter(false, call);
+        self.visit.is_between_two = true;
+        if self.call.is_none() {
+            self.circle.call_off();
+        }
+    }
+
+    fn follow_ring(&mut self) {
+        let Some(call) = &self.call else { return self.circle.call_off() };
+        let snapshot = call.snapshot();
+        if self.visit.is_between_two && call.follow_company(&snapshot) {
+            self.visit.is_between_two = false;
+        }
+        if let Err(trouble) = self.circle.follow_dialed(&snapshot) {
+            self.hang_up();
+            self.trouble = Some(trouble);
         }
     }
 
@@ -430,6 +548,7 @@ impl App {
             self.hubs.follow(account, &network, &mut self.pictures);
         }
         self.follow_circle(&network);
+        self.follow_ring();
         if self.hubs.is_unlinked || self.circle.is_unlinked {
             self.hang_up();
             self.forget();
@@ -557,6 +676,9 @@ impl App {
                 .unwrap_or_default(),
             lines: self.circle.lines(),
             rooms: account.map(Account::rooms).unwrap_or_default(),
+            entered: self.hubs.entered(),
+            here: account.and_then(|it| self.hubs.here(it, &self.pictures)),
+            calling: account.and_then(|it| self.circle.calling(it, &self.hubs, &self.pictures)),
             rings: account.map(|it| self.circle.rings(it)).unwrap_or_default(),
             ..shown
         }
@@ -740,7 +862,7 @@ mod tests {
         let shown = call(r#"{"do":"join","invite":"x","name":"Lia"}"#);
         assert_eq!(
             shown,
-            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"hubs":[],"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[],"elsewhere":null,"rooms":[]}"#
+            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"hubs":[],"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[],"elsewhere":null,"rooms":[],"entered":null,"here":null,"calling":null}"#
         );
         assert_eq!(call(r#"{"do":"algo novo"}"#), shown);
     }

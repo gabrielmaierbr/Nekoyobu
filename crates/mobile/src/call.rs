@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use nekoyobu_audio::{Engine, Level, Speaker, Speakers, Volume};
 use nekoyobu_hub::Doing;
 use nekoyobu_network::{
-    About, End, Event, Invite, Key, Network, PeerId, PublicKey, Room, Sink, Sinks, Snapshot,
+    About, End, Event, Invite, Keeping, Key, Network, PeerId, PublicKey, Room, Sink, Sinks,
+    Snapshot,
 };
 
 use crate::Face;
@@ -60,6 +61,21 @@ impl Call {
         Self::open(name, |sinks| Room::reopen(key, about, name, (false, false), network, sinks))
     }
 
+    /// Abre uma sala daqui, para chamar um amigo.
+    pub fn host(about: About, name: &str, network: Network) -> Option<Self> {
+        Self::try_open(name, |sinks| Room::host(name, about, (false, false), network, sinks).ok())
+    }
+
+    /// Com a terceira pessoa, ela vira uma sala como as outras: quem a abriu pode reabri-la.
+    pub fn follow_company(&self, snapshot: &Snapshot) -> bool {
+        let count = snapshot.people.iter().filter(|person| person.connected).count();
+        let is_group = snapshot.is_host && count > 1;
+        if is_group {
+            self.room.keep(Keeping::Owner);
+        }
+        is_group
+    }
+
     /// Em um canal de voz. Quem chega primeiro abre a chamada.
     pub fn sit(entry: Entry, name: &str) -> Option<Self> {
         let Entry { key, about, network } = entry;
@@ -67,12 +83,16 @@ impl Call {
     }
 
     fn open(name: &str, enter: impl FnOnce(Sinks) -> Room) -> Option<Self> {
+        Self::try_open(name, |sinks| Some(enter(sinks)))
+    }
+
+    fn try_open(name: &str, enter: impl FnOnce(Sinks) -> Option<Room>) -> Option<Self> {
         let engine = Engine::start(None, None).ok()?;
         // Sem fone, a voz dos outros sai do alto-falante e volta pelo microfone.
         engine.set_cleaning(true, true);
         let voices = Voices::default();
         let sinks = sinks(engine.speakers(), voices.clone());
-        let room = enter(sinks);
+        let room = enter(sinks)?;
         let media = room.media();
         engine.send_to(move |at, packet| media.voice(at, packet));
         engine.set_sending(true);

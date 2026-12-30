@@ -52,9 +52,9 @@ import kotlinx.coroutines.withContext
 fun Top(
     title: String,
     onBack: () -> Unit,
-    onMore: (() -> Unit)? = null,
     about: @Composable () -> Unit = {},
     face: (@Composable () -> Unit)? = null,
+    marks: @Composable () -> Unit = {},
 ) = Column {
     Row(
         Modifier.fillMaxWidth().height(58.dp),
@@ -71,11 +71,7 @@ fun Top(
             Words(title, size = if (face == null) 18 else 17, weight = FontWeight.Bold, lines = 1)
             about()
         }
-        if (onMore != null) {
-            Box(Modifier.size(58.dp).clickable(role = Role.Button, onClick = onMore), Alignment.Center) {
-                Icon(Icons.trash, stringResource(R.string.unfriend), Modifier.size(20.dp), Dark.muted)
-            }
-        }
+        marks()
     }
     Line()
 }

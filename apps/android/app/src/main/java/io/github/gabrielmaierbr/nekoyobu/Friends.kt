@@ -169,39 +169,39 @@ fun Talk(
     friend: Friend,
     index: Int,
     lines: List<Said>,
-    onSay: (String) -> Unit,
+    trouble: String?,
+    onSay: (String, List<Picked>) -> Unit,
+    onTake: (String) -> Unit,
+    onCall: () -> Unit,
     onRemove: () -> Unit,
     onBack: () -> Unit,
 ) {
-    var typed by rememberSaveable(friend.code) { mutableStateOf("") }
+    var seen by rememberSaveable { mutableStateOf<String?>(null) }
     var removes by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().imePadding()) {
         Top(
             friend.name,
             onBack,
-            onMore = { removes = true },
             about = { Words(standing(friend), size = 13, color = moodColor(friend.mood), lines = 1) },
-        ) { Face(friend, index, 38.dp) }
+            face = { Face(friend, index, 38.dp) },
+        ) {
+            if (friend.mood != null) Mark(Icons.phone, stringResource(R.string.call), Dark.success, onCall)
+            Mark(Icons.trash, stringResource(R.string.unfriend), Dark.muted) { removes = true }
+        }
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(14.dp),
             reverseLayout = true,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            items(lines.asReversed()) { Bubble(it) }
+            items(lines.asReversed()) { line -> Bubble(line, onTake) { seen = it.key } }
         }
         Line()
-        Row(
-            Modifier.fillMaxWidth().background(Dark.subtle).padding(10.dp),
-            Arrangement.spacedBy(9.dp),
-        ) {
-            Box(Modifier.weight(1f)) { Field(stringResource(R.string.write), typed) { typed = it } }
-            Tool(Icons.send, stringResource(R.string.send), Modifier.size(50.dp), Kind.Main) {
-                if (typed.isNotBlank()) onSay(typed)
-                typed = ""
-            }
-        }
+        if (trouble != null) Words(trouble, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Dark.danger, size = 14)
+        // Um arquivo vai direto de um para o outro: só com os dois aqui.
+        Writer(friend.code, friend.mood != null, 0, isSending = false, onSay)
     }
+    lines.firstNotNullOfOrNull { line -> line.file?.takeIf { it.key == seen } }?.let { Viewer(it, onTake) { seen = null } }
     if (removes) {
         AlertDialog(
             onDismissRequest = { removes = false },
@@ -215,9 +215,20 @@ fun Talk(
 }
 
 @Composable
-private fun Bubble(line: Said) {
+private fun Bubble(line: Said, onTake: (String) -> Unit, onSee: (Attachment) -> Unit) {
     val at = moment(line.at)
     Box(Modifier.fillMaxWidth(), if (line.isMine) Alignment.CenterEnd else Alignment.CenterStart) {
+        if (line.file != null) {
+            Column(
+                Modifier.widthIn(max = 300.dp),
+                Arrangement.spacedBy(2.dp),
+                if (line.isMine) Alignment.End else Alignment.Start,
+            ) {
+                Attached(line.file, line.isMine, onTake, onSee)
+                Words(at, color = Dark.muted, size = 11)
+            }
+            return@Box
+        }
         Column(
             Modifier.widthIn(max = 300.dp)
                 .background(if (line.isMine) Dark.accent.copy(alpha = .2f) else Dark.elevated, RoundedCornerShape(12.dp))

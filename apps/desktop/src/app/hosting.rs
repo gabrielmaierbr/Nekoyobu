@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::{fs, thread};
 
+pub use nekoyobu_core::same_servers::read_place;
 use nekoyobu_hub::{Address, Phase, Setup};
 use nekoyobu_network::{
     Admission, Gate, Identity, Look, Network, PublicKey, Tunnel, Way, clean_file_name, clean_name,
@@ -156,11 +157,6 @@ pub enum Broken {
 /// O código deste servidor, para quem o hospeda dar aos outros.
 pub fn code_of(saved: &SavedServer) -> Option<String> {
     saved.key.parse().ok().map(code)
-}
-
-/// O endereço ou o código, como o programa os guarda.
-pub fn read_place(text: &str) -> Option<String> {
-    read_code(text).or_else(|| Some(text.parse::<Address>().ok()?.to_string()))
 }
 
 /// A porta, só deste computador, em que um servidor daqui atende. Sempre a mesma para cada um, para

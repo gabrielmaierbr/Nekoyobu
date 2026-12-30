@@ -35,7 +35,7 @@ use crate::ui::call::Side;
 use crate::ui::chat::FIELD;
 use crate::ui::files::size;
 use crate::ui::glow;
-use crate::ui::hubs::{COUNTS, SMALLS, carries_live, has_previews, version};
+use crate::ui::hubs::{COUNTS, carries_live, has_previews, version};
 use crate::ui::widgets::shorten;
 use crate::{journal, mention};
 use nekoyobu_server::copy_data;
@@ -2061,7 +2061,7 @@ impl App {
         live.sending = Some(progress.clone());
         let going = files.clone();
         let made = live.shelf.made.clone();
-        let knows_small = version(&live.state.running) >= SMALLS;
+        let knows_small = version(&live.state.running) >= Smalls::SINCE;
         in_background(move || {
             let count = going.len();
             let sent = going.iter().enumerate().map(|(at, file)| {
@@ -2548,7 +2548,7 @@ mod tests {
         until([&mut ana, &mut leo], "abrir o canal", |_, _| {
             sees(&|it| it.talk.as_ref().is_some_and(|talk| talk.is_ready && talk.can_write))
         });
-        tap(Tap::Post { text: "do **celular**".into() });
+        tap(Tap::Post { text: "do **celular**".into(), files: Vec::new() });
         press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
         until([&mut ana, &mut leo], "chegar a Ana", |ana, _| {
             tap(Tap::Look);
@@ -4788,6 +4788,173 @@ mod tests {
         });
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Bia só tem o celular: entra no servidor de Ana com o convite, aceita as regras, manda e recebe arquivos,
+    /// conversa no canal de voz, confirma a idade e sai.
+    #[test]
+    fn the_phone_enters_a_new_server_and_trades_files() {
+        use nekoyobu_mobile::{App as Phone, Ask as Tap, Outgoing, Shown, Standing, Trouble};
+        use nekoyobu_storage::Store;
+        nekoyobu_audio::silence();
+        let folder = std::env::temp_dir().join(format!("turma-novo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("sai")).unwrap();
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        let owner = ana.identity.as_ref().map(|it| it.key());
+        let setup = Setup::new("Toca", owner).unwrap();
+        let setup = Setup { port: 0, home: Some(false), ..setup };
+        let server = Server::start(&folder, &setup, &[Ipv4Addr::LOCALHOST.into()]).unwrap();
+        let address = format!("127.0.0.1:{}", server.address.port());
+        ana.computers.begin(ana.seed.unwrap());
+        press(&mut ana, HubMessage::Address(address.clone()));
+        press(&mut ana, HubMessage::Enter);
+        until([&mut ana, &mut leo], "abrir", |ana, _| ana.hubs.lives[0].state.voices.len() == 1);
+        let text = ana.hubs.lives[0].state.channels[0].id;
+        let talk = ana.hubs.lives[0].state.voices[0].talk.as_ref().unwrap().id;
+        ana.hubs.lives[0].ask(Ask::Order { text: "Sem spam".into(), fresh: 0 });
+        ana.hubs.lives[0].ask(Ask::Invite { hours: None, uses: None, grade: None });
+        until([&mut ana, &mut leo], "o convite", |ana, _| {
+            ana.hubs.lives[0].state.invites.len() == 1
+        });
+        let code = ana.hubs.lives[0].state.invites[0].code.clone();
+
+        let place = folder.join("celular");
+        let store = Store::at(&place);
+        store.adopt(&PublicKey([9; 32]).to_string()).unwrap();
+        let mut settings = nekoyobu_storage::Settings::default();
+        settings.interface.nickname = "Bia".into();
+        store.save(&settings).unwrap();
+        let phone = std::cell::RefCell::new(Phone::at(leo.servers[0].clone()));
+        let tap = |tap: Tap| phone.borrow_mut().answer(tap);
+        let sees = |done: &dyn Fn(&Shown) -> bool| done(&tap(Tap::Look));
+        tap(Tap::Open { folder: place.to_str().unwrap().to_owned() });
+        let shown = tap(Tap::Enter { place: "o servidor da Ana".into() });
+        assert!(shown.trouble == Some(Trouble::BadServer) && shown.hubs.is_empty());
+        // Sem o convite, espera. Com ele, entra, sem repetir o servidor na lista.
+        let shown = tap(Tap::Enter { place: address.clone() });
+        assert_eq!((shown.trouble, shown.entered, shown.hubs.len()), (None, Some(0), 1));
+        let shown = tap(Tap::Page { hub: Some(0), text: None });
+        assert_eq!(shown.entered, None);
+        until([&mut ana, &mut leo], "esperar", |_, _| {
+            sees(&|it| it.hubs[0].standing == Standing::Waiting)
+        });
+        let shown = tap(Tap::Enter { place: format!(" {address}#{code} ") });
+        assert_eq!(shown.hubs.len(), 1);
+        until([&mut ana, &mut leo], "as regras", |_, _| {
+            sees(&|it| {
+                let hub = &it.hubs[0];
+                hub.standing == Standing::Open && hub.order.as_deref() == Some("Sem spam")
+            })
+        });
+        tap(Tap::Agree { hub: 0 });
+        until([&mut ana, &mut leo], "aceitas", |_, _| sees(&|it| it.hubs[0].order.is_none()));
+
+        // Uma imagem com a versão leve e um arquivo, na mesma mensagem.
+        tap(Tap::Page { hub: Some(0), text: Some(text) });
+        until([&mut ana, &mut leo], "a conversa", |_, _| {
+            sees(&|it| it.talk.as_ref().is_some_and(|it| it.is_ready && it.can_write))
+        });
+        let write = |name: &str, data: &[u8]| {
+            let path = folder.join("sai").join(name);
+            std::fs::write(&path, data).unwrap();
+            path
+        };
+        let (big, leve) = (vec![7; 700_000], vec![8; 5_000]);
+        let picture = write("praia.jpg", &big);
+        let small = Some(write("praia.jpg.leve", &leve));
+        let map = write("mapa.zip", b"mapa");
+        let gone = write("vazio.txt", b"");
+        let files = vec![Outgoing { path: gone, small: None }];
+        let shown = tap(Tap::Post { text: String::new(), files });
+        assert!(shown.hubs[0].trouble == Some(Trouble::TooBig));
+        let files = vec![
+            Outgoing { path: picture.clone(), small },
+            Outgoing { path: map.clone(), small: None },
+        ];
+        let shown = tap(Tap::Post { text: "olha".into(), files });
+        assert_eq!(shown.talk.unwrap().sending.unwrap().count, 2);
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        until([&mut ana, &mut leo], "chegar a Ana", |ana, _| {
+            tap(Tap::Look);
+            texts(ana) == ["olha"]
+        });
+        let post = ana.hubs.lives[0].state.pages[&text].all[0].post.clone();
+        let names: Vec<_> = post.files.iter().map(|it| (&*it.name, it.size)).collect();
+        assert_eq!(names, [("praia.jpg", 700_000), ("mapa.zip", 4)]);
+        assert_eq!(post.small.unwrap().all, [nekoyobu_hub::sha256(&leve), String::new()]);
+        until([&mut ana, &mut leo], "a leve no celular", |_, _| {
+            sees(&|it| {
+                let talk = it.talk.as_ref().unwrap();
+                talk.sending.is_none() && talk.messages[0].files[0].picture.is_some()
+            })
+        });
+        assert!(!picture.exists() && !map.exists(), "as cópias ficaram");
+
+        // Um de Ana, que só vem quando Bia pede.
+        let from_ana = write("receita.pdf", &vec![3; 400_000]);
+        let (key, me) = (ana.hubs.lives[0].state.key.unwrap(), ana.my_key().unwrap());
+        let at = address.parse().unwrap();
+        let sent = upload((&at, &me, key), &from_ana, "receita.pdf".into(), |_| true).unwrap();
+        assert!(ana.say_in_hub(key, text, String::new(), vec![sent]).is_some());
+        until([&mut ana, &mut leo], "o de Ana", |_, _| {
+            sees(&|it| it.talk.as_ref().is_some_and(|it| it.messages.len() == 2))
+        });
+        let file = tap(Tap::Look).talk.unwrap().messages[1].files[0].clone();
+        assert!(file.path.is_none() && file.percent.is_none() && file.name == "receita.pdf");
+        tap(Tap::Take { key: file.key });
+        let mut path = None;
+        until([&mut ana, &mut leo], "trazer", |_, _| {
+            path = tap(Tap::Look).talk.unwrap().messages[1].files[0].path.clone();
+            path.is_some()
+        });
+        assert_eq!(std::fs::read(path.unwrap()).unwrap(), vec![3; 400_000]);
+
+        // A conversa do canal de voz, por ler na lista e lida ao abrir.
+        press(&mut ana, HubMessage::OpenChannel(0, talk));
+        say(&mut ana, "na voz");
+        let voice_of = |it: &Shown| {
+            let mut all = it.hubs[0].groups.iter().flat_map(|group| &group.rooms);
+            all.find(|room| room.talk == Some(talk)).cloned().unwrap()
+        };
+        until([&mut ana, &mut leo], "por ler", |_, _| sees(&|it| voice_of(it).unread == 1));
+        let voice = voice_of(&tap(Tap::Look)).id;
+        tap(Tap::Sit { hub: 0, channel: voice, muted: true, deafened: false });
+        let here = tap(Tap::Look).here.unwrap();
+        assert_eq!((here.hub, here.talk, here.unread), (0, Some(talk), 1));
+        tap(Tap::Page { hub: Some(0), text: Some(talk) });
+        until([&mut ana, &mut leo], "lida", |_, _| {
+            sees(&|it| {
+                it.here.as_ref().is_some_and(|it| it.unread == 0)
+                    && it.talk.as_ref().is_some_and(|it| it.messages.len() == 1)
+            })
+        });
+        tap(Tap::Post { text: "ouvi".into(), files: Vec::new() });
+        until([&mut ana, &mut leo], "a resposta", |ana, _| {
+            tap(Tap::Look);
+            texts(ana) == ["na voz", "ouvi"]
+        });
+        tap(Tap::Leave);
+
+        // O que é para maiores só aparece depois de dizer que pode ver.
+        tap(Tap::Page { hub: Some(0), text: Some(text) });
+        ana.hubs.lives[0].ask(Ask::Adult { of: Sign::Text(text), on: true });
+        until([&mut ana, &mut leo], "perguntar", |_, _| {
+            sees(&|it| it.talk.as_ref().is_some_and(|it| it.asks_age && it.messages.is_empty()))
+        });
+        let shown = tap(Tap::Grow { hub: 0, channel: text, is_text: true });
+        let shown = shown.talk.unwrap();
+        assert!(!shown.asks_age && shown.messages.len() == 2);
+
+        let shown = tap(Tap::Quit { hub: 0 });
+        assert!(shown.hubs.is_empty() && shown.talk.is_none());
+        until([&mut ana, &mut leo], "Bia sair", |ana, _| {
+            tap(Tap::Look);
+            ana.hubs.lives[0].state.members.len() == 1
+        });
+        assert!(Store::at(&place).load().servers.is_empty());
+        drop((phone, ana, leo, server));
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     /// Leo confirma uma vez o que Ana marcou como +18. Ela, que marcou, não precisa.

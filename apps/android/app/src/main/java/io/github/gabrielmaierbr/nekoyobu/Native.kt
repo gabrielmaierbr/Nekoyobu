@@ -51,13 +51,39 @@ object Native {
     /** As mensagens antes das que já vieram. */
     fun older() = ask("older")
 
+    private fun list(files: List<Picked>) = JSONArray().apply {
+        for (file in files) put(JSONObject().put("path", file.path).put("small", file.small ?: JSONObject.NULL))
+    }
+
     /** Escreve no canal de texto aberto. */
-    fun post(text: String) = ask("post") { put("text", text) }
+    fun post(text: String, files: List<Picked>) = ask("post") { put("text", text).put("files", list(files)) }
+
+    /** Manda de novo os arquivos que não foram, ou desiste deles. */
+    fun retry(yes: Boolean) = ask("retry") { put("yes", yes) }
+
+    /** Traz um arquivo da conversa aberta. */
+    fun take(key: String) = ask("take") { put("key", key) }
+
+    /** Entra em um servidor, pelo endereço ou código dele. */
+    fun enter(place: String) = ask("enter") { put("place", place) }
+
+    fun quit(hub: Int) = ask("quit") { put("hub", hub) }
+
+    /** Aceita as regras de um servidor. */
+    fun agree(hub: Int) = ask("agree") { put("hub", hub) }
+
+    /** Tenho 18 anos ou mais: posso ver este canal. */
+    fun grow(hub: Int, channel: Long, isText: Boolean) = ask("grow") {
+        put("hub", hub).put("channel", channel).put("is_text", isText)
+    }
+
+    /** Chama um amigo, para uma sala com este nome. */
+    fun ring(code: String, room: String) = ask("ring") { put("code", code).put("room", room) }
 
     /** Abre a conversa com este amigo. Vazio, fecha. */
     fun talk(code: String) = ask("talk") { put("code", code) }
 
-    fun say(text: String) = ask("say") { put("text", text) }
+    fun say(text: String, files: List<Picked>) = ask("say") { put("text", text).put("files", list(files)) }
 
     fun befriend(code: String) = ask("befriend") { put("code", code) }
 
@@ -136,14 +162,36 @@ data class Room(
     val unread: Int,
     val player: Player?,
     val people: List<Talker>,
+    /** A conversa de um canal de voz. */
+    val talk: Long?,
     val isLocked: Boolean,
+    val asksAge: Boolean,
     val isHere: Boolean,
 )
 
 /** Uma categoria, ou os canais soltos de um tipo. */
 data class Group(val name: String?, val isText: Boolean, val rooms: List<Room>)
 
-data class Attachment(val name: String, val size: Long, val isPicture: Boolean, val picture: String?)
+/** Um arquivo de uma conversa. `path`: onde está, inteiro. `percent`: quanto já foi, ou veio. */
+data class Attachment(
+    val key: String,
+    val name: String,
+    val size: Long,
+    val isPicture: Boolean,
+    val picture: String?,
+    val path: String?,
+    val percent: Int?,
+    val isGone: Boolean,
+)
+
+/** Arquivos a caminho de um canal. */
+data class Sending(val text: String, val count: Int, val percent: Int, val hasFailed: Boolean)
+
+/** O canal de voz em que estou. */
+data class Here(val hub: Int, val talk: Long?, val unread: Int)
+
+/** O amigo que estou chamando. */
+data class Calling(val name: String, val face: String?, val isRinging: Boolean)
 
 data class Message(
     val id: Long,
@@ -163,6 +211,10 @@ data class TextTalk(
     val canWrite: Boolean,
     val isReady: Boolean,
     val hasMore: Boolean,
+    val asksAge: Boolean,
+    /** O maior arquivo que o servidor aceita. Zero, não disse. */
+    val most: Long,
+    val sending: Sending?,
 )
 
 data class Hub(
@@ -174,6 +226,9 @@ data class Hub(
     val unread: Int,
     val isDirect: Boolean,
     val groups: List<Group>,
+    /** As regras, enquanto não as aceito. */
+    val order: String?,
+    val isMine: Boolean,
     val trouble: String?,
 ) {
     val isOpen get() = standing == "open"
@@ -182,6 +237,8 @@ data class Hub(
 private fun <T> JSONArray.each(read: (JSONObject) -> T) = List(length()) { read(getJSONObject(it)) }
 
 private fun JSONObject.word(name: String) = if (isNull(name)) null else getString(name)
+
+private fun JSONObject.number(name: String) = if (isNull(name)) null else getLong(name)
 
 private fun readHub(it: JSONObject) = Hub(
     name = it.getString("name"),
@@ -216,13 +273,28 @@ private fun readHub(it: JSONObject) = Hub(
                             onPhone = one.getBoolean("on_phone"),
                         )
                     },
+                    talk = room.number("talk"),
                     isLocked = room.getBoolean("is_locked"),
+                    asksAge = room.getBoolean("asks_age"),
                     isHere = room.getBoolean("is_here"),
                 )
             },
         )
     },
+    order = it.word("order"),
+    isMine = it.getBoolean("is_mine"),
     trouble = it.word("trouble"),
+)
+
+private fun readFile(it: JSONObject) = Attachment(
+    key = it.getString("key"),
+    name = it.getString("name"),
+    size = it.getLong("size"),
+    isPicture = it.getBoolean("is_picture"),
+    picture = it.word("picture"),
+    path = it.word("path"),
+    percent = it.number("percent")?.toInt(),
+    isGone = it.getBoolean("is_gone"),
 )
 
 private fun readTalk(it: JSONObject) = TextTalk(
@@ -235,20 +307,18 @@ private fun readTalk(it: JSONObject) = TextTalk(
             isMine = one.getBoolean("is_mine"),
             text = one.getString("text"),
             at = one.getLong("at"),
-            files = one.getJSONArray("files").each { file ->
-                Attachment(
-                    name = file.getString("name"),
-                    size = file.getLong("size"),
-                    isPicture = file.getBoolean("is_picture"),
-                    picture = file.word("picture"),
-                )
-            },
+            files = one.getJSONArray("files").each(::readFile),
             isWaiting = one.getBoolean("is_waiting"),
         )
     },
     canWrite = it.getBoolean("can_write"),
     isReady = it.getBoolean("is_ready"),
     hasMore = it.getBoolean("has_more"),
+    asksAge = it.getBoolean("asks_age"),
+    most = it.getLong("most"),
+    sending = it.optJSONObject("sending")?.let { one ->
+        Sending(one.getString("text"), one.getInt("count"), one.getInt("percent"), one.getBoolean("has_failed"))
+    },
 )
 
 /** O que há por ler. `stamp` muda a cada mensagem nova. */
@@ -292,7 +362,7 @@ data class Friend(
 )
 
 /** Uma mensagem. `at` em segundos desde 1970. */
-data class Said(val isMine: Boolean, val text: String, val at: Long, val isWaiting: Boolean)
+data class Said(val isMine: Boolean, val text: String, val at: Long, val isWaiting: Boolean, val file: Attachment?)
 
 /** Uma sala em que já estive. */
 data class Place(
@@ -336,6 +406,10 @@ data class Shown(
     val elsewhere: String? = null,
     /** As salvas, e depois as recentes. */
     val rooms: List<Place> = emptyList(),
+    /** O servidor em que acabei de pedir para entrar. */
+    val entered: Int? = null,
+    val here: Here? = null,
+    val calling: Calling? = null,
 ) {
     val isHome get() = stage == "home"
 
@@ -399,6 +473,7 @@ data class Shown(
                         text = one.getString("text"),
                         at = one.getLong("at"),
                         isWaiting = one.getBoolean("is_waiting"),
+                        file = one.optJSONObject("file")?.let(::readFile),
                     )
                 },
                 rings = it.getJSONArray("rings").each { one ->
@@ -407,6 +482,13 @@ data class Shown(
                 alerts = it.getJSONArray("alerts").each(::readAlert),
                 elsewhere = it.word("elsewhere"),
                 rooms = it.getJSONArray("rooms").each(::readPlace),
+                entered = it.number("entered")?.toInt(),
+                here = it.optJSONObject("here")?.let { one ->
+                    Here(one.getInt("hub"), one.number("talk"), one.getInt("unread"))
+                },
+                calling = it.optJSONObject("calling")?.let { one ->
+                    Calling(one.getString("name"), one.word("face"), one.getBoolean("is_ringing"))
+                },
             )
         }
     }

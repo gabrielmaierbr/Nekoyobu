@@ -10,6 +10,8 @@ use nekoyobu_core::shelf::Shelf;
 use nekoyobu_hub::{Address, Key, fetch, sha256};
 use nekoyobu_network::PublicKey;
 
+use crate::files::Drawer;
+
 /// Imagens pedidas ao mesmo tempo.
 const AT_ONCE: usize = 4;
 /// Espera para pedir de novo a que não veio.
@@ -41,6 +43,8 @@ pub struct Pictures {
     arrived: Arc<Mutex<Vec<String>>>,
     working: Arc<AtomicUsize>,
     known: Vec<(Arc<[u8]>, String)>,
+    /// E os arquivos das conversas.
+    pub files: Drawer,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -49,7 +53,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Pictures {
     pub fn at(folder: &Path) -> Self {
-        Self { shelf: Some(Shelf::new(folder)), ..Self::default() }
+        Self { shelf: Some(Shelf::new(folder)), files: Drawer::at(folder), ..Self::default() }
     }
 
     /// O resumo, se a imagem já pode ser mostrada.
