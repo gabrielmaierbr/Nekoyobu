@@ -2266,6 +2266,57 @@ fn minimizing_waits_for_the_mouse_and_floating_has_a_name() {
     assert!(matches!(sent[..], [Message::PlaceCall(CallPlace::Small)]), "{sent:?}");
 }
 
+/// Parar de compartilhar fica ao lado de Compartilhando, só enquanto se transmite. Onde o nome não cabe,
+/// fica o ícone.
+#[test]
+fn sharing_stops_with_one_click() {
+    let snapshot = room(2);
+    let stops = |sent: &[Message]| {
+        sent.iter().filter(|it| matches!(it, Message::Share(ShareMessage::Stop))).count()
+    };
+    for language in Language::ALL {
+        let t = language.texts();
+        let view =
+            |sharing| CallView { sharing, server: Some(0), ..call(t, &snapshot, &[]) }.view();
+        for size in [SMALLEST, USUAL, WIDE] {
+            assert_eq!(stops(&keyboard::sent_by(view(None), size)), 0, "{size:?}");
+            assert_eq!(stops(&keyboard::sent_by(view(Some(Some(false))), size)), 1, "{size:?}");
+        }
+        assert_eq!(stops(&click(view(Some(None)), WIDE, t.share.stop)), 1);
+        assert!(simulate(view(None), WIDE).find(t.share.stop).is_err());
+    }
+}
+
+/// Como `photos`, com o mouse em um servidor da coluna.
+#[test]
+#[ignore = "grava imagens em target/telas"]
+fn photo_of_who_is_talking_in_a_server() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+    let pt = Language::PortugueseBrazil.texts();
+    let (servers, mut hubs) = hub(nekoyobu_hub::Role::Owner);
+    for (name, count) in [("coluna-voz", 2), ("coluna-voz-cheia", 7), ("coluna-sem-voz", 0)] {
+        let state = &mut hubs.lives[0].state;
+        while state.members.len() < 7 {
+            let mut one = state.members[1].clone();
+            one.key = PublicKey([90 + u8::try_from(state.members.len()).unwrap(); 32]);
+            one.name = ["Ana", "Rui", "Zé", "Lia"][state.members.len() % 4].into();
+            state.members.push(one);
+        }
+        let all: Vec<_> = state.members.iter().map(|it| it.key).take(count).collect();
+        state.voices.iter_mut().for_each(|voice| voice.people.clear());
+        state.voices[0].people = all;
+        let view = hub_view(pt, &servers, &hubs).view(HubPage::Talk(0));
+        let mut screen = simulate(view, USUAL);
+        let at = iced::Point::new(48.0, 105.0);
+        screen.point_at(at);
+        let _ =
+            screen.simulate([iced::Event::Mouse(iced::mouse::Event::CursorMoved { position: at })]);
+        let _ = std::fs::remove_file(folder.join(format!("{name}-wgpu.png")));
+        let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
+        assert!(shot.matches_image(folder.join(name)).unwrap());
+    }
+}
+
 /// Como `photos`, com o mouse na chamada e fora dela.
 #[test]
 #[ignore = "grava imagens em target/telas"]

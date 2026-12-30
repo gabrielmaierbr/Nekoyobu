@@ -26,6 +26,8 @@ pub enum Side {
     Above,
     /// Para o que fica no topo da janela: em cima não há lugar, e a dica cobriria o botão.
     Below,
+    /// À direita, para o que está em uma coluna: embaixo, cobriria o próximo.
+    Beside,
 }
 
 pub fn hint<'a, Message: 'a>(
@@ -35,6 +37,15 @@ pub fn hint<'a, Message: 'a>(
 ) -> Element<'a, Message> {
     let words = text(why).size(12).into();
     Element::new(Hint { content: content.into(), words, side })
+}
+
+/// Uma dica com mais do que palavras. Ela se abre, em vez de clarear: fotos não ficam meio transparentes.
+pub fn rich<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+    inside: impl Into<Element<'a, Message>>,
+    side: Side,
+) -> Element<'a, Message> {
+    Element::new(Hint { content: content.into(), words: inside.into(), side })
 }
 
 struct Hint<'a, Message> {
@@ -339,6 +350,18 @@ impl<Message> overlay::Overlay<Message, Theme, Renderer> for Note<'_, '_, Messag
     ) {
         let Some(words) = layout.children().next() else { return };
         let (bounds, c, shown) = (layout.bounds(), theme::colors(theme), self.shown);
+        if self.side == Side::Beside {
+            let seen = Rectangle { width: bounds.width * shown, ..bounds };
+            renderer.with_layer(seen, |renderer| {
+                let border = iced::border::rounded(theme::RADIUS).width(theme::EDGE).color(c.edge);
+                let quad = renderer::Quad { bounds, border, ..renderer::Quad::default() };
+                renderer.fill_quad(quad, c.surface);
+                let (child, style) =
+                    (self.words.as_widget(), renderer::Style { text_color: c.text });
+                child.draw(self.tree, renderer, theme, &style, words, cursor, &bounds);
+            });
+            return;
+        }
         let away = if self.side == Side::Below { -SLIDE } else { SLIDE };
         // Nasce junto do que explica e se afasta até o lugar.
         renderer.with_translation(Vector::new(0.0, away * (1.0 - shown)), |renderer| {
@@ -357,13 +380,18 @@ impl<Message> overlay::Overlay<Message, Theme, Renderer> for Note<'_, '_, Messag
 /// No meio do que ela explica, sem sair da janela. Cortado pela rolagem, a dica fica dentro do que se vê:
 /// fora dele, ela cobriria os botões que vêm depois da lista.
 fn place(size: Size, (target, seen): (Rectangle, Rectangle), side: Side, window: Size) -> Point {
+    if side == Side::Beside {
+        let y = (target.center_y() - size.height / 2.0).min(window.height - size.height - GAP);
+        let x = (target.x + target.width + GAP).min(window.width - size.width - GAP);
+        return Point::new(x.max(GAP).round(), y.max(GAP).round());
+    }
     let x = (target.center_x() - size.width / 2.0).min(window.width - size.width - GAP).max(GAP);
     let (above, below) = (target.y - GAP - size.height, target.y + target.height + GAP);
     let fits_below = below + size.height <= window.height;
     let has_room = seen.height >= size.height + 2.0 * GAP;
     let is_cut = match side {
         Side::Above => seen.y > target.y + 1.0,
-        Side::Below => seen.y + seen.height < target.y + target.height - 1.0,
+        _ => seen.y + seen.height < target.y + target.height - 1.0,
     };
     let y = match side {
         Side::Above if is_cut && has_room => seen.y + GAP,
@@ -371,7 +399,7 @@ fn place(size: Size, (target, seen): (Rectangle, Rectangle), side: Side, window:
         Side::Above if above < 0.0 && fits_below => below,
         Side::Below if (is_cut || !fits_below) && above >= 0.0 => above,
         Side::Above => above,
-        Side::Below => below,
+        _ => below,
     };
     Point::new(x.round(), y.round())
 }
@@ -390,6 +418,8 @@ mod tests {
         // Nos cantos, encosta na borda. Sem lugar em cima, vai para baixo.
         assert_eq!(place(size, whole(760.0, 4.0), Side::Above, window), Point::new(592.0, 44.0));
         assert_eq!(place(size, whole(0.0, 564.0), Side::Below, window), Point::new(8.0, 516.0));
+        assert_eq!(place(size, whole(0.0, 300.0), Side::Beside, window), Point::new(40.0, 296.0));
+        assert_eq!(place(size, whole(0.0, 590.0), Side::Beside, window), Point::new(40.0, 552.0));
     }
 
     /// A imagem de um link, com a metade de baixo atrás do campo de mensagem.

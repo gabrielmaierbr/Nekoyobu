@@ -457,21 +457,60 @@ impl<'a> Home<'a> {
     }
 
     /// Só os ícones: na janela estreita, e ao lado dos canais.
+    /// O nome de um servidor e, embaixo, quem está na voz dele agora.
+    fn about(self, index: usize, saved: &SavedServer) -> Element<'a, Message> {
+        const FACE: f32 = 24.0;
+        const STEP: f32 = 18.0;
+        const MOST: usize = 5;
+        let name = text(shorten(&saved.name, 28)).size(13).font(fonts::SEMIBOLD);
+        let live = self.hubs.lives.get(index).filter(|live| live.state.phase == Phase::Open);
+        let members = live.map_or(&[][..], |live| &live.state.members);
+        let talking = live.into_iter().flat_map(|live| &live.state.voices);
+        let talking: Vec<_> = talking
+            .flat_map(|voice| &voice.people)
+            .filter_map(|key| members.iter().enumerate().find(|(_, member)| member.key == *key))
+            .collect();
+        if talking.is_empty() {
+            return name.into();
+        }
+        let count = talking.len();
+        let shown = if count > MOST { MOST - 1 } else { count };
+        // Umas por cima das outras, com um contorno do fundo entre elas.
+        let faces = (0_u16..).zip(talking.into_iter().take(shown)).map(|(at, (index, member))| {
+            let photo = self.portraits.of_member(member.key);
+            let face = avatar(&member.name, index + 1, FACE, Voice::Quiet, photo);
+            let face = container(face).padding(2).style(|theme| container::Style {
+                border: iced::border::rounded(theme::RADIUS + 2.0),
+                ..container::background(theme::colors(theme).surface)
+            });
+            container(face).padding(Padding::ZERO.left(f32::from(at) * STEP)).into()
+        });
+        // A pilha tem o tamanho da primeira: um vão com o de todas vem antes.
+        #[allow(clippy::cast_precision_loss)] // Cinco, no máximo.
+        let wide = FACE + 4.0 + (shown - 1) as f32 * STEP;
+        let faces = std::iter::once(space().width(wide).height(FACE + 4.0).into()).chain(faces);
+        let faces = iced::widget::stack(faces);
+        let more = (count > shown).then(|| text(format!("+{}", count - shown)).size(12));
+        let sound = super::icons::icon(Icon::Sound, 16.0, |c| c.success);
+        let line = row![sound, faces].push(more).spacing(6).align_y(Center);
+        column![name, line].spacing(6).into()
+    }
+
     pub fn rail(self, shown: Option<usize>) -> Element<'a, Message> {
         let center = |content: Element<'a, Message>| container(content).center_x(Fill);
-        let tile = |face: Element<'a, Message>, is_shown, name: String, press: Option<Message>| {
+        let tile = |face: Element<'a, Message>, is_shown, about, press: Option<Message>| {
             let tile = button(iced::widget::center(face))
                 .kind(if is_shown { Kind::Selected } else { Kind::Quiet })
                 .padding(0)
                 .width(LARGE + 8.0)
                 .height(LARGE + 8.0)
                 .on_press_maybe(press);
-            hint::hint(tile, name, hint::Side::Below)
+            hint::rich(tile, about, hint::Side::Beside)
         };
         let all = self.servers.iter().enumerate().map(|(index, saved)| {
             let face = self.server_face(index, saved, LARGE);
             let press = Some(go(Some(Self::page_of(index, saved))));
-            let view = tile(face, shown == Some(index), shorten(&saved.name, 40), press);
+            let view = tile(face, shown == Some(index), self.about(index, saved), press);
             let view = glow(view, self.server_light(index));
             let badge = widgets::count(self.unread(index, saved))
                 .map(|badge| container(badge).align_right(LARGE + 8.0).align_bottom(LARGE + 8.0));

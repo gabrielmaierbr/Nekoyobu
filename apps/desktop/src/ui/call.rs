@@ -62,6 +62,8 @@ const MINIMIZE_EDGE: f32 = 6.0;
 const MARGIN: f32 = 28.0;
 /// Botão do menu ao lado de Sair.
 const CHEVRON: f32 = 36.0;
+/// Parar de compartilhar, com o nome.
+pub const STOP: f32 = 212.0;
 /// Das opções de quem está transmitindo.
 const SHARE_MENU: f32 = 220.0;
 /// A lista ao lado dele.
@@ -101,6 +103,8 @@ struct Dock {
     camera: f32,
     float: f32,
     leave: f32,
+    /// Parar de compartilhar: com o nome só quando sobra lugar.
+    stop: f32,
 }
 
 impl Dock {
@@ -112,6 +116,7 @@ impl Dock {
             camera: theme::MEDIA,
             float: theme::MEDIA,
             leave: theme::SMALL,
+            stop: Self::ICON,
         },
         Self { camera: theme::MEDIA_NARROW, float: FLOAT_NARROW, ..Self::NARROW },
         Self::NARROW,
@@ -123,6 +128,7 @@ impl Dock {
         camera: Self::ICON,
         float: Self::ICON,
         leave: LEAVE_NARROW,
+        stop: Self::ICON,
     };
 
     /// O maior que cabe com tudo à vista. Assim, transmitir ou alguém chegar não muda os botões.
@@ -130,15 +136,18 @@ impl Dock {
     fn of(size: Size, has_board: bool) -> Self {
         let board = if has_board { Self::ICON + APART } else { 0.0 };
         let fits = |it: &Self| it.width(true, true) + board + 18.0 <= size.width;
-        Self::ALL.into_iter().find(fits).unwrap_or(Self::ALL[3])
+        let found = Self::ALL.into_iter().find(fits).unwrap_or(Self::ALL[3]);
+        let named = Self { stop: STOP, ..found };
+        if fits(&named) { named } else { found }
     }
 
     fn width(self, has_sound: bool, can_end: bool) -> f32 {
         let sound = if has_sound { theme::CONTROL_LARGE + Joint::GAP } else { 0.0 };
         let end = if can_end { CHEVRON + APART } else { 0.0 };
         let audio = 2.0 * self.media + CHEVRON + Joint::GAP;
-        let others = self.camera + self.share + sound + self.float + APART + self.leave + end;
-        audio + others + 6.0 * APART
+        let others =
+            self.camera + self.share + sound + self.float + APART + self.leave + end + self.stop;
+        audio + others + 7.0 * APART
     }
 }
 
@@ -640,13 +649,10 @@ impl<'a> CallView<'a> {
     }
 
     /// Compartilhar, e o som da tela ao lado enquanto ele estiver sendo enviado.
-    fn share(self, width: f32) -> Element<'a, Message> {
+    fn share(self, width: f32, stop: f32) -> Element<'a, Message> {
         let t = &self.t.share;
-        let (label, kind) = if self.sharing.is_some() {
-            (t.sharing, Kind::Selected)
-        } else {
-            (t.button, Kind::Media)
-        };
+        let (label, kind) =
+            if self.sharing.is_some() { (t.sharing, Kind::Open) } else { (t.button, Kind::Media) };
         let joint = if self.sharing.flatten().is_some() { Joint::Start } else { Joint::Alone };
         // Já no ar, o que se quer pode ser só parar: abre as opções em vez da tela inteira.
         let press = if self.sharing.is_some() {
@@ -673,7 +679,13 @@ impl<'a> CallView<'a> {
                 .on_press(Message::Share(ShareMessage::ToggleSound));
             hinted(button, why)
         });
-        row![share].push(sound).spacing(Joint::GAP).into()
+        let share = row![share].push(sound).spacing(Joint::GAP);
+        // Chega e vai embora com suavidade. O resto da barra acompanha, sem mudar de tamanho.
+        let stop = named(Icon::ScreenOff, t.stop, Kind::Danger, stop, |button| {
+            button.on_press(Message::Share(ShareMessage::Stop))
+        });
+        let stop = container(stop).padding(Padding::ZERO.left(APART));
+        row![share, motion::widen(self.sharing.is_none(), stop)].into()
     }
 
     fn entering(self) -> Element<'a, Message> {
@@ -971,7 +983,7 @@ impl<'a> CallView<'a> {
                 .on_press(Message::LeaveMenu)
         });
         // Sair fica longe do que se usa toda hora.
-        let controls = row![mic, all, camera, self.share(dock.share), float,];
+        let controls = row![mic, all, camera, self.share(dock.share, dock.stop), float,];
         let controls = controls.push(sounds).push(space::horizontal());
         let controls =
             controls.push(leave.on_press(Message::Leave)).push(more).spacing(APART).align_y(Center);

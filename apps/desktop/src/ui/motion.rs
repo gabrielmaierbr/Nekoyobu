@@ -765,11 +765,20 @@ pub fn fold<'a, Message: 'a>(
     is_shut: bool,
     content: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    Element::new(Fold { is_shut, content: content.into() })
+    Element::new(Fold { is_shut, is_wide: false, content: content.into() })
+}
+
+/// O mesmo em uma linha: a largura é que muda, e o que vem depois acompanha.
+pub fn widen<'a, Message: 'a>(
+    is_shut: bool,
+    content: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    Element::new(Fold { is_shut, is_wide: true, content: content.into() })
 }
 
 struct Fold<'a, Message> {
     is_shut: bool,
+    is_wide: bool,
     content: Element<'a, Message>,
 }
 
@@ -816,7 +825,12 @@ impl<Message> Widget<Message, Theme, Renderer> for Fold<'_, Message> {
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(self.content.as_widget().size().width, Length::Shrink)
+        let Size { width, height } = self.content.as_widget().size();
+        if self.is_wide {
+            Size::new(Length::Shrink, height)
+        } else {
+            Size::new(width, Length::Shrink)
+        }
     }
 
     fn layout(
@@ -829,7 +843,12 @@ impl<Message> Widget<Message, Theme, Renderer> for Fold<'_, Message> {
         let limits = limits.loose();
         let child = self.content.as_widget_mut().layout(&mut tree.children[0], renderer, &limits);
         let Size { width, height } = child.size();
-        layout::Node::with_children(Size::new(width, height * shown), vec![child])
+        let size = if self.is_wide {
+            Size::new(width * shown, height)
+        } else {
+            Size::new(width, height * shown)
+        };
+        layout::Node::with_children(size, vec![child])
     }
 
     fn operate(
@@ -910,11 +929,14 @@ impl<Message> Widget<Message, Theme, Renderer> for Fold<'_, Message> {
         use iced::advanced::Renderer as _;
 
         let bounds = layout.bounds();
-        let Some(inside) = layout.children().next().filter(|_| bounds.height >= 1.0) else {
-            return;
-        };
+        let is_seen = bounds.height >= 1.0 && bounds.width >= 1.0;
+        let Some(inside) = layout.children().next().filter(|_| is_seen) else { return };
         let (content, child) = (self.content.as_widget(), &tree.children[0]);
-        let hidden = inside.bounds().height - bounds.height;
+        let hidden = if self.is_wide {
+            inside.bounds().width - bounds.width
+        } else {
+            inside.bounds().height - bounds.height
+        };
         if hidden < 0.5 {
             content.draw(child, renderer, theme, style, inside, cursor, viewport);
             return;
@@ -922,9 +944,12 @@ impl<Message> Widget<Message, Theme, Renderer> for Fold<'_, Message> {
         let Some(seen) = bounds.intersection(viewport) else { return };
         // Como uma gaveta: some por baixo do nome do canal.
         renderer.with_layer(seen, |renderer| {
-            renderer.with_translation(Vector::new(0.0, -hidden), |renderer| {
+            // Em uma linha, sai de trás do que vem antes.
+            let away = if self.is_wide { (hidden, 0.0) } else { (0.0, hidden) };
+            let away = Vector::new(away.0, away.1);
+            renderer.with_translation(Vector::new(-away.x, -away.y), |renderer| {
                 let cursor = mouse::Cursor::Unavailable;
-                let seen = &(seen + Vector::new(0.0, hidden));
+                let seen = &(seen + away);
                 content.draw(child, renderer, theme, style, inside, cursor, seen);
             });
         });
