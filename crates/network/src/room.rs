@@ -20,7 +20,7 @@ use crate::feed::Feed;
 use crate::meeting;
 use crate::mirror::Tap;
 use crate::node::{
-    Chat, Command, Continuity, Cue, Files, Hosting, MyVideo, Node, Outgoing, TOGETHER,
+    Chat, Command, Continuity, Cue, Files, Hosting, Moving, MyVideo, Node, Outgoing, TOGETHER,
 };
 use crate::peer::{Peer, without_ways};
 use crate::snapshot::{
@@ -505,6 +505,12 @@ impl Room {
     pub fn unplug(&self, out: bool) {
         self.command(Command::Unplug(out));
     }
+
+    /// Para testes: a rede deste computador passa a ser outra, e as portas de antes morrem.
+    #[doc(hidden)]
+    pub fn cut(&self) {
+        self.command(Command::Cut);
+    }
 }
 
 impl Drop for Room {
@@ -648,6 +654,7 @@ impl Visitor {
             commands: self.commands,
             hosting: Some(hosting),
             continuity: Continuity::default(),
+            moving: Moving::default(),
             peers: Vec::new(),
             muted: self.muted,
             unheard: HashSet::new(),
@@ -761,6 +768,7 @@ impl Visitor {
             commands: self.commands,
             hosting: None,
             continuity: Continuity::default(),
+            moving: Moving::default(),
             peers: vec![peer],
             muted: self.muted,
             unheard: HashSet::new(),

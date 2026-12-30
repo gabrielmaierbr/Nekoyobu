@@ -297,7 +297,8 @@ impl Attendant {
                     let replaced = self.attend(&mut socket, closed);
                     let _ = socket.close(None);
                     let _ = socket.flush();
-                    if replaced {
+                    // Quem fechou esta porta já abriu outra no lugar.
+                    if replaced && !closed.load(Ordering::Relaxed) {
                         return self.report(Status::Taken);
                     }
                 }

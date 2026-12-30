@@ -271,6 +271,36 @@ impl Sockets {
         }
     }
 
+    /// O caminho principal deste aparelho é outro: trocou o Wi-Fi pelo 4G, ou o cabo pelo Wi-Fi. Sem rede
+    /// nenhuma, ainda não há para onde ir.
+    pub fn has_left(&self) -> bool {
+        self.sockets.get(&self.main).is_some_and(Wire::is_closed)
+            || (self.gateway.is_none() && main_ip().is_ok_and(|ip| ip != self.main.ip()))
+    }
+
+    /// Passa a usar as portas de `new`. As de antes que ainda existem levam o que já estava ligado por elas.
+    /// Devolve se sobrou alguma.
+    pub fn move_to(&mut self, mut new: Self) -> io::Result<bool> {
+        let Some(commands) = self.commands.clone() else { return Ok(true) };
+        new.listen(&commands)?;
+        let here: Vec<_> = if_addrs::get_if_addrs()?.iter().map(if_addrs::Interface::ip).collect();
+        for (address, wire) in self.sockets.drain().chain(self.found.drain()) {
+            if here.contains(&address.ip()) && !wire.is_closed() {
+                new.found.insert(address, wire);
+            } else {
+                wire.close();
+            }
+        }
+        (new.hidden, new.unplugged) = (self.hidden, self.unplugged);
+        *self = new;
+        Ok(!self.found.is_empty())
+    }
+
+    /// Para testes: as portas de agora morrem, como quando a rede é outra.
+    pub fn cut(&self) {
+        self.sockets.values().chain(self.found.values()).for_each(Wire::close);
+    }
+
     /// Como nos veem de fora, para contar a qualquer um. Escondido, nada.
     pub fn public(&self) -> Vec<SocketAddr> {
         if self.hidden { Vec::new() } else { self.seen() }
@@ -354,7 +384,8 @@ impl Sockets {
         if number_of(destination).is_some() {
             return;
         }
-        if let Some(wire) = self.sockets.get(&source).or_else(|| self.found.get(&source)) {
+        let wire = self.sockets.get(&source).or_else(|| self.found.get(&source));
+        if let Some(wire) = wire.filter(|wire| !wire.is_closed()) {
             // Um envio perdido é como um pacote perdido na rede.
             if let Err(error) = wire.send_to(data, destination) {
                 let key = format!("mandar {source} {destination} {:?}", error.raw_os_error());
@@ -491,7 +522,7 @@ fn attend(local: SocketAddr, wire: &Wire, commands: &Sender<Command>) -> io::Res
 fn receive(local: SocketAddr, wire: &Wire, commands: &Sender<Command>) {
     let mut buffer = vec![0; 2048];
     let mut failures = 0_u32;
-    loop {
+    while !wire.is_closed() {
         let command = match wire.recv_from(&mut buffer) {
             Ok((len, from)) => {
                 failures = 0;

@@ -25,7 +25,7 @@ const RETRY: Duration = Duration::from_secs(3);
 const HANDOVER_LIMIT: Duration = Duration::from_secs(3);
 
 /// Resposta a uma tentativa de voltar.
-pub struct Returned(Option<Reply>);
+pub struct Returned(u32, Option<Reply>);
 
 #[derive(Default)]
 pub struct Continuity {
@@ -37,6 +37,8 @@ pub struct Continuity {
     witnesses: HashSet<PeerId>,
     /// Tentativa de voltar em andamento.
     returning: Option<Peer>,
+    /// De qual tentativa ela é: a resposta de outra não serve.
+    tries: u32,
     next_try: Option<Instant>,
     /// Para quem a sala está sendo passada.
     successor: Option<PeerId>,
@@ -317,6 +319,7 @@ impl Node {
         if self.continuity.returning.is_some()
             || self.continuity.next_try.is_some_and(|at| now < at)
             || self.sockets.unplugged
+            || self.moving.is_busy()
         {
             return;
         }
@@ -325,6 +328,8 @@ impl Node {
         let sink = Box::new(crate::room::LateSink);
         let Ok((offer, peer)) = Peer::offer(host, sink, &self.sockets) else { return };
         self.continuity.returning = Some(peer);
+        self.continuity.tries = self.continuity.tries.wrapping_add(1);
+        let number = self.continuity.tries;
         let request = Request {
             secret: self.pass.clone(),
             returning: Some(self.me.id),
@@ -345,11 +350,14 @@ impl Node {
                 Ok(Response::Accepted(reply)) => Some(*reply),
                 _ => None,
             };
-            let _ = commands.send(Command::Returned(Box::new(Returned(reply))));
+            let _ = commands.send(Command::Returned(Box::new(Returned(number, reply))));
         });
     }
 
-    pub(super) fn returned(&mut self, Returned(reply): Returned) {
+    pub(super) fn returned(&mut self, Returned(number, reply): Returned) {
+        if number != self.continuity.tries {
+            return;
+        }
         let Some(mut peer) = self.continuity.returning.take() else { return };
         let Some(reply) = reply else { return };
         // Uma sala mais antiga que a minha é a que ficou para trás.
@@ -384,6 +392,19 @@ impl Node {
         // Continua sem anfitrião até a conexão nova ficar pronta.
         self.continuity.orphan.get_or_insert_with(Instant::now);
         self.continuity.next_try = Some(Instant::now() + 5 * RETRY);
+    }
+
+    /// O que estava sendo tentado saía por portas que já não existem.
+    pub(super) fn try_again_now(&mut self) {
+        self.continuity.returning = None;
+        self.continuity.tries = self.continuity.tries.wrapping_add(1);
+        self.continuity.next_try = None;
+    }
+
+    /// Há quanto tempo procuro o anfitrião, sem ninguém na linha.
+    pub(super) fn lost_for(&self, now: Instant) -> Duration {
+        let since = self.continuity.orphan.filter(|_| self.present() == 1);
+        since.map_or(Duration::ZERO, |since| now.duration_since(since))
     }
 
     pub(super) fn back_with_host(&mut self) {

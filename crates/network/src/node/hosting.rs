@@ -93,6 +93,11 @@ impl Hosting {
         }
     }
 
+    /// As ligações com os pontos de encontro saíam pela rede de antes. A próxima volta abre outras.
+    pub fn part(&mut self) {
+        self.meetings.iter_mut().flatten().for_each(|meeting| *meeting = None);
+    }
+
     pub fn reach(&self) -> Reach {
         let has = |wanted| self.status.contains(&wanted);
         if has(Status::Online) {

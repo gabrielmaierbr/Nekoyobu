@@ -2,6 +2,8 @@
 
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use socket2::SockRef;
@@ -15,6 +17,8 @@ const QUEUE: usize = 2 * 1024 * 1024;
 pub struct Wire {
     socket: UdpSocket,
     gateway: Option<SocketAddr>,
+    /// Não leva mais a lugar nenhum. Vale também para as cópias.
+    closed: Arc<AtomicBool>,
 }
 
 impl Wire {
@@ -24,7 +28,7 @@ impl Wire {
         let options = SockRef::from(&socket);
         let _ = options.set_recv_buffer_size(QUEUE);
         let _ = options.set_send_buffer_size(QUEUE);
-        Ok(Self { socket, gateway })
+        Ok(Self { socket, gateway, closed: Arc::default() })
     }
 
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
@@ -32,7 +36,17 @@ impl Wire {
     }
 
     pub fn try_clone(&self) -> io::Result<Self> {
-        Ok(Self { socket: self.socket.try_clone()?, gateway: self.gateway })
+        let closed = self.closed.clone();
+        Ok(Self { socket: self.socket.try_clone()?, gateway: self.gateway, closed })
+    }
+
+    /// Quem ouve esta porta para de ouvir.
+    pub fn close(&self) {
+        self.closed.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Relaxed)
     }
 
     pub fn set_read_timeout(&self, limit: Option<Duration>) -> io::Result<()> {

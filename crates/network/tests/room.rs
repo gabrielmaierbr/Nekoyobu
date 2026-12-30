@@ -468,6 +468,39 @@ fn guest_without_network_returns_to_the_same_place() {
     leo.hears(&[&host, &friends[0]]);
 }
 
+/// Do Wi-Fi para o 4G no meio da conversa: volta sozinho, por portas novas, e mais de uma vez.
+#[test]
+fn a_guest_that_changes_network_comes_back() {
+    let (host, mut friends) = full_room(&["Bia", "Leo"]);
+    let id = host.id_of("Leo");
+    let leo = friends.pop().unwrap();
+    for _ in 0..2 {
+        leo.room.cut();
+        until("queda", || (leo.room.snapshot().phase == Phase::Reconnecting).then_some(()));
+        leo.meets(2);
+        host.meets(2);
+        friends[0].meets(2);
+        leo.hears(&[&host, &friends[0]]);
+        // Uma troca logo depois da outra espera um pouco.
+        thread::sleep(Duration::from_secs(3));
+    }
+    assert_eq!(host.id_of("Leo"), id);
+}
+
+/// Quem mudou foi o anfitrião, a dois: ninguém tem maioria, e a sala continua com ele.
+#[test]
+fn a_host_that_changes_network_keeps_the_room() {
+    let (host, friends) = full_room(&["Bia"]);
+    host.room.cut();
+    until("queda", || (friends[0].room.snapshot().phase == Phase::Reconnecting).then_some(()));
+    friends[0].meets(1);
+    host.meets(1);
+    friends[0].hears(&[&host]);
+    // A porta do convite também reabriu.
+    let leo = Friend::join("Leo", &host.invite());
+    leo.meets(2);
+}
+
 #[test]
 fn old_host_returns_as_a_guest() {
     let (host, friends) = full_room(&["Bia", "Leo"]);

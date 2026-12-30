@@ -7,6 +7,7 @@ mod continuity;
 mod drawing;
 mod files;
 mod hosting;
+mod moving;
 mod together;
 mod video;
 
@@ -44,6 +45,7 @@ use crate::snapshot::{
 };
 use crate::sockets::Sockets;
 use crate::{Look, MOST_PHOTO, Network, Photo, Preview, Rosters, Sinks, photo};
+pub use moving::Moving;
 
 const TICK: Duration = Duration::from_millis(500);
 const PUMP: Duration = Duration::from_millis(2);
@@ -165,12 +167,16 @@ pub enum Command {
     Link(Option<Arc<Linked>>, Rosters),
     /// Encerra para todos.
     Close,
+    /// Portas novas, na rede de agora. `None` se não abriram.
+    Moved(Option<Box<Sockets>>),
     /// Só acorda a thread.
     Nothing,
     /// Para testes: some sem avisar.
     Crash,
     /// Para testes: tira e põe o cabo de rede.
     Unplug(bool),
+    /// Para testes: este computador passa a estar em outra rede.
+    Cut,
 }
 
 pub struct Node {
@@ -190,6 +196,7 @@ pub struct Node {
     pub commands: Sender<Command>,
     pub hosting: Option<Hosting>,
     pub continuity: Continuity,
+    pub moving: Moving,
     /// Todos na sala, inclusive eu, na ordem de chegada. Quem caiu continua por um tempo.
     pub members: Vec<Member>,
     pub peers: Vec<Peer>,
@@ -346,6 +353,7 @@ impl Node {
         for peer in &mut self.peers {
             peer.ping();
         }
+        self.follow_network(now);
         self.introduce_myself();
         self.tune_video(now);
         self.tell_watchers();
@@ -1112,6 +1120,8 @@ impl Node {
             }
             Command::CallOff if self.network.pair => self.broadcast(&Control::CallOff),
             Command::Unplug(out) => self.sockets.unplugged = out,
+            Command::Cut => self.sockets.cut(),
+            Command::Moved(sockets) => self.moved(sockets),
             Command::Knock(_) if self.sockets.unplugged => {}
             Command::Claim if !self.is_host() => self.send(self.host, &Control::Claim),
             command if self.is_host() => self.manage(command),
