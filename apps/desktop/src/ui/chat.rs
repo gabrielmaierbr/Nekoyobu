@@ -92,11 +92,23 @@ pub fn widest(width: f32) -> f32 {
     width.min(WIDEST) * if width > BIG { PART } else { PART_NARROW }
 }
 
-/// A que horas foi. O dia está escrito acima.
+/// Quando foi. As desta abertura do programa só sabem a hora.
 fn when(line: &Line) -> String {
-    let at = line.since.and_then(nekoyobu_window::local_moment).map(|it| (it.hour, it.minute));
-    let at = at.or_else(|| line.time.map(|(hour, minute)| (hour.into(), minute.into())));
-    at.map_or_else(String::new, |(hour, minute)| format!("{hour:02}:{minute:02}"))
+    match line.since {
+        Some(at) => stamp(at),
+        None => {
+            line.time.map_or_else(String::new, |(hour, minute)| format!("{hour:02}:{minute:02}"))
+        }
+    }
+}
+
+/// De hoje, só a hora. De antes, a data inteira também: a linha com o dia pode ter ficado para cima. `at` em
+/// segundos desde 1970.
+pub fn stamp(at: u64) -> String {
+    match (day_of(at), nekoyobu_window::local_moment(at)) {
+        (None, Some(it)) => format!("{:02}:{:02}", it.hour, it.minute),
+        _ => super::hubs::when(at * 1000),
+    }
 }
 
 /// O dia em que foi, no relógio daqui. `None` quando não se sabe: é de agora.

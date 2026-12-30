@@ -117,16 +117,10 @@ struct Turn {
     widest: f32,
 }
 
-/// Só a hora: o dia está escrito em cima.
-fn time(at: u64) -> String {
-    let at = nekoyobu_window::local_moment(at / 1000);
-    at.map_or_else(String::new, |it| format!("{:02}:{:02}", it.hour, it.minute))
-}
-
 /// Data e hora, no fuso daqui.
 pub fn when(at: u64) -> String {
     nekoyobu_window::local_moment(at / 1000).map_or_else(String::new, |it| {
-        format!("{:02}/{:02}/{} {:02}:{:02}", it.day, it.month, it.year, it.hour, it.minute)
+        format!("{:02}/{:02}/{} - {:02}:{:02}", it.day, it.month, it.year, it.hour, it.minute)
     })
 }
 
@@ -1612,7 +1606,7 @@ impl<'a> HubView<'a> {
         let mark = |at| Copied { at, words: self.t.room.copied };
         let moment = match channel {
             Some(_) => when(said.post.at),
-            None => time(said.post.at),
+            None => chat::stamp(said.post.at / 1000),
         };
         let head = (!is_mine && !turn.follows).then(|| {
             let who = text(shorten(name, 24)).size(13).font(fonts::BOLD);

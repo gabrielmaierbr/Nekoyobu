@@ -727,6 +727,9 @@ pub struct SavedServer {
     /// As cópias automáticas de um que fica aqui.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backup: Option<SavedBackup>,
+    /// Quando entrou na lista ou mudou de endereço, em segundos desde 1970. Zero até a 0.33.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub changed: u64,
 }
 
 /// Onde e quando copiar um servidor que fica neste computador.
@@ -772,6 +775,9 @@ impl SavedServer {
 #[serde(default)]
 struct ServersFile {
     servers: Vec<SavedServer>,
+    /// Os que saíram da lista há pouco: a chave, ou o endereço.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    left: Vec<Gone>,
 }
 
 /// `identity.toml`. Uma pasta levada a outro computador não abre lá: ele ganha outra, e a
@@ -895,6 +901,8 @@ pub struct Settings {
     /// Quem saiu dela há pouco.
     pub gone: Vec<Gone>,
     pub servers: Vec<SavedServer>,
+    /// Os que saíram dela há pouco, pela chave ou pelo endereço.
+    pub left: Vec<Gone>,
     pub reminders: Vec<Reminder>,
     /// As insígnias conhecidas, cada uma como veio. Quem as lê confere a assinatura.
     pub medals: Vec<String>,
@@ -976,6 +984,7 @@ impl Store {
         let (friends, folders, gone) = self.read_friends();
         let MedalsFile { all: medals, to: decorated, by_hand: gives_by_hand, asks: medal_asks } =
             self.read("medals");
+        let (servers, left) = self.read_servers();
         let mut settings = Settings {
             interface: self.read("interface"),
             audio: audio.checked(),
@@ -988,7 +997,8 @@ impl Store {
             friends,
             folders,
             gone,
-            servers: self.read_servers(),
+            servers,
+            left,
             reminders: self.read_reminders(),
             medals,
             decorated,
@@ -1018,7 +1028,7 @@ impl Store {
         if !settings.friends.is_empty() || self.path("friends", "toml").exists() {
             self.write_friends(settings)?;
         }
-        self.write_servers(&settings.servers)?;
+        self.write_servers(&settings.servers, &settings.left)?;
         self.write_reminders(&settings.reminders)?;
         if !settings.medals.is_empty() || settings.medal_asks > 0 || settings.gives_by_hand {
             let (all, to) = (settings.medals.clone(), settings.decorated.clone());
@@ -1280,15 +1290,15 @@ impl Store {
         self.write("rooms", &RoomsFile { rooms })
     }
 
-    fn read_servers(&self) -> Vec<SavedServer> {
-        let ServersFile { mut servers } = self.read("servers");
+    fn read_servers(&self) -> (Vec<SavedServer>, Vec<Gone>) {
+        let ServersFile { mut servers, left } = self.read("servers");
         for server in &mut servers {
             server.setup = secret::unprotect(&server.setup);
         }
-        servers
+        (servers, left)
     }
 
-    fn write_servers(&self, servers: &[SavedServer]) -> io::Result<()> {
+    fn write_servers(&self, servers: &[SavedServer], left: &[Gone]) -> io::Result<()> {
         if servers.is_empty() && !self.path("servers", "toml").exists() {
             return Ok(());
         }
@@ -1307,7 +1317,8 @@ impl Store {
         let servers = servers
             .iter()
             .map(|server| Ok(SavedServer { setup: hide(&server.setup)?, ..server.clone() }));
-        self.write("servers", &ServersFile { servers: servers.collect::<io::Result<_>>()? })
+        let servers = servers.collect::<io::Result<_>>()?;
+        self.write("servers", &ServersFile { servers, left: left.to_vec() })
     }
 
     fn path(&self, name: &str, extension: &str) -> PathBuf {
@@ -1545,7 +1556,9 @@ mod tests {
                 shut: vec![3, 8],
                 adult: vec!["t4".into()],
                 backup: Some(SavedBackup { folder: "D:/copias".into(), ..SavedBackup::default() }),
+                changed: 1_800_000_000,
             }],
+            left: vec![Gone { code: "antigo.exemplo:1".into(), at: 1_800_000_000 }],
             friends: vec![Friend {
                 code: "AAAA-BBBB-CCCC".into(),
                 key: "aa".into(),

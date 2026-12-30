@@ -183,7 +183,7 @@ fn line<'a>(t: &'a Texts, log: &'a CallLog) -> Element<'a, Message> {
     let s = &t.safety;
     let names: Vec<_> = log.others().iter().map(|who| shorten(&who.name, 16)).collect();
     let when = nekoyobu_window::local_moment(log.call / 1000).map_or_else(String::new, |it| {
-        format!("{:02}/{:02}/{} {:02}:{:02}", it.day, it.month, it.year, it.hour, it.minute)
+        format!("{:02}/{:02}/{} - {:02}:{:02}", it.day, it.month, it.year, it.hour, it.minute)
     });
     let count = (s.messages)(&log.messages().to_string());
     let words = column![

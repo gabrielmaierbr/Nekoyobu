@@ -10,5 +10,6 @@ pub mod mention;
 pub mod past;
 pub mod people;
 pub mod same_list;
+pub mod same_servers;
 #[doc(hidden)]
 pub mod trial;

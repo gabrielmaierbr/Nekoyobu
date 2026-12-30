@@ -5,8 +5,9 @@ use std::sync::Arc;
 use iced::Task;
 use nekoyobu_core::devices::{hex, linked as read, pair};
 use nekoyobu_core::same_list::{Account, News, SameList};
+use nekoyobu_core::same_servers;
 use nekoyobu_network::{Linked, Pair, PublicKey, Roster, Rosters, clean_name};
-use nekoyobu_storage::{Computer, KnownRoster, Links, Store};
+use nekoyobu_storage::{Computer, KnownRoster, Links, SavedServer, Store};
 
 use super::alerts::Topic;
 use super::recovery::unlock;
@@ -52,7 +53,8 @@ impl App {
     pub(super) fn follow_notes(&mut self) {
         let Some(me) = &self.identity else { return };
         let computers = &mut self.computers;
-        let is_answering = computers.links.is_some() && !computers.elsewhere && !computers.is_out();
+        // Outro pode atender os amigos agora: todos os que estão abertos cuidam da lista.
+        let is_answering = computers.links.is_some() && !computers.is_out();
         let account = Account { me, blocked: &self.blocked, servers: &self.servers, is_answering };
         let news = computers.list.follow(&mut self.settings, &account);
         self.heard_list_news(news);
@@ -74,7 +76,17 @@ impl App {
         for code in &news.gone {
             self.circle.delivered.remove(code);
         }
+        // Saí deste servidor em outro dispositivo.
+        let is_out = |saved: &SavedServer| same_servers::leaves(saved, &news.leaves);
+        while let Some(index) = self.settings.servers.iter().position(is_out) {
+            let count = self.settings.servers.len();
+            self.drop_hub(index);
+            if self.settings.servers.len() == count {
+                break;
+            }
+        }
         if news.is_new {
+            self.hubs.lives.resize_with(self.settings.servers.len(), Default::default);
             self.sync_friends();
             self.persist();
         }
@@ -569,6 +581,81 @@ mod tests {
                 && sees(&|it| it.friends.iter().any(|it| it.name == "Bia" && it.mood.is_some()))
         });
         drop((phone, ana, leo, bia));
+        for folder in folders {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+
+    /// Entrar em um servidor em um dispositivo o mostra nos outros, e sair dele o tira de todos.
+    #[test]
+    fn servers_are_the_same_on_every_device() {
+        use nekoyobu_mobile::{App as Phone, Ask as Tap};
+        let folders = ["mesa", "outro", "app"].map(|it| place(&format!("lista-{it}")));
+        let mut ana = someone("Ana", &folders[0]);
+        let mut leo = someone("Leo", &folders[1].join("leo"));
+        let enter = |app: &mut App, address: &str| {
+            let _ = app.update(Message::Hub(HubMessage::Address(address.into())));
+            let _ = app.update(Message::Hub(HubMessage::Enter));
+        };
+        let has = |app: &App| -> Vec<String> {
+            app.settings.servers.iter().map(|it| it.address.clone()).collect()
+        };
+        enter(&mut ana, "127.0.0.1:11");
+        let (file, code) = link(&mut ana, "Notebook");
+        let mut other = someone("Outra", &folders[1]);
+        assert!(other.adopt(Luggage::open(&file, &code).unwrap()));
+        let (file, code) = link(&mut ana, "Celular");
+        assert!(Luggage::open(&file, &code).unwrap().settle(&Store::at(&folders[2])).is_some());
+        settle(&mut ana);
+        let phone = std::cell::RefCell::new(Phone::at(ana.servers[0].clone()));
+        let tap = |tap: Tap| phone.borrow_mut().answer(tap);
+        let on_phone =
+            || -> Vec<String> { tap(Tap::Look).hubs.into_iter().map(|hub| hub.name).collect() };
+        tap(Tap::Open { folder: folders[2].to_str().unwrap().to_owned() });
+        assert_eq!(on_phone(), ["127.0.0.1:11"], "veio com a conta");
+
+        // Pelo computador: os outros dois ficam sabendo com tudo aberto.
+        until([&mut ana, &mut other], "se acharem", |ana, other| {
+            on_phone();
+            ana.computers.list.is_told() && other.computers.list.is_told()
+        });
+        enter(&mut ana, "127.0.0.1:12");
+        until([&mut ana, &mut other], "aparecer nos outros", |_, other| {
+            on_phone() == ["127.0.0.1:11", "127.0.0.1:12"]
+                && has(other) == ["127.0.0.1:11", "127.0.0.1:12"]
+                && other.hubs.lives.len() == 2
+        });
+        // Pelo segundo computador, sai do primeiro servidor.
+        other.drop_hub(0);
+        until([&mut ana, &mut other], "sair dos outros", |ana, _| {
+            on_phone() == ["127.0.0.1:12"]
+                && has(ana) == ["127.0.0.1:12"]
+                && ana.hubs.lives.len() == 1
+        });
+        until([&mut ana, &mut other], "deixar a lista", |_, other| {
+            on_phone();
+            other.computers.list.is_told()
+        });
+        // Com o celular fechado, ele fica sabendo ao abrir.
+        drop(phone.replace(Phone::at(ana.servers[0].clone())));
+        enter(&mut ana, "127.0.0.1:13");
+        // Quem escreve enquanto outro lê espera e tenta de novo.
+        let start = std::time::Instant::now();
+        while !ana.computers.list.is_told() {
+            assert!(
+                start.elapsed().as_secs() < 45,
+                "não deixou a nova: fora {}, {:?}",
+                ana.computers.elsewhere,
+                ana.computers.list
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let _ = (ana.update(Message::Tick), other.update(Message::Tick));
+        }
+        tap(Tap::Open { folder: folders[2].to_str().unwrap().to_owned() });
+        until([&mut ana, &mut leo], "ler ao abrir", |_, _| {
+            on_phone() == ["127.0.0.1:12", "127.0.0.1:13"]
+        });
+        drop((phone, ana, other, leo));
         for folder in folders {
             let _ = std::fs::remove_dir_all(folder);
         }

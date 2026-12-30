@@ -1,4 +1,5 @@
-//! A lista de amigos acompanha a conta entre os computadores dela.
+//! A lista de amigos acompanha a conta entre os dispositivos dela. Os servidores vão junto: ver
+//! [`crate::same_servers`].
 //!
 //! Só um deles atende por vez, e o outro pode estar desligado. Então cada mudança fica à espera nos
 //! pontos de encontro, em uma sala que só quem tem a chave da conta sabe achar, e lacrada com ela.
@@ -15,11 +16,12 @@ use nekoyobu_network::{
 use nekoyobu_storage::{Bond, Friend, Gone, Settings};
 
 use crate::journal::seconds as now;
+use crate::same_servers::{self, Place};
 
 /// Mudanças seguidas vão juntas.
 const SETTLE: Duration = Duration::from_secs(3);
-/// Sem internet, ou com a sala ocupada.
-const AGAIN: Duration = Duration::from_secs(60);
+/// Sem internet, ou com a sala ocupada por outro dispositivo, que logo a deixa.
+const AGAIN: [u64; 3] = [4, 15, 60];
 /// Um recado some de lá em trinta dias. Antes disso, vai de novo.
 const FRESH: u64 = 7 * 24 * 60 * 60;
 /// Quem saiu da lista é lembrado por mais tempo que os recados que ainda falam dele.
@@ -45,6 +47,7 @@ enum Back {
 pub struct SameList {
     /// O que cada um era da última vez que olhei. `None` antes da primeira.
     marks: Option<HashMap<String, Bond>>,
+    servers: same_servers::Marks,
     /// Já li o que os outros computadores deixaram.
     is_heard: bool,
     /// Há mudança que eles ainda não têm.
@@ -52,6 +55,8 @@ pub struct SameList {
     /// Os que estão abertos agora ainda não sabem.
     is_untold: bool,
     due: Option<Instant>,
+    /// Quantas idas seguidas não deram certo.
+    misses: usize,
     trip: Option<Receiver<Back>>,
 }
 
@@ -159,7 +164,7 @@ impl Entry {
     }
 }
 
-fn take<const N: usize>(from: &mut &[u8]) -> Option<[u8; N]> {
+pub(crate) fn take<const N: usize>(from: &mut &[u8]) -> Option<[u8; N]> {
     let (head, rest) = from.split_first_chunk::<N>()?;
     *from = rest;
     Some(*head)
@@ -174,11 +179,23 @@ fn short(name: &str) -> String {
     name[..end.unwrap_or(0)].to_owned()
 }
 
-/// Cada recado: quando foi escrito, e as pessoas que couberam.
-fn pages(all: &[Entry], at: u64) -> Vec<Vec<u8>> {
+/// Os recados com tudo o que há na lista: primeiro os amigos, e os servidores em outros. Uma versão que não os
+/// conhece lê os dela inteiros.
+fn all_pages(settings: &Settings) -> Vec<Vec<u8>> {
+    let friends = pages(entries(settings).iter().map(Entry::write), now());
+    let servers = same_servers::places(settings);
+    if servers.is_empty() {
+        return friends;
+    }
+    let servers = pages(servers.iter().map(Place::write), now());
+    friends.into_iter().chain(servers).collect()
+}
+
+/// Cada recado: quando foi escrito, e o que coube.
+fn pages(all: impl Iterator<Item = Vec<u8>>, at: u64) -> Vec<Vec<u8>> {
     let head = at.to_le_bytes().to_vec();
     let mut pages = vec![head.clone()];
-    for entry in all.iter().map(Entry::write) {
+    for entry in all {
         if pages.last().is_some_and(|page| page.len() + entry.len() > PAGE) {
             pages.push(head.clone());
         }
@@ -191,17 +208,21 @@ fn pages(all: &[Entry], at: u64) -> Vec<Vec<u8>> {
 }
 
 /// Um recado estragado não derruba os outros.
-fn read_pages(pages: &[Vec<u8>]) -> (Option<u64>, Vec<Entry>) {
-    let (mut oldest, mut all) = (None, Vec::new());
+fn read_pages(pages: &[Vec<u8>]) -> (Option<u64>, Vec<Entry>, Vec<Place>) {
+    let (mut oldest, mut all, mut servers) = (None, Vec::new(), Vec::new());
     for page in pages {
         let mut page = page.as_slice();
         let Some(at) = take(&mut page).map(|it| whole(u64::from_le_bytes(it))) else { continue };
         oldest = Some(oldest.map_or(at, |old: u64| old.min(at)));
+        if page.first().is_some_and(|kind| kind & same_servers::KIND != 0) {
+            servers.extend(std::iter::from_fn(|| Place::read(&mut page)));
+            continue;
+        }
         while let Some(entry) = Entry::read(&mut page) {
             all.push(entry);
         }
     }
-    (oldest, all)
+    (oldest, all, servers)
 }
 
 /// O que é preciso saber da conta para seguir a lista.
@@ -209,7 +230,7 @@ pub struct Account<'a> {
     pub me: &'a Arc<Identity>,
     pub blocked: &'a [(PublicKey, String)],
     pub servers: &'a [String],
-    /// Há outros dispositivos, e quem atende agora é este.
+    /// Há outros dispositivos, e a conta vale neste.
     pub is_answering: bool,
 }
 
@@ -220,6 +241,8 @@ pub struct News {
     pub is_new: bool,
     /// Os IDs de quem saiu dela.
     pub gone: Vec<String>,
+    /// Os servidores que devem sair dela: ver [`same_servers::leaves`].
+    pub leaves: Vec<String>,
     /// A lista, em pedaços, para contar já aos dispositivos abertos.
     pub pages: Vec<Vec<u8>>,
 }
@@ -242,9 +265,11 @@ impl SameList {
     pub fn mark(&mut self, settings: &mut Settings) {
         settings.friends.iter_mut().for_each(|friend| friend.changed = whole(friend.changed));
         settings.gone.iter_mut().for_each(|gone| gone.at = whole(gone.at));
+        settings.left.retain(|it| it.at + REMEMBER > now());
+        let servers = std::mem::replace(&mut self.servers, same_servers::marks(settings));
         let Some(old) = self.marks.replace(marks(settings)) else { return };
         let now = now();
-        let mut is_changed = false;
+        let mut is_changed = same_servers::mark(settings, &servers, now);
         for friend in &mut settings.friends {
             if old.get(&friend.code) != Some(&friend.bond) {
                 // No mesmo segundo da mudança que veio de outro, a daqui ainda é a mais nova.
@@ -272,13 +297,13 @@ impl SameList {
         if self.marks.is_none() {
             self.mark(settings);
         }
-        // Com um dispositivo só, ninguém leria. E quando outro atende, a vez é dele.
+        // Com um dispositivo só, ninguém leria.
         if !account.is_answering {
             self.is_heard = false;
             return News::default();
         }
         if std::mem::take(&mut self.is_untold) {
-            let pages = pages(&entries(settings), now());
+            let pages = all_pages(settings);
             return News { pages, ..News::default() };
         }
         if let Some(trip) = &self.trip {
@@ -286,10 +311,11 @@ impl SameList {
             self.trip = None;
             match back {
                 Back::Heard(Some(pages)) => return self.heard(settings, account, &pages),
-                Back::Heard(None) => self.due = Some(Instant::now() + AGAIN),
-                Back::Told(true) => {}
+                Back::Heard(None) => self.miss(),
+                Back::Told(true) => self.misses = 0,
                 Back::Told(false) => {
-                    (self.is_dirty, self.due) = (true, Some(Instant::now() + AGAIN));
+                    self.is_dirty = true;
+                    self.miss();
                 }
             }
             return News::default();
@@ -304,7 +330,7 @@ impl SameList {
         // Sem ler antes, uma lista velha daqui não apaga nada, mas gastaria uma ida a mais.
         if self.is_heard {
             self.is_dirty = false;
-            let pages = pages(&entries(settings), now());
+            let pages = all_pages(settings);
             std::thread::spawn(move || sender.send(Back::Told(leave_notes(&servers, &me, &pages))));
         } else {
             std::thread::spawn(move || sender.send(Back::Heard(gather_notes(&servers, &me))));
@@ -312,26 +338,58 @@ impl SameList {
         News::default()
     }
 
+    fn miss(&mut self) {
+        let wait = AGAIN[self.misses.min(AGAIN.len() - 1)];
+        self.misses += 1;
+        // Dois dispositivos que se atrapalharam não voltam juntos: cada um espera um tanto a mais.
+        let more = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |at| at.subsec_micros());
+        let more = Duration::from_millis(u64::from(more % 4000));
+        self.due = Some(Instant::now() + Duration::from_secs(wait) + more);
+    }
+
     /// Outro dispositivo aberto contou o que mudou nele. Quem o deixa nos pontos de encontro é ele.
     pub fn hear(&mut self, settings: &mut Settings, account: &Account<'_>, page: Vec<u8>) -> News {
         if self.marks.is_none() {
             self.mark(settings);
         }
-        let (_, theirs) = read_pages(&[page]);
-        self.merge(settings, (&code(account.me.key()), account.blocked), &theirs)
+        let (_, theirs, servers) = read_pages(&[page]);
+        let me = code(account.me.key());
+        self.merge_all(settings, (&me, account.blocked), (&theirs, &servers))
     }
 
     fn heard(&mut self, settings: &mut Settings, account: &Account<'_>, notes: &[Vec<u8>]) -> News {
-        let (written, theirs) = read_pages(notes);
+        let (written, theirs, servers) = read_pages(notes);
         let me = code(account.me.key());
-        let news = self.merge(settings, (&me, account.blocked), &theirs);
-        let mine = entries(settings);
+        let news = self.merge_all(settings, (&me, account.blocked), (&theirs, &servers));
+        let (mine, my_servers) = (entries(settings), same_servers::places(settings));
+        let knows_place = |it: &Place| servers.iter().any(|other| other.says_the_same(it));
         let knows = |it: &Entry| theirs.iter().any(|other| other.says_the_same(it));
         let is_old = written.is_none_or(|at| at + FRESH < now());
-        self.is_heard = true;
-        if is_old || !mine.iter().all(knows) {
+        (self.is_heard, self.misses) = (true, 0);
+        if is_old || !mine.iter().all(knows) || !my_servers.iter().all(knows_place) {
             (self.is_dirty, self.due) = (true, None);
         }
+        news
+    }
+
+    fn merge_all(
+        &mut self,
+        settings: &mut Settings,
+        who: (&str, &[(PublicKey, String)]),
+        (friends, servers): (&[Entry], &[Place]),
+    ) -> News {
+        let mut news = self.merge(settings, who, friends);
+        let (is_new, leaves) = same_servers::merge(settings, servers);
+        if is_new {
+            // Já sem os que vão sair: tirá-los não é uma mudança daqui.
+            self.servers = same_servers::marks(settings);
+            let stays = |(address, key): &(String, String)| {
+                !leaves.iter().any(|gone| gone == key || gone == address)
+            };
+            self.servers.retain(stays);
+        }
+        news.is_new |= is_new;
+        news.leaves = leaves;
         news
     }
 
@@ -415,10 +473,10 @@ mod tests {
         (all[3].key, all[3].mailbox, all[3].bond) = (String::new(), String::new(), Bond::Asked);
         let mut all: Vec<_> = all.iter().map(Entry::of).collect();
         all.push(Entry { code: code(PublicKey([200; 32])), at: 7, is: None });
-        let notes = pages(&all, 55);
+        let notes = pages(all.iter().map(Entry::write), 55);
         assert!(notes.len() > 1 && notes.len() < MOST_PAGES);
         assert!(notes.iter().all(|note| note.len() <= PAGE));
-        assert_eq!(read_pages(&notes), (Some(55), all));
+        assert_eq!(read_pages(&notes), (Some(55), all, Vec::new()));
         for cut in 0..notes[0].len() {
             read_pages(&[notes[0][..cut].to_vec()]);
         }
@@ -442,7 +500,7 @@ mod tests {
         here.friends[0].bond = Bond::Friends;
         here.friends.pop();
         first.mark(&mut here);
-        let (at, theirs) = read_pages(&pages(&entries(&here), now()));
+        let (at, theirs, _) = read_pages(&all_pages(&here));
         assert!(at.is_some_and(|at| at + FRESH > now()));
         assert!(theirs.iter().all(|it| it.at.abs_diff(now()) < 60), "{theirs:?}");
         let news = second.merge(&mut there, ("", &[]), &theirs);
@@ -481,7 +539,7 @@ mod tests {
         let news = list.merge(&mut here, ("", &[]), &theirs);
         assert_eq!(
             news,
-            News { is_new: true, gone: vec![code(PublicKey([4; 32]))], pages: Vec::new() }
+            News { is_new: true, gone: vec![code(PublicKey([4; 32]))], ..News::default() }
         );
         let has: Vec<_> = here.friends.iter().map(|it| (&it.name[12..], it.bond)).collect();
         let friends = Bond::Friends;

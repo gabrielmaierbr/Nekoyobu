@@ -11,6 +11,7 @@ use nekoyobu_core::journal::{Who, seconds};
 use nekoyobu_core::luggage::Luggage;
 use nekoyobu_core::people::{blocked, known};
 use nekoyobu_core::same_list::{Account as State, News, SameList};
+use nekoyobu_core::same_servers;
 use nekoyobu_hub::Key;
 use nekoyobu_network::{
     Found, Identity, Linked, Mood, Network, PublicKey, Roster, Standing, Vault, shown_id,
@@ -122,7 +123,9 @@ impl Account {
     pub fn hear_note(&mut self, page: Vec<u8>) -> bool {
         let (me, blocked) = (self.identity.clone(), blocked(&self.settings.people));
         let state = State { me: &me, blocked: &blocked, servers: &[], is_answering: true };
-        self.list.hear(&mut self.settings, &state, page).is_new
+        let news = self.list.hear(&mut self.settings, &state, page);
+        self.leave_servers(&news);
+        news.is_new
     }
 
     /// Lê o que mudou na lista em outro dispositivo, e deixa o que mudou aqui. O que devolve é para contar
@@ -131,7 +134,14 @@ impl Account {
         let is_answering = self.linked.is_some();
         let (me, blocked) = (self.identity.clone(), blocked(&self.settings.people));
         let state = State { me: &me, blocked: &blocked, servers, is_answering };
-        self.list.follow(&mut self.settings, &state)
+        let news = self.list.follow(&mut self.settings, &state);
+        self.leave_servers(&news);
+        news
+    }
+
+    /// Saí deles em outro dispositivo.
+    fn leave_servers(&mut self, news: &News) {
+        self.settings.servers.retain(|saved| !same_servers::leaves(saved, &news.leaves));
     }
 
     /// Onde ficam as conversas.

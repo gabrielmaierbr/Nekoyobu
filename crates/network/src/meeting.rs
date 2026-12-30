@@ -611,7 +611,13 @@ pub fn gather_notes(servers: &[String], me: &Identity) -> Option<Vec<Vec<u8>>> {
         let mut notes = Vec::new();
         // Eles vêm logo depois de entrar, e nada diz qual é o último.
         while Instant::now() < limit && heard.elapsed() < QUIET {
-            if let Some(Message::Binary(data)) = read(&mut socket).map_err(failed)? {
+            let message = match read(&mut socket) {
+                Ok(message) => message,
+                // Outro dispositivo meu entrou para ler também. Os recados já tinham vindo.
+                Err(_) if !notes.is_empty() => break,
+                Err(error) => return Err(failed(error)),
+            };
+            if let Some(Message::Binary(data)) = message {
                 heard = Instant::now();
                 notes.extend(data.get(4..).and_then(|sealed| Some(seal.open(sealed, None)?.0)));
             }

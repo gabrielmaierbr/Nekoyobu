@@ -1,6 +1,5 @@
 package io.github.gabrielmaierbr.nekoyobu
 
-import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -35,12 +34,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Locale
 
 private val shape = RoundedCornerShape(14.dp)
 private val amber = Color(0xFFFFD60A)
@@ -167,10 +167,10 @@ fun Talk(friend: Friend, lines: List<Said>, onSay: (String) -> Unit, onRemove: (
 
 @Composable
 private fun Bubble(line: Said) {
-    val context = LocalContext.current
+    // De hoje, só a hora. De antes, a data inteira também.
     val date = Date(line.at * 1000)
-    val time = DateFormat.getTimeFormat(context).format(date)
-    val at = if (DateUtils.isToday(date.time)) time else "${DateFormat.getDateFormat(context).format(date)} $time"
+    val form = if (DateUtils.isToday(date.time)) "HH:mm" else "dd/MM/yyyy - HH:mm"
+    val at = remember(line.at, form) { SimpleDateFormat(form, Locale.ROOT).format(date) }
     Box(Modifier.fillMaxWidth(), if (line.isMine) Alignment.CenterEnd else Alignment.CenterStart) {
         Column(
             Modifier.widthIn(max = 300.dp)

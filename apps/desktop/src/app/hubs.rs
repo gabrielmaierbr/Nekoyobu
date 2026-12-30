@@ -1874,7 +1874,7 @@ impl App {
     }
 
     /// Tira da lista este servidor.
-    fn drop_hub(&mut self, index: usize) {
+    pub(super) fn drop_hub(&mut self, index: usize) {
         let Some(saved) = self.settings.servers.get(index) else { return };
         // Os dados que ficaram aqui só servem com a chave.
         let folder = self.hosting_folder(saved);
