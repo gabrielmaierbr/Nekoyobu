@@ -64,7 +64,7 @@ mod tests {
         let person = |round_trip: u64, connected| Person {
             round_trip: Duration::from_millis(round_trip),
             connected,
-            ..crate::ui::tests::person(PeerId(1), "Leo")
+            ..nekoyobu_core::trial::person(PeerId(1), "Leo")
         };
         let (mut pings, start) = (Pings::default(), Instant::now());
         let at = |millis| start + Duration::from_millis(millis);

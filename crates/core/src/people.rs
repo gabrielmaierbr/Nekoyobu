@@ -170,7 +170,7 @@ mod tests {
     fn blocks_outlive_every_new_friend() {
         let person = |key: [u8; 2]| Person {
             identity: Some(PublicKey(std::array::from_fn(|at| key[at % 2]))),
-            ..crate::ui::tests::person(PeerId(1), "Eva")
+            ..crate::trial::person(PeerId(1), "Eva")
         };
         let (mut people, audio) = (Vec::new(), Audio::default());
         let eve = person([255, 255]);
@@ -191,10 +191,8 @@ mod tests {
     /// Silenciar não perde o volume escolhido, e mexer na barra volta a ouvir.
     #[test]
     fn silence_keeps_the_chosen_volume() {
-        let leo = Person {
-            identity: Some(PublicKey([4; 32])),
-            ..crate::ui::tests::person(PeerId(1), "Leo")
-        };
+        let leo =
+            Person { identity: Some(PublicKey([4; 32])), ..crate::trial::person(PeerId(1), "Leo") };
         let (mut people, mut audio) = (Vec::new(), Audio::default());
         meet(&mut people, &leo, &audio, 1);
         set_volume_of(&mut people, &mut audio, &leo, 140);
@@ -215,7 +213,7 @@ mod tests {
             (Some(35), true, 60)
         );
         // Sem provar quem é, vale o apelido.
-        let nobody = crate::ui::tests::person(PeerId(2), "Eva");
+        let nobody = crate::trial::person(PeerId(2), "Eva");
         silence(&mut people, &mut audio, &nobody, true);
         assert_eq!(volume_of(&people, &audio, &nobody), 0);
         silence(&mut people, &mut audio, &nobody, false);
@@ -245,8 +243,7 @@ mod tests {
         assert!(!looks("Leo", Some(key(1))) && !looks("Ana", None));
         // A marca de conferido fica com a pessoa quando ela volta com outro nome.
         set_checked(&mut people, (key(1), "Leo"), true, 5);
-        let back =
-            Person { identity: Some(key(1)), ..crate::ui::tests::person(PeerId(1), "Leozinho") };
+        let back = Person { identity: Some(key(1)), ..crate::trial::person(PeerId(1), "Leozinho") };
         meet(&mut people, &back, &Audio::default(), 5);
         assert!(is_checked(&people, key(1)) && !is_checked(&people, key(2)));
         // Quem nunca esteve comigo em uma chamada também pode ser conferido, e não é esquecido.
@@ -260,7 +257,7 @@ mod tests {
     fn people_are_recognized_by_key_and_not_by_name() {
         let person = |name: &str, key: Option<u8>| Person {
             identity: key.map(|key| PublicKey([key; 32])),
-            ..crate::ui::tests::person(PeerId(1), name)
+            ..crate::trial::person(PeerId(1), name)
         };
         let (mut people, mut audio) = (Vec::new(), Audio::default());
         audio.set_volume_of("Leo", 150);

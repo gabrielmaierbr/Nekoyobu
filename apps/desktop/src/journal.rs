@@ -320,7 +320,7 @@ mod tests {
         let record = Record::at(&data);
         let mut journal = Journal { record: Some(record.clone()), ..Journal::default() };
         journal.begin();
-        let mut leo = crate::ui::tests::person(PeerId(1), "Leo");
+        let mut leo = nekoyobu_core::trial::person(PeerId(1), "Leo");
         journal.follow("Sala", std::slice::from_ref(&leo));
         journal.follow("Sala", std::slice::from_ref(&leo));
         // Provou quem é, e depois mudou de nome.
@@ -356,7 +356,7 @@ mod tests {
         let servers = vec![std::env::var("NEKO_CARIMBO").expect("NEKO_CARIMBO")];
         let mut journal = Journal { record: Some(record.clone()), servers, ..Journal::default() };
         journal.begin();
-        let leo = crate::ui::tests::person(PeerId(1), "Leo");
+        let leo = nekoyobu_core::trial::person(PeerId(1), "Leo");
         journal.follow("Sala", std::slice::from_ref(&leo));
         journal.stamp(true);
         settle(Duration::from_secs(10));

@@ -553,7 +553,7 @@ mod tests {
 
     #[test]
     fn private_text_never_goes_to_everyone_by_mistake() {
-        let person = |id, name| crate::ui::tests::person(PeerId(id), name);
+        let person = |id, name| nekoyobu_core::trial::person(PeerId(id), name);
         let mut room =
             Snapshot { people: vec![person(1, "Leo"), person(2, "Bia")], ..Snapshot::default() };
         let mut chat = Chat::default();

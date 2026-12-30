@@ -2808,6 +2808,7 @@ dependencies = [
  "moment",
  "nekoyobu-audio",
  "nekoyobu-clock",
+ "nekoyobu-core",
  "nekoyobu-hotkeys",
  "nekoyobu-hub",
  "nekoyobu-i18n",
@@ -2866,6 +2867,16 @@ name = "nekoyobu-clock"
 version = "0.0.0"
 dependencies = [
  "windows 0.62.2",
+]
+
+[[package]]
+name = "nekoyobu-core"
+version = "0.0.0"
+dependencies = [
+ "nekoyobu-hub",
+ "nekoyobu-links",
+ "nekoyobu-network",
+ "nekoyobu-storage",
 ]
 
 [[package]]

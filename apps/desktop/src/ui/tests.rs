@@ -6,11 +6,12 @@ use std::sync::{Arc, LazyLock};
 use iced::widget::image::Handle;
 use iced::{Element, Settings, Size};
 use iced_test::Simulator;
+use nekoyobu_core::trial::person;
 use nekoyobu_hub::{Grade, Sign};
 use nekoyobu_i18n::{Language, Texts};
 use nekoyobu_network::{
-    Each, Feed, FileId, Invite, Keeping, Look, Mood, Nat, Path, PeerId, Pens, Person, Phase,
-    Playing, PublicKey, Reach, Snapshot, Stream, Transfer, TransferState, code,
+    Each, Feed, FileId, Invite, Keeping, Mood, Nat, Path, PeerId, Pens, Person, Phase, Playing,
+    PublicKey, Reach, Snapshot, Stream, Transfer, TransferState, code,
 };
 use nekoyobu_session::MuteState;
 use nekoyobu_storage::{
@@ -1320,41 +1321,6 @@ fn tune() -> nekoyobu_network::Listening {
             .unwrap_or_else(std::time::Instant::now),
         length,
         cover: None,
-    }
-}
-
-/// Alguém conectado, sem nada de especial.
-pub fn person(id: PeerId, name: &str) -> Person {
-    Person {
-        id,
-        name: name.to_owned(),
-        is_host: false,
-        connected: true,
-        returning: false,
-        path: Some(Path::Local),
-        address: None,
-        mic_muted: false,
-        deafened: false,
-        reduced: 0,
-        round_trip: std::time::Duration::from_millis(14),
-        voice_received: 100,
-        voice_lost: 0,
-        stream: Each::default(),
-        mood: Mood::default(),
-        phrase: String::new(),
-        playing: None,
-        listening: None,
-        watched: Each::default(),
-        watches_me: Each::default(),
-        watchers: Vec::new(),
-        lets_draw: false,
-        plays: Vec::new(),
-        identity: None,
-        unproven: false,
-        photo: None,
-        motion: None,
-        effect: Default::default(),
-        banner: Look::default(),
     }
 }
 

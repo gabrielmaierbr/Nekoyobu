@@ -20,6 +20,7 @@ aeri = []
 brand = { path = "../../crates/brand" }
 base64 = "0.22"
 nekoyobu-audio = { path = "../../crates/audio" }
+nekoyobu-core = { path = "../../crates/core" }
 nekoyobu-hotkeys = { path = "../../crates/hotkeys" }
 nekoyobu-hub = { path = "../../crates/hub" }
 nekoyobu-i18n = { path = "../../crates/i18n" }

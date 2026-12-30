@@ -19,7 +19,7 @@ env:
   # Android 10, o mais antigo que aceitamos.
   LEVEL: 29
   BASE: >-
-    -p brand -p moment -p nekoyobu-clock -p nekoyobu-domain -p nekoyobu-hub -p nekoyobu-i18n
+    -p brand -p moment -p nekoyobu-clock -p nekoyobu-core -p nekoyobu-domain -p nekoyobu-hub -p nekoyobu-i18n
     -p nekoyobu-links -p nekoyobu-meeting-point -p nekoyobu-network -p nekoyobu-patience
     -p nekoyobu-protocol -p nekoyobu-session -p nekoyobu-storage -p nekoyobu-transfer
 
