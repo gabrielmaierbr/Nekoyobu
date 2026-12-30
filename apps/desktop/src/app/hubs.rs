@@ -2491,7 +2491,11 @@ mod tests {
         assert!(tap(Tap::Look).hubs[0].standing != Standing::Open);
         tap(Tap::Away { on: false, listens: false });
         until([&mut ana, &mut leo], "entrar", |_, _| {
-            sees(&|it| it.hubs[0].standing == Standing::Open && !it.hubs[0].groups.is_empty())
+            // Os canais de voz e os membros chegam um instante depois.
+            sees(&|it| {
+                let hub = &it.hubs[0];
+                hub.standing == Standing::Open && hub.groups.len() == 2 && hub.online == 2
+            })
         });
         let shown = tap(Tap::Look);
         let hub = &shown.hubs[0];
