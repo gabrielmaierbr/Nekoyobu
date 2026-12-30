@@ -259,6 +259,7 @@ objc2-core-foundation 0.3.2, de https://github.com/madsmtm/objc2 — Zlib OR Apa
 objc2-core-graphics 0.3.2, de https://github.com/madsmtm/objc2 — Zlib OR Apache-2.0 OR MIT — texto padrão desta licença
 objc2-core-image 0.2.2, de https://github.com/madsmtm/objc2 — MIT — texto padrão desta licença
 objc2-core-image 0.3.2, de https://github.com/madsmtm/objc2 — Zlib OR Apache-2.0 OR MIT — texto padrão desta licença
+objc2-core-location 0.3.2, de https://github.com/madsmtm/objc2 — Zlib OR Apache-2.0 OR MIT — texto padrão desta licença
 objc2-core-media 0.3.2, de https://github.com/madsmtm/objc2 — Zlib OR Apache-2.0 OR MIT — texto padrão desta licença
 objc2-core-text 0.3.2, de https://github.com/madsmtm/objc2 — Zlib OR Apache-2.0 OR MIT — texto padrão desta licença
 objc2-core-video 0.3.2, de https://github.com/madsmtm/objc2 — Zlib OR Apache-2.0 OR MIT — texto padrão desta licença
@@ -272,6 +273,7 @@ objc2-quartz-core 0.2.2, de https://github.com/madsmtm/objc2 — MIT — texto p
 objc2-quartz-core 0.3.2, de https://github.com/madsmtm/objc2 — Zlib OR Apache-2.0 OR MIT — texto padrão desta licença
 objc2-screen-capture-kit 0.3.2, de https://github.com/madsmtm/objc2 — Zlib OR Apache-2.0 OR MIT — texto padrão desta licença
 objc2-uniform-type-identifiers 0.3.2, de https://github.com/madsmtm/objc2 — Zlib OR Apache-2.0 OR MIT — texto padrão desta licença
+objc2-user-notifications 0.3.2, de https://github.com/madsmtm/objc2 — Zlib OR Apache-2.0 OR MIT — texto padrão desta licença
 objc2-video-toolbox 0.3.2, de https://github.com/madsmtm/objc2 — Zlib OR Apache-2.0 OR MIT — texto padrão desta licença
 oid-registry 0.8.1 — MIT OR Apache-2.0 — [5], [19]
 once_cell 1.21.4 — MIT OR Apache-2.0 — [5], [4]
@@ -524,9 +526,9 @@ yazi 0.2.2 — Apache-2.0 OR MIT — [5], [239]
 yoke 0.8.4 — Unicode-3.0 — [290]
 yoke-derive 0.8.4 — Unicode-3.0 — [290]
 yuv 0.8.23 — BSD-3-Clause OR Apache-2.0 — [158], [159]
-zbus 6.9.0 — MIT — [291]
-zbus_macros 6.9.0 — MIT — [291]
-zbus_utils 6.2.0 — MIT — [291]
+zbus 6.10.0 — MIT — [291]
+zbus_macros 6.11.0 — MIT — [291]
+zbus_utils 6.2.1 — MIT — [291]
 zcheapstr 1.4.0 — MIT — [292]
 zeno 0.3.3 — Apache-2.0 OR MIT — [5], [239]
 zerocopy 0.8.66 — BSD-2-Clause OR Apache-2.0 OR MIT — [293], [294], [295]
@@ -539,24 +541,26 @@ zip 9.10.1 — MIT — [297]
 zlib-rs 0.6.10 — Zlib — [298]
 zmij 1.0.23 — MIT — [4]
 zocket 0.2.1 — MIT — [299]
+zocket 0.3.0 — MIT — [299]
 zopfli 0.8.4 — Apache-2.0 — [300]
 zoter 0.3.0 — MIT — [301]
 zruntime 0.2.5 — MIT — [302]
+zruntime 0.3.1 — MIT — [303]
 zune-core 0.4.12, de None — MIT OR Apache-2.0 OR Zlib — texto padrão desta licença
-zune-core 0.5.5 — MIT OR Apache-2.0 OR Zlib — [5], [303], [304]
+zune-core 0.5.5 — MIT OR Apache-2.0 OR Zlib — [5], [304], [305]
 zune-jpeg 0.4.21, de caleb <etemesicaleb@gmail.com> — MIT OR Apache-2.0 OR Zlib — texto padrão desta licença
-zune-jpeg 0.5.17 — MIT OR Apache-2.0 OR Zlib — [5], [303], [304]
+zune-jpeg 0.5.17 — MIT OR Apache-2.0 OR Zlib — [5], [304], [305]
 Aeri 0.5.1, de grapedjuice, sem mudanças, na pasta Aeri do programa para Windows (código em https://github.com/grapedjuice/aeri/tree/v0.5.1) — GPL-3.0-only — texto padrão desta licença
-Figtree (fonte) — OFL-1.1 — [305]
+Figtree (fonte) — OFL-1.1 — [306]
 Fluent Emoji (Microsoft) — MIT — [280]
-Nomes dos emojis (Unicode CLDR) — Unicode-3.0 — [306]
-NVENC API (NVIDIA) e nvenc-sys — MIT — [307]
+Nomes dos emojis (Unicode CLDR) — Unicode-3.0 — [307]
+NVENC API (NVIDIA) e nvenc-sys — MIT — [308]
 iced_winit 0.14.1, com limite de quadros — MIT — [126]
 iced_wgpu 0.14.0, que solta as imagens fora de uso — MIT — [126]
-windows-capture 2.0.1, com duas imagens guardadas — MIT — [308]
+windows-capture 2.0.1, com duas imagens guardadas — MIT — [309]
 str0m 0.26.0, que aceita o reenvio de quem está longe — MIT OR Apache-2.0 — [71]
 mundy 0.2.3, com o zbus 6 — Apache-2.0 — [5]
-sctp-proto 0.10.9, que repete antes o que se perde — MIT OR Apache-2.0 — [309], [310]
+sctp-proto 0.10.9, que repete antes o que se perde — MIT OR Apache-2.0 — [310], [311]
 cryoglyph 0.1.0, com as beiras das letras claras mais fortes — MIT OR Apache-2.0 OR Zlib — [4], [5]
 
 ================================================================================
@@ -16511,6 +16515,43 @@ Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
 [303]
 ================================================================================
 
+Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+The broadcast channel (`src/broadcast/` and `src/sync/broadcast.rs`), its tests
+(`src/tests/broadcast.rs`) and its benchmark (`benches/broadcast.rs`) come from the
+async-broadcast crate (https://github.com/smol-rs/async-broadcast), under the license above and
+this notice:
+
+Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
+
+================================================================================
+[304]
+================================================================================
+
 MIT License
 
 Copyright (c) zune-image developers
@@ -16534,7 +16575,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-[304]
+[305]
 ================================================================================
 
 zlib License
@@ -16558,7 +16599,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 
 ================================================================================
-[305]
+[306]
 ================================================================================
 
 Copyright 2022 The Figtree Project Authors (https://github.com/erikdkennedy/figtree)
@@ -16656,7 +16697,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ================================================================================
-[306]
+[307]
 ================================================================================
 
 UNICODE LICENSE V3
@@ -16702,7 +16743,7 @@ authorization of the copyright holder.
 SPDX-License-Identifier: Unicode-3.0
 
 ================================================================================
-[307]
+[308]
 ================================================================================
 
 Copyright 2023 Viliam Vadocz
@@ -16744,7 +16785,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 /
 
 ================================================================================
-[308]
+[309]
 ================================================================================
 
 MIT License
@@ -16770,7 +16811,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-[309]
+[310]
 ================================================================================
 
 MIT License
@@ -16797,7 +16838,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-[310]
+[311]
 ================================================================================
 
 Apache License
