@@ -17,6 +17,9 @@
     <string name="unmute">Falar</string>
     <string name="deafen">Áudio total</string>
     <string name="speaker">Alto-falante</string>
+    <string name="hear_by">Ouvir por</string>
+    <string name="ear">Celular no ouvido</string>
+    <string name="headset">Fone</string>
     <string name="leave">Sair</string>
     <string name="call_channel">Chamada</string>
     <string name="needs_microphone">Sem o microfone, os outros não ouvem você.</string>

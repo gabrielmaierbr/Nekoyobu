@@ -17,6 +17,9 @@
     <string name="unmute">Unmute</string>
     <string name="deafen">Deafen</string>
     <string name="speaker">Speaker</string>
+    <string name="hear_by">Listen on</string>
+    <string name="ear">Phone at your ear</string>
+    <string name="headset">Headphones</string>
     <string name="leave">Leave</string>
     <string name="call_channel">Call</string>
     <string name="needs_microphone">Without the microphone, others can\'t hear you.</string>

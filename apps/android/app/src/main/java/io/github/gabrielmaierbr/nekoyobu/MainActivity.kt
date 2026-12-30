@@ -3,9 +3,9 @@ package io.github.gabrielmaierbr.nekoyobu
 import android.Manifest
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -50,15 +50,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -98,29 +95,7 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize().background(Dark.background).systemBarsPadding()) {
                     if (shown.isHome) Home() else InCall(shown)
                 }
-                val isDark = !shown.isHome && Ear.isNear
-                LaunchedEffect(isDark) { darken(isDark) }
-                if (isDark) {
-                    // Por cima de tudo, e fica com os toques do rosto.
-                    Box(
-                        Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) awaitPointerEvent().changes.forEach { it.consume() }
-                            }
-                        },
-                    )
-                }
             }
-        }
-    }
-
-    private fun darken(on: Boolean) {
-        window.attributes = window.attributes.apply {
-            screenBrightness = if (on) 0f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-        }
-        WindowCompat.getInsetsController(window, window.decorView).run {
-            val bars = WindowInsetsCompat.Type.systemBars()
-            if (on) hide(bars) else show(bars)
         }
     }
 
@@ -224,6 +199,8 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun InCall(call: Shown) {
+        var picksOut by rememberSaveable { mutableStateOf(false) }
+        if (picksOut) Outs { picksOut = false }
         // Voltar deixa a chamada seguindo, em vez de derrubá-la.
         BackHandler { moveTaskToBack(true) }
         Column(Modifier.fillMaxSize()) {
@@ -249,11 +226,6 @@ class MainActivity : ComponentActivity() {
             ) {
                 itemsIndexed(call.people) { index, face -> Tile(face, index) }
             }
-            if (BuildConfig.TRIAL) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
-                    Ear.story.forEach { Words(it, size = 11, color = Dark.muted) }
-                }
-            }
             Line()
             Row(
                 Modifier.fillMaxWidth().background(Dark.subtle).padding(14.dp),
@@ -276,8 +248,15 @@ class MainActivity : ComponentActivity() {
                     Icons.sound,
                     stringResource(R.string.speaker),
                     each,
-                    if (CallService.isLoud) Kind.Main else Kind.Plain,
-                ) { CallService.loud(this@MainActivity, !CallService.isLoud) }
+                    if (Hearing.out == Out.Speaker) Kind.Main else Kind.Plain,
+                ) {
+                    // Só dois lugares: troca de um para o outro.
+                    when {
+                        Hearing.others.isNotEmpty() -> picksOut = true
+                        Hearing.out == Out.Speaker -> hearBy(Out.Ear)
+                        else -> hearBy(Out.Speaker)
+                    }
+                }
                 Tool(Icons.exit, stringResource(R.string.leave), each, Kind.Danger) {
                     shown = Shown()
                     thread { Native.leave() }
@@ -285,6 +264,34 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private fun hearBy(out: Out) = Hearing.choose(getSystemService(AudioManager::class.java), out)
+
+    /** Por onde ouvir, com algo mais ligado ao celular. */
+    @Composable
+    private fun Outs(onDone: () -> Unit) = AlertDialog(
+        onDismissRequest = onDone,
+        containerColor = Dark.surface,
+        shape = RoundedCornerShape(16.dp),
+        title = { Words(stringResource(R.string.hear_by), size = 19, weight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                (listOf(Out.Speaker, Out.Ear) + Hearing.others).forEach { out ->
+                    val label = when (out) {
+                        Out.Speaker -> stringResource(R.string.speaker)
+                        Out.Ear -> stringResource(R.string.ear)
+                        is Out.Other -> out.name.ifEmpty { stringResource(R.string.headset) }
+                    }
+                    val kind = if (out == Hearing.out) Kind.Main else Kind.Plain
+                    Press(label, Modifier.fillMaxWidth(), kind = kind) {
+                        hearBy(out)
+                        onDone()
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+    )
 
     @Composable
     private fun Tile(face: Face, index: Int) {
