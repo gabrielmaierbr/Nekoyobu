@@ -49,6 +49,13 @@ pub fn open_own(seed: &[u8; 32], sealed: &[u8]) -> Option<Vec<u8>> {
     Some(content)
 }
 
+/// Um código novo, como o de um arquivo.
+pub fn new_code() -> Option<String> {
+    let mut seed = [0; 10];
+    aws_lc_rs::rand::fill(&mut seed).ok()?;
+    Some(group_letters(&seed, GROUPS))
+}
+
 /// O arquivo e o código que o abre.
 ///
 /// # Errors

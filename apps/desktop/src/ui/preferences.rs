@@ -700,10 +700,12 @@ impl<'a> Preferences<'a> {
                     .push(here)
                     .push(busy)
             }
-            Carry::Naming { name, key, is_wrong } => {
+            Carry::Naming { name, key, is_wrong, is_busy } => {
                 let needs_key = self.computers.is_locked;
                 let is_ready = !name.trim().is_empty() && !(needs_key && key.trim().is_empty());
-                let ready = is_ready.then(|| send(CarryMessage::Make));
+                let is_ready = is_ready && !is_busy;
+                let ready = is_ready.then(|| send(CarryMessage::Show));
+                let file = is_ready.then(|| send(CarryMessage::Make));
                 let typed_key = needs_key.then(|| {
                     input(t.recovery, key, move |key| send(CarryMessage::Key(key)))
                         .on_submit_maybe(ready.clone())
@@ -713,11 +715,31 @@ impl<'a> Preferences<'a> {
                 let typed = input(t.link_name, name, move |name| send(CarryMessage::Name(name)))
                     .on_submit_maybe(ready.clone());
                 let fields = column![head, field(t.link_name, typed)];
-                fields.push(typed_key).push(wrong).push(footer(
+                let file = action(t.link_file, Kind::Secondary, theme::LARGE).on_press_maybe(file);
+                let label = if *is_busy { t.link_making } else { t.link_show };
+                fields.push(typed_key).push(wrong).push(file).push(footer(
                     action(self.t.actions.cancel, Kind::Quiet, theme::MEDIUM)
                         .on_press(send(CarryMessage::Close)),
-                    action(t.link, Kind::Primary, theme::LARGE).on_press_maybe(ready),
+                    action(label, Kind::Primary, theme::LARGE).on_press_maybe(ready),
                 ))
+            }
+            Carry::Showing { code, picture, .. } => {
+                let picture = iced::widget::qr_code(&picture.0).total_size(188);
+                // Preto no branco em qualquer tema: é o que toda câmera lê.
+                let picture = picture.style(|_| iced::widget::qr_code::Style {
+                    cell: iced::Color::BLACK,
+                    background: iced::Color::WHITE,
+                });
+                let words = column![
+                    text(t.link_scan).size(15).font(fonts::SEMIBOLD),
+                    caption(t.link_short).style(theme::tinted(|c| c.warning)),
+                ];
+                let typed =
+                    column![caption(t.link_type), text(code).size(18).font(fonts::BOLD)].spacing(4);
+                let back = action(t.back, Kind::Secondary, theme::MEDIUM);
+                let back = back.on_press(send(CarryMessage::Close));
+                let shown = row![picture, words.spacing(16).width(Fill)];
+                column![head, shown.spacing(18).align_y(Center), typed, back]
             }
             Carry::Saved { code, copied, links } => {
                 let f = &self.t.friends;

@@ -3450,7 +3450,7 @@ fn a_profile_leaves_and_arrives_by_the_buttons() {
 
 /// Dois computadores na conta, vistos do principal ou do outro.
 fn naming(name: &str) -> Carry {
-    Carry::Naming { name: name.into(), key: "AAAA".into(), is_wrong: false }
+    Carry::Naming { name: name.into(), key: "AAAA".into(), is_wrong: false, is_busy: false }
 }
 
 fn computers(is_main: bool) -> crate::app::Computers {
@@ -6650,6 +6650,13 @@ fn photos() {
     }
     let naming = naming("Notebook");
     photo("computadores-nome", true, TALL, page(pt, &naming).view());
+    let showing = {
+        let (code, since) = ("K7QW-MRT4-XH2P-ZN8C", std::time::Instant::now());
+        let picture = crate::app::Code::of(code).unwrap();
+        Carry::Showing { code: code.into(), picture, since }
+    };
+    photo("computadores-qr", true, TALL, page(pt, &showing).view());
+    photo("computadores-qr-min-es", false, SMALLEST, page(es, &showing).view());
     let linked = Carry::Saved { code: "K7QW-MRT4-XH2P-ZN8C".into(), copied: None, links: true };
     photo("computadores-codigo", true, TALL, page(pt, &linked).view());
     let mut recovery = crate::app::Recovery::sample("K7QW-MRT4-XH2P-ZN8C");

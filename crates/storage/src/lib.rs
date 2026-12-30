@@ -100,6 +100,9 @@ pub struct Interface {
     /// De quando é a cópia do perfil na internet, e o resumo do que há nela.
     pub vault_at: u64,
     pub vault_mark: String,
+    /// Um perfil deixado no ponto de encontro para outro dispositivo ler, e que ainda não foi apagado de
+    /// lá. É o que o apaga, e não o código que o abre.
+    pub lent: String,
     /// Já convidamos quem tem o código a ligar a cópia do perfil.
     pub vault_told: bool,
     /// Como a janela estava da última vez.
@@ -183,6 +186,7 @@ impl Default for Interface {
             look_at: 0,
             vault_at: 0,
             vault_mark: String::new(),
+            lent: String::new(),
             vault_told: false,
             window: None,
             resume: None,
@@ -1413,6 +1417,7 @@ mod tests {
                 look_at: 7,
                 vault_at: 1_800_000_000,
                 vault_mark: "resumo".into(),
+                lent: "emprestado".into(),
                 vault_told: true,
                 looks: [("frase".to_owned(), Stamp { at: 5, is: "ab".into() })].into(),
                 nickname: "Zé “Aspas” \\ 🐱".into(),

@@ -46,7 +46,7 @@ pub use friends::{Book, Contact, Door, FriendEvent, Friends, hex, read_code, unh
 pub use identity::{Identity, code, read_card, shown_code, shown_id};
 pub use letter::{Mailbox, close_letter, open_letter, sign_letter};
 pub use lock::{pin_fits, seal_pin};
-pub use luggage::{open_own, pack, seal_own, unpack};
+pub use luggage::{new_code, open_own, pack, seal_own, unpack};
 pub use meeting::{Online, check as check_meeting, gather_notes, is_open, leave_notes};
 pub use nekoyobu_domain::{Action, Role};
 pub use nekoyobu_protocol::{

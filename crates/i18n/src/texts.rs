@@ -423,6 +423,12 @@ pub struct SettingsTexts {
     pub keep_this: &'static str,
     pub not_saved: &'static str,
     pub firewall_note: &'static str,
+    pub link_show: &'static str,
+    pub link_file: &'static str,
+    pub link_scan: &'static str,
+    pub link_type: &'static str,
+    pub link_short: &'static str,
+    pub link_making: &'static str,
 }
 
 /// A cópia do perfil que volta com o código de recuperação.

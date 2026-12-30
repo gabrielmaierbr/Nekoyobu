@@ -118,7 +118,9 @@ impl App {
         }
         let Some(vault) = self.my_vault() else { return Task::none() };
         self.keeping.next = Instant::now() + LOOK;
-        let Some(copies) = self.light_luggage() else { return Task::none() };
+        let Some(copies) = self.light_luggage(self.computers.links.clone(), true) else {
+            return Task::none();
+        };
         let mark = copies.first().map(|it| mark(it)).unwrap_or_default();
         let (it, now) = (&self.settings.interface, now());
         if it.vault_mark == mark && now.saturating_sub(it.vault_at) < RENEW {
@@ -236,7 +238,13 @@ impl App {
             form.trouble = Some(VaultTrouble::Wrong);
             return Task::none();
         };
-        self.vault_form = None;
+        // Era para vincular este dispositivo, e já chegou: não fica lá.
+        let form = self.vault_form.take();
+        let lent = form.filter(|_| luggage.is_link()).and_then(|form| Vault::of(&form.code));
+        if let Some(vault) = lent {
+            let servers = self.servers.clone();
+            std::thread::spawn(move || vault.forget(&servers));
+        }
         if self.gate.is_some() {
             let id = place::root().and_then(|root| profiles::create(&root).ok());
             return match id {
@@ -274,8 +282,8 @@ impl App {
 mod tests {
     use nekoyobu_storage::{Bond, Friend};
 
-    use super::super::RecoveryMessage;
     use super::super::tests::app;
+    use super::super::{Carry, CarryMessage, RecoveryMessage};
     use super::*;
 
     fn say(app: &mut App, message: VaultMessage) {
@@ -291,6 +299,61 @@ mod tests {
         app.servers = servers.to_vec();
         app.store = Some(Store::at(&folder));
         (app, folder)
+    }
+
+    /// O QR leva só um código. O perfil espera no ponto de encontro, e some de lá ao ser lido ou ao fechar.
+    #[test]
+    fn a_code_on_the_screen_links_another_device() {
+        let server = nekoyobu_meeting_point::Server::start();
+        let servers = [server.address.clone()];
+        let (mut ana, old) = someone("Ana", "qr-mesa", &servers);
+        let seed = ana.seed.unwrap();
+        let secret = nekoyobu_network::PublicKey(seed).to_string();
+        ana.store.as_ref().unwrap().adopt(&secret).unwrap();
+        let links = ana.computers.first(seed, "aqui");
+        assert!(ana.set_links(links));
+        let carry = |app: &mut App, message| {
+            run(app, |app| app.update(Message::Carry(message)));
+        };
+        let shows = |ana: &mut App| {
+            carry(ana, CarryMessage::Link);
+            carry(ana, CarryMessage::Name("Celular".into()));
+            carry(ana, CarryMessage::Show);
+            match &ana.carrying {
+                Carry::Showing { code, .. } => code.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+        let code = shows(&mut ana);
+        assert_eq!(ana.computers.shown.all.len(), 2);
+        assert!(!ana.settings.interface.lent.is_empty());
+        let there = |code: &str| matches!(Vault::of(code).unwrap().find(&servers), Found::Here(_));
+        assert!(there(&code));
+
+        // O outro entra com o código, e passa a ser um dispositivo da conta, sem poder mudar a lista.
+        let (mut phone, new) = someone("", "qr-celular", &servers);
+        phone.settings.interface.nickname.clear();
+        let _ = phone.update(Message::Vault(VaultMessage::Rescue));
+        say(&mut phone, VaultMessage::Code(code.clone()));
+        run(&mut phone, |phone| phone.vault(VaultMessage::Enter));
+        assert_eq!(phone.identity.as_ref().unwrap().key(), ana.identity.as_ref().unwrap().key());
+        assert!(phone.computers.shown.all.len() == 2 && !phone.computers.shown.is_main);
+        let start = Instant::now();
+        while there(&code) {
+            assert!(start.elapsed() < Duration::from_secs(10), "continuou lá depois de lido");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        // Sem ninguém ler, fechar o quadro o apaga.
+        let code = shows(&mut ana);
+        assert!(there(&code));
+        carry(&mut ana, CarryMessage::Close);
+        run(&mut ana, App::follow_left_profile);
+        assert!(!there(&code) && ana.settings.interface.lent.is_empty());
+        drop((ana, phone));
+        for folder in [old, new] {
+            let _ = std::fs::remove_dir_all(folder);
+        }
     }
 
     #[test]

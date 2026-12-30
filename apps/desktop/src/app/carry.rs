@@ -2,13 +2,16 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use iced::{Task, clipboard};
-use nekoyobu_network::{Identity, PublicKey, Roster, clean_name, code, pack, unpack};
+use nekoyobu_network::{
+    Identity, PublicKey, Roster, Vault, clean_name, code, new_code, pack, unpack,
+};
 use nekoyobu_storage::pin::{self, Carried};
 use nekoyobu_storage::{
     Folder, Friend, KnownPerson, Links, SavedRoom, SavedServer, Settings, Stamp, Store, place,
@@ -39,6 +42,12 @@ pub enum CarryMessage {
     Key(String),
     /// Salva o arquivo que o vincula.
     Make,
+    /// Ou mostra o código que o outro lê.
+    Show,
+    /// O perfil está à espera do outro, com este código. `None` se não deu.
+    Shown(Option<String>),
+    /// Ninguém mais vai lê-lo: apagado de lá, ou não deu.
+    Returned(bool),
     /// Salvo, com o código que o abre. `None` se não deu.
     Saved(Option<String>),
     Copy,
@@ -60,6 +69,14 @@ pub enum Carry {
         /// O código de recuperação, se a lista o pede.
         key: String,
         is_wrong: bool,
+        /// Deixando o perfil à espera do outro.
+        is_busy: bool,
+    },
+    /// O outro dispositivo lê isto, ou alguém digita o código nele.
+    Showing {
+        code: String,
+        picture: Code,
+        since: Instant,
     },
     Saved {
         code: String,
@@ -73,6 +90,29 @@ pub enum Carry {
         is_wrong: bool,
     },
 }
+
+/// O código, em quadradinhos.
+#[derive(Clone)]
+pub struct Code(pub Rc<iced::widget::qr_code::Data>);
+
+impl std::fmt::Debug for Code {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Code")
+    }
+}
+
+impl Code {
+    /// O que o celular lê: de quem é o código, para outro programa não o confundir, e ele.
+    pub fn of(code: &str) -> Option<Self> {
+        let words = format!("{}:perfil:{code}", brand::NOW.name);
+        iced::widget::qr_code::Data::new(words).ok().map(|it| Self(Rc::new(it)))
+    }
+}
+
+/// Quanto o código fica à vista.
+const SHOWN: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+/// Sem internet, tenta apagar de novo depois disto.
+const AGAIN: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -198,7 +238,7 @@ impl App {
             }
             CarryMessage::Link => {
                 let (name, key) = Default::default();
-                self.carrying = Carry::Naming { name, key, is_wrong: false };
+                self.carrying = Carry::Naming { name, key, is_wrong: false, is_busy: false };
             }
             CarryMessage::Name(typed) => {
                 if let Carry::Naming { name, .. } = &mut self.carrying {
@@ -210,21 +250,56 @@ impl App {
                     (*key, *is_wrong) = (typed, false);
                 }
             }
-            CarryMessage::Make => {
-                let Carry::Naming { name, key, is_wrong } = &mut self.carrying else {
-                    return Task::none();
+            CarryMessage::Show => {
+                let Some(theirs) = self.make_links() else { return Task::none() };
+                let copies = self.light_luggage(theirs, false);
+                let all = copies.zip(new_code()).and_then(|(all, code)| {
+                    let vault = Vault::of(&code)?;
+                    Some((vault.pack(all, super::now())?, vault, code))
+                });
+                let Some((sealed, vault, code)) = all else {
+                    return self.carry(CarryMessage::Saved(None));
                 };
-                if !self.computers.opens(key) {
-                    *is_wrong = true;
+                if let Carry::Naming { is_busy, .. } = &mut self.carrying {
+                    *is_busy = true;
+                }
+                // Salvo antes de ir: se o programa fechar agora, ao abrir ele o apaga de lá.
+                self.settings.interface.lent = vault.saved();
+                self.persist();
+                let servers = self.servers.clone();
+                return in_background(move || vault.keep(&servers, &sealed).then_some(code))
+                    .map(|code| Message::Carry(CarryMessage::Shown(code.flatten())));
+            }
+            CarryMessage::Shown(code) => {
+                // Desistiu enquanto ele ia: some sozinho, logo adiante.
+                if !matches!(self.carrying, Carry::Naming { is_busy: true, .. }) {
+                    self.new_links = None;
                     return Task::none();
                 }
-                let key = key.clone();
-                let (name, here) = (clean_name(name), self.t().settings.link_here);
-                let both =
-                    self.seed.and_then(|seed| self.computers.with(seed, (&name, here), &key));
-                let (mine, theirs) = both.unzip();
-                self.new_links = mine;
-                let luggage = theirs.and_then(|theirs| self.luggage_with(Some(theirs), false));
+                let shown = code.and_then(|code| Some((Code::of(&code)?, code)));
+                let links = self.new_links.take();
+                let (Some((picture, code)), Some(links)) = (shown, links) else {
+                    self.carrying = Carry::Idle;
+                    return self.carry(CarryMessage::Saved(None));
+                };
+                if !self.set_links(Some(links)) {
+                    self.carrying = Carry::Idle;
+                    return self.carry(CarryMessage::Saved(None));
+                }
+                self.carrying = Carry::Showing { code, picture, since: Instant::now() };
+            }
+            CarryMessage::Returned(done) => {
+                self.lent_tried = Some(Instant::now());
+                if done {
+                    self.settings.interface.lent.clear();
+                    self.lent_tried = None;
+                    self.persist();
+                }
+            }
+            CarryMessage::Make => {
+                let Some(theirs) = self.make_links() else { return Task::none() };
+                let theirs = theirs.map(Some);
+                let luggage = theirs.and_then(|theirs| self.luggage_with(theirs, false));
                 return self.save_luggage(luggage);
             }
             // Só vale depois de o arquivo existir: antes, a lista teria um computador que ninguém usa.
@@ -273,6 +348,46 @@ impl App {
         Task::none()
     }
 
+    /// A lista com o dispositivo que está sendo nomeado. A minha espera em `new_links`, e volta a dele, se
+    /// deu. `None` com o código de recuperação errado.
+    #[allow(clippy::option_option)]
+    fn make_links(&mut self) -> Option<Option<Links>> {
+        let Carry::Naming { name, key, is_wrong, .. } = &mut self.carrying else { return None };
+        if !self.computers.opens(key) {
+            *is_wrong = true;
+            return None;
+        }
+        let key = key.clone();
+        let (name, here) = (clean_name(name), self.t().settings.link_here);
+        let both = self.seed.and_then(|seed| self.computers.with(seed, (&name, here), &key));
+        let (mine, theirs) = both.unzip();
+        self.new_links = mine;
+        Some(theirs)
+    }
+
+    /// O perfil que esperava por outro dispositivo é apagado quando o código sai da tela.
+    pub(super) fn follow_left_profile(&mut self) -> Task<Message> {
+        if let Carry::Showing { since, .. } = &self.carrying
+            && since.elapsed() > SHOWN
+        {
+            self.carrying = Carry::Idle;
+        }
+        let is_shown = match &self.carrying {
+            Carry::Showing { .. } => true,
+            Carry::Naming { is_busy, .. } => *is_busy,
+            _ => false,
+        };
+        let is_early = self.lent_tried.is_some_and(|at| at.elapsed() < AGAIN);
+        if is_shown || is_early || self.gate.is_some() {
+            return Task::none();
+        }
+        let Some(vault) = Vault::read(&self.settings.interface.lent) else { return Task::none() };
+        self.lent_tried = Some(Instant::now());
+        let servers = self.servers.clone();
+        in_background(move || vault.forget(&servers))
+            .map(|done| Message::Carry(CarryMessage::Returned(done == Some(true))))
+    }
+
     /// O arquivo e o código. `None` quando a identidade não está guardada.
     pub(super) fn luggage(&self) -> Option<(Vec<u8>, String)> {
         self.luggage_with(self.computers.links.clone(), true)
@@ -306,8 +421,12 @@ impl App {
     }
 
     /// Para a cópia na internet, sem o que pesa: da mais completa à menor, vale a primeira que couber.
-    pub(super) fn light_luggage(&self) -> Option<Vec<Vec<u8>>> {
-        let mut light = self.contents(self.computers.links.clone(), true)?;
+    pub(super) fn light_luggage(
+        &self,
+        links: Option<Links>,
+        is_copy: bool,
+    ) -> Option<Vec<Vec<u8>>> {
+        let mut light = self.contents(links, is_copy)?;
         (light.motion, light.moving_banner, light.moving_effect) = Default::default();
         light.stickers.clear();
         let first = serde_json::to_vec(&light).ok()?;

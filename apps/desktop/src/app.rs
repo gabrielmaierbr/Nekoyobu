@@ -149,6 +149,8 @@ use voice::Seat;
 
 pub use alerts::Told;
 use alerts::{Lead, Topic};
+#[cfg(test)]
+pub use carry::Code;
 pub use carry::{Carry, CarryMessage};
 pub use cinema::CinemaMessage;
 pub use circle::{to_friend, to_other};
@@ -760,6 +762,8 @@ pub struct App {
     /// O código de um perfil perdido, ou o meu, para ligar a cópia.
     vault_form: Option<vault::VaultForm>,
     keeping: vault::Keeping,
+    /// Quando tentei apagar o perfil que outro dispositivo leria.
+    lent_tried: Option<Instant>,
     /// O vídeo que vejo com quem está na chamada.
     cinema: cinema::Cinema,
     drawing: Drawing,
@@ -1128,6 +1132,7 @@ impl App {
             recovery: None,
             vault_form: None,
             keeping: vault::Keeping::default(),
+            lent_tried: None,
             cinema: cinema::Cinema::default(),
             drawing: Drawing::default(),
             dressed: dress::Dressed::default(),
@@ -4556,6 +4561,7 @@ impl App {
             self.follow_tune(),
             self.follow_claims(),
             self.follow_vault(),
+            self.follow_left_profile(),
             self.follow_mood(),
             self.follow_unlinked(),
             self.follow_elsewhere(),
