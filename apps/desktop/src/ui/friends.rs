@@ -287,7 +287,8 @@ impl<'a> FriendsView<'a> {
     ) -> Element<'a, Message> {
         let photo = self.photo(key, live);
         let face = avatar(name, index, FACE, Voice::Quiet, photo);
-        let dot = container(space()).width(12).height(12).style(theme::dot(mood));
+        let on_phone = live.is_some_and(|live| live.on_phone());
+        let dot = super::widgets::mood_mark(mood, on_phone, 12.0);
         let dot = container(dot).align_right(Fill).align_bottom(Fill);
         container(stack![face, dot]).width(FACE).height(FACE).into()
     }

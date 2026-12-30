@@ -3747,6 +3747,7 @@ impl App {
             hidden: false,
             lent: None,
             presence: self.standing().clone(),
+            is_phone: false,
             phrase: self.phrase().to_owned(),
             medals: self.portraits.medals.clone(),
             linked: self.computers.linked(),

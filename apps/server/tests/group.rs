@@ -1427,6 +1427,7 @@ fn people_are_carried_between_voice_channels() {
         badge: None,
         look: 0,
         session: String::new(),
+        is_phone: false,
         device: String::new(),
     };
     old.send(&hello).unwrap();
@@ -1558,6 +1559,7 @@ fn waiting_is_silent() {
         badge: None,
         look: 0,
         session: String::new(),
+        is_phone: false,
         device: String::new(),
     })
     .unwrap();
@@ -1858,6 +1860,28 @@ fn seconds() -> u64 {
 /// Entra de um computador que só ele tem.
 fn enter_from(server: &Server, number: u8, name: &str, device: &str) -> Client {
     Client::open(address(server), key(number).on_device(device), name.into(), None, None)
+}
+
+/// O celular só aparece como celular enquanto nenhum computador da pessoa está aqui.
+#[test]
+fn a_phone_shows_only_without_a_computer() {
+    let place = Place::new("celular");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter_from(&server, 1, "Ana", "pc da ana");
+    let on_phone = |it: &State| {
+        let bia = it.members.iter().find(|it| it.key == key(2).public());
+        bia.map(|it| (it.online, it.on_phone))
+    };
+    let me = key(2).on_device("celular da bia").on_phone();
+    let phone = Client::open(address(&server), me, "Bia".into(), None, None);
+    until(&ana, "só o celular", |it| on_phone(it) == Some((true, true)));
+    let desk = enter_from(&server, 2, "Bia", "pc da bia");
+    until(&ana, "também o computador", |it| on_phone(it) == Some((true, false)));
+    drop(desk);
+    until(&ana, "só o celular de novo", |it| on_phone(it) == Some((true, true)));
+    drop(phone);
+    until(&ana, "ninguém", |it| on_phone(it) == Some((false, false)));
 }
 
 /// Sem conta nenhuma: a chave é a pessoa, e o código prova que é ela em um computador novo.
@@ -2171,6 +2195,7 @@ fn a_pin_keeps_a_channel_closed() {
         badge: None,
         look: 0,
         session: String::new(),
+        is_phone: false,
         device: String::new(),
     })
     .unwrap();

@@ -335,6 +335,15 @@ impl App {
                 .map(|person| (person.id, person.watched.screen)),
             is_live: !is_me && self.streaming_in(key).is_some(),
             glimpse: self.hubs.glimpses.anywhere(key),
+            // Pela mesma fonte do status, logo abaixo.
+            on_phone: !is_me
+                && match live.filter(|live| live.mood().is_some_and(Mood::is_visible)) {
+                    Some(live) => live.on_phone(),
+                    None => shared
+                        .iter()
+                        .find(|(.., member)| member.online)
+                        .is_some_and(|(.., member)| member.on_phone),
+                },
             mood: if is_me {
                 Some(self.mood())
             } else {

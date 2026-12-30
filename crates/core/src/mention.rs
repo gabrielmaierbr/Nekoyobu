@@ -173,6 +173,7 @@ mod tests {
             color: None,
             muted: None,
             whispers: false,
+            on_phone: false,
         }
     }
 

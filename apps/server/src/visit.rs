@@ -263,6 +263,7 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
                 .map(|it| sha256(it.as_bytes()))
                 .unwrap_or_default(),
             badge: hello.badge.clone(),
+            is_phone: hello.is_phone,
             voice: None,
             gave_way: false,
             doing: Doing::default(),

@@ -128,6 +128,11 @@ impl Live {
         self.snapshot.people.iter().find(|person| person.connected).map(|person| person.mood)
     }
 
+    /// Só pelo celular.
+    pub fn on_phone(&self) -> bool {
+        self.snapshot.people.first().is_some_and(|person| person.on_phone)
+    }
+
     pub fn playing(&self) -> Option<&Playing> {
         let person = self.snapshot.people.first()?;
         person.playing.as_ref().filter(|_| self.is_online())

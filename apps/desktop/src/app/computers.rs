@@ -586,6 +586,53 @@ mod tests {
         }
     }
 
+    /// Com o computador de Ana aberto, Leo a vê nele. Só com o celular, vê o celular.
+    #[test]
+    fn friends_see_the_phone_only_without_a_computer() {
+        use nekoyobu_mobile::{App as Phone, Ask as Tap};
+        nekoyobu_audio::silence();
+        let folders = ["mesa", "app", "leo"].map(|it| place(&format!("icone-{it}")));
+        let mut ana = someone("Ana", &folders[0]);
+        let mut leo = someone("Leo", &folders[2]);
+        let mut bia = app("Bia");
+        let a = ana.identity.as_ref().unwrap().key();
+        let id = |app: &App| app.code.clone().unwrap();
+        let _ = ana.update(Message::Friends(Said::Draft(id(&leo))));
+        let _ = ana.update(Message::Friends(Said::Add));
+        until([&mut ana, &mut leo], "pedido", |_, leo| !leo.settings.friends.is_empty());
+        let _ = leo.update(Message::Friends(Said::Answer(id(&ana), true)));
+        let seen = |leo: &App| {
+            let live = leo.circle.lives.get(&a).filter(|live| live.is_online())?;
+            Some(live.on_phone())
+        };
+        until([&mut ana, &mut leo], "pelo computador", |_, leo| seen(leo) == Some(false));
+        let (file, code) = link(&mut ana, "Celular");
+        assert!(Luggage::open(&file, &code).unwrap().settle(&Store::at(&folders[1])).is_some());
+        let mut phone = Phone::at(ana.servers[0].clone());
+        phone.answer(Tap::Open { folder: folders[1].to_str().unwrap().to_owned() });
+        until([&mut ana, &mut leo], "o celular ver Leo", |_, _| {
+            phone.answer(Tap::Look).friends.iter().any(|it| it.mood.is_some())
+        });
+        assert_eq!(seen(&leo), Some(false), "os dois abertos");
+        // O computador fecha.
+        ana.circle.close();
+        drop(ana);
+        until([&mut bia, &mut leo], "só pelo celular", |_, leo| {
+            phone.answer(Tap::Look);
+            seen(leo) == Some(true)
+        });
+        // E volta.
+        let mut ana = again(&folders[0]);
+        until([&mut ana, &mut leo], "pelo computador de novo", |_, leo| {
+            phone.answer(Tap::Look);
+            seen(leo) == Some(false)
+        });
+        drop((phone, ana, leo, bia));
+        for folder in folders {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+
     /// Entrar em um servidor em um dispositivo o mostra nos outros, e sair dele o tira de todos.
     #[test]
     fn servers_are_the_same_on_every_device() {

@@ -54,6 +54,7 @@ pub struct Talker {
     pub shares: bool,
     /// Sou eu, por este ou por outro dispositivo.
     pub is_me: bool,
+    pub on_phone: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -235,6 +236,7 @@ impl Hub {
                 deafened: doing.deaf,
                 shares: doing.screen,
                 is_me: *key == view.me,
+                on_phone: member.on_phone,
             })
         };
         Room {

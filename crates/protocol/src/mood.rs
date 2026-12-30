@@ -54,6 +54,9 @@ pub struct Presence {
     /// recebe não abre nada: só confere o tamanho. Desde a 0.22.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Só pelo celular: nenhum computador da conta está aberto. Desde a 0.34.0.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_phone: bool,
 }
 
 /// Lado do ícone de um jogo, em pontos.

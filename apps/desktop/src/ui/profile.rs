@@ -60,6 +60,8 @@ pub struct Profile<'a> {
     pub glimpse: Option<&'a Handle>,
     /// Como aparece. `None` para quem está fora.
     pub mood: Option<Mood>,
+    /// Só pelo celular.
+    pub on_phone: bool,
     /// O jogo aberto, e o ícone dele.
     pub playing: Option<(&'a Playing, Option<&'a Handle>)>,
     /// O que ouve no Spotify, e a capa.
@@ -253,7 +255,7 @@ impl<'a> Profile<'a> {
         let wide = container(wide).width(Fill).height(tall);
         let face = avatar(&self.name, self.index, size, Voice::Quiet, self.photo);
         let face = super::halo::halo(face, self.effect);
-        let mark = container(space()).width(dot).height(dot).style(theme::dot(self.mood));
+        let mark = super::widgets::mood_mark(self.mood, self.on_phone, dot);
         let mark = container(mark).align_right(Fill).align_bottom(Fill);
         let face = container(stack![face, mark]).width(size).height(size);
         let face = container(face).padding(RING).style(theme::ring);

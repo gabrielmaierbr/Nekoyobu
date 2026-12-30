@@ -45,6 +45,7 @@ pub struct Key {
     linked: Arc<Mutex<Option<Arc<Linked>>>>,
     look: Arc<AtomicU64>,
     session: String,
+    is_phone: bool,
 }
 
 impl Key {
@@ -67,6 +68,7 @@ impl Key {
             linked: Arc::default(),
             look: Arc::default(),
             session: String::new(),
+            is_phone: false,
         })
     }
 
@@ -108,6 +110,16 @@ impl Key {
     #[must_use]
     pub fn in_session(self, session: &str) -> Self {
         Self { session: session.to_owned(), ..self }
+    }
+
+    /// Este dispositivo é um celular.
+    #[must_use]
+    pub fn on_phone(self) -> Self {
+        Self { is_phone: true, ..self }
+    }
+
+    pub(crate) const fn is_phone(&self) -> bool {
+        self.is_phone
     }
 
     pub(crate) fn session(&self) -> &str {

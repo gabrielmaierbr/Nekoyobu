@@ -235,8 +235,8 @@ pub const fn is_told(event: &Event) -> bool {
 }
 
 pub fn see(person: &Person) -> Seen {
-    let Person { mood, playing, listening, .. } = person.clone();
-    let presence = write_presence(&Standing { mood, playing, listening });
+    let Person { mood, playing, listening, on_phone, .. } = person.clone();
+    let presence = write_presence(&Standing { mood, playing, listening, on_phone });
     Seen { name: person.name.clone(), presence, phrase: person.phrase.clone() }
 }
 
@@ -293,7 +293,7 @@ impl Mirror {
     }
 
     pub fn show(&self, seen: Seen) {
-        let Standing { mood, playing, listening } = read_presence(seen.presence);
+        let Standing { mood, playing, listening, on_phone } = read_presence(seen.presence);
         self.board.update(|snapshot| {
             if snapshot.people.is_empty() {
                 snapshot.people.push(Person::beyond(FRIEND, self.key));
@@ -301,6 +301,7 @@ impl Mirror {
             let person = &mut snapshot.people[0];
             (person.name, person.phrase) = (seen.name, seen.phrase);
             (person.mood, person.playing, person.listening) = (mood, playing, listening);
+            person.on_phone = on_phone;
         });
     }
 

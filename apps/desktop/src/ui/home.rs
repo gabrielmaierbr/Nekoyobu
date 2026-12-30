@@ -781,7 +781,8 @@ impl<'a> Home<'a> {
             let photo = self.friends.photo(Some(key), self.friends.circle.lives.get(&key));
             let live = self.friends.circle.lives.get(&key).filter(|live| live.is_online());
             let mood = live.and_then(|live| live.mood()).filter(|mood| mood.is_visible());
-            let dot = container(space()).width(12).height(12).style(theme::dot(mood));
+            let on_phone = live.is_some_and(|live| live.on_phone());
+            let dot = widgets::mood_mark(mood, on_phone, 12.0);
             let dot = container(dot).align_right(Fill).align_bottom(Fill);
             let face = avatar(&friend.name, index + 1, LARGE, Voice::Quiet, photo);
             let face = container(iced::widget::stack![face, dot]).width(LARGE).height(LARGE);

@@ -119,7 +119,10 @@ impl Friend {
                 FriendEvent::Elsewhere(on) => self.elsewhere = on,
                 FriendEvent::Carry { to, data } => self.mail.push((to, data)),
                 FriendEvent::Full(on) => self.is_full = on,
-                FriendEvent::Medals(_) | FriendEvent::Changing(_) | FriendEvent::Note(_) => {}
+                FriendEvent::Medals(_)
+                | FriendEvent::Changing(_)
+                | FriendEvent::Note(_)
+                | FriendEvent::Beside(_) => {}
                 FriendEvent::Speaks(room) => self.speaks = room,
                 FriendEvent::Unlinked(roster) => self.unlinked = Some(*roster),
                 FriendEvent::Linked { key, link, room } => {

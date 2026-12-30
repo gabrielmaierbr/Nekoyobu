@@ -91,6 +91,7 @@ pub struct Seat {
     /// Como quer aparecer.
     pub mood: Mood,
     pub phrase: String,
+    pub is_phone: bool,
     /// O resumo do que reconhece o computador.
     pub device: String,
     /// O que mostrou para provar que pode usar a conta.
@@ -804,11 +805,19 @@ impl Hub {
             lock(&self.seats).values().filter(|seat| seat.level > 7).map(|seat| seat.key).collect();
         // Com a conta em dois computadores, o que ficou parado não faz a pessoa parecer ausente.
         online.sort_by_key(|(_, (mood, _))| *mood == Mood::Away);
+        // Só pelo celular: nenhum computador dela está aqui.
+        let desks: Vec<_> = lock(&self.seats)
+            .values()
+            .filter(|seat| seat.mood.is_visible() && !seat.is_phone)
+            .map(|seat| seat.key)
+            .collect();
         for member in &mut members {
             let seen = online.iter().find(|(key, _)| *key == member.key).map(|(_, it)| it.clone());
             member.online = seen.is_some();
             (member.mood, member.phrase) = seen.unwrap_or_default();
             member.whispers = member.online && hears.contains(&member.key);
+            member.on_phone =
+                member.online && !desks.contains(&member.key) && radio != Some(member.key);
         }
         // Só quem pode aceitar fica sabendo de quem espera, e de quem está bloqueado.
         let (greeters, others): (Vec<_>, Vec<_>) =

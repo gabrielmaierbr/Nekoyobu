@@ -181,7 +181,7 @@ impl App {
         let playing = self.moods.playing.as_ref().filter(|_| shows).map(|(_, it)| it.clone());
         let listens = self.settings.interface.show_music && mood.is_visible();
         let listening = self.my_tune().filter(|_| listens).cloned();
-        let standing = Standing { mood, playing, listening };
+        let standing = Standing { mood, playing, listening, on_phone: false };
         if self.moods.told != standing {
             if let Some(desk) = &self.circle.desk {
                 desk.set_presence(standing.clone());

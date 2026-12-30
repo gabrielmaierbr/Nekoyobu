@@ -56,6 +56,9 @@ pub struct Hello {
     /// Desde a 0.19.0.
     #[serde(default)]
     pub session: String,
+    /// É um celular. Desde a 0.34.0.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_phone: bool,
 }
 
 /// Como uma conta aparece, para os outros computadores dela. Só eles abrem: o servidor não sabe o
@@ -173,6 +176,9 @@ pub struct Member {
     /// Está à vista, com um programa que recebe recados fechados. Desde a 0.24.0.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whispers: bool,
+    /// Está aqui só pelo celular. Desde a 0.34.0.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_phone: bool,
     /// Até quando está em silêncio, por uma punição. [`Member::FOREVER`] não acaba sozinho. Desde a
     /// 0.25.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]

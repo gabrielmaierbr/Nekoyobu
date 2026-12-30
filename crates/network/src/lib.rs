@@ -186,6 +186,8 @@ pub struct Network {
     pub lent: Option<Lent>,
     /// Como apareço para os amigos.
     pub presence: Standing,
+    /// Isto é um celular. Os amigos só ficam sabendo enquanto nenhum computador da conta estiver aberto.
+    pub is_phone: bool,
     /// Este computador, se a conta tiver uma lista dos que podem usá-la.
     pub linked: Option<Arc<Linked>>,
     /// As listas que já conheço, de outras contas. Quem não estiver na dela não é ela.

@@ -86,6 +86,8 @@ pub struct Person {
     pub effect: Look,
     /// Como ela quer aparecer. Só entre amigos.
     pub mood: Mood,
+    /// Só pelo celular, sem nenhum computador aberto. Também só entre amigos.
+    pub on_phone: bool,
     pub playing: Option<Playing>,
     pub listening: Option<Listening>,
     /// A frase do perfil dela. Vazia, não há.
@@ -122,6 +124,7 @@ impl Person {
             banner: Look::default(),
             effect: Look::default(),
             mood: Mood::default(),
+            on_phone: false,
             playing: None,
             listening: None,
             phrase: String::new(),
@@ -135,6 +138,8 @@ pub struct Standing {
     pub mood: Mood,
     pub playing: Option<Playing>,
     pub listening: Option<Listening>,
+    /// Só pelo celular.
+    pub on_phone: bool,
 }
 
 /// O programa em que alguém ouve música.

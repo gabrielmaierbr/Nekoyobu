@@ -1768,7 +1768,7 @@ impl<'a> HubView<'a> {
             let name = text(shorten(&member.name, 28)).size(13).font(fonts::SEMIBOLD);
             let twin = mention::is_shared(member, members).then(|| caption(shown_id(member.key)));
             let mood = member.online.then_some(member.mood);
-            let dot = container(space()).width(10).height(10).style(theme::dot(mood));
+            let dot = super::widgets::mood_mark(mood, member.on_phone, 10.0);
             let line = row![self.face(index, member.key, &member.name, 24.0), name]
                 .push(twin)
                 .push(space::horizontal())
@@ -1954,7 +1954,7 @@ impl<'a> HubView<'a> {
             .then(|| row![].push(role.map(caption)).push(dash).push(away).spacing(4));
         // A frase fica para o perfil: aqui, cada um ocupa no máximo o nome, o status e os cargos.
         let words = column![name].push(status).push(grades).spacing(1);
-        let dot = container(space()).width(12).height(12).style(theme::dot(mood));
+        let dot = super::widgets::mood_mark(mood, member.on_phone && !is_me, 12.0);
         let dot = container(dot).align_right(Fill).align_bottom(Fill);
         let face = self.face(index, member.key, &member.name, FACE);
         let face = container(iced::widget::stack![face, dot]).width(FACE).height(FACE);

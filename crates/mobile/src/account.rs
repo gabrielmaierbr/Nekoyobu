@@ -95,7 +95,8 @@ impl Account {
 
     /// A chave com que falo com os servidores.
     pub fn hub_key(&self) -> Option<Key> {
-        Some(Key::from_seed(self.seed)?.on_device(&self.device).linked_by(self.linked.clone()))
+        let me = Key::from_seed(self.seed)?.on_device(&self.device).on_phone();
+        Some(me.linked_by(self.linked.clone()))
     }
 
     pub fn key(&self) -> PublicKey {
@@ -176,6 +177,12 @@ impl Account {
         let _ = self.store.save_rosters(all);
     }
 
+    /// Como apareço para os amigos.
+    pub fn standing(&self) -> Standing {
+        let mood = Mood::from_code(&self.settings.interface.mood);
+        Standing { mood, on_phone: true, ..Standing::default() }
+    }
+
     /// Com ela, os outros sabem quem entrou.
     pub fn dress(&self, network: Network) -> Network {
         let blocked = self.blocked();
@@ -195,10 +202,8 @@ impl Account {
             blocked,
             photo: self.store.photo().map(Into::into),
             phrase: self.settings.interface.phrase.clone(),
-            presence: Standing {
-                mood: Mood::from_code(&self.settings.interface.mood),
-                ..Standing::default()
-            },
+            presence: self.standing(),
+            is_phone: true,
             rosters: rosters.collect(),
             ..network
         }

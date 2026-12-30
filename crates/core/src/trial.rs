@@ -24,6 +24,7 @@ pub fn person(id: PeerId, name: &str) -> Person {
         phrase: String::new(),
         playing: None,
         listening: None,
+        on_phone: false,
         watched: Each::default(),
         watches_me: Each::default(),
         watchers: Vec::new(),

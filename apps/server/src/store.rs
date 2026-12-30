@@ -539,6 +539,7 @@ impl Store {
                 real,
                 color,
                 whispers: false,
+                on_phone: false,
                 muted,
             }))
         })?;

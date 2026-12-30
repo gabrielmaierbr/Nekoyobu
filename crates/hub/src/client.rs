@@ -967,6 +967,7 @@ fn hello(me: &Key, server: PublicKey, name: String, purpose: Purpose) -> Hello {
         badge,
         look: me.look().load(Ordering::Relaxed),
         session: me.session().to_owned(),
+        is_phone: me.is_phone(),
     }
 }
 

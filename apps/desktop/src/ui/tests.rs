@@ -980,6 +980,7 @@ fn hub(role: nekoyobu_hub::Role) -> (Vec<SavedServer>, Hubs) {
         color: None,
         muted: None,
         whispers: false,
+        on_phone: false,
     };
     let said = |id, key: u8, name: &str, text: &str, files| Said {
         id,
@@ -2899,6 +2900,7 @@ fn stranger(t: &'static Texts, is_bot: bool) -> Profile<'static> {
         glimpse: None,
         screen: None,
         mood: None,
+        on_phone: false,
         phrase: None,
         playing: None,
         listening: None,
@@ -6377,6 +6379,7 @@ fn photos() {
         glimpse: None,
         screen: None,
         mood: Some(Mood::Busy),
+        on_phone: false,
         phrase: None,
         playing: Some((playing(), None)),
         listening: Some((&tune, Some(&sleeve))),
@@ -6878,6 +6881,7 @@ fn photos() {
             photo: portraits().of(None),
             banner,
             mood: Some(Mood::Busy),
+            on_phone: false,
             phrase: Some("Só mais uma partida"),
             playing: Some((playing(), None)),
             listening: Some((&tune, Some(&sleeve))),
@@ -6907,6 +6911,7 @@ fn photos() {
         let card = Profile {
             banner: Some(&wide),
             mood: Some(Mood::Online),
+            on_phone: false,
             playing: tune.is_none().then(|| (playing(), Some(&game))),
             listening: tune,
             ..stranger(t, false)

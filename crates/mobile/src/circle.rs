@@ -51,6 +51,8 @@ pub struct Shown {
     pub bond: Standing,
     /// `None` está fora.
     pub mood: Option<&'static str>,
+    /// Só pelo celular.
+    pub on_phone: bool,
     /// O que joga, ou a frase dela.
     pub about: String,
     pub unread: u32,
@@ -251,6 +253,12 @@ impl Circle {
                 }
             }
             FriendEvent::Carry { to, data } => hubs.whisper(to, &data),
+            // Quem já está ligado comigo também fica sabendo.
+            FriendEvent::Beside(on) => {
+                let presence = nekoyobu_network::Standing { on_phone: !on, ..account.standing() };
+                let rooms = self.lives.values().filter_map(|live| live.link.as_ref());
+                rooms.for_each(|(_, room)| room.set_presence(presence.clone()));
+            }
             FriendEvent::Speaks(room) => self.speaks = room,
             FriendEvent::Note(page) => self.has_changed |= account.hear_note(page),
             FriendEvent::Unlinked(roster) => self.is_unlinked |= account.is_out(&roster),
@@ -402,6 +410,7 @@ impl Circle {
                     id,
                     bond,
                     mood: mood.map(Mood::code),
+                    on_phone: person.is_some_and(|it| it.on_phone),
                     about: about.unwrap_or_default(),
                     unread: live.map_or(0, |live| live.unread),
                 })

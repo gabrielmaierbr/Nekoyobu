@@ -58,6 +58,23 @@ pub fn with_icon<'a, Message: 'a>(
     face(content, kind, width, height)
 }
 
+/// Como a pessoa está, em um canto da foto: um quadradinho ou, só pelo celular, um celular da mesma cor.
+pub fn mood_mark<'a, Message: 'a>(
+    mood: Option<nekoyobu_network::Mood>,
+    on_phone: bool,
+    size: f32,
+) -> Element<'a, Message> {
+    let mark = container(iced::widget::space());
+    if !on_phone || mood.is_none() {
+        return mark.width(size).height(size).style(theme::dot(mood)).into();
+    }
+    // Em pé, com a tela vazada: menor que isto, um desenho de traço vira um borrão.
+    let (wide, tall) = (size * 0.9, size * 1.35);
+    let screen = mark.width(wide - 7.0).height(tall - 9.5).style(theme::plain(|c| c.subtle));
+    let padding = iced::Padding::from([3.5, 3.5]).bottom(6.0);
+    container(screen).padding(padding).width(wide).height(tall).style(theme::dot(mood)).into()
+}
+
 /// Quantas coisas há por ler, em amarelo, até 999. `None` se não há nenhuma.
 pub fn count<'a, Message: 'a>(unread: usize) -> Option<Element<'a, Message>> {
     let words = if unread > 999 { "999+".to_owned() } else { unread.to_string() };

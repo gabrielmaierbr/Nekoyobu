@@ -82,6 +82,8 @@ pub enum FriendEvent {
     Speaks(Option<String>),
     /// A lista da conta mudou agora em outro dispositivo meu: um pedaço dela.
     Note(Vec<u8>),
+    /// A um celular: um computador da conta está aberto, ou não há mais nenhum.
+    Beside(bool),
     /// Uma insígnia que pedi, ou outra notícia delas.
     Medals(nekoyobu_protocol::Tidings),
     /// A cota do dia dos pontos de encontro acabou, ou voltou.
@@ -337,6 +339,7 @@ impl Friends {
             front: None,
             last_kin: 0,
             misses: 0,
+            is_beside: false,
             speaker: None,
             porter: Porter::default(),
         };
@@ -487,6 +490,8 @@ struct Desk {
     last_kin: u64,
     /// Quantas vezes procurei em vão quem atende.
     misses: usize,
+    /// Um computador da conta está aberto, ligado a este dispositivo.
+    is_beside: bool,
     /// O dispositivo da conta que está em uma chamada, e a sala.
     speaker: Option<(PublicKey, String)>,
     porter: Porter,
@@ -535,7 +540,10 @@ impl Desk {
                 self.network.banner = banner;
                 self.network.effect = effect;
             }
-            Ask::Presence(presence) => self.network.presence = presence,
+            Ask::Presence(presence) => {
+                let on_phone = self.network.is_phone && !self.is_beside;
+                self.network.presence = Standing { on_phone, ..presence };
+            }
             Ask::Phrase(phrase) => self.network.phrase = phrase,
             Ask::Medals(medals) => self.network.medals = medals,
             Ask::Link(linked, rosters) => {
@@ -745,6 +753,7 @@ impl Desk {
             self.reopen = None;
             self.attend();
         }
+        self.look_beside();
         self.show_friends();
         self.carry_files();
         // Quem procura os amigos é quem atende.
@@ -914,6 +923,8 @@ impl Desk {
             meeting: self.network.meeting.clone(),
             stun: self.network.stun.clone(),
             pair: true,
+            // Entre os meus, cada um diz o que é.
+            presence: Standing { on_phone: self.network.is_phone, ..Standing::default() },
             ..Network::default()
         };
         if let Some(linked) = &self.network.linked {
@@ -1258,6 +1269,23 @@ impl Desk {
         }
     }
 
+    /// Sou um celular: com um computador meu aberto, é ele que conta para os amigos.
+    fn look_beside(&mut self) {
+        if !self.network.is_phone {
+            return;
+        }
+        let is_computer = |kin: &Kin| {
+            kin.is_ready()
+                && kin.room.snapshot().people.iter().any(|it| it.connected && !it.on_phone)
+        };
+        let is_beside = self.front.iter().chain(&self.kin).any(is_computer);
+        if self.is_beside != is_beside {
+            self.is_beside = is_beside;
+            self.network.presence.on_phone = !is_beside;
+            let _ = self.events.send(FriendEvent::Beside(is_beside));
+        }
+    }
+
     /// Conta aos meus outros dispositivos quem está online, e o que mudou nele.
     fn show_friends(&mut self) {
         if !self.kin.iter().any(Kin::is_ready) {
@@ -1272,6 +1300,7 @@ impl Desk {
                 mood: person.mood,
                 playing: person.playing.clone(),
                 listening: person.listening.clone(),
+                on_phone: person.on_phone,
             };
             let now = (person.name.clone(), standing, person.phrase.clone());
             if link.shown.as_ref() != Some(&now) {

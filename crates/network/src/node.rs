@@ -232,18 +232,18 @@ enum Stop {
 
 /// Como se conta aos outros o que se joga e o que se ouve.
 pub fn write_presence(standing: &Standing) -> Presence {
-    let Standing { mood, playing, listening } = standing;
+    let Standing { mood, playing, listening, on_phone } = standing;
     let icon = playing.as_ref().and_then(Playing::write_icon);
     let playing = playing.as_ref().map(|it| {
         (it.name.clone(), u32::try_from(it.since.elapsed().as_secs()).unwrap_or(u32::MAX))
     });
     let tune = |player| listening.as_ref().filter(|it| it.player == player).map(Listening::write);
     let (listening, youtube) = (tune(Player::Spotify), tune(Player::YouTube).map(Box::new));
-    Presence { mood: *mood, playing, listening, youtube, icon }
+    Presence { mood: *mood, playing, listening, youtube, icon, on_phone: *on_phone }
 }
 
 pub fn read_presence(presence: Presence) -> Standing {
-    let Presence { mood, playing, listening, youtube, icon } = presence;
+    let Presence { mood, playing, listening, youtube, icon, on_phone } = presence;
     let playing = playing.and_then(|(name, seconds)| {
         let since = Instant::now().checked_sub(Duration::from_secs(seconds.into()))?;
         let name = clean_name(&name);
@@ -252,7 +252,7 @@ pub fn read_presence(presence: Presence) -> Standing {
     });
     let spotify = listening.and_then(|it| Listening::read(Player::Spotify, it));
     let youtube = || Listening::read(Player::YouTube, *youtube?);
-    Standing { mood, playing, listening: spotify.or_else(youtube) }
+    Standing { mood, playing, listening: spotify.or_else(youtube), on_phone }
 }
 
 impl Node {
@@ -593,9 +593,10 @@ impl Node {
                     return None;
                 }
                 Control::Presence(presence) => {
-                    let Standing { mood, playing, listening } = read_presence(presence);
+                    let Standing { mood, playing, listening, on_phone } = read_presence(presence);
                     if let Some(peer) = self.peer(from) {
                         (peer.mood, peer.playing, peer.listening) = (mood, playing, listening);
+                        peer.on_phone = on_phone;
                     }
                     return None;
                 }
@@ -1195,6 +1196,7 @@ impl Node {
                 banner: peer.map_or_else(Look::default, |peer| peer.banner.clone()),
                 effect: peer.map_or_else(Look::default, |peer| peer.effect.clone()),
                 mood: peer.map_or_else(Mood::default, |peer| peer.mood),
+                on_phone: peer.is_some_and(|peer| peer.on_phone),
                 playing: peer.and_then(|peer| peer.playing.clone()),
                 listening: peer.and_then(|peer| peer.listening.clone()),
                 phrase: peer.map_or_else(String::new, |peer| peer.phrase.clone()),

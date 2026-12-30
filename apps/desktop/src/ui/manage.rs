@@ -753,7 +753,7 @@ impl<'a> HubView<'a> {
         let is_me = Some(key) == self.me;
         let height = if room.is_airy { 58.0 } else { 47.0 };
 
-        let dot = container(space()).width(12).height(12).style(theme::dot(mood));
+        let dot = super::widgets::mood_mark(mood, member.on_phone, 12.0);
         let dot = container(dot).align_right(Fill).align_bottom(Fill);
         let face = self.face(at, key, &member.name, FACE);
         let face = container(iced::widget::stack![face, dot]).width(FACE).height(FACE);
