@@ -7,6 +7,7 @@ mod bridge;
 mod call;
 mod circle;
 mod hubs;
+mod pictures;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
@@ -20,7 +21,11 @@ use call::Call;
 use circle::Circle;
 pub use circle::{Line, Ring, Shown as FriendShown, Standing as Bond};
 use hubs::{Change, Hubs};
-pub use hubs::{Group, Shown as HubShown, Standing, Talker, VoiceRoom};
+pub use hubs::{
+    File, Group, Kind, Message, Room, Shown as HubShown, Standing, Talk as HubTalk, Talker,
+};
+use nekoyobu_hub::Sign;
+use pictures::Pictures;
 
 /// O que a tela pede.
 #[derive(Debug, Deserialize)]
@@ -38,8 +43,6 @@ pub enum Ask {
     },
     /// Tira a conta daqui.
     Forget,
-    /// Também a minha foto, que não vai sempre.
-    Photo,
     /// O app saiu da tela, ou voltou.
     Away {
         on: bool,
@@ -49,11 +52,25 @@ pub enum Ask {
         hub: usize,
         channel: i64,
     },
-    /// O PIN de um canal.
+    /// O PIN de um canal, de texto ou de voz.
     Unlock {
         hub: usize,
         channel: i64,
+        #[serde(default)]
+        is_text: bool,
         pin: String,
+    },
+    /// O servidor que está na tela, e o canal de texto aberto nele.
+    Page {
+        hub: Option<usize>,
+        #[serde(default)]
+        text: Option<i64>,
+    },
+    /// As mensagens antes das que já vieram.
+    Older,
+    /// Escreve no canal aberto.
+    Post {
+        text: String,
     },
     /// Abre a conversa com o amigo deste ID. Vazio, fecha.
     Talk {
@@ -112,9 +129,9 @@ pub struct Shown {
     pub me: Option<Me>,
     /// A conta está vindo do computador.
     pub is_bringing: bool,
-    /// Em base64, e só quando pedida.
-    pub photo: Option<String>,
     pub hubs: Vec<HubShown>,
+    /// O canal de texto aberto.
+    pub talk: Option<HubTalk>,
     pub friends: Vec<FriendShown>,
     /// A conversa aberta.
     pub lines: Vec<Line>,
@@ -168,6 +185,8 @@ pub enum Trouble {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Face {
     pub name: String,
+    /// A foto, pelo resumo: a tela abre o arquivo dela.
+    pub face: Option<String>,
     pub is_me: bool,
     pub connected: bool,
     pub speaking: bool,
@@ -188,6 +207,7 @@ pub struct App {
     bringing: Option<Bringing>,
     hubs: Hubs,
     circle: Circle,
+    pictures: Pictures,
     /// Fora da tela.
     is_away: bool,
 }
@@ -234,6 +254,7 @@ impl App {
                 // A tela pode ser refeita no meio de uma chamada: a conta é a mesma.
                 if self.account.is_none() || self.folder.as_ref() != Some(&folder) {
                     self.account = Account::open(&folder);
+                    self.settle(&folder);
                     self.folder = Some(folder);
                 }
             }
@@ -275,12 +296,18 @@ impl App {
                 }
             }
             Ask::Sit { hub, channel } => self.sit(hub, channel),
-            Ask::Unlock { hub, channel, pin } => self.hubs.unlock(hub, channel, pin),
-            Ask::Prove { hub, code } => self.hubs.prove(hub, code),
-            Ask::Photo => {
-                let photo = self.account.as_ref().and_then(Account::photo);
-                return Shown { photo, ..self.look() };
+            Ask::Unlock { hub, channel, is_text, pin } => {
+                let of = if is_text { Sign::Text(channel) } else { Sign::Voice(channel) };
+                self.hubs.unlock(hub, of, pin);
             }
+            Ask::Page { hub, text } => self.hubs.open(hub, text),
+            Ask::Older => self.hubs.older(),
+            Ask::Post { text } => {
+                if let Some(account) = &self.account {
+                    self.hubs.say(account, &text);
+                }
+            }
+            Ask::Prove { hub, code } => self.hubs.prove(hub, code),
             Ask::Join { invite, name } => self.join(&invite, &name),
             Ask::Mute { on } => {
                 if let Some(call) = &mut self.call {
@@ -340,7 +367,8 @@ impl App {
         }
         let network = self.network();
         if let Some(account) = &mut self.account {
-            self.hubs.follow(account, &network);
+            self.pictures.follow();
+            self.hubs.follow(account, &network, &mut self.pictures);
         }
         self.follow_circle(&network);
         if self.hubs.is_unlinked || self.circle.is_unlinked {
@@ -374,7 +402,7 @@ impl App {
         // Só conta aos outros depois de entrar: antes, a chamada pode nem se formar.
         let room = self.call.as_ref().map(|call| call.snapshot().room);
         let state = (room, self.is_away);
-        self.circle.follow(account, network, &mut self.hubs, state);
+        self.circle.follow(account, network, &mut self.hubs, &mut self.pictures, state);
         if self.circle.speaks.take().is_some() && self.call.is_some() {
             self.hang_up();
             self.trouble = Some(Trouble::Elsewhere);
@@ -393,12 +421,25 @@ impl App {
         }
     }
 
+    /// A conta acabou de abrir nesta pasta.
+    fn settle(&mut self, folder: &std::path::Path) {
+        self.pictures = Pictures::at(folder);
+        if let Some(account) = &mut self.account {
+            account.show_photo(&mut self.pictures);
+        }
+    }
+
     fn follow_bringing(&mut self) {
         let Some(result) = self.bringing.as_ref().and_then(Bringing::look) else { return };
-        let (Some(bringing), Some(folder)) = (self.bringing.take(), &self.folder) else { return };
+        let (Some(bringing), Some(folder)) = (self.bringing.take(), self.folder.clone()) else {
+            return;
+        };
         let servers = self.network().meeting;
-        match result.and_then(|content| bringing.settle(&content, folder, servers)) {
-            Ok(account) => self.account = Some(account),
+        match result.and_then(|content| bringing.settle(&content, &folder, servers)) {
+            Ok(account) => {
+                self.account = Some(account);
+                self.settle(&folder);
+            }
             Err(trouble) => self.trouble = Some(trouble),
         }
     }
@@ -423,13 +464,17 @@ impl App {
         self.follow_hubs();
         let shown = self.look_at_call();
         let me = self.account.as_ref().map(|it| it.me.clone());
-        let hubs = self.account.as_ref().map(|it| self.hubs.shown(it)).unwrap_or_default();
+        let hubs =
+            self.account.as_ref().map(|it| self.hubs.shown(it, &self.pictures)).unwrap_or_default();
         let account = self.account.as_ref();
         Shown {
             me,
             is_bringing: self.bringing.is_some(),
             hubs,
-            friends: account.map(|it| self.circle.shown(it)).unwrap_or_default(),
+            talk: account.and_then(|it| self.hubs.talk(it, &self.pictures)),
+            friends: account
+                .map(|it| self.circle.shown(it, &self.hubs, &self.pictures))
+                .unwrap_or_default(),
             lines: self.circle.lines(),
             rings: account.map(|it| self.circle.rings(it)).unwrap_or_default(),
             ..shown
@@ -452,7 +497,11 @@ impl App {
                 Phase::InRoom => Stage::InCall,
                 _ => Stage::Entering,
             },
-            people: call.faces(&snapshot),
+            people: call.faces(
+                &snapshot,
+                self.account.as_ref().and_then(|it| it.me.face.clone()),
+                &mut self.pictures,
+            ),
             room: snapshot.room,
             muted: call.is_muted,
             deafened: call.is_deafened,
@@ -556,7 +605,7 @@ mod tests {
         let shown = call(r#"{"do":"join","invite":"x","name":"Lia"}"#);
         assert_eq!(
             shown,
-            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"photo":null,"hubs":[],"friends":[],"lines":[],"rings":[]}"#
+            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"hubs":[],"talk":null,"friends":[],"lines":[],"rings":[]}"#
         );
         assert_eq!(call(r#"{"do":"algo novo"}"#), shown);
     }

@@ -11,7 +11,6 @@ description = "O que o app do celular usa do resto do programa."
 crate-type = ["lib", "cdylib"]
 
 [dependencies]
-base64 = "0.22"
 brand = { path = "../brand" }
 nekoyobu-audio = { path = "../audio" }
 nekoyobu-core = { path = "../core" }

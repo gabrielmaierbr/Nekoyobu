@@ -4,8 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use nekoyobu_core::devices::linked;
 use nekoyobu_core::journal::{Who, seconds};
 use nekoyobu_core::luggage::Luggage;
@@ -20,6 +18,7 @@ use nekoyobu_storage::{Bond, KnownRoster, Record, Settings, Store};
 use serde::Serialize;
 
 use crate::Trouble;
+use crate::pictures::Pictures;
 
 /// Contas de que se guarda a lista de dispositivos. As mais antigas saem.
 const MOST_ROSTERS: usize = 300;
@@ -36,6 +35,7 @@ pub struct Device {
 pub struct Me {
     pub name: String,
     pub id: String,
+    pub face: Option<String>,
     pub devices: Vec<Device>,
 }
 
@@ -70,6 +70,7 @@ impl Account {
         let me = Me {
             name: settings.interface.nickname.trim().to_owned(),
             id: shown_id(identity.key()),
+            face: None,
             devices: devices.collect(),
         };
         let device = store.device()?;
@@ -115,8 +116,9 @@ impl Account {
         self.settings.interface.nickname.trim().clone_into(&mut self.me.name);
     }
 
-    pub fn photo(&self) -> Option<String> {
-        self.store.photo().map(|photo| STANDARD.encode(photo))
+    /// Deixa a minha foto onde a tela a acha.
+    pub fn show_photo(&mut self, pictures: &mut Pictures) {
+        self.me.face = self.store.photo().and_then(|photo| pictures.keep(&photo.into()));
     }
 
     /// Outro dispositivo aberto mudou a lista agora. Verdadeiro se ela mudou aqui também.

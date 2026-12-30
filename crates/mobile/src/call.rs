@@ -11,6 +11,7 @@ use nekoyobu_network::{
 
 use crate::Face;
 use crate::hubs::Entry;
+use crate::pictures::Pictures;
 
 /// O volume de cada voz que chega.
 type Voices = Arc<Mutex<HashMap<PeerId, Level>>>;
@@ -145,9 +146,16 @@ impl Call {
         }
     }
 
-    pub fn faces(&self, snapshot: &Snapshot) -> Vec<Face> {
+    /// `mine` é a minha foto.
+    pub fn faces(
+        &self,
+        snapshot: &Snapshot,
+        mine: Option<String>,
+        pictures: &mut Pictures,
+    ) -> Vec<Face> {
         let me = Face {
             name: self.name.clone(),
+            face: mine,
             is_me: true,
             connected: true,
             speaking: !self.is_muted && self.engine.mic_level().is_speaking(),
@@ -158,6 +166,7 @@ impl Call {
         let voices = lock(&self.voices);
         let others = snapshot.people.iter().map(|person| Face {
             name: person.name.clone(),
+            face: person.photo.as_ref().and_then(|photo| pictures.keep(photo)),
             is_me: false,
             connected: person.connected,
             speaking: !person.mic_muted && voices.get(&person.id).is_some_and(Level::is_speaking),

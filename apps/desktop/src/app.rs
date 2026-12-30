@@ -1301,7 +1301,7 @@ impl App {
                 let is_coming = matches!(self.update, Status::Downloading(..) | Status::Ready(_));
                 let folder = self.store.as_ref().and_then(Store::folder);
                 let shelf = folder.map(|it| crate::cache::Shelf::new(&it));
-                let pictures = move || shelf.map_or(0, |it| it.clear());
+                let pictures = move || shelf.map_or(0, |it| crate::cache::clear_shelf(&it));
                 return in_background(move || crate::cache::clear(is_coming) + pictures())
                     .map(Message::CacheCleared);
             }

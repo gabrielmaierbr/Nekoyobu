@@ -2420,6 +2420,11 @@ mod tests {
     #[test]
     fn the_phone_talks_in_a_server_at_someones_home() {
         use nekoyobu_mobile::{App as Phone, Ask as Tap, Shown, Stage as Place, Standing, Trouble};
+        use nekoyobu_mobile::{HubShown, Kind, Room as Channel};
+        fn voice_of(hub: &HubShown) -> &Channel {
+            let mut all = hub.groups.iter().flat_map(|group| &group.rooms);
+            all.find(|room| room.kind == Kind::Voice).unwrap()
+        }
         use nekoyobu_storage::{SavedServer, Store};
         nekoyobu_audio::silence();
         let folder = std::env::temp_dir().join(format!("turma-celular-{}", std::process::id()));
@@ -2477,10 +2482,10 @@ mod tests {
 
         // Ana já está no canal, e o celular a vê nele antes de entrar.
         let voice = ana.hubs.lives[0].state.voices[0].id;
-        assert_eq!(hub.groups[0].rooms[0].id, voice);
+        assert_eq!(voice_of(hub).id, voice);
         press(&mut ana, HubMessage::JoinVoice(0, voice));
         until([&mut ana, &mut leo], "ver Ana", |_, _| {
-            sees(&|it| it.hubs[0].groups[0].rooms[0].people.iter().any(|it| it.name == "Ana"))
+            sees(&|it| voice_of(&it.hubs[0]).people.iter().any(|it| it.name == "Ana"))
         });
         tap(Tap::Sit { hub: 0, channel: voice });
         until([&mut ana, &mut leo], "falar", |ana, _| {
@@ -2490,7 +2495,7 @@ mod tests {
                 && sees(&|it| {
                     it.stage == Place::InCall
                         && it.people.iter().any(|it| it.name == "Ana" && it.connected)
-                        && it.hubs[0].groups[0].rooms[0].is_here
+                        && voice_of(&it.hubs[0]).is_here
                 })
         });
         // O microfone dele aparece fechado na lista de canais de todos.
@@ -2516,10 +2521,42 @@ mod tests {
             let state = &leo.hubs.lives[0].state;
             state.phase == Phase::Open && !state.voices.is_empty() && state.members.len() == 2
         });
+        // O texto também: o que o celular escreve chega a todos, e o que os outros escrevem chega a ele.
+        let text = ana.hubs.lives[0].state.channels[0].id;
+        tap(Tap::Page { hub: Some(0), text: Some(text) });
+        until([&mut ana, &mut leo], "abrir o canal", |_, _| {
+            sees(&|it| it.talk.as_ref().is_some_and(|talk| talk.is_ready && talk.can_write))
+        });
+        tap(Tap::Post { text: "do **celular**".into() });
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        until([&mut ana, &mut leo], "chegar a Ana", |ana, _| {
+            tap(Tap::Look);
+            texts(ana) == ["do **celular**"]
+        });
+        say(&mut ana, "recebido");
+        until([&mut ana, &mut leo], "a resposta no celular", |_, _| {
+            sees(&|it| it.talk.as_ref().is_some_and(|talk| talk.messages.len() == 2))
+        });
+        let messages = tap(Tap::Look).talk.unwrap().messages;
+        let all: Vec<_> = messages.iter().map(|it| (it.is_mine, &*it.name, &*it.text)).collect();
+        assert_eq!(all, [(true, "Leo", "do celular"), (false, "Ana", "recebido")]);
+        // Lido aqui, não fica por ler. Fechado, o que chega conta.
+        assert_eq!(tap(Tap::Look).hubs[0].unread, 0);
+        tap(Tap::Page { hub: None, text: None });
+        say(&mut ana, "mais uma");
+        until([&mut ana, &mut leo], "por ler", |_, _| sees(&|it| it.hubs[0].unread == 1));
+
         leo.enter_voice(0, voice);
         assert!(matches!(leo.stage, crate::app::Stage::Call(_)));
         until([&mut ana, &mut leo], "sair do celular", |_, _| {
             sees(&|it| it.stage == Place::Home && it.trouble == Some(Trouble::Elsewhere))
+        });
+        // Fora da chamada, o celular mostra que a minha voz está lá, por outro dispositivo.
+        until([&mut ana, &mut leo], "me ver no canal", |_, _| {
+            sees(&|it| {
+                let room = voice_of(&it.hubs[0]);
+                !room.is_here && room.people.iter().any(|it| it.is_me && it.name == "Leo")
+            })
         });
         // E de volta ao celular: o computador sai.
         tap(Tap::Sit { hub: 0, channel: voice });

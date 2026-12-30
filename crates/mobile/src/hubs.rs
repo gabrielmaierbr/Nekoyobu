@@ -3,18 +3,22 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use nekoyobu_core::looks;
+use nekoyobu_core::journal::now;
+use nekoyobu_core::{looks, marks};
 use nekoyobu_hub::{
-    Address, Ask, Client, Doing, Event, Key, Phase, Sign, State, VoiceChannel, is_pin,
+    Address, Ask, Channel, Client, Doing, Event, Face, Key, Mode, Phase, Post, Power, Said, Sign,
+    Smalls, State, VoiceChannel, is_pin,
 };
 use nekoyobu_network::{
     About, Friends, Invite, Keeping, Key as RoomKey, Mood, Network, PublicKey, RelayPass, Roster,
-    Ticket, Tunnel, Way, clean_name, clean_phrase, hex, read_code, unhex,
+    Ticket, Tunnel, Way, clean_name, clean_phrase, clean_text, hex, read_code, unhex,
 };
+use nekoyobu_storage::SavedServer;
 use serde::Serialize;
 
 use crate::Trouble;
 use crate::account::Account;
+use crate::pictures::{Pictures, Source};
 
 /// Ligar e desligar o microfone várias vezes seguidas não vira uma mensagem a cada vez.
 const TELL_EVERY: Duration = Duration::from_millis(700);
@@ -44,26 +48,80 @@ pub enum Standing {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Talker {
     pub name: String,
+    pub face: Option<String>,
     pub muted: bool,
     pub deafened: bool,
     pub shares: bool,
+    /// Sou eu, por este ou por outro dispositivo.
+    pub is_me: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Text,
+    Voice,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct VoiceRoom {
+pub struct Room {
     pub id: i64,
+    pub kind: Kind,
     pub name: String,
+    /// A imagem larga atrás do nome.
+    pub banner: Option<String>,
+    /// Na voz.
     pub people: Vec<Talker>,
+    /// Mensagens por ler.
+    pub unread: u32,
     /// Falta digitar o PIN.
     pub is_locked: bool,
+    /// A minha voz está nele, por este celular.
     pub is_here: bool,
+}
+
+/// Um arquivo de uma mensagem.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct File {
+    pub name: String,
+    pub size: u64,
+    pub is_picture: bool,
+    /// O que mostrar dela, quando já chegou.
+    pub picture: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Message {
+    pub id: i64,
+    pub name: String,
+    pub face: Option<String>,
+    pub is_mine: bool,
+    pub text: String,
+    /// Em segundos desde 1970.
+    pub at: u64,
+    pub files: Vec<File>,
+    /// Ainda não chegou ao servidor.
+    pub is_waiting: bool,
+}
+
+/// O canal de texto aberto.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Talk {
+    pub name: String,
+    pub messages: Vec<Message>,
+    pub can_write: bool,
+    pub is_ready: bool,
+    /// Há outras antes destas.
+    pub has_more: bool,
 }
 
 /// Uma categoria, ou os canais que não estão em nenhuma.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Group {
     pub name: Option<String>,
-    pub rooms: Vec<VoiceRoom>,
+    /// Dos soltos, o que são.
+    pub kind: Option<Kind>,
+    pub rooms: Vec<Room>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -71,6 +129,9 @@ pub struct Shown {
     pub name: String,
     pub standing: Standing,
     pub online: usize,
+    pub image: Option<String>,
+    pub banner: Option<String>,
+    pub unread: u32,
     /// Nos canais de voz, quem está neles pode ver o meu IP.
     pub is_direct: bool,
     pub groups: Vec<Group>,
@@ -88,6 +149,9 @@ struct Hub {
     state: State,
     /// O meu perfil de lá já foi visto, até esta hora.
     looked: u64,
+    /// Canais cuja conversa já pedi nesta ligação.
+    opened: Vec<i64>,
+    ticket: u64,
     trouble: Option<Trouble>,
 }
 
@@ -151,43 +215,227 @@ impl Hub {
         }
     }
 
-    fn room(&self, voice: &VoiceChannel, is_here: bool) -> VoiceRoom {
+    fn sign(&self, of: Sign, pictures: &Pictures) -> Option<String> {
+        pictures.ready(&self.state.sign(of)?.still)
+    }
+
+    fn face(&self, key: PublicKey, pictures: &Pictures) -> Option<String> {
+        let member = self.state.members.iter().find(|member| member.key == key)?;
+        pictures.ready(&member.face.as_ref()?.still)
+    }
+
+    fn voice_room(&self, voice: &VoiceChannel, view: &View<'_>) -> Room {
         let talker = |key: &PublicKey| {
             let member = self.state.members.iter().find(|member| member.key == *key)?;
             let doing = voice.doing(*key);
             Some(Talker {
                 name: member.name.clone(),
+                face: self.face(*key, view.pictures),
                 muted: doing.muted,
                 deafened: doing.deaf,
                 shares: doing.screen,
+                is_me: *key == view.me,
             })
         };
-        VoiceRoom {
+        Room {
             id: voice.id,
+            kind: Kind::Voice,
             name: voice.name.clone(),
+            banner: self.sign(Sign::Voice(voice.id), view.pictures),
             people: voice.people.iter().filter_map(talker).collect(),
+            unread: 0,
             is_locked: voice.locked == Some(true),
-            is_here,
+            is_here: view.here == Some(voice.id),
         }
     }
 
-    /// Os canais de voz na ordem do servidor: primeiro os soltos, depois cada categoria.
-    fn groups(&self, here: Option<i64>) -> Vec<Group> {
-        let order = self.state.line_up();
-        let of = |category: Option<&nekoyobu_hub::Category>| {
-            let is_in = |sign: &&Sign| match category {
-                Some(category) => category.rooms.contains(sign),
-                None => self.state.categories.iter().all(|it| !it.rooms.contains(sign)),
-            };
-            let rooms = order.iter().filter(is_in).filter_map(|sign| match sign {
-                Sign::Voice(id) => Some(self.room(self.voice(*id)?, here == Some(*id))),
-                _ => None,
-            });
-            Group { name: category.map(|it| it.name.clone()), rooms: rooms.collect() }
-        };
-        let categories = self.state.categories.iter().map(|it| of(Some(it)));
-        std::iter::once(of(None)).chain(categories).filter(|it| !it.rooms.is_empty()).collect()
+    /// De outras pessoas, depois da última que li. Antes de a conversa chegar, só se sabe que há algo.
+    fn unread(&self, channel: &Channel, view: &View<'_>) -> u32 {
+        let id = channel.id.to_string();
+        let seen = view.saved.seen.get(&id).copied().unwrap_or(0);
+        let is_quiet =
+            view.saved.quiet.contains_key(&id) || view.saved.quiet.contains_key(SavedServer::WHOLE);
+        if channel.last <= seen || is_quiet {
+            return 0;
+        }
+        let Some(pages) = self.state.pages.get(&channel.id).filter(|it| it.ready) else { return 1 };
+        let new = pages.all.iter().filter(|it| it.id > seen && it.author != view.me);
+        u32::try_from(new.count()).unwrap_or(u32::MAX)
     }
+
+    fn text_room(&self, channel: &Channel, view: &View<'_>) -> Room {
+        Room {
+            id: channel.id,
+            kind: Kind::Text,
+            name: channel.name.clone(),
+            banner: self.sign(Sign::Text(channel.id), view.pictures),
+            people: Vec::new(),
+            unread: self.unread(channel, view),
+            is_locked: channel.locked == Some(true),
+            is_here: false,
+        }
+    }
+
+    /// Os canais na ordem do servidor: primeiro os soltos, por tipo, e depois cada categoria.
+    fn groups(&self, view: &View<'_>) -> Vec<Group> {
+        let room = |sign: &Sign| match sign {
+            Sign::Text(id) => {
+                let channel = self.state.channels.iter().find(|it| it.id == *id)?;
+                Some(self.text_room(channel, view))
+            }
+            Sign::Voice(id) => Some(self.voice_room(self.voice(*id)?, view)),
+            Sign::Server => None,
+        };
+        let order = self.state.line_up();
+        let is_loose =
+            |sign: &&Sign| self.state.categories.iter().all(|it| !it.rooms.contains(sign));
+        let loose: Vec<_> = order.iter().filter(is_loose).filter_map(room).collect();
+        let (texts, voices): (Vec<_>, Vec<_>) =
+            loose.into_iter().partition(|room| room.kind == Kind::Text);
+        let loose = [(Kind::Text, texts), (Kind::Voice, voices)].map(|(kind, rooms)| Group {
+            name: None,
+            kind: Some(kind),
+            rooms,
+        });
+        let categories = self.state.categories.iter().map(|it| Group {
+            name: Some(it.name.clone()),
+            kind: None,
+            rooms: order.iter().filter(|sign| it.rooms.contains(sign)).filter_map(room).collect(),
+        });
+        loose.into_iter().chain(categories).filter(|it| !it.rooms.is_empty()).collect()
+    }
+
+    /// O que se vê de cada arquivo: a versão pequena ou, sem ela, a imagem, se for leve.
+    fn small(said: &Said, at: usize) -> Option<(&str, u64)> {
+        let file = &said.post.files[at];
+        let small = said.post.small.as_ref().and_then(|it| it.all.get(at));
+        if let Some(small) = small.filter(|it| !it.is_empty()) {
+            return Some((small, Smalls::MOST));
+        }
+        (is_picture(&file.name) && file.size <= LIGHT).then_some((file.sha256.as_str(), LIGHT))
+    }
+
+    fn message(&self, said: &Said, view: &View<'_>) -> Message {
+        let member = self.state.members.iter().find(|member| member.key == said.author);
+        let files = said.post.files.iter().enumerate().map(|(at, file)| File {
+            name: file.name.clone(),
+            size: file.size,
+            is_picture: is_picture(&file.name),
+            picture: Self::small(said, at).and_then(|(hash, _)| view.pictures.ready(hash)),
+        });
+        Message {
+            id: said.id,
+            name: member.map_or(&said.name, |member| &member.name).clone(),
+            face: self.face(said.author, view.pictures),
+            is_mine: said.author == view.me,
+            text: marks::plain(said.text()),
+            at: said.post.at / 1000,
+            files: files.collect(),
+            is_waiting: false,
+        }
+    }
+
+    fn talk(&self, channel: i64, view: &View<'_>) -> Option<Talk> {
+        let about = self.state.channel(channel)?;
+        let pages = self.state.pages.get(&channel);
+        let mut messages: Vec<_> =
+            pages.into_iter().flat_map(|it| &it.all).map(|said| self.message(said, view)).collect();
+        // O que escrevi e o servidor ainda não tem.
+        let unsent = self.state.unsent.iter().filter(|(_, post)| post.channel == channel);
+        messages.extend(unsent.map(|(ticket, post)| Message {
+            id: -i64::try_from(*ticket).unwrap_or(i64::MAX),
+            name: String::new(),
+            face: None,
+            is_mine: true,
+            text: marks::plain(&post.text),
+            at: post.at / 1000,
+            files: Vec::new(),
+            is_waiting: true,
+        }));
+        let is_closed = matches!(about.mode, Some(Mode::Notices | Mode::Other));
+        Some(Talk {
+            name: about.name.clone(),
+            messages,
+            can_write: !is_closed || self.state.can(Some(view.me), Power::Messages),
+            is_ready: pages.is_some_and(|it| it.ready),
+            has_more: pages.is_some_and(|it| it.more),
+        })
+    }
+
+    /// Pede a conversa do canal aberto e as que têm algo por ler, e marca a aberta como lida. Devolve se
+    /// algo mudou no que está salvo.
+    fn read(&mut self, saved: &mut SavedServer, open: Option<i64>) -> bool {
+        if self.state.phase != Phase::Open {
+            self.opened.clear();
+            return false;
+        }
+        let seen =
+            |saved: &SavedServer, id: i64| saved.seen.get(&id.to_string()).copied().unwrap_or(0);
+        let new = self.state.channels.iter().filter(|it| it.last > seen(saved, it.id));
+        let new = new.map(|it| it.id).filter(|id| !self.opened.contains(id));
+        // Uma de cada vez: nenhuma delas tem pressa.
+        let next = open.filter(|id| !self.opened.contains(id)).or_else(|| new.take(1).next());
+        if let Some(channel) = next {
+            self.ask(Ask::History { channel, before: None });
+            self.opened.push(channel);
+        }
+        let Some(open) = open else { return false };
+        let last = self.state.channel(open).map_or(0, |it| it.last);
+        let is_new = seen(saved, open) < last;
+        if is_new {
+            saved.seen.insert(open.to_string(), last);
+        }
+        is_new
+    }
+
+    /// Traz as imagens que esta tela mostra. Fechado, só a que o representa.
+    fn want_pictures(
+        &self,
+        from: &Source,
+        pictures: &mut Pictures,
+        (is_shown, open): (bool, Option<i64>),
+    ) {
+        let mut want = |face: Option<&Face>| {
+            if let Some(face) = face {
+                pictures.want(from, &face.still, Face::MOST_STILL);
+            }
+        };
+        want(self.state.image.as_ref());
+        if !is_shown {
+            return;
+        }
+        self.state.signs.iter().for_each(|(_, face)| want(Some(face)));
+        let pages = open.and_then(|id| self.state.pages.get(&id));
+        let said: Vec<_> = pages.into_iter().flat_map(|it| &it.all).collect();
+        let talking = self.state.voices.iter().flat_map(|voice| &voice.people);
+        let seen: HashSet<_> = talking.copied().chain(said.iter().map(|it| it.author)).collect();
+        let seen = self.state.members.iter().filter(|member| seen.contains(&member.key));
+        seen.for_each(|member| want(member.face.as_ref()));
+        for said in said {
+            for at in 0..said.post.files.len() {
+                if let Some((hash, most)) = Self::small(said, at) {
+                    pictures.want(from, hash, most);
+                }
+            }
+        }
+    }
+}
+
+/// O que é preciso para mostrar um servidor.
+struct View<'a> {
+    me: PublicKey,
+    pictures: &'a Pictures,
+    saved: &'a SavedServer,
+    /// O canal de voz em que este celular está.
+    here: Option<i64>,
+}
+
+/// Uma imagem que vem sozinha, sem gastar os dados de ninguém.
+const LIGHT: u64 = 400 * 1024;
+
+fn is_picture(name: &str) -> bool {
+    let kind = name.rsplit_once('.').map(|(_, kind)| kind.to_ascii_lowercase());
+    kind.is_some_and(|kind| ["png", "jpg", "jpeg", "gif", "webp", "bmp"].contains(&kind.as_str()))
 }
 
 /// O canal em que estou.
@@ -234,6 +482,9 @@ pub struct Hubs {
     fell: Option<(String, Instant)>,
     /// Com o app fora da tela, só fica o servidor da chamada.
     is_away: bool,
+    /// O servidor que está na tela, e o canal de texto aberto nele.
+    page: Option<String>,
+    text: Option<i64>,
     /// Recados fechados de amigos que os servidores trouxeram.
     whispers: Vec<(PublicKey, Vec<u8>)>,
     reached: Option<(HashSet<PublicKey>, bool)>,
@@ -268,7 +519,7 @@ impl Hubs {
     }
 
     /// Liga-se aos servidores da conta, e ouve o que eles contam.
-    pub fn follow(&mut self, account: &mut Account, network: &Network) {
+    pub fn follow(&mut self, account: &mut Account, network: &Network, pictures: &mut Pictures) {
         if self.session.is_empty()
             && let Ok(seed) = Key::random_seed()
         {
@@ -308,10 +559,36 @@ impl Hubs {
                 self.all[index].client = client;
             }
             has_changed |= self.listen(index, account);
+            has_changed |= self.follow_page(index, account, pictures);
         }
         if has_changed {
             account.save();
         }
+    }
+
+    /// A conversa aberta, o que há por ler e as imagens deste servidor.
+    fn follow_page(
+        &mut self,
+        index: usize,
+        account: &mut Account,
+        pictures: &mut Pictures,
+    ) -> bool {
+        let me = account.hub_key();
+        let hub = &mut self.all[index];
+        let is_shown = !self.is_away && self.page.as_ref() == Some(&hub.address);
+        let open = self.text.filter(|_| is_shown);
+        let saved = account.settings.servers.iter_mut().filter(|it| !it.here).nth(index);
+        let has_changed = saved.is_some_and(|saved| hub.read(saved, open));
+        if let (Some(address), Some(me), Some(server), Phase::Open) =
+            (hub.place(), me, hub.state.key, hub.state.phase)
+        {
+            hub.want_pictures(
+                &Source { address, me: me.into(), server },
+                pictures,
+                (is_shown, open),
+            );
+        }
+        has_changed
     }
 
     /// Verdadeiro quando há algo novo para salvar.
@@ -387,20 +664,73 @@ impl Hubs {
         has_changed
     }
 
-    pub fn shown(&self, account: &Account) -> Vec<Shown> {
+    pub fn shown(&self, account: &Account, pictures: &Pictures) -> Vec<Shown> {
+        let me = account.key();
+        let shown = |(hub, saved): (&Hub, &SavedServer)| {
+            let seat = self.seat.as_ref().filter(|seat| seat.address == hub.address);
+            let view = View { me, pictures, saved, here: seat.map(|seat| seat.channel) };
+            let groups = hub.groups(&view);
+            Shown {
+                name: saved.name.clone(),
+                standing: hub.standing(),
+                online: hub.state.online(),
+                image: hub.state.image.as_ref().and_then(|it| pictures.ready(&it.still)),
+                banner: hub.sign(Sign::Server, pictures),
+                unread: groups.iter().flat_map(|it| &it.rooms).map(|it| it.unread).sum(),
+                is_direct: !hub.is_hidden(),
+                groups,
+                trouble: hub.trouble,
+            }
+        };
         let saved = account.settings.servers.iter().filter(|it| !it.here);
-        let here = |hub: &Hub| {
-            self.seat.as_ref().filter(|seat| seat.address == hub.address).map(|seat| seat.channel)
-        };
-        let shown = |(hub, saved): (&Hub, &nekoyobu_storage::SavedServer)| Shown {
-            name: saved.name.clone(),
-            standing: hub.standing(),
-            online: hub.state.online(),
-            is_direct: !hub.is_hidden(),
-            groups: hub.groups(here(hub)),
-            trouble: hub.trouble,
-        };
         self.all.iter().zip(saved).map(shown).collect()
+    }
+
+    /// O canal de texto aberto.
+    pub fn talk(&self, account: &Account, pictures: &Pictures) -> Option<Talk> {
+        let index = self.all.iter().position(|hub| self.page.as_ref() == Some(&hub.address))?;
+        let saved = account.settings.servers.iter().filter(|it| !it.here).nth(index)?;
+        let view = View { me: account.key(), pictures, saved, here: None };
+        self.all[index].talk(self.text?, &view)
+    }
+
+    /// A foto desta pessoa, de um servidor em que ela esteja comigo.
+    pub fn face_of(&self, key: PublicKey, pictures: &Pictures) -> Option<String> {
+        self.all.iter().find_map(|hub| hub.face(key, pictures))
+    }
+
+    /// O servidor que está na tela, e o canal de texto aberto nele.
+    pub fn open(&mut self, index: Option<usize>, text: Option<i64>) {
+        self.page = index.and_then(|index| self.all.get(index)).map(|hub| hub.address.clone());
+        self.text = text.filter(|_| self.page.is_some());
+        if let Some(hub) = index.and_then(|index| self.all.get_mut(index)) {
+            hub.trouble = None;
+        }
+    }
+
+    fn opened(&mut self) -> Option<(&mut Hub, i64)> {
+        let hub = self.all.iter_mut().find(|hub| self.page.as_ref() == Some(&hub.address))?;
+        Some((hub, self.text?))
+    }
+
+    /// As mensagens antes das que já vieram.
+    pub fn older(&mut self) {
+        if let Some((hub, channel)) = self.opened()
+            && let Some(first) = hub.state.pages.get(&channel).and_then(|it| it.all.first())
+        {
+            hub.ask(Ask::History { channel, before: Some(first.id) });
+        }
+    }
+
+    /// Escreve no canal aberto.
+    pub fn say(&mut self, account: &Account, text: &str) {
+        let (text, me) = (clean_text(text), account.hub_key());
+        let Some(((hub, channel), me)) = self.opened().zip(me) else { return };
+        let Some(server) = hub.state.key.filter(|_| !text.is_empty()) else { return };
+        hub.ticket += 1;
+        hub.trouble = None;
+        let post = Post::write(&me, server, (channel, now()), text, Vec::new());
+        hub.ask(Ask::Say { ticket: hub.ticket, post });
     }
 
     /// O código da segunda verificação.
@@ -411,11 +741,11 @@ impl Hubs {
         }
     }
 
-    pub fn unlock(&mut self, index: usize, channel: i64, pin: String) {
+    pub fn unlock(&mut self, index: usize, of: Sign, pin: String) {
         let Some(hub) = self.all.get_mut(index) else { return };
         hub.trouble = (!is_pin(&pin)).then_some(Trouble::WrongPin);
         if hub.trouble.is_none() {
-            hub.ask(Ask::Unlock { of: Sign::Voice(channel), pin });
+            hub.ask(Ask::Unlock { of, pin });
         }
     }
 

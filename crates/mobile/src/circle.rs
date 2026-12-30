@@ -16,6 +16,7 @@ use serde::Serialize;
 use crate::Trouble;
 use crate::account::Account;
 use crate::hubs::Hubs;
+use crate::pictures::Pictures;
 
 /// Quanto de cada conversa fica à mão.
 const MOST: usize = 200;
@@ -46,6 +47,7 @@ pub struct Shown {
     /// Como aparece para quem lê.
     pub id: String,
     pub name: String,
+    pub face: Option<String>,
     pub bond: Standing,
     /// `None` está fora.
     pub mood: Option<&'static str>,
@@ -78,6 +80,8 @@ struct Live {
     /// Só com ela, e só depois de provar quem é.
     snapshot: Snapshot,
     peer: Option<PeerId>,
+    /// A foto, desde que ela chegou.
+    face: Option<String>,
     lines: Vec<Line>,
     unread: u32,
     journal: Journal,
@@ -185,6 +189,7 @@ impl Circle {
         account: &mut Account,
         network: &Network,
         hubs: &mut Hubs,
+        pictures: &mut Pictures,
         (room, is_away): (Option<String>, bool),
     ) {
         if self.lives.is_empty() && !account.settings.friends.is_empty() {
@@ -219,6 +224,10 @@ impl Circle {
         let keys: Vec<_> = self.lives.keys().copied().collect();
         for key in keys {
             self.follow_friend(key, account);
+            if let Some(live) = self.lives.get_mut(&key) {
+                let photo = live.snapshot.people.first().and_then(|it| it.photo.clone());
+                live.face = photo.and_then(|it| pictures.keep(&it)).or(live.face.take());
+            }
         }
         self.called.retain(|called| called.at.elapsed() < RINGS);
         if std::mem::take(&mut self.has_changed) {
@@ -362,7 +371,7 @@ impl Circle {
         }
     }
 
-    pub fn shown(&self, account: &Account) -> Vec<Shown> {
+    pub fn shown(&self, account: &Account, hubs: &Hubs, pictures: &Pictures) -> Vec<Shown> {
         let mut all: Vec<_> = account
             .settings
             .friends
@@ -383,7 +392,11 @@ impl Circle {
                     None => it.phrase.clone(),
                 });
                 let id = shown_code(&friend.code).to_owned();
+                // Fora, a de um servidor em que os dois estão.
+                let face = live.and_then(|live| live.face.clone());
+                let face = face.or_else(|| hubs.face_of(key_of(friend)?, pictures));
                 Some(Shown {
+                    face,
                     code: friend.code.clone(),
                     name: if friend.name.is_empty() { id.clone() } else { friend.name.clone() },
                     id,
