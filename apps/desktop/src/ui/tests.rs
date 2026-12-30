@@ -980,7 +980,7 @@ fn hub(role: nekoyobu_hub::Role) -> (Vec<SavedServer>, Hubs) {
         color: None,
         muted: None,
         whispers: false,
-        on_phone: false,
+        on_phone: online && key == 2,
     };
     let said = |id, key: u8, name: &str, text: &str, files| Said {
         id,
@@ -6379,7 +6379,7 @@ fn photos() {
         glimpse: None,
         screen: None,
         mood: Some(Mood::Busy),
-        on_phone: false,
+        on_phone: true,
         phrase: None,
         playing: Some((playing(), None)),
         listening: Some((&tune, Some(&sleeve))),
@@ -6857,6 +6857,7 @@ fn photos() {
             live.snapshot.people = vec![person(PeerId(index.into()), "Leo")];
             let person = &mut live.snapshot.people[0];
             person.mood = mood;
+            person.on_phone = mood == Mood::Away || mood == Mood::Busy;
             person.playing = (index == 1).then(|| playing().clone());
             person.phrase =
                 if index == 2 { "Só mais uma partida e já vou".into() } else { String::new() };
