@@ -1,0 +1,218 @@
+package io.github.gabrielmaierbr.nekoyobu
+
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** O alto de uma tela, com o caminho de volta. */
+@Composable
+fun Top(title: String, onBack: () -> Unit) = Column {
+    Row(
+        Modifier.fillMaxWidth().height(58.dp).padding(end = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(58.dp).clickable(role = Role.Button, onClick = onBack), Alignment.Center) {
+            Icon(Icons.back, stringResource(R.string.back), Modifier.size(22.dp), Dark.text)
+        }
+        Words(title, size = 18, weight = FontWeight.Bold, lines = 1)
+    }
+    Line()
+}
+
+/** A primeira vez. */
+@Composable
+fun Welcome(onBring: () -> Unit, onInvite: () -> Unit) = Column(
+    Modifier.fillMaxSize().padding(20.dp),
+    Arrangement.spacedBy(12.dp),
+    Alignment.CenterHorizontally,
+) {
+    Column(
+        Modifier.weight(1f),
+        Arrangement.spacedBy(18.dp, Alignment.CenterVertically),
+        Alignment.CenterHorizontally,
+    ) {
+        Image(painterResource(R.drawable.symbol), null, Modifier.size(112.dp))
+        Words(stringResource(R.string.welcome), size = 23, weight = FontWeight.Bold)
+    }
+    Press(stringResource(R.string.has_computer), Modifier.fillMaxWidth(), Icons.download, Kind.Main, onPress = onBring)
+    Press(stringResource(R.string.with_invite), Modifier.fillMaxWidth(), Icons.enter, onPress = onInvite)
+}
+
+/** Lê o código que o computador mostra, ou o recebe digitado. */
+@Composable
+fun Bring(isBusy: Boolean, sees: Boolean, trouble: String?, onCode: (String) -> Unit, onBack: () -> Unit) {
+    var typed by rememberSaveable { mutableStateOf("") }
+    var read by rememberSaveable { mutableStateOf("") }
+    Column(Modifier.fillMaxSize()) {
+        Top(stringResource(R.string.bring), onBack)
+        Column(
+            Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(18.dp),
+            Arrangement.spacedBy(14.dp),
+        ) {
+            val shape = RoundedCornerShape(14.dp)
+            Box(
+                Modifier.fillMaxWidth().height(300.dp).clip(shape).background(Dark.inset)
+                    .border(BorderStroke(2.dp, Dark.strongEdge), shape),
+                Alignment.Center,
+            ) {
+                when {
+                    isBusy -> Words(stringResource(R.string.bringing), color = Dark.secondary)
+                    sees -> Squares(Modifier.fillMaxSize()) {
+                        // Parada no mesmo código, a câmera o lê várias vezes por segundo.
+                        if (it != read) onCode(it)
+                        read = it
+                    }
+                    else -> Words(stringResource(R.string.no_camera), color = Dark.muted)
+                }
+            }
+            Words(
+                stringResource(R.string.bring_text),
+                Modifier.fillMaxWidth(),
+                color = Dark.secondary,
+                align = TextAlign.Center,
+            )
+            Field(stringResource(R.string.bring_code), typed) { typed = it }
+            if (trouble != null) Words(trouble, color = Dark.danger, size = 14)
+            Press(
+                stringResource(R.string.open),
+                Modifier.fillMaxWidth(),
+                kind = Kind.Main,
+                enabled = typed.isNotBlank() && !isBusy,
+            ) { onCode(typed) }
+        }
+    }
+}
+
+/** A minha foto, ou as letras do nome. */
+@Composable
+fun MyFace(me: Me, size: Dp) {
+    val photo by produceState<ImageBitmap?>(null, me.id) {
+        value = withContext(Dispatchers.IO) {
+            Native.photo()?.let { Base64.decode(it, Base64.DEFAULT) }
+                ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.asImageBitmap()
+        }
+    }
+    photo?.let {
+        Image(it, null, Modifier.size(size).clip(RoundedCornerShape(11.dp)), contentScale = ContentScale.Crop)
+    } ?: Avatar(me.name, 0, size)
+}
+
+/** Quem eu sou, em uma linha. Tocar abre a conta. */
+@Composable
+fun MyCard(me: Me, onPress: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(Dark.surface)
+            .border(BorderStroke(2.dp, Dark.edge), shape)
+            .clickable(role = Role.Button, onClick = onPress).padding(12.dp),
+        Arrangement.spacedBy(12.dp),
+        Alignment.CenterVertically,
+    ) {
+        MyFace(me, 48.dp)
+        Column(Modifier.weight(1f)) {
+            Words(me.name, weight = FontWeight.Bold, size = 16, lines = 1)
+            Words(me.id, color = Dark.muted, size = 12, lines = 1)
+        }
+    }
+}
+
+@Composable
+fun AccountPage(me: Me, onForget: () -> Unit, onBack: () -> Unit) {
+    var asks by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        Top(stringResource(R.string.account), onBack)
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+            Arrangement.spacedBy(10.dp),
+        ) {
+            Row(Modifier, Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+                MyFace(me, 64.dp)
+                Column {
+                    Words(me.name, weight = FontWeight.Bold, size = 19, lines = 1)
+                    Words(me.id, color = Dark.muted, size = 13, lines = 1)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Words(stringResource(R.string.devices), color = Dark.muted, size = 13, weight = FontWeight.SemiBold)
+            val shape = RoundedCornerShape(14.dp)
+            Column(
+                Modifier.fillMaxWidth().clip(shape).background(Dark.surface)
+                    .border(BorderStroke(2.dp, Dark.edge), shape),
+            ) {
+                me.devices.forEachIndexed { at, device ->
+                    if (at > 0) Line()
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+                        Arrangement.spacedBy(12.dp),
+                        Alignment.CenterVertically,
+                    ) {
+                        Words(device.name, Modifier.weight(1f), weight = FontWeight.SemiBold, lines = 1)
+                        if (device.isHere) {
+                            Words(stringResource(R.string.this_device), color = Dark.success, size = 13)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Press(stringResource(R.string.forget), Modifier.fillMaxWidth(), Icons.exit, Kind.Danger) { asks = true }
+        }
+    }
+    if (asks) {
+        AlertDialog(
+            onDismissRequest = { asks = false },
+            containerColor = Dark.surface,
+            shape = RoundedCornerShape(16.dp),
+            title = { Words(stringResource(R.string.forget_title), size = 19, weight = FontWeight.Bold) },
+            text = { Words(stringResource(R.string.forget_text), color = Dark.secondary) },
+            dismissButton = { Press(stringResource(R.string.cancel)) { asks = false } },
+            confirmButton = {
+                Press(stringResource(R.string.forget_go), kind = Kind.Danger) {
+                    asks = false
+                    onForget()
+                }
+            },
+        )
+    }
+}

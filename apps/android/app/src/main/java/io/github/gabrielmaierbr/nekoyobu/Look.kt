@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,9 +29,11 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -111,6 +114,8 @@ object Icons {
         "M15.54 8.46a5 5 0 0 1 0 7.07M18.5 5.5a9.2 9.2 0 0 1 0 13",
     )
     val exit = drawn("exit", "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9")
+    val back = drawn("back", "M19 12H5M12 19l-7-7 7-7")
+    val download = drawn("download", "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3")
     val enter = drawn("enter", "M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3")
 }
 
@@ -122,6 +127,7 @@ fun Words(
     weight: FontWeight = FontWeight.Normal,
     color: Color = Dark.text,
     lines: Int = Int.MAX_VALUE,
+    align: TextAlign? = null,
 ) = Text(
     text,
     modifier,
@@ -130,6 +136,7 @@ fun Words(
     lineHeight = (size * 1.35).sp,
     fontWeight = weight,
     fontFamily = LocalFont.current,
+    textAlign = align,
     maxLines = lines,
     overflow = TextOverflow.Ellipsis,
 )
@@ -207,3 +214,30 @@ fun Avatar(name: String, index: Int, size: Dp) {
 
 @Composable
 fun Line() = Box(Modifier.fillMaxWidth().height(1.dp).background(Dark.edge))
+
+@Composable
+fun Field(label: String, value: String, onChange: (String) -> Unit) {
+    val shape = RoundedCornerShape(10.dp)
+    BasicTextField(
+        value,
+        onChange,
+        Modifier.fillMaxWidth(),
+        singleLine = true,
+        textStyle = TextStyle(Dark.text, 16.sp, fontFamily = LocalFont.current),
+        cursorBrush = SolidColor(Dark.accent),
+        decorationBox = { inner ->
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .background(Dark.inset, shape)
+                    .border(BorderStroke(2.dp, Dark.strongEdge), shape)
+                    .padding(horizontal = 14.dp),
+                Alignment.CenterStart,
+            ) {
+                if (value.isEmpty()) Words(label, color = Dark.muted, size = 16)
+                inner()
+            }
+        },
+    )
+}

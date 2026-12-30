@@ -84,8 +84,8 @@ jobs:
         run: cargo ndk -t arm64-v8a -t x86_64 -P $LEVEL -o target/android/jniLibs build --release --locked -p nekoyobu-mobile
       - name: Monta o app
         run: gradle -p apps/android --no-daemon assembleRelease
-      - name: Uma sala para ele entrar
-        run: cargo build --release --locked -p nekoyobu-network --example sala
+      - name: Uma sala para ele entrar, e um perfil para ele trazer
+        run: cargo build --release --locked -p nekoyobu-network -p nekoyobu-core --example sala --example perfil
       - name: Liga o celular
         run: tools/android-emulator.sh ${{ matrix.phone }}
       - name: Abre

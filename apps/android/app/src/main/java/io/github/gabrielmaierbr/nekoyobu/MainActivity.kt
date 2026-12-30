@@ -34,7 +34,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -49,18 +48,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlin.concurrent.thread
 import kotlinx.coroutines.delay
+
+private enum class Page { Start, Bring, Invite, Account }
+
+private val BRINGING = listOf("bad_code", "not_for_linking", "offline", "not_saved")
 
 class MainActivity : ComponentActivity() {
     private var shown by mutableStateOf(Shown())
@@ -74,12 +74,18 @@ class MainActivity : ComponentActivity() {
             if (hasMicrophone()) enter() else lacksMicrophone = true
         }
 
+    /** Só para ler o código do computador. */
+    private var sees by mutableStateOf(false)
+    private val camera =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { sees = it }
+
     private val saved by lazy { getSharedPreferences("telas", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val clear = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(clear, clear)
+        shown = Native.open(this)
         setContent {
             CompositionLocalProvider(LocalFont provides remember { figtree(this) }) {
                 val life = LocalLifecycleOwner.current
@@ -93,7 +99,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 Box(Modifier.fillMaxSize().background(Dark.background).systemBarsPadding()) {
-                    if (shown.isHome) Home() else InCall(shown)
+                    if (shown.isHome) Outside() else InCall(shown)
                 }
             }
         }
@@ -122,8 +128,37 @@ class MainActivity : ComponentActivity() {
         if (!shown.isHome) CallService.start(this)
     }
 
+    /** Fora de uma chamada. */
     @Composable
-    private fun Home() {
+    private fun Outside() {
+        var page by rememberSaveable { mutableStateOf(Page.Start) }
+        val me = shown.me
+        BackHandler(page != Page.Start) { page = Page.Start }
+        when {
+            page == Page.Bring && me == null -> {
+                // O de uma chamada de antes não é daqui.
+                val words = shown.trouble?.takeIf { it in BRINGING }?.let(::trouble)?.let { stringResource(it) }
+                Bring(shown.isBringing, sees, words, { shown = Native.bring(it) }) { page = Page.Start }
+            }
+            page == Page.Account && me != null -> AccountPage(
+                me,
+                onForget = {
+                    shown = Native.forget()
+                    page = Page.Start
+                },
+            ) { page = Page.Start }
+            me == null && page != Page.Invite -> Welcome(
+                onBring = {
+                    camera.launch(Manifest.permission.CAMERA)
+                    page = Page.Bring
+                },
+            ) { page = Page.Invite }
+            else -> Home(me) { page = Page.Account }
+        }
+    }
+
+    @Composable
+    private fun Home(me: Me?, onAccount: () -> Unit) {
         var name by rememberSaveable { mutableStateOf(saved.getString("nome", "").orEmpty()) }
         var invite by rememberSaveable { mutableStateOf("") }
         var asks by rememberSaveable { mutableStateOf(false) }
@@ -132,10 +167,14 @@ class MainActivity : ComponentActivity() {
             Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
             Alignment.CenterHorizontally,
         ) {
+            if (me != null) {
+                MyCard(me, onAccount)
+                Spacer(Modifier.height(10.dp))
+            }
             Image(painterResource(R.drawable.symbol), null, Modifier.size(104.dp))
             Words("Nekoyobu", size = 24, weight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
-            Field(stringResource(R.string.name), name) { name = it.take(32) }
+            if (me == null) Field(stringResource(R.string.name), name) { name = it.take(32) }
             Field(stringResource(R.string.invite), invite) { invite = it }
             val trouble = if (lacksMicrophone) R.string.needs_microphone else trouble(shown.trouble)
             if (trouble != null) Words(stringResource(trouble), color = Dark.danger, size = 14)
@@ -144,7 +183,7 @@ class MainActivity : ComponentActivity() {
                     val clip = getSystemService(ClipboardManager::class.java).primaryClip
                     clip?.getItemAt(0)?.coerceToText(this@MainActivity)?.let { invite = it.toString().trim() }
                 }
-                val isReady = name.isNotBlank() && invite.isNotBlank()
+                val isReady = (me != null || name.isNotBlank()) && invite.isNotBlank()
                 Press(stringResource(R.string.join), Modifier.weight(1f), Icons.enter, Kind.Main, isReady) {
                     asks = true
                 }
@@ -169,33 +208,6 @@ class MainActivity : ComponentActivity() {
         dismissButton = { Press(stringResource(R.string.cancel), onPress = onNo) },
         confirmButton = { Press(stringResource(R.string.direct_go), kind = Kind.Main, onPress = onYes) },
     )
-
-    @Composable
-    private fun Field(label: String, value: String, onChange: (String) -> Unit) {
-        val shape = RoundedCornerShape(10.dp)
-        BasicTextField(
-            value,
-            onChange,
-            Modifier.fillMaxWidth(),
-            singleLine = true,
-            textStyle = TextStyle(Dark.text, 16.sp, fontFamily = LocalFont.current),
-            cursorBrush = SolidColor(Dark.accent),
-            decorationBox = { inner ->
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .background(Dark.inset, shape)
-                        .border(BorderStroke(2.dp, Dark.strongEdge), shape)
-                        .padding(horizontal = 14.dp),
-                    Alignment.CenterStart,
-                ) {
-                    if (value.isEmpty()) Words(label, color = Dark.muted, size = 16)
-                    inner()
-                }
-            },
-        )
-    }
 
     @Composable
     private fun InCall(call: Shown) {
@@ -347,6 +359,10 @@ class MainActivity : ComponentActivity() {
         "no_path" -> R.string.no_path
         "closed" -> R.string.closed
         "no_sound" -> R.string.no_sound
+        "bad_code" -> R.string.bad_code
+        "not_for_linking" -> R.string.not_for_linking
+        "offline" -> R.string.offline
+        "not_saved" -> R.string.not_saved
         else -> R.string.lost
     }
 }

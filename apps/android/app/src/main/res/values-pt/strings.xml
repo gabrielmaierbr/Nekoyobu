@@ -31,4 +31,25 @@
     <string name="closed">A sala foi fechada.</string>
     <string name="lost">A ligação caiu.</string>
     <string name="no_sound">O som deste aparelho não abriu.</string>
+    <string name="back">Voltar</string>
+    <string name="welcome">Boas-vindas ao Nekoyobu</string>
+    <string name="has_computer">Já uso no computador</string>
+    <string name="with_invite">Entrar com um convite</string>
+    <string name="bring">Trazer o perfil</string>
+    <string name="bring_text">No computador, abra Perfis e dispositivos, Vincular dispositivo, Mostrar QR.</string>
+    <string name="bring_code">Ou digite o código</string>
+    <string name="bringing">Trazendo o perfil…</string>
+    <string name="no_camera">Sem câmera</string>
+    <string name="open">Abrir</string>
+    <string name="account">Sua conta</string>
+    <string name="devices">Dispositivos desta conta</string>
+    <string name="this_device">Este aparelho</string>
+    <string name="forget">Tirar deste celular</string>
+    <string name="forget_title">Tirar esta conta?</string>
+    <string name="forget_text">Ela continua no computador. Para usar aqui de novo, vincule este celular outra vez.</string>
+    <string name="forget_go">Tirar</string>
+    <string name="bad_code">Este código não abre nenhum perfil.</string>
+    <string name="not_for_linking">Este é o código de recuperação. No computador, use Vincular dispositivo.</string>
+    <string name="offline">Não deu para conectar. Confira a internet.</string>
+    <string name="not_saved">Não deu para salvar neste celular.</string>
 </resources>

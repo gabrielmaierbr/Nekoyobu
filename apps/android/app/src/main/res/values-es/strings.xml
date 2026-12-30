@@ -31,4 +31,25 @@
     <string name="closed">La sala se cerró.</string>
     <string name="lost">Se cortó la conexión.</string>
     <string name="no_sound">El sonido de este dispositivo no se abrió.</string>
+    <string name="back">Volver</string>
+    <string name="welcome">Te damos la bienvenida a Nekoyobu</string>
+    <string name="has_computer">Ya lo uso en el ordenador</string>
+    <string name="with_invite">Entrar con una invitación</string>
+    <string name="bring">Traer el perfil</string>
+    <string name="bring_text">En el ordenador, abre Perfiles y dispositivos, Vincular dispositivo, Mostrar QR.</string>
+    <string name="bring_code">O escribe el código</string>
+    <string name="bringing">Trayendo el perfil…</string>
+    <string name="no_camera">Sin cámara</string>
+    <string name="open">Abrir</string>
+    <string name="account">Tu cuenta</string>
+    <string name="devices">Dispositivos de esta cuenta</string>
+    <string name="this_device">Este dispositivo</string>
+    <string name="forget">Quitar de este móvil</string>
+    <string name="forget_title">¿Quitar esta cuenta?</string>
+    <string name="forget_text">Sigue en el ordenador. Para usarla aquí de nuevo, vuelve a vincular este móvil.</string>
+    <string name="forget_go">Quitar</string>
+    <string name="bad_code">Este código no abre ningún perfil.</string>
+    <string name="not_for_linking">Este es el código de recuperación. En el ordenador, usa Vincular dispositivo.</string>
+    <string name="offline">No se pudo conectar. Revisa tu internet.</string>
+    <string name="not_saved">No se pudo guardar en este móvil.</string>
 </resources>

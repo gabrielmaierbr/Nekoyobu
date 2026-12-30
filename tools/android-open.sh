@@ -32,6 +32,7 @@ service() { "$adb" shell dumpsys activity services $id | grep -c "isForeground=t
 sleep 4
 photo 1-inicio
 alive "ao abrir"
+tap "Join with an invite"
 tap "Your name"
 "$adb" shell input text Lia
 tap "Room invite"
@@ -52,6 +53,7 @@ invite=$(sed -n 's/^convite //p' sala.txt)
 "$adb" shell am force-stop $id
 "$adb" shell am start -W -n $id/.MainActivity
 sleep 3
+tap "Join with an invite"
 tap "Room invite"
 "$adb" shell "input text '$invite'"
 "$adb" shell input keyevent KEYCODE_BACK
@@ -140,4 +142,32 @@ sleep 4
 photo 7-saiu
 alive "ao sair"
 [ "$(service)" = 0 ] || { echo "o serviço ficou depois de sair"; exit 1; }
+# A conta, com o código que um computador mostraria. Fechado e aberto, o celular continua com ela.
+"$adb" shell pm grant $id android.permission.CAMERA
+code=$(target/release/examples/perfil)
+"$adb" shell am force-stop $id
+"$adb" shell am start -W -n $id/.MainActivity
+sleep 3
+tap "I use it on my computer"
+sleep 3
+photo 8-trazer
+tap "Or type the code"
+"$adb" shell input text "$code"
+"$adb" shell input keyevent KEYCODE_BACK
+sleep 1
+tap "Open"
+sleep 10
+alive "ao trazer a conta"
+"$adb" shell am force-stop $id
+"$adb" shell am start -W -n $id/.MainActivity
+sleep 3
+photo 9-com-conta
+tap "Ana"
+photo 10-conta
+tap "This device"
+tap "Remove from this phone"
+tap "Remove"
+sleep 1
+photo 11-sem-conta
+tap "I use it on my computer"
 "$adb" logcat -d | grep -iE "aaudio|nekoyobu" | grep -iE " [EWF] " | tail -30 || true

@@ -31,4 +31,25 @@
     <string name="closed">The room was closed.</string>
     <string name="lost">The connection dropped.</string>
     <string name="no_sound">This device\'s sound didn\'t open.</string>
+    <string name="back">Back</string>
+    <string name="welcome">Welcome to Nekoyobu</string>
+    <string name="has_computer">I use it on my computer</string>
+    <string name="with_invite">Join with an invite</string>
+    <string name="bring">Bring your profile</string>
+    <string name="bring_text">On your computer, open Profiles and devices, Link device, Show QR.</string>
+    <string name="bring_code">Or type the code</string>
+    <string name="bringing">Bringing your profile…</string>
+    <string name="no_camera">No camera</string>
+    <string name="open">Open</string>
+    <string name="account">Your account</string>
+    <string name="devices">Devices on this account</string>
+    <string name="this_device">This device</string>
+    <string name="forget">Remove from this phone</string>
+    <string name="forget_title">Remove this account?</string>
+    <string name="forget_text">It stays on your computer. To use it here again, link this phone once more.</string>
+    <string name="forget_go">Remove</string>
+    <string name="bad_code">This code does not open any profile.</string>
+    <string name="not_for_linking">This is your recovery code. On your computer, use Link device.</string>
+    <string name="offline">Could not connect. Check your internet.</string>
+    <string name="not_saved">Could not save on this phone.</string>
 </resources>
