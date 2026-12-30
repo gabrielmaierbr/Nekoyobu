@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="name">Seu nome</string>
+    <string name="invite">Convite da sala</string>
+    <string name="paste">Colar</string>
+    <string name="join">Entrar</string>
+    <string name="cancel">Cancelar</string>
+    <string name="direct_title">Ligação direta</string>
+    <string name="direct_text">Esta chamada liga os aparelhos um ao outro, sem um servidor no meio. Por isso, quem estiver nela pode descobrir o seu endereço IP. Entre só com pessoas em quem você confia.</string>
+    <string name="direct_go">Entrar mesmo assim</string>
+    <string name="entering">Entrando na sala…</string>
+    <string name="waiting">Esperando quem abriu a sala aceitar…</string>
+    <string name="in_call">%1$d na chamada</string>
+    <string name="you">você</string>
+    <string name="connecting">ligando…</string>
+    <string name="mute">Silenciar</string>
+    <string name="unmute">Falar</string>
+    <string name="deafen">Áudio total</string>
+    <string name="speaker">Alto-falante</string>
+    <string name="leave">Sair</string>
+    <string name="call_channel">Chamada</string>
+    <string name="needs_microphone">Sem o microfone, os outros não ouvem você.</string>
+    <string name="no_microphone">O microfone não abriu.</string>
+    <string name="bad_invite">Isto não é um convite de sala.</string>
+    <string name="no_room">Esta sala não está aberta agora.</string>
+    <string name="refused">Você não pôde entrar nesta sala.</string>
+    <string name="no_path">Não deu para ligar direto a quem está na sala.</string>
+    <string name="closed">A sala foi fechada.</string>
+    <string name="lost">A ligação caiu.</string>
+    <string name="no_sound">O som deste aparelho não abriu.</string>
+</resources>

@@ -1,0 +1,166 @@
+package io.github.gabrielmaierbr.nekoyobu
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import kotlin.concurrent.thread
+
+/**
+ * Segura a chamada enquanto ela dura. O Android só deixa o microfone aberto com a tela apagada para quem
+ * mostra um aviso fixo, e é daqui que ele sai.
+ */
+class CallService : Service() {
+    private lateinit var awake: PowerManager.WakeLock
+    private lateinit var focus: AudioFocusRequest
+    private val sound by lazy { getSystemService(AudioManager::class.java) }
+
+    @Volatile
+    private var isOn = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            MUTE -> show(Native.mute(!Native.look().muted))
+            LEAVE -> thread { Native.leave() }
+            else -> begin()
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun begin() {
+        if (isOn) return
+        isOn = true
+        val channel = NotificationChannel(
+            CHANNEL, getString(R.string.call_channel), NotificationManager.IMPORTANCE_LOW,
+        )
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        val notice = notice(Native.look())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            startForeground(ID, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } else {
+            startForeground(ID, notice)
+        }
+        awake = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nekoyobu:chamada")
+        // O prazo é só para o caso de algo aqui falhar: a chamada o renova.
+        awake.setReferenceCounted(false)
+        val voice = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(voice)
+            .build()
+        sound.requestAudioFocus(focus)
+        sound.mode = AudioManager.MODE_IN_COMMUNICATION
+        if (!hasHeadset()) loud(this, true)
+        thread(name = "chamada") {
+            var last: Shown? = null
+            while (isOn) {
+                val now = Native.look()
+                if (now.isHome) break
+                awake.acquire(AWAKE)
+                // Quem fala muda o tempo todo, e o aviso não mostra isso.
+                val plain = now.copy(people = now.people.map { it.copy(speaking = false, delay = 0) })
+                if (plain != last) show(now)
+                last = plain
+                Thread.sleep(700)
+            }
+            stopSelf()
+        }
+    }
+
+    override fun onDestroy() {
+        if (isOn) {
+            isOn = false
+            if (awake.isHeld) awake.release()
+            loud(this, false)
+            sound.mode = AudioManager.MODE_NORMAL
+            sound.abandonAudioFocusRequest(focus)
+        }
+        super.onDestroy()
+    }
+
+    private fun hasHeadset() = sound.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+        it.type in listOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+        )
+    }
+
+    private fun show(shown: Shown) {
+        if (isOn && !shown.isHome) {
+            getSystemService(NotificationManager::class.java).notify(ID, notice(shown))
+        }
+    }
+
+    private fun notice(shown: Shown): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        fun act(action: String, label: Int) = Notification.Action.Builder(
+            null,
+            getString(label),
+            PendingIntent.getService(
+                this, 0, Intent(this, CallService::class.java).setAction(action),
+                PendingIntent.FLAG_IMMUTABLE,
+            ),
+        ).build()
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.notice)
+            .setContentTitle(shown.room.ifEmpty { getString(R.string.entering) })
+            .setContentText(getString(R.string.in_call, shown.people.size))
+            .setContentIntent(open)
+            .setCategory(Notification.CATEGORY_CALL)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .addAction(act(MUTE, if (shown.muted) R.string.unmute else R.string.mute))
+            .addAction(act(LEAVE, R.string.leave))
+            .build()
+    }
+
+    companion object {
+        private const val CHANNEL = "chamada"
+        private const val ID = 1
+        private const val MUTE = "silenciar"
+        private const val LEAVE = "sair"
+        private const val AWAKE = 60_000L
+
+        fun start(context: Context) {
+            context.startForegroundService(Intent(context, CallService::class.java))
+        }
+
+        /** Alto-falante, ou o que o sistema escolher: fone, Bluetooth ou o de ouvido. */
+        @Suppress("DEPRECATION")
+        fun loud(context: Context, on: Boolean) {
+            val sound = context.getSystemService(AudioManager::class.java)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                sound.isSpeakerphoneOn = on
+                return
+            }
+            val speaker = sound.availableCommunicationDevices
+                .find { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            if (on && speaker != null) {
+                sound.setCommunicationDevice(speaker)
+            } else {
+                sound.clearCommunicationDevice()
+            }
+        }
+    }
+}

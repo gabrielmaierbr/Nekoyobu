@@ -1,0 +1,26 @@
+[package]
+name = "nekoyobu-mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "O que o app do celular usa do resto do programa."
+
+[lib]
+# O segundo é o que o Android carrega. O primeiro, para as provas.
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+nekoyobu-audio = { path = "../audio" }
+nekoyobu-network = { path = "../network" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+
+[dev-dependencies]
+nekoyobu-meeting-point = { path = "../meeting-point" }
+
+[lints]
+workspace = true

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["apps/*", "crates/*", "tools/ensaios"]
-exclude = ["vendor"]
+exclude = ["apps/android", "vendor"]
 
 # Nenhuma janela é desenhada mais de 90 vezes por segundo. Ver vendor/README.md.
 [patch.crates-io]

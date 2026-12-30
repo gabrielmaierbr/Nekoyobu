@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="name">Your name</string>
+    <string name="invite">Room invite</string>
+    <string name="paste">Paste</string>
+    <string name="join">Join</string>
+    <string name="cancel">Cancel</string>
+    <string name="direct_title">Direct connection</string>
+    <string name="direct_text">This call connects devices to each other, with no server in between. That means anyone in it can find out your IP address. Only join with people you trust.</string>
+    <string name="direct_go">Join anyway</string>
+    <string name="entering">Joining the room…</string>
+    <string name="waiting">Waiting for the room owner to accept…</string>
+    <string name="in_call">%1$d in call</string>
+    <string name="you">you</string>
+    <string name="connecting">connecting…</string>
+    <string name="mute">Mute</string>
+    <string name="unmute">Unmute</string>
+    <string name="deafen">Deafen</string>
+    <string name="speaker">Speaker</string>
+    <string name="leave">Leave</string>
+    <string name="call_channel">Call</string>
+    <string name="needs_microphone">Without the microphone, others can\'t hear you.</string>
+    <string name="no_microphone">The microphone didn\'t open.</string>
+    <string name="bad_invite">This is not a room invite.</string>
+    <string name="no_room">This room isn\'t open right now.</string>
+    <string name="refused">You couldn\'t join this room.</string>
+    <string name="no_path">Couldn\'t connect directly to the people in the room.</string>
+    <string name="closed">The room was closed.</string>
+    <string name="lost">The connection dropped.</string>
+    <string name="no_sound">This device\'s sound didn\'t open.</string>
+</resources>

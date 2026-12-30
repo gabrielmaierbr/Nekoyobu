@@ -17,3 +17,7 @@ pub use linux::{Cage, confine};
 mod mac;
 #[cfg(target_os = "macos")]
 pub use mac::{Cage, confine};
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+pub use android::{Cage, confine};

@@ -32,6 +32,7 @@ __pycache__/
 /tools/*
 !/tools/aeri.py
 !/tools/android-emulator.sh
+!/tools/android-open.sh
 !/tools/android-run.sh
 !/tools/appimage.sh
 !/tools/appimage-test.sh
@@ -59,3 +60,11 @@ desktop.ini
 /dados/
 /bots/radio-vps/nekoyobu-servidor
 /bots/radio-vps/chave*.txt
+
+# O app do Android
+/apps/android/**/build/
+/apps/android/.gradle/
+/apps/android/.kotlin/
+/apps/android/local.properties
+*.apk
+*.jks

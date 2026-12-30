@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="name">Tu nombre</string>
+    <string name="invite">Invitación de la sala</string>
+    <string name="paste">Pegar</string>
+    <string name="join">Entrar</string>
+    <string name="cancel">Cancelar</string>
+    <string name="direct_title">Conexión directa</string>
+    <string name="direct_text">Esta llamada conecta los dispositivos entre sí, sin un servidor en medio. Por eso, quien esté en ella puede descubrir tu dirección IP. Entra solo con personas de confianza.</string>
+    <string name="direct_go">Entrar de todos modos</string>
+    <string name="entering">Entrando en la sala…</string>
+    <string name="waiting">Esperando a que acepte quien abrió la sala…</string>
+    <string name="in_call">%1$d en la llamada</string>
+    <string name="you">tú</string>
+    <string name="connecting">conectando…</string>
+    <string name="mute">Silenciar</string>
+    <string name="unmute">Hablar</string>
+    <string name="deafen">Audio total</string>
+    <string name="speaker">Altavoz</string>
+    <string name="leave">Salir</string>
+    <string name="call_channel">Llamada</string>
+    <string name="needs_microphone">Sin el micrófono, los demás no te oyen.</string>
+    <string name="no_microphone">El micrófono no se abrió.</string>
+    <string name="bad_invite">Esto no es una invitación de sala.</string>
+    <string name="no_room">Esta sala no está abierta ahora.</string>
+    <string name="refused">No pudiste entrar en esta sala.</string>
+    <string name="no_path">No se pudo conectar directamente con quien está en la sala.</string>
+    <string name="closed">La sala se cerró.</string>
+    <string name="lost">Se cortó la conexión.</string>
+    <string name="no_sound">El sonido de este dispositivo no se abrió.</string>
+</resources>

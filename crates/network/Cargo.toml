@@ -17,12 +17,18 @@ nekoyobu-transfer = { path = "../transfer" }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 if-addrs = "0.15"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
-rustls-platform-verifier = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 socket2 = "0.6"
 str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+
+# No Android, conferir pelo sistema pediria uma peça em Kotlin. A lista vai junto, como nos navegadores.
+[target.'cfg(target_os = "android")'.dependencies]
+webpki-roots = "1"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rustls-platform-verifier = "0.7"
 
 [dev-dependencies]
 nekoyobu-hub = { path = "../hub" }

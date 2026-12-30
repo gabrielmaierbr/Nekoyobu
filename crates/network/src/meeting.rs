@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use nekoyobu_protocol::{Refusal, Request, Response};
 use rustls::ClientConfig;
+#[cfg(not(target_os = "android"))]
 use rustls_platform_verifier::BuilderVerifierExt;
 use tungstenite::client::IntoClientRequest;
 use tungstenite::handshake::client::{
@@ -86,14 +87,20 @@ fn dial(server: &str) -> io::Result<TcpStream> {
     Err(failure)
 }
 
-/// Os certificados são conferidos pelo próprio sistema, como em um navegador.
+/// Os certificados são conferidos pelo próprio sistema, como em um navegador. No Android, por uma lista
+/// que vem junto.
 fn connector() -> io::Result<Connector> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let config = ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .and_then(BuilderVerifierExt::with_platform_verifier)
-        .map_err(failed)?
-        .with_no_client_auth();
+    let config =
+        ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions();
+    #[cfg(not(target_os = "android"))]
+    let config = config.and_then(BuilderVerifierExt::with_platform_verifier);
+    #[cfg(target_os = "android")]
+    let config = config.map(|config| {
+        let known = webpki_roots::TLS_SERVER_ROOTS.iter().cloned();
+        config.with_root_certificates(known.collect::<rustls::RootCertStore>())
+    });
+    let config = config.map_err(failed)?.with_no_client_auth();
     Ok(Connector::Rustls(Arc::new(config)))
 }
 

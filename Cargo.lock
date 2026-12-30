@@ -2839,6 +2839,7 @@ version = "0.0.0"
 dependencies = [
  "brand",
  "libpulse-binding",
+ "ndk",
  "nekoyobu-cage",
  "nekoyobu-clock",
  "nekoyobu-mac",
@@ -2938,6 +2939,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nekoyobu-mobile"
+version = "0.0.0"
+dependencies = [
+ "jni",
+ "nekoyobu-audio",
+ "nekoyobu-meeting-point",
+ "nekoyobu-network",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nekoyobu-network"
 version = "0.0.0"
 dependencies = [
@@ -2960,6 +2973,7 @@ dependencies = [
  "socket2",
  "str0m",
  "tungstenite",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]

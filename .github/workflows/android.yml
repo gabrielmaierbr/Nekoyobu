@@ -1,5 +1,6 @@
-# A base do programa no Android, sem telas ainda: compila para um celular de verdade e roda as provas em
-# um simulado. Nada aqui precisa do Android Studio.
+# O Nekoyobu no Android: compila a base para um celular de verdade, roda as provas dela em um simulado, monta
+# o app e o abre. Nada aqui precisa do Android Studio. O APK sai sem a assinatura do projeto: ela é feita no
+# computador do dono dele.
 name: Android
 
 on:
@@ -59,3 +60,34 @@ jobs:
           cargo ndk -t x86_64 -P $LEVEL test --release --locked --no-fail-fast --lib --bins --tests
           --config "target.x86_64-linux-android.runner='$GITHUB_WORKSPACE/tools/android-run.sh'"
           $BASE -- --test-threads 1
+
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup toolchain install stable --profile minimal -c clippy -t aarch64-linux-android -t x86_64-linux-android && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+      - run: cargo install cargo-ndk --locked
+      # O mais novo alinha a memória como os celulares de agora pedem.
+      - run: echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+      - name: Exame do código
+        run: cargo ndk -t arm64-v8a -P $LEVEL clippy --locked -p nekoyobu-mobile -p nekoyobu-audio -p nekoyobu-cage -- -D warnings
+      - name: Compila o Rust
+        run: cargo ndk -t arm64-v8a -t x86_64 -P $LEVEL -o target/android/jniLibs build --release --locked -p nekoyobu-mobile
+      - name: Monta o app
+        run: gradle -p apps/android --no-daemon assembleRelease assembleDebug
+      - name: Liga o celular
+        run: tools/android-emulator.sh $LEVEL
+      - name: Abre
+        run: tools/android-open.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: android-${{ github.sha }}
+          path: |
+            apps/android/app/build/outputs/apk/release/*.apk
+            fotos
+          retention-days: 7

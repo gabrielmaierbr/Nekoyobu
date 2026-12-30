@@ -33,6 +33,13 @@ use pulse::play as sound;
 #[cfg(target_os = "linux")]
 pub use pulse::{Stream, default_device, devices, exists, listen, playing, record};
 
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+use android::play as sound;
+#[cfg(target_os = "android")]
+pub use android::{Stream, default_device, devices, exists, listen, playing, record};
+
 /// Nos outros sistemas, quem prepara a voz não precisa pedir a vez.
 #[cfg(not(windows))]
 pub struct Priority;

@@ -1,0 +1,209 @@
+package io.github.gabrielmaierbr.nekoyobu
+
+import android.content.Context
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** As cores do escuro, de `apps/desktop/src/ui/theme.rs`. */
+object Dark {
+    val background = Color(0xFF0A0A0D)
+    val subtle = Color(0xFF121216)
+    val surface = Color(0xFF19191F)
+    val elevated = Color(0xFF202027)
+    val inset = Color(0xFF0D0D11)
+    val text = Color.White
+    val secondary = Color(0xFFC4C4CE)
+    val muted = Color(0xFF8A8A97)
+    val edge = Color(0xFF272730)
+    val strongEdge = Color(0xFF3A3A47)
+    val accent = Color(0xFFFF389D)
+    val success = Color(0xFF24C98D)
+    val danger = Color(0xFFF0483E)
+    val hushed = Color(0xFFB49BFF)
+    val avatars = listOf(
+        Color(0xFF2E223A) to Color(0xFFE9B8FF),
+        Color(0xFF1B2F38) to Color(0xFF8EE5FF),
+        Color(0xFF2E2B1C) to Color(0xFFFFE08A),
+        Color(0xFF1B3328) to Color(0xFF8FF0C4),
+        Color(0xFF362226) to Color(0xFFFFB3B0),
+    )
+}
+
+val LocalFont = staticCompositionLocalOf<FontFamily> { FontFamily.Default }
+
+fun figtree(context: Context) = FontFamily(
+    Font("Figtree-Regular.ttf", context.assets, FontWeight.Normal),
+    Font("Figtree-Medium.ttf", context.assets, FontWeight.Medium),
+    Font("Figtree-SemiBold.ttf", context.assets, FontWeight.SemiBold),
+    Font("Figtree-Bold.ttf", context.assets, FontWeight.Bold),
+)
+
+/** Os desenhos do programa, de `apps/desktop/src/ui/icons.rs`. */
+object Icons {
+    private fun drawn(name: String, vararg paths: String) =
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+            for (path in paths) {
+                addPath(
+                    addPathNodes(path),
+                    stroke = SolidColor(Color.White),
+                    strokeLineWidth = 2f,
+                    strokeLineCap = StrokeCap.Round,
+                    strokeLineJoin = StrokeJoin.Round,
+                )
+            }
+        }.build()
+
+    val mic = drawn(
+        "mic",
+        "M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z",
+        "M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8",
+    )
+    val micOff = drawn(
+        "micOff",
+        "M1 1l22 22M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6",
+        "M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23M12 19v4M8 23h8",
+    )
+    val headphones = drawn(
+        "headphones",
+        "M3 18v-6a9 9 0 0 1 18 0v6",
+        "M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z",
+    )
+    val headphonesOff = drawn(
+        "headphonesOff",
+        "M1 1l22 22M3 18v-6a9 9 0 0 1 15.2-6.5M21 12v6",
+        "M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z",
+    )
+    val sound = drawn(
+        "sound",
+        "M11 5 6 9H2v6h4l5 4z",
+        "M15.54 8.46a5 5 0 0 1 0 7.07M18.5 5.5a9.2 9.2 0 0 1 0 13",
+    )
+    val exit = drawn("exit", "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9")
+    val enter = drawn("enter", "M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3")
+}
+
+@Composable
+fun Words(
+    text: String,
+    modifier: Modifier = Modifier,
+    size: Int = 15,
+    weight: FontWeight = FontWeight.Normal,
+    color: Color = Dark.text,
+    lines: Int = Int.MAX_VALUE,
+) = Text(
+    text,
+    modifier,
+    color,
+    fontSize = size.sp,
+    lineHeight = (size * 1.35).sp,
+    fontWeight = weight,
+    fontFamily = LocalFont.current,
+    maxLines = lines,
+    overflow = TextOverflow.Ellipsis,
+)
+
+enum class Kind(val edge: Color, val ink: Color) {
+    Plain(Dark.strongEdge, Dark.text),
+    Main(Dark.accent, Dark.accent),
+    Danger(Dark.danger, Dark.danger),
+    Hushed(Dark.hushed, Dark.hushed),
+}
+
+private fun Kind.back() =
+    if (this == Kind.Plain) Dark.elevated else edge.copy(alpha = .13f).compositeOver(Dark.background)
+
+/** Um botão do programa: contorno, e não cheio. */
+@Composable
+fun Press(
+    label: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    kind: Kind = Kind.Plain,
+    enabled: Boolean = true,
+    onPress: () -> Unit,
+) {
+    val fade = if (enabled) 1f else .45f
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        modifier
+            .height(50.dp)
+            .clip(shape)
+            .background(kind.back())
+            .border(BorderStroke(2.dp, kind.edge.copy(alpha = fade)), shape)
+            .clickable(enabled, role = Role.Button, onClick = onPress)
+            .padding(horizontal = 14.dp),
+        Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
+        Alignment.CenterVertically,
+    ) {
+        if (icon != null) Icon(icon, null, Modifier.size(19.dp), kind.ink.copy(alpha = fade))
+        Words(label, weight = FontWeight.SemiBold, color = kind.ink.copy(alpha = fade), lines = 1)
+    }
+}
+
+/** Só com o desenho. `label` é o que o leitor de tela diz. */
+@Composable
+fun Tool(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    kind: Kind = Kind.Plain,
+    onPress: () -> Unit,
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier
+            .height(58.dp)
+            .clip(shape)
+            .background(kind.back())
+            .border(BorderStroke(2.dp, kind.edge), shape)
+            .clickable(role = Role.Button, onClick = onPress),
+        Alignment.Center,
+    ) {
+        Icon(icon, label, Modifier.size(24.dp), kind.ink)
+    }
+}
+
+@Composable
+fun Avatar(name: String, index: Int, size: Dp) {
+    val (back, ink) = Dark.avatars[index % Dark.avatars.size]
+    val parts = name.trim().split(Regex("\\s+"))
+    val letters = if (parts.size > 1) "${parts[0].take(1)}${parts[1].take(1)}" else name.trim().take(2)
+    Box(Modifier.size(size).background(back, RoundedCornerShape(11.dp)), Alignment.Center) {
+        Words(letters.uppercase(), size = (size.value * .36).toInt(), weight = FontWeight.Bold, color = ink)
+    }
+}
+
+@Composable
+fun Line() = Box(Modifier.fillMaxWidth().height(1.dp).background(Dark.edge))

@@ -1,0 +1,45 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+val root = rootDir.resolve("../..")
+
+/** A mesma versão do computador. */
+val release = Regex("(?m)^version = \"(\\d+)\\.(\\d+)\\.(\\d+)\"")
+    .find(root.resolve("apps/desktop/Cargo.toml").readText())!!
+    .groupValues.drop(1).map(String::toInt)
+
+android {
+    namespace = "io.github.gabrielmaierbr.nekoyobu"
+    compileSdk = 37
+
+    defaultConfig {
+        applicationId = "io.github.gabrielmaierbr.nekoyobu"
+        minSdk = 29
+        targetSdk = 36
+        versionCode = release[0] * 1_000_000 + release[1] * 1_000 + release[2]
+        versionName = release.joinToString(".")
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    sourceSets["main"].apply {
+        // Feito pelo cargo-ndk, antes. A letra é a mesma do computador.
+        jniLibs.directories.add(root.resolve("target/android/jniLibs").path)
+        assets.directories.add(root.resolve("assets/fonts/figtree").path)
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.activity:activity-compose:1.13.1")
+}
