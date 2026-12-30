@@ -26,6 +26,24 @@ android {
         versionName = release.joinToString(".")
     }
 
+    // Um app para cada tipo de aparelho: o dos celulares, e o do simulado, que é só para as provas.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "x86_64")
+            isUniversalApk = false
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
+    }
+
     buildFeatures {
         compose = true
     }

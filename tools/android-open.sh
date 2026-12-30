@@ -4,26 +4,32 @@ set -eu
 adb="$ANDROID_HOME/platform-tools/adb"
 id=io.github.gabrielmaierbr.nekoyobu
 mkdir -p fotos
-"$adb" install -r apps/android/app/build/outputs/apk/debug/app-debug.apk
+# O mesmo app que vai para as pessoas, só que com uma assinatura de brincadeira.
+keytool -genkeypair -keystore prova.jks -storepass prova-prova -alias prova -keyalg RSA -dname CN=prova 2> /dev/null
+signer=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+"$signer" sign --ks prova.jks --ks-pass pass:prova-prova --out prova.apk \
+    apps/android/app/build/outputs/apk/release/app-x86_64-release-unsigned.apk
+"$adb" install -r prova.apk
 "$adb" shell pm grant $id android.permission.RECORD_AUDIO
 "$adb" logcat -c
 photo() { "$adb" exec-out screencap -p > "fotos/$1.png"; }
 alive() {
     "$adb" shell pidof $id > /dev/null || { echo "caiu: $1"; "$adb" logcat -d -b crash | tail -60; exit 1; }
 }
-# Onde está o centro do que tem este texto na tela.
+# Onde está o centro do que tem este texto, ou este nome para o leitor de tela.
 tap() {
     "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
-    place=$("$adb" shell cat /sdcard/tela.xml | tr '>' '\n' | grep -F "text=\"$1\"" | tail -1 |
+    place=$("$adb" shell cat /sdcard/tela.xml | tr '>' '\n' | grep -E "(text|content-desc)=\"$1\"" | tail -1 |
         sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/')
-    [ -n "$place" ] || { echo "não achei: $1"; photo nao-achei; exit 1; }
+    [ -n "$place" ] || { echo "não achei: $1"; photo nao-achei; "$adb" logcat -d | grep -i neko | tail -40; exit 1; }
     set -- $place
     "$adb" shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
     sleep 1
 }
+service() { "$adb" shell dumpsys activity services $id | grep -c "isForeground=true" || true; }
 "$adb" shell am start -W -n $id/.MainActivity
 sleep 4
-photo inicio
+photo 1-inicio
 alive "ao abrir"
 tap "Your name"
 "$adb" shell input text Lia
@@ -31,15 +37,52 @@ tap "Room invite"
 "$adb" shell input text NEKO-ABCD-EFGH
 "$adb" shell input keyevent KEYCODE_BACK
 sleep 1
-photo convite
 tap "Join"
-photo aviso
+photo 2-aviso
 tap "Join anyway"
+photo 3-convite-errado
+alive "com um convite errado"
+
+# Uma sala de verdade, aberta por esta máquina.
+target/release/examples/sala 150 > sala.txt 2>&1 &
+for _ in $(seq 30); do grep -q ^convite sala.txt && break; sleep 1; done
+invite=$(sed -n 's/^convite //p' sala.txt)
+[ -n "$invite" ] || { echo "a sala não abriu"; exit 1; }
+"$adb" shell am force-stop $id
+"$adb" shell am start -W -n $id/.MainActivity
 sleep 3
-photo entrando
-alive "ao entrar"
-"$adb" shell dumpsys activity services $id | grep -E "isForeground|foregroundServiceType" || true
-sleep 20
-photo depois
-alive "depois de não achar a sala"
-"$adb" logcat -d | grep -iE "nekoyobu|AndroidRuntime" | tail -40 || true
+tap "Room invite"
+"$adb" shell "input text '$invite'"
+"$adb" shell input keyevent KEYCODE_BACK
+sleep 1
+tap "Join"
+tap "Join anyway"
+sleep 10
+photo 4-chamada
+alive "na chamada"
+tap "Mute"
+photo 5-mudo
+tap "Unmute"
+"$adb" shell cmd statusbar expand-notifications
+sleep 2
+photo 6-aviso-fixo
+"$adb" shell cmd statusbar collapse
+[ "$(service)" = 1 ] || { echo "sem o serviço à vista"; exit 1; }
+echo "apaga a tela"
+"$adb" shell input keyevent KEYCODE_SLEEP
+before=$(grep -c "ligado=true" sala.txt || true)
+sleep 25
+after=$(grep -c "ligado=true" sala.txt || true)
+"$adb" shell input keyevent KEYCODE_WAKEUP
+"$adb" shell wm dismiss-keyguard
+sleep 2
+alive "com a tela apagada"
+echo "o que a sala viu:"
+grep -v ^convite sala.txt
+[ $((after - before)) -ge 8 ] || { echo "a chamada não seguiu com a tela apagada"; exit 1; }
+tap "Leave"
+sleep 4
+photo 7-saiu
+alive "ao sair"
+[ "$(service)" = 0 ] || { echo "o serviço ficou depois de sair"; exit 1; }
+"$adb" logcat -d | grep -iE "aaudio|nekoyobu" | grep -iE " [EWF] " | tail -30 || true

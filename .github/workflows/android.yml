@@ -54,6 +54,14 @@ jobs:
         run: cargo ndk -t x86_64 -P $LEVEL test --no-run --release --locked $BASE
       - name: Liga o celular
         run: tools/android-emulator.sh $LEVEL
+      - name: Mede (sai depois)
+        run: |
+          adb="$ANDROID_HOME/platform-tools/adb"
+          "$adb" shell 'cat /proc/sys/net/core/rmem_max /proc/sys/net/core/rmem_default; grep Udp: /proc/net/snmp'
+          for i in $(seq 12); do
+            cargo ndk -t x86_64 -P $LEVEL test --release --locked -p nekoyobu-network --test tunnel --config "target.x86_64-linux-android.runner='$GITHUB_WORKSPACE/tools/android-run.sh'" -- loose_packets --nocapture 2>&1 | grep -E "^chegaram|error: test" || true
+            "$adb" shell 'grep Udp: /proc/net/snmp | tail -1'
+          done
       - name: Provas
         # Medem tempo: um por vez. O cargo-ndk tem o próprio jeito de rodar, sem pasta pessoal: `--config` vale mais.
         run: >-
@@ -78,7 +86,9 @@ jobs:
       - name: Compila o Rust
         run: cargo ndk -t arm64-v8a -t x86_64 -P $LEVEL -o target/android/jniLibs build --release --locked -p nekoyobu-mobile
       - name: Monta o app
-        run: gradle -p apps/android --no-daemon assembleRelease assembleDebug
+        run: gradle -p apps/android --no-daemon assembleRelease
+      - name: Uma sala para ele entrar
+        run: cargo build --release --locked -p nekoyobu-network --example sala
       - name: Liga o celular
         run: tools/android-emulator.sh $LEVEL
       - name: Abre
@@ -91,7 +101,8 @@ jobs:
         with:
           name: android-${{ github.sha }}
           path: |
-            apps/android/app/build/outputs/apk/release/*.apk
+            apps/android/app/build/outputs/apk/release/*arm64*.apk
+            sala.txt
             fotos
             assina
           retention-days: 7

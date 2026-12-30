@@ -75,8 +75,8 @@ class MainActivity : ComponentActivity() {
 
     private val saved by lazy { getSharedPreferences("telas", MODE_PRIVATE) }
 
-    override fun onCreate(state: Bundle?) {
-        super.onCreate(state)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
         val clear = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(clear, clear)
         setContent {
