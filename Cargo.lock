@@ -2877,6 +2877,8 @@ dependencies = [
  "nekoyobu-links",
  "nekoyobu-network",
  "nekoyobu-storage",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

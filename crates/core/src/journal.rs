@@ -208,6 +208,12 @@ pub fn settle(limit: Duration) {
 }
 
 impl Journal {
+    /// Neste lugar, com estes servidores para os carimbos.
+    #[must_use]
+    pub fn at(record: Record, servers: Vec<String>) -> Self {
+        Self { record: Some(record), servers, ..Self::default() }
+    }
+
     /// O registro de outra conversa, no mesmo lugar.
     pub fn another(&self) -> Self {
         let (record, servers) = (self.record.clone(), self.servers.clone());
@@ -318,9 +324,9 @@ mod tests {
     fn calls_come_back_whole_and_people_are_followed_by_key() {
         let data = std::env::temp_dir().join(format!("turma-diario-{}", std::process::id()));
         let record = Record::at(&data);
-        let mut journal = Journal { record: Some(record.clone()), ..Journal::default() };
+        let mut journal = Journal::at(record.clone(), Vec::new());
         journal.begin();
-        let mut leo = nekoyobu_core::trial::person(PeerId(1), "Leo");
+        let mut leo = crate::trial::person(PeerId(1), "Leo");
         journal.follow("Sala", std::slice::from_ref(&leo));
         journal.follow("Sala", std::slice::from_ref(&leo));
         // Provou quem é, e depois mudou de nome.
@@ -344,47 +350,6 @@ mod tests {
         journal.call += 1;
         journal.note("Vazia", What::Proven(Box::new(proof())));
         assert_eq!(calls(&record).len(), 1);
-        std::fs::remove_dir_all(data).unwrap();
-    }
-
-    /// Com o servidor de `meeting-point` neste computador: `NEKO_CARIMBO=127.0.0.1:8788`.
-    #[test]
-    #[ignore = "precisa de um servidor com a chave de verdade"]
-    fn a_real_stamp_fits_and_notices_a_change() {
-        let data = std::env::temp_dir().join(format!("turma-carimbo-{}", std::process::id()));
-        let record = Record::at(&data);
-        let servers = vec![std::env::var("NEKO_CARIMBO").expect("NEKO_CARIMBO")];
-        let mut journal = Journal { record: Some(record.clone()), servers, ..Journal::default() };
-        journal.begin();
-        let leo = nekoyobu_core::trial::person(PeerId(1), "Leo");
-        journal.follow("Sala", std::slice::from_ref(&leo));
-        journal.stamp(true);
-        settle(Duration::from_secs(10));
-        // Ninguém disse nada: não há o que carimbar.
-        assert!(calls(&record)[0].stamps().is_empty());
-        for text in ["oi", "tudo bem?"] {
-            let (who, to) = (journal.who(PeerId(1)).unwrap().clone(), None);
-            journal.note("Sala", What::Said { who, to, text: text.into(), proof: None });
-        }
-        journal.stamp(false);
-        assert_eq!(calls(&record)[0].stamps().len(), 0, "ainda juntando");
-        let before = record.size();
-        journal.stamp(true);
-        settle(Duration::from_secs(10));
-        println!("um carimbo ocupa {} bytes no registro", record.size() - before);
-        journal.leave("Sala");
-        settle(Duration::from_secs(10));
-        let mut log = calls(&record).remove(0);
-        let stamps = log.stamps();
-        assert_eq!((stamps.len(), stamps[0].0), (1, 3));
-        assert!(stamps[0].1.at.abs_diff(now()) < 60_000);
-        let about = log.others().remove(0);
-        for language in nekoyobu_i18n::Language::ALL {
-            let page = crate::report::page(language.texts(), &log, &about, now());
-            assert!(page.contains(language.texts().safety.doc_stamps));
-        }
-        log.lines[1] = log.lines[1].replace("oi", "outra coisa");
-        assert!(log.stamps().is_empty(), "uma linha trocada");
         std::fs::remove_dir_all(data).unwrap();
     }
 

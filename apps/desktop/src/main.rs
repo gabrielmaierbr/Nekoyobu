@@ -19,7 +19,6 @@ mod film;
 mod fit;
 mod friends;
 mod graphics;
-mod journal;
 mod past;
 mod pictures;
 mod ping;
@@ -36,7 +35,7 @@ mod ui;
 mod update;
 mod watching;
 
-use nekoyobu_core::{marks, mention, people};
+use nekoyobu_core::{journal, marks, mention, people};
 use nekoyobu_storage::place;
 
 fn main() -> iced::Result {

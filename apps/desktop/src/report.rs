@@ -282,4 +282,52 @@ mod tests {
             assert!(page.contains("200.1.2.2:4000") && page.contains("2026-09-2"));
         }
     }
+
+    /// Com o servidor de `meeting-point` neste computador: `NEKO_CARIMBO=127.0.0.1:8788`.
+    #[test]
+    #[ignore = "precisa de um servidor com a chave de verdade"]
+    fn a_real_stamp_fits_and_notices_a_change() {
+        use std::time::Duration;
+
+        use nekoyobu_network::PeerId;
+        use nekoyobu_storage::Record;
+
+        use crate::journal::{Journal, calls, now, settle};
+
+        let data = std::env::temp_dir().join(format!("turma-carimbo-{}", std::process::id()));
+        let record = Record::at(&data);
+        let servers = vec![std::env::var("NEKO_CARIMBO").expect("NEKO_CARIMBO")];
+        let mut journal = Journal::at(record.clone(), servers);
+        journal.begin();
+        let leo = nekoyobu_core::trial::person(PeerId(1), "Leo");
+        journal.follow("Sala", std::slice::from_ref(&leo));
+        journal.stamp(true);
+        settle(Duration::from_secs(10));
+        // Ninguém disse nada: não há o que carimbar.
+        assert!(calls(&record)[0].stamps().is_empty());
+        for text in ["oi", "tudo bem?"] {
+            let (who, to) = (journal.who(PeerId(1)).unwrap().clone(), None);
+            journal.note("Sala", What::Said { who, to, text: text.into(), proof: None });
+        }
+        journal.stamp(false);
+        assert_eq!(calls(&record)[0].stamps().len(), 0, "ainda juntando");
+        let before = record.size();
+        journal.stamp(true);
+        settle(Duration::from_secs(10));
+        println!("um carimbo ocupa {} bytes no registro", record.size() - before);
+        journal.leave("Sala");
+        settle(Duration::from_secs(10));
+        let mut log = calls(&record).remove(0);
+        let stamps = log.stamps();
+        assert_eq!((stamps.len(), stamps[0].0), (1, 3));
+        assert!(stamps[0].1.at.abs_diff(now()) < 60_000);
+        let about = log.others().remove(0);
+        for language in nekoyobu_i18n::Language::ALL {
+            let words = page(language.texts(), &log, &about, now());
+            assert!(words.contains(language.texts().safety.doc_stamps));
+        }
+        log.lines[1] = log.lines[1].replace("oi", "outra coisa");
+        assert!(log.stamps().is_empty(), "uma linha trocada");
+        std::fs::remove_dir_all(data).unwrap();
+    }
 }
