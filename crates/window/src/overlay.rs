@@ -66,9 +66,9 @@ mod system {
         None
     }
 
-    pub const fn hover(_: u64, _: Area, _: Corner, _: u8) {}
+    pub const fn hover(_: u64, _: Area, _: Corner, _: u8, _: bool) {}
 
-    pub const fn vanish(_: u64) {}
+    pub const fn vanish(_: u64, _: bool) {}
 }
 
 #[cfg(windows)]
@@ -86,9 +86,12 @@ mod system {
         GWL_EXSTYLE, GetClientRect, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
         GetWindowThreadProcessId, HWND_TOPMOST, IsIconic, IsWindowVisible, LWA_ALPHA, SW_HIDE,
         SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowLongPtrW,
-        SetWindowPos, ShowWindow, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        SetWindowPos, ShowWindowAsync, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
         WS_EX_TRANSPARENT,
     };
+
+    use std::sync::{Mutex, PoisonError};
+    use std::time::{Duration, Instant};
 
     use super::{Area, Corner};
 
@@ -159,7 +162,7 @@ mod system {
 
     /// Mostra `window` neste canto de `over`, ou a acerta se ela já estiver lá. `opacity` em
     /// porcentagem.
-    pub fn hover(window: u64, over: Area, corner: Corner, opacity: u8) {
+    pub fn hover(window: u64, over: Area, corner: Corner, opacity: u8, is_smooth: bool) {
         let Ok(window) = isize::try_from(window) else { return };
         let window = handle(window);
         let styles = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
@@ -172,7 +175,8 @@ mod system {
             if before != wanted {
                 SetWindowLongPtrW(window, GWL_EXSTYLE, wanted);
             }
-            let _ = SetLayeredWindowAttributes(window, COLORREF(0), alpha, LWA_ALPHA);
+            let is_seen = IsWindowVisible(window).as_bool();
+            fade(window, alpha, Then::Stay { is_seen }, is_smooth);
             if GetWindowRect(window, &raw mut now).is_err() {
                 return;
             }
@@ -186,10 +190,107 @@ mod system {
         }
     }
 
-    pub fn vanish(window: u64) {
+    pub fn vanish(window: u64, is_smooth: bool) {
         let Ok(window) = isize::try_from(window) else { return };
-        // SAFETY: só esconde uma janela nossa.
-        let _ = unsafe { ShowWindow(handle(window), SW_HIDE) };
+        fade(handle(window), 0, Then::Hide, is_smooth);
+    }
+
+    /// O que fazer da janela ao chegar.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Then {
+        /// `is_seen`: ela já estava na tela.
+        Stay {
+            is_seen: bool,
+        },
+        Hide,
+    }
+
+    /// Até onde uma janela vai clarear ou apagar, e de onde saiu.
+    struct Fade {
+        window: isize,
+        from: u8,
+        now: u8,
+        to: u8,
+        since: Instant,
+        hides: bool,
+        /// Uma thread já cuida dela.
+        is_moving: bool,
+    }
+
+    static FADE: Mutex<Option<Fade>> = Mutex::new(None);
+    const FADES: Duration = Duration::from_millis(200);
+    const FRAME: Duration = Duration::from_millis(8);
+
+    fn show_as(window: isize, alpha: u8) {
+        // SAFETY: só mexe em uma janela nossa. Se ela já fechou, vem um erro.
+        let _ =
+            unsafe { SetLayeredWindowAttributes(handle(window), COLORREF(0), alpha, LWA_ALPHA) };
+    }
+
+    fn hide(window: isize) {
+        // SAFETY: só esconde uma janela nossa. Sem esperar por ela: quem chama pode ser outra thread.
+        let _ = unsafe { ShowWindowAsync(handle(window), SW_HIDE) };
+    }
+
+    /// Leva a transparência da janela inteira até `to`. Mudar no meio do caminho continua de onde está.
+    fn fade(window: HWND, to: u8, then: Then, is_smooth: bool) {
+        let window = window.0 as isize;
+        let hides = then == Then::Hide;
+        let mut guard = FADE.lock().unwrap_or_else(PoisonError::into_inner);
+        // Só existe uma dessas janelas por vez.
+        let known = guard.take().filter(|it| it.window == window);
+        let is_new = known.is_none() || then == Then::Stay { is_seen: false };
+        let now = known.as_ref().map_or(0, |it| it.now);
+        let now = if is_new && !hides { 0 } else { now };
+        let was_moving = known.as_ref().is_some_and(|it| it.is_moving);
+        if !is_smooth {
+            show_as(window, to);
+            if hides {
+                hide(window);
+            }
+            // A thread que houver vê que não falta nada, e acaba.
+            let since = Instant::now();
+            let is_moving = was_moving;
+            *guard = Some(Fade { window, from: to, now: to, to, since, hides, is_moving });
+            return;
+        }
+        let same = known.filter(|it| !is_new && it.to == to && it.hides == hides);
+        if let Some(same) = same {
+            *guard = Some(same);
+            return;
+        }
+        show_as(window, now);
+        let since = Instant::now();
+        *guard = Some(Fade { window, from: now, now, to, since, hides, is_moving: true });
+        drop(guard);
+        if !was_moving {
+            std::thread::spawn(step_all);
+        }
+    }
+
+    fn step_all() {
+        loop {
+            std::thread::sleep(FRAME);
+            let mut guard = FADE.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(it) = guard.as_mut() else { return };
+            let time = (it.since.elapsed().as_secs_f32() / FADES.as_secs_f32()).min(1.0);
+            // Rápido no começo e macio no fim, como o resto do programa.
+            let part = 1.0 - (1.0 - time).powi(3);
+            let (from, to) = (f32::from(it.from), f32::from(it.to));
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let now = (from + (to - from) * part).round() as u8;
+            if it.now != now {
+                it.now = now;
+                show_as(it.window, now);
+            }
+            if time >= 1.0 {
+                it.is_moving = false;
+                if it.hides {
+                    hide(it.window);
+                }
+                return;
+            }
+        }
     }
 }
 
@@ -225,9 +326,6 @@ mod tests {
         if let Some(found) = in_front(front.0 as isize) {
             assert!(found.dpi >= 96);
         }
-        // Uma janela que não existe não derruba nada.
-        hover(7, Area { place: [0, 0, 100, 100], dpi: 96 }, Corner::TopLeft, 200);
-        vanish(7);
     }
 
     /// Sem jogo, fica no monitor principal ou no que compartilho, sem cobrir a barra de tarefas.
@@ -240,5 +338,71 @@ mod tests {
         assert!((left, top) >= (0, 0) && right - left > 300 && bottom - top > 200, "{main:?}");
         assert_eq!(desktop(Some([left + 10, top + 10, left + 200, top + 200])), Some(main));
         println!("{main:?}");
+    }
+
+    /// Aparece e some aos poucos, e mudar no meio do caminho não dá salto.
+    #[cfg(windows)]
+    #[test]
+    #[allow(unsafe_code)] // Uma janela de quatro pontos, e perguntas sobre ela.
+    fn it_comes_and_goes_softly() {
+        use std::time::Duration;
+
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, DispatchMessageW, GetLayeredWindowAttributes,
+            IsWindowVisible, MSG, PM_REMOVE, PeekMessageW, WINDOW_EX_STYLE, WS_POPUP,
+        };
+        use windows::core::w;
+        // Uma janela que não existe não derruba nada.
+        hover(7, Area { place: [0, 0, 100, 100], dpi: 96 }, Corner::TopLeft, 200, false);
+        vanish(7, false);
+        let none = WINDOW_EX_STYLE::default();
+        let name = w!("Static");
+        // SAFETY: a janela é desta thread, que cuida das mensagens dela até a fechar.
+        let window = unsafe {
+            CreateWindowExW(none, name, name, WS_POPUP, 0, 0, 4, 4, None, None, None, None)
+        }
+        .unwrap();
+        let look = || {
+            let (mut alpha, mut message) = (0, MSG::default());
+            // SAFETY: como acima.
+            unsafe {
+                while PeekMessageW(&raw mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&raw const message);
+                }
+                let _ = GetLayeredWindowAttributes(window, None, Some(&raw mut alpha), None);
+                (alpha, IsWindowVisible(window).as_bool())
+            }
+        };
+        let watch = |millis: u64| {
+            let steps = 0..millis / 5;
+            let step = |_| {
+                std::thread::sleep(Duration::from_millis(5));
+                look()
+            };
+            steps.map(step).collect::<Vec<_>>()
+        };
+        let number = window.0 as u64;
+        let area = Area { place: [0, 0, 60, 60], dpi: 96 };
+        let show = || hover(number, area, Corner::TopLeft, 100, true);
+        show();
+        assert!(look().0 < 160 && look().1, "{:?}", look());
+        let coming = watch(500);
+        assert!(coming.iter().any(|(alpha, _)| (30..220).contains(alpha)), "{coming:?}");
+        assert!(coming.is_sorted() && coming.last() == Some(&(255, true)), "{coming:?}");
+        // Dizer de novo que continua ali não muda nada.
+        show();
+        assert_eq!(look(), (255, true));
+        vanish(number, true);
+        let going = watch(60);
+        assert!(going.iter().all(|(_, is_seen)| *is_seen), "{going:?}");
+        // Voltou antes de sumir: continua de onde estava.
+        let before = look().0;
+        show();
+        assert!(look().0 >= before.saturating_sub(40) && look().1, "{before} {:?}", look());
+        assert_eq!(watch(500).last(), Some(&(255, true)));
+        vanish(number, true);
+        assert_eq!(watch(500).last(), Some(&(0, false)));
+        // SAFETY: como acima.
+        unsafe { DestroyWindow(window) }.unwrap();
     }
 }

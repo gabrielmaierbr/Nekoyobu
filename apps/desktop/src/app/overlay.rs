@@ -57,7 +57,7 @@ impl Overlay {
         if std::mem::take(&mut self.is_shown)
             && let Some(handle) = self.handle
         {
-            nekoyobu_window::vanish(handle);
+            nekoyobu_window::vanish(handle, crate::ui::motion::is_on());
         }
     }
 
@@ -111,7 +111,8 @@ impl App {
         }
         let interface = &self.settings.interface;
         let corner = Corner::from_code(&interface.overlay_corner);
-        nekoyobu_window::hover(handle, place, corner, interface.overlay_opacity);
+        let is_smooth = crate::ui::motion::is_on();
+        nekoyobu_window::hover(handle, place, corner, interface.overlay_opacity, is_smooth);
         self.overlay.is_shown = true;
         Task::none()
     }
