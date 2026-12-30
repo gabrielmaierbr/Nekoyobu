@@ -45,7 +45,7 @@ photo 3-convite-errado
 alive "com um convite errado"
 
 # Uma sala de verdade, aberta por esta máquina.
-target/release/examples/sala 280 > sala.txt 2>&1 &
+target/release/examples/sala 360 > sala.txt 2>&1 &
 for _ in $(seq 30); do grep -q ^convite sala.txt && break; sleep 1; done
 invite=$(sed -n 's/^convite //p' sala.txt)
 [ -n "$invite" ] || { echo "a sala não abriu"; exit 1; }
@@ -69,33 +69,60 @@ sleep 2
 photo 6-aviso-fixo
 "$adb" shell cmd statusbar collapse
 [ "$(service)" = 1 ] || { echo "sem o serviço à vista"; exit 1; }
-# No ouvido, a tela apaga; longe dele, ou com o alto-falante, não.
-screen() { "$adb" shell dumpsys power | grep -q "Display Power: state=$1"; }
-near() { "$adb" emu sensor set proximity 0; sleep 3; }
-far() { "$adb" emu sensor set proximity 1; sleep 3; }
+# No ouvido, a tela apaga; longe dele, ou com o alto-falante, não. Mais de uma vez e com folga: o Android
+# esquece de quem é a chamada depois de alguns segundos.
+screen() {
+    "$adb" shell dumpsys display | grep -E "mScreenState|mGlobalDisplayState" | tail -1 | grep -qE "=$1|= *$1"
+}
+sound() {
+    "$adb" shell dumpsys power | grep -iE "proximity|Display Power|nekoyobu|mWakefulness=" || true
+    "$adb" shell dumpsys display | grep -iE "mScreenState|mGlobalDisplayState|mProximity" | head -12 || true
+    "$adb" shell dumpsys sensorservice | grep -i proximity | head -8 || true
+    "$adb" shell dumpsys audio | grep -iE "nekoyobu|mode owner|mMode|actual mode|communication ?(device|route)|mActiveComm|setMode|setCommunication|speakerphone|voice_comm" | tail -45 || true
+}
+ear=0
+wrong() { echo "ouvido: $1"; ear=1; sound; }
+near() { "$adb" emu sensor set proximity 0 > /dev/null; sleep 3; }
+far() { "$adb" emu sensor set proximity 1 > /dev/null; sleep 3; }
 near
-screen ON || { echo "a tela apagou com o alto-falante ligado"; exit 1; }
+screen ON || wrong "a tela apagou com o alto-falante ligado"
 far
+screen ON || wrong "a tela não voltou, com o alto-falante"
 tap "Speaker"
 sleep 1
 photo 6b-no-ouvido
-# Mais de uma vez, e com folga: o Android esquece de quem é a chamada depois de alguns segundos.
-sound() {
-    "$adb" shell dumpsys power | grep -iE "proximity|Display Power" || true
-    "$adb" shell dumpsys audio | grep -iE "mode owner|mMode|requested mode|actual mode|communication (device|route)|mActiveComm|setMode|setCommunication|speakerphone" | tail -30 || true
-}
-ear=0
 for turn in 1 2 3; do
     near
-    screen OFF || { echo "a tela não apagou no ouvido, na vez $turn"; ear=1; sound; }
+    screen OFF || wrong "a tela não apagou, na vez $turn"
     far
-    screen ON || { echo "a tela não voltou longe do ouvido, na vez $turn"; ear=1; sound; }
+    screen ON || wrong "a tela não voltou longe dele, na vez $turn"
     sleep 6
 done
 sound
 [ $ear = 0 ] || exit 1
 tap "Speaker"
 alive "no ouvido"
+
+# Do Wi-Fi para a rede do celular, e de volta: a chamada continua sozinha.
+route() { "$adb" shell ip route get 1.1.1.1 2> /dev/null | head -1 | sed -E 's/.* dev ([^ ]+).* src ([^ ]+).*/\1 \2/'; }
+heard() { grep "Lia" sala.txt | tail -1; }
+"$adb" shell svc data enable
+for change in disable enable; do
+    was=$(route)
+    "$adb" shell svc wifi $change
+    sleep 25
+    echo "rede: de $was para $(route)"
+    first=$(heard | sed 's/.*ouvidos=//')
+    sleep 5
+    last=$(heard)
+    echo "  $last"
+    if ! echo "$last" | grep -q "ligado=true" || [ "${last##*ouvidos=}" -le "$first" ]; then
+        echo "a chamada não voltou depois de trocar de rede"
+        grep Lia sala.txt | tail -25
+        exit 1
+    fi
+done
+alive "ao trocar de rede"
 echo "apaga a tela"
 "$adb" shell input keyevent KEYCODE_SLEEP
 before=$(grep -c "ligado=true" sala.txt || true)
