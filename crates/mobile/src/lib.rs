@@ -5,6 +5,7 @@ mod account;
 #[cfg(target_os = "android")]
 mod bridge;
 mod call;
+mod hubs;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
@@ -15,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use account::Bringing;
 pub use account::{Account, Device, Me};
 use call::Call;
+use hubs::{Change, Hubs};
+pub use hubs::{Group, Shown as HubShown, Standing, Talker, VoiceRoom};
 
 /// O que a tela pede.
 #[derive(Debug, Deserialize)]
@@ -34,6 +37,26 @@ pub enum Ask {
     Forget,
     /// Também a minha foto, que não vai sempre.
     Photo,
+    /// O app saiu da tela, ou voltou.
+    Away {
+        on: bool,
+    },
+    /// Entra em um canal de voz. `hub` é o lugar do servidor na lista.
+    Sit {
+        hub: usize,
+        channel: i64,
+    },
+    /// O PIN de um canal.
+    Unlock {
+        hub: usize,
+        channel: i64,
+        pin: String,
+    },
+    /// O código da segunda verificação de um servidor.
+    Prove {
+        hub: usize,
+        code: String,
+    },
     Join {
         invite: String,
         name: String,
@@ -66,6 +89,7 @@ pub struct Shown {
     pub is_bringing: bool,
     /// Em base64, e só quando pedida.
     pub photo: Option<String>,
+    pub hubs: Vec<HubShown>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -97,6 +121,15 @@ pub enum Trouble {
     NotForLinking,
     Offline,
     NotSaved,
+    WrongPin,
+    WrongCode,
+    NotAllowed,
+    /// A voz passou para outro dispositivo meu.
+    Elsewhere,
+    /// Tirado do canal.
+    Expelled,
+    /// A conta foi desvinculada deste celular.
+    Unlinked,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -120,6 +153,7 @@ pub struct App {
     folder: Option<PathBuf>,
     account: Option<Account>,
     bringing: Option<Bringing>,
+    hubs: Hubs,
 }
 
 const fn why(end: &End) -> Option<Trouble> {
@@ -166,13 +200,14 @@ impl App {
             }
             Ask::Bring { code } => self.bring(&code),
             Ask::Forget => {
-                if self.call.is_none()
-                    && self.account.take().is_some()
-                    && !self.folder.as_deref().is_some_and(Account::forget)
-                {
-                    self.trouble = Some(Trouble::NotSaved);
+                if self.call.is_none() {
+                    self.forget();
                 }
             }
+            Ask::Away { on } => self.hubs.set_away(on),
+            Ask::Sit { hub, channel } => self.sit(hub, channel),
+            Ask::Unlock { hub, channel, pin } => self.hubs.unlock(hub, channel, pin),
+            Ask::Prove { hub, code } => self.hubs.prove(hub, code),
             Ask::Photo => {
                 let photo = self.account.as_ref().and_then(Account::photo);
                 return Shown { photo, ..self.look() };
@@ -190,12 +225,69 @@ impl App {
             }
             Ask::Leave => {
                 self.trouble = None;
-                if let Some(call) = self.call.take() {
-                    call.leave();
-                }
+                self.hang_up();
             }
         }
         self.look()
+    }
+
+    fn hang_up(&mut self) {
+        self.hubs.stand();
+        if let Some(call) = self.call.take() {
+            call.leave();
+        }
+    }
+
+    fn forget(&mut self) {
+        self.hubs = Hubs::default();
+        let is_gone = || self.folder.as_deref().is_some_and(Account::forget);
+        if self.account.take().is_some() && !is_gone() {
+            self.trouble = Some(Trouble::NotSaved);
+        }
+    }
+
+    fn sit(&mut self, hub: usize, channel: i64) {
+        self.trouble = None;
+        let Some(name) = self.account.as_ref().map(|it| it.me.name.clone()) else { return };
+        self.hang_up();
+        let network = self.network();
+        let Some(entry) = self.hubs.sit(hub, channel, &network) else { return };
+        self.call = Call::sit(entry, &name);
+        if self.call.is_none() {
+            self.hubs.stand();
+            self.trouble = Some(Trouble::NoSound);
+        }
+    }
+
+    fn follow_hubs(&mut self) {
+        if self.account.is_none() {
+            return;
+        }
+        let network = self.network();
+        if let Some(account) = &mut self.account {
+            self.hubs.follow(account, &network);
+        }
+        if self.hubs.is_unlinked {
+            self.hang_up();
+            self.forget();
+            self.trouble = Some(Trouble::Unlinked);
+            return;
+        }
+        let (Some(call), true) = (&mut self.call, self.hubs.is_seated()) else { return };
+        let Some(me) = self.account.as_ref().map(Account::key) else { return };
+        let (hushed, is_me) = self.hubs.hushed(me);
+        call.hush(&hushed, is_me);
+        let snapshot = call.snapshot();
+        let secret = snapshot.invite.filter(|_| snapshot.is_host).map(|invite| invite.secret);
+        match self.hubs.follow_voice(call.doing(), secret.as_deref()) {
+            Some(Change::Only(only, secret)) => call.set_only(only, secret),
+            Some(Change::Over(trouble)) => {
+                self.hang_up();
+                self.trouble = trouble;
+            }
+            Some(Change::Move(hub, channel)) => self.sit(hub, channel),
+            None => {}
+        }
     }
 
     fn bring(&mut self, code: &str) {
@@ -222,9 +314,7 @@ impl App {
 
     fn join(&mut self, invite: &str, name: &str) {
         self.trouble = None;
-        if let Some(call) = self.call.take() {
-            call.leave();
-        }
+        self.hang_up();
         let Ok(invite) = invite.trim().parse::<Invite>() else {
             self.trouble = Some(Trouble::BadInvite);
             return;
@@ -239,15 +329,18 @@ impl App {
 
     fn look(&mut self) -> Shown {
         self.follow_bringing();
-        let (me, is_bringing) =
-            (self.account.as_ref().map(|it| it.me.clone()), self.bringing.is_some());
-        Shown { me, is_bringing, ..self.look_at_call() }
+        self.follow_hubs();
+        let shown = self.look_at_call();
+        let me = self.account.as_ref().map(|it| it.me.clone());
+        let hubs = self.account.as_ref().map(|it| self.hubs.shown(it)).unwrap_or_default();
+        Shown { me, is_bringing: self.bringing.is_some(), hubs, ..shown }
     }
 
     fn look_at_call(&mut self) -> Shown {
         if let Some(end) = self.call.as_mut().and_then(Call::follow) {
             self.trouble = why(&end);
             self.call = None;
+            self.hubs.stand();
         }
         let Some(call) = &self.call else {
             return Shown { trouble: self.trouble, ..Shown::default() };
@@ -363,7 +456,7 @@ mod tests {
         let shown = call(r#"{"do":"join","invite":"x","name":"Lia"}"#);
         assert_eq!(
             shown,
-            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"photo":null}"#
+            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"photo":null,"hubs":[]}"#
         );
         assert_eq!(call(r#"{"do":"algo novo"}"#), shown);
     }

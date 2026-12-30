@@ -1,12 +1,16 @@
 //! Uma chamada de voz: a sala, o microfone e as vozes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use nekoyobu_audio::{Engine, Level, Speaker, Speakers, Volume};
-use nekoyobu_network::{End, Event, Invite, Network, PeerId, Room, Sink, Sinks, Snapshot};
+use nekoyobu_hub::Doing;
+use nekoyobu_network::{
+    End, Event, Invite, Network, PeerId, PublicKey, Room, Sink, Sinks, Snapshot,
+};
 
 use crate::Face;
+use crate::hubs::Entry;
 
 /// O volume de cada voz que chega.
 type Voices = Arc<Mutex<HashMap<PeerId, Level>>>;
@@ -38,22 +42,45 @@ pub struct Call {
     name: String,
     pub is_muted: bool,
     pub is_deafened: bool,
+    /// A administração do servidor me calou.
+    is_hushed: bool,
+    /// Quem não se ouve.
+    unheard: HashSet<PeerId>,
 }
 
 impl Call {
-    /// `None` se o som não abre.
+    /// Entra com um convite. `None` se o som não abre.
     pub fn join(invite: Invite, name: &str, network: Network) -> Option<Self> {
+        Self::open(name, |sinks| Room::join(invite, name, (false, false), network, sinks))
+    }
+
+    /// Em um canal de voz. Quem chega primeiro abre a chamada.
+    pub fn sit(entry: Entry, name: &str) -> Option<Self> {
+        let Entry { key, about, network } = entry;
+        Self::open(name, |sinks| Room::reopen(key, about, name, (false, false), network, sinks))
+    }
+
+    fn open(name: &str, enter: impl FnOnce(Sinks) -> Room) -> Option<Self> {
         let engine = Engine::start(None, None).ok()?;
         // Sem fone, a voz dos outros sai do alto-falante e volta pelo microfone.
         engine.set_cleaning(true, true);
         let voices = Voices::default();
         let sinks = sinks(engine.speakers(), voices.clone());
-        let room = Room::join(invite, name, (false, false), network, sinks);
+        let room = enter(sinks);
         let media = room.media();
         engine.send_to(move |at, packet| media.voice(at, packet));
         engine.set_sending(true);
         let name = name.trim().to_owned();
-        Some(Self { room, engine, voices, name, is_muted: false, is_deafened: false })
+        Some(Self {
+            room,
+            engine,
+            voices,
+            name,
+            is_muted: false,
+            is_deafened: false,
+            is_hushed: false,
+            unheard: HashSet::new(),
+        })
     }
 
     /// Devolve por que acabou, se acabou.
@@ -89,9 +116,33 @@ impl Call {
     }
 
     fn apply(&self) {
-        self.engine.set_sending(!self.is_muted);
+        let is_silent = self.is_muted || self.is_hushed;
+        self.engine.set_sending(!is_silent);
         self.engine.set_hearing(!self.is_deafened);
-        self.room.set_muted(self.is_muted, self.is_deafened);
+        self.room.set_muted(is_silent, self.is_deafened);
+    }
+
+    /// O que os outros membros veem de mim na lista de canais.
+    pub fn doing(&self) -> Doing {
+        Doing { muted: self.is_muted, deaf: self.is_deafened, ..Doing::default() }
+    }
+
+    pub fn set_only(&self, only: Vec<PublicKey>, secret: String) {
+        self.room.set_only(only, secret);
+    }
+
+    /// Quem a administração calou: o programa de cada um os ignora, e não só o deles.
+    pub fn hush(&mut self, keys: &[PublicKey], is_me: bool) {
+        if std::mem::replace(&mut self.is_hushed, is_me) != is_me {
+            self.apply();
+        }
+        let people = self.room.snapshot().people;
+        let is_in = |key: Option<PublicKey>| key.is_some_and(|key| keys.contains(&key));
+        let unheard = people.iter().filter(|it| is_in(it.identity)).map(|it| it.id).collect();
+        if self.unheard != unheard {
+            self.room.set_unheard(unheard.clone());
+            self.unheard = unheard;
+        }
     }
 
     pub fn faces(&self, snapshot: &Snapshot) -> Vec<Face> {

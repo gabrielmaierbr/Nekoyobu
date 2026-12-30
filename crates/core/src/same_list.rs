@@ -14,7 +14,7 @@ use nekoyobu_network::{
 };
 use nekoyobu_storage::{Bond, Friend, Gone, Settings};
 
-use crate::journal::now;
+use crate::journal::seconds as now;
 
 /// Mudanças seguidas vão juntas.
 const SETTLE: Duration = Duration::from_secs(3);
@@ -29,6 +29,11 @@ const MOST_GONE: usize = 100;
 const PAGE: usize = 3900;
 const MOST_PAGES: usize = 6;
 const MOST_NAME: usize = 64;
+
+/// As versões até a 0.33.0 anotavam em milésimos, e o que não cabia no recado virava o maior número.
+fn whole(at: u64) -> u64 {
+    if at > 100_000_000_000 { at / 1000 } else { at }
+}
 
 /// O que uma ida ao ponto de encontro trouxe.
 enum Back {
@@ -125,7 +130,11 @@ impl Entry {
 
     fn read(from: &mut &[u8]) -> Option<Self> {
         let [kind] = take(from)?;
-        let at = u32::from_le_bytes(take(from)?).into();
+        // De uma versão que não dizia quando: só é mais novo que o que nunca mudou.
+        let at = match u32::from_le_bytes(take(from)?) {
+            u32::MAX => 1,
+            at => at.into(),
+        };
         let key = (kind & HAS_KEY != 0).then(|| take(from).map(PublicKey));
         let mailbox = (kind & HAS_MAILBOX != 0).then(|| take(from).map(PublicKey));
         let (key, mailbox) = (lift(key)?, lift(mailbox)?);
@@ -184,7 +193,7 @@ fn read_pages(pages: &[Vec<u8>]) -> (Option<u64>, Vec<Entry>) {
     let (mut oldest, mut all) = (None, Vec::new());
     for page in pages {
         let mut page = page.as_slice();
-        let Some(at) = take(&mut page).map(u64::from_le_bytes) else { continue };
+        let Some(at) = take(&mut page).map(|it| whole(u64::from_le_bytes(it))) else { continue };
         oldest = Some(oldest.map_or(at, |old: u64| old.min(at)));
         while let Some(entry) = Entry::read(&mut page) {
             all.push(entry);
@@ -227,6 +236,8 @@ fn marks(settings: &Settings) -> HashMap<String, Bond> {
 impl SameList {
     /// Anota quando cada um mudou. Chamado antes de salvar.
     pub fn mark(&mut self, settings: &mut Settings) {
+        settings.friends.iter_mut().for_each(|friend| friend.changed = whole(friend.changed));
+        settings.gone.iter_mut().for_each(|gone| gone.at = whole(gone.at));
         let Some(old) = self.marks.replace(marks(settings)) else { return };
         let now = now();
         let mut is_changed = false;
@@ -393,6 +404,37 @@ mod tests {
             read_pages(&[notes[0][..cut].to_vec()]);
         }
         read_pages(&[vec![0xFF; 500], vec![]]);
+    }
+
+    /// Sai em um dispositivo e volta no outro, várias vezes: cada mudança chega, e com a hora certa.
+    #[test]
+    fn every_change_reaches_the_other_device() {
+        let (mut first, mut second) = (SameList::default(), SameList::default());
+        let (mut here, mut there) = (Settings::default(), Settings::default());
+        // O que uma versão de antes deixou, em milésimos.
+        let old = 1_790_000_000_123;
+        here.friends = vec![friend(1, Bond::Wants, old), friend(2, Bond::Friends, old)];
+        there.friends = here.friends.clone();
+        first.mark(&mut here);
+        second.mark(&mut there);
+        assert!(here.friends.iter().all(|it| it.changed == 1_790_000_000));
+        here.friends.iter_mut().for_each(|it| it.changed = 5);
+        there.friends.iter_mut().for_each(|it| it.changed = 5);
+        here.friends[0].bond = Bond::Friends;
+        here.friends.pop();
+        first.mark(&mut here);
+        let (at, theirs) = read_pages(&pages(&entries(&here), now()));
+        assert!(at.is_some_and(|at| at + FRESH > now()));
+        assert!(theirs.iter().all(|it| it.at.abs_diff(now()) < 60), "{theirs:?}");
+        let news = second.merge(&mut there, ("", &[]), &theirs);
+        assert_eq!(news.gone, [code(PublicKey([2; 32]))]);
+        assert_eq!(there.friends.len(), 1);
+        assert_eq!(there.friends[0].bond, Bond::Friends);
+        // De uma versão que mandava o maior número: não passa por cima do que se sabe.
+        let mut vague = Entry::of(&friend(1, Bond::Refused, u64::MAX)).write();
+        vague[1..5].copy_from_slice(&u32::MAX.to_le_bytes());
+        let vague = Entry::read(&mut vague.as_slice()).unwrap();
+        assert_eq!(second.merge(&mut there, ("", &[]), &[vague]), News::default());
     }
 
     #[test]

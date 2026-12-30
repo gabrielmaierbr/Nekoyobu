@@ -2416,6 +2416,126 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// O servidor está no computador de Ana. Leo entra na voz dele pelo app do celular, com a mesma conta.
+    #[test]
+    fn the_phone_talks_in_a_server_at_someones_home() {
+        use nekoyobu_mobile::{App as Phone, Ask as Tap, Shown, Stage as Place, Standing, Trouble};
+        use nekoyobu_storage::{SavedServer, Store};
+        nekoyobu_audio::silence();
+        let folder = std::env::temp_dir().join(format!("turma-celular-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        ana.store = Some(Store::at(&folder.join("ana")));
+        press(&mut ana, HubMessage::Name("Toca".into()));
+        press(&mut ana, HubMessage::Create);
+        press(&mut ana, HubMessage::Folder(folder.join("casa")));
+        let plan = ana.plan_move(&ana.settings.servers[0]).unwrap();
+        prepare(&plan.folder, &plan.code, None).unwrap();
+        press(&mut ana, HubMessage::Settled(Box::new(plan), true));
+        until([&mut ana, &mut leo], "abrir aqui", |ana, _| {
+            ana.hubs.lives[0].state.phase == Phase::Open
+                && ana.hubs.hosted.values().all(Hosted::is_reachable)
+        });
+        let code = ana.settings.servers[0].address.clone();
+
+        // A conta de Leo no celular, com o servidor na lista.
+        let seed = leo.seed.unwrap();
+        leo.computers.begin(seed);
+        let mut there = crate::app::computers::Computers::default();
+        there.join(&leo.computers, seed);
+        let links = there.links.unwrap();
+        let place = folder.join("celular");
+        let store = Store::at(&place);
+        store.adopt(&PublicKey(seed).to_string()).unwrap();
+        store.save_links(Some(&links)).unwrap();
+        let mut settings = nekoyobu_storage::Settings::default();
+        settings.interface.nickname = "Leo".into();
+        settings.servers = vec![SavedServer { address: code.clone(), ..SavedServer::default() }];
+        store.save(&settings).unwrap();
+        let phone = std::cell::RefCell::new(Phone::at(leo.servers[0].clone()));
+        let tap = |tap: Tap| phone.borrow_mut().answer(tap);
+        let sees = |done: &dyn Fn(&Shown) -> bool| done(&tap(Tap::Look));
+        tap(Tap::Open { folder: place.to_str().unwrap().to_owned() });
+        until([&mut ana, &mut leo], "bater", |ana, _| {
+            sees(&|it| it.hubs[0].standing == Standing::Waiting)
+                && ana.hubs.lives[0].state.waiting.len() == 1
+        });
+        let his = ana.hubs.lives[0].state.waiting[0].key;
+        assert_eq!(his, leo.identity.as_ref().unwrap().key());
+        press(&mut ana, HubMessage::Admit(his, true));
+        until([&mut ana, &mut leo], "aceito", |ana, _| ana.hubs.lives[0].state.members.len() == 2);
+        // Aceito, entraria sozinho na próxima pergunta. Sair da tela e voltar pergunta já.
+        tap(Tap::Away { on: true });
+        assert!(tap(Tap::Look).hubs[0].standing != Standing::Open);
+        tap(Tap::Away { on: false });
+        until([&mut ana, &mut leo], "entrar", |_, _| {
+            sees(&|it| it.hubs[0].standing == Standing::Open && !it.hubs[0].groups.is_empty())
+        });
+        let shown = tap(Tap::Look);
+        let hub = &shown.hubs[0];
+        assert!(hub.name == "Toca" && hub.is_direct && hub.online == 2, "{hub:?}");
+
+        // Ana já está no canal, e o celular a vê nele antes de entrar.
+        let voice = ana.hubs.lives[0].state.voices[0].id;
+        assert_eq!(hub.groups[0].rooms[0].id, voice);
+        press(&mut ana, HubMessage::JoinVoice(0, voice));
+        until([&mut ana, &mut leo], "ver Ana", |_, _| {
+            sees(&|it| it.hubs[0].groups[0].rooms[0].people.iter().any(|it| it.name == "Ana"))
+        });
+        tap(Tap::Sit { hub: 0, channel: voice });
+        until([&mut ana, &mut leo], "falar", |ana, _| {
+            let hears = matches!(&ana.stage, crate::app::Stage::Call(call) if
+                call.snapshot.people.iter().any(|it| it.connected && it.identity == Some(his)));
+            hears
+                && sees(&|it| {
+                    it.stage == Place::InCall
+                        && it.people.iter().any(|it| it.name == "Ana" && it.connected)
+                        && it.hubs[0].groups[0].rooms[0].is_here
+                })
+        });
+        // O microfone dele aparece fechado na lista de canais de todos.
+        tap(Tap::Mute { on: true });
+        until([&mut ana, &mut leo], "mudo", |ana, _| {
+            tap(Tap::Look);
+            ana.hubs.lives[0].state.voices[0].doing(his).muted
+        });
+        // Fora da tela, a chamada continua.
+        tap(Tap::Away { on: true });
+        let start = Instant::now();
+        until([&mut ana, &mut leo], "seguir", |_, _| {
+            assert!(sees(&|it| it.stage == Place::InCall));
+            start.elapsed() > std::time::Duration::from_secs(2)
+        });
+        tap(Tap::Away { on: false });
+
+        // Leo entra pelo computador: a voz passa para lá, e o celular sai dizendo por quê.
+        press(&mut leo, HubMessage::Address(code));
+        press(&mut leo, HubMessage::Enter);
+        until([&mut ana, &mut leo], "Leo no computador", |_, leo| {
+            tap(Tap::Look);
+            leo.hubs.lives[0].state.phase == Phase::Open
+        });
+        leo.enter_voice(0, voice);
+        until([&mut ana, &mut leo], "sair do celular", |_, _| {
+            sees(&|it| it.stage == Place::Home && it.trouble == Some(Trouble::Elsewhere))
+        });
+        // E de volta ao celular: o computador sai.
+        tap(Tap::Sit { hub: 0, channel: voice });
+        until([&mut ana, &mut leo], "voltar", |ana, leo| {
+            tap(Tap::Look);
+            let is_alone = matches!(&ana.stage, crate::app::Stage::Call(call) if
+                call.snapshot.people.iter().filter(|it| it.connected).count() == 1);
+            is_alone && !matches!(leo.stage, crate::app::Stage::Call(_))
+        });
+        tap(Tap::Leave);
+        until([&mut ana, &mut leo], "sair", |ana, _| {
+            tap(Tap::Look);
+            !ana.hubs.lives[0].state.voices[0].people.contains(&his)
+        });
+        drop((phone, ana, leo));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     /// Ana hospeda no próprio computador, Leo entra pelo código, e depois tudo vai para outro lugar.
     #[test]
     fn a_server_lives_here_and_then_moves_with_everything() {

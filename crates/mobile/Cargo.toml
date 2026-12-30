@@ -15,6 +15,7 @@ base64 = "0.22"
 brand = { path = "../brand" }
 nekoyobu-audio = { path = "../audio" }
 nekoyobu-core = { path = "../core" }
+nekoyobu-hub = { path = "../hub" }
 nekoyobu-network = { path = "../network" }
 nekoyobu-storage = { path = "../storage" }
 serde = { version = "1", features = ["derive"] }

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use nekoyobu_hub::{Face, Likeness, Member, Phase, fetch, sha256};
-use nekoyobu_network::{Look, Mood, PublicKey, clean_name, clean_phrase, open_own, seal_own};
+use nekoyobu_network::{Look, Mood, PublicKey, clean_name, clean_phrase, seal_own};
 use nekoyobu_storage::Stamp;
 
 use super::{App, now};
@@ -22,9 +22,6 @@ const ALL: [&str; 8] = [NAME, PHRASE, MOOD, GAME, MUSIC, PHOTO, BANNER, EFFECT];
 const WRITING: Duration = Duration::from_millis(1500);
 /// Espera para pedir de novo uma imagem que não veio.
 const AGAIN: Duration = Duration::from_secs(20);
-
-/// Cada parte, de quando é e o valor dela em JSON.
-type Known = BTreeMap<String, (u64, String)>;
 
 /// Uma imagem que chegou: de que parte, o valor pedido e ela.
 type Arrived = (&'static str, String, Made);
@@ -62,11 +59,6 @@ fn json(value: &impl serde::Serialize) -> String {
 
 fn is_picture(part: &str) -> bool {
     matches!(part, PHOTO | BANNER | EFFECT)
-}
-
-fn read(seed: &[u8; 32], likeness: &Likeness) -> Option<Known> {
-    let open = open_own(seed, &STANDARD.decode(&likeness.sealed).ok()?)?;
-    serde_json::from_slice(&open).ok()
 }
 
 impl App {
@@ -207,7 +199,7 @@ impl App {
                     Err(_) => {}
                 }
             }
-            self.wear_words(part, value);
+            wear_words(&mut self.settings.interface, part, value);
             worn.push((part, *at));
         }
         if worn.is_empty() {
@@ -218,35 +210,6 @@ impl App {
             self.stamp(part, at, &mine[part]);
         }
         self.save_look();
-    }
-
-    fn wear_words(&mut self, part: &str, value: &str) {
-        let it = &mut self.settings.interface;
-        match part {
-            NAME => {
-                let name = serde_json::from_str::<String>(value).unwrap_or_default();
-                let name = clean_name(&name);
-                if !name.is_empty() {
-                    it.nickname = name;
-                }
-            }
-            PHRASE => {
-                if let Ok(phrase) = serde_json::from_str::<String>(value) {
-                    it.phrase = clean_phrase(&phrase);
-                }
-            }
-            MOOD => {
-                if let Ok((mood, until)) = serde_json::from_str::<(String, Option<u64>)>(value) {
-                    let is_over = until.is_some_and(|until| until <= now());
-                    let mood = if is_over { Mood::Online } else { Mood::from_code(&mood) };
-                    mood.code().clone_into(&mut it.mood);
-                    it.mood_until = until.filter(|_| !is_over);
-                }
-            }
-            GAME => it.show_game = serde_json::from_str(value).unwrap_or(it.show_game),
-            MUSIC => it.show_music = serde_json::from_str(value).unwrap_or(it.show_music),
-            _ => {}
-        }
     }
 
     fn change_picture(&mut self, part: &str, made: Option<Made>) {

@@ -9,7 +9,8 @@ use base64::engine::general_purpose::STANDARD;
 use nekoyobu_core::devices::linked;
 use nekoyobu_core::luggage::Luggage;
 use nekoyobu_core::people::{blocked, known};
-use nekoyobu_network::{Found, Identity, Linked, Network, PublicKey, Vault, shown_id};
+use nekoyobu_hub::Key;
+use nekoyobu_network::{Found, Identity, Linked, Network, PublicKey, Roster, Vault, shown_id};
 use nekoyobu_storage::{Bond, Settings, Store};
 use serde::Serialize;
 
@@ -32,8 +33,11 @@ pub struct Me {
 
 pub struct Account {
     store: Store,
-    settings: Settings,
+    pub settings: Settings,
+    pub seed: [u8; 32],
     identity: Arc<Identity>,
+    /// Por onde um servidor reconhece este celular.
+    device: String,
     linked: Option<Arc<Linked>>,
     pub me: Me,
 }
@@ -57,12 +61,35 @@ impl Account {
             id: shown_id(identity.key()),
             devices: devices.collect(),
         };
-        Some(Self { store, settings, identity, linked, me })
+        let device = store.device()?;
+        Some(Self { store, settings, seed, identity, device, linked, me })
     }
 
     /// Tira a conta deste celular. Na lista dela, ele continua até alguém o desvincular.
     pub fn forget(folder: &Path) -> bool {
         std::fs::remove_dir_all(folder).is_ok()
+    }
+
+    /// A chave com que falo com os servidores.
+    pub fn hub_key(&self) -> Option<Key> {
+        Some(Key::from_seed(self.seed)?.on_device(&self.device).linked_by(self.linked.clone()))
+    }
+
+    pub fn key(&self) -> PublicKey {
+        self.identity.key()
+    }
+
+    /// Esta lista é da minha conta, vem depois da daqui, e este celular não está nela.
+    pub fn is_out(&self, roster: &Roster) -> bool {
+        let here = self.linked.as_ref();
+        roster.is_from(self.key())
+            && here.is_some_and(|it| crate::hubs::is_out(roster, &it.roster, it.device.public()))
+    }
+
+    /// Não deu para salvar: vale até o app fechar.
+    pub fn save(&mut self) {
+        let _ = self.store.save(&self.settings);
+        self.settings.interface.nickname.trim().clone_into(&mut self.me.name);
     }
 
     pub fn photo(&self) -> Option<String> {

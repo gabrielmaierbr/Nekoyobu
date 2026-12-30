@@ -91,6 +91,11 @@ impl What {
     }
 }
 
+/// Segundos desde 1970.
+pub fn seconds() -> u64 {
+    now() / 1000
+}
+
 /// Milésimos desde 1970.
 pub fn now() -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
