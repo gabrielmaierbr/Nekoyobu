@@ -60,7 +60,8 @@ jobs:
           "$adb" shell 'cat /proc/sys/net/core/rmem_max /proc/sys/net/core/rmem_default; grep Udp: /proc/net/snmp'
           for i in $(seq 12); do
             cargo ndk -t x86_64 -P $LEVEL test --release --locked -p nekoyobu-network --test tunnel --config "target.x86_64-linux-android.runner='$GITHUB_WORKSPACE/tools/android-run.sh'" -- loose_packets --nocapture 2>&1 | grep -E "^chegaram|error: test" || true
-            "$adb" shell 'grep -E "^Udp6(InDatagrams|InErrors|RcvbufErrors|SndbufErrors)" /proc/net/snmp6 | tr -s " \n" " "'
+            # A segunda coluna, em hexadecimal: o que a fila do sistema jogou fora antes de chegar a uma porta.
+            "$adb" shell 'echo "fila: $(cut -d" " -f2 /proc/net/softnet_stat | tr "\n" " ") de $(cat /proc/sys/net/core/netdev_max_backlog)"'
           done
       - name: Provas
         # Medem tempo: um por vez. O cargo-ndk tem o próprio jeito de rodar, sem pasta pessoal: `--config` vale mais.
