@@ -52,6 +52,9 @@ const AFTER_FALL: [u64; 5] = [3, 10, 60, 600, 1800];
 /// Os dois podem ter aberto o programa juntos: uma ligação mais nova que isto não é trocada por
 /// causa de um aviso que já estava a caminho.
 const FORMING: Duration = Duration::from_secs(2);
+/// Com mais de um dispositivo na conta, uma ligação mais nova que isto pode acabar porque outro meu tomou
+/// o lugar dela. Depois, um tchau é mesmo um tchau.
+const SETTLES: Duration = Duration::from_secs(30);
 /// A outra cópia deste programa, com a mesma chave, tem este tempo até a próxima tentativa.
 const REOPEN: Duration = Duration::from_secs(60);
 
@@ -605,15 +608,21 @@ impl Desk {
                     return;
                 }
                 // Os meus outros dispositivos também deixam de o ver, se ainda não souberam.
-                let was_shown = self.links.remove(&key).is_some_and(|link| link.shown.is_some());
+                let gone = self.links.remove(&key);
+                let was_shown = gone.as_ref().is_some_and(|link| link.shown.is_some());
                 if was_shown {
                     self.send_kin(self.kin.iter(), &Own::Gone(key));
                 }
-                if connected || farewell {
+                // Com dois dispositivos meus chegando juntos, o amigo pode ter ficado com a ligação do outro, que
+                // já a largou para mim. Não foi ele quem fechou o programa.
+                let is_young = gone.is_some_and(|link| link.since.elapsed() < SETTLES);
+                let is_mixed = farewell && is_young && self.has_kin();
+                if (connected || farewell) && !is_mixed {
                     self.falls.remove(&key);
                 }
                 let wait = match farewell {
                     true if link <= self.stale => Duration::ZERO,
+                    true if is_mixed => self.fall(key),
                     true => LOOK_AGAIN,
                     false => self.fall(key),
                 };
@@ -842,6 +851,10 @@ impl Desk {
 
     /// O amigo está com o programa aberto: liga para ele, se couber a mim.
     fn start(&mut self, key: PublicKey) {
+        // Já me ligo a quem atende: uma ligação minha tomaria o lugar da dele. Se não der, procuro de novo.
+        if self.front.is_some() {
+            return;
+        }
         let Some(door) = self.doors.get(&key).filter(|_| self.i_start(key)).cloned() else {
             return;
         };
