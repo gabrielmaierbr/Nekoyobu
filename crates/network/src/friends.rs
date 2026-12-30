@@ -1165,10 +1165,15 @@ impl Desk {
             let Some((kin, link)) = kin.zip(link) else { continue };
             let mut now = (Step::Offered, 0);
             if let Some((number, file)) = upload.sent {
-                // Outra ligação com o amigo não sabe deste arquivo.
-                let snapshot = link.tap.board.snapshot();
-                let file = porter::mine(&snapshot, file).filter(|_| link.number == number);
-                now = file.map_or((Step::Cancelled, 0), |it| (Step::of(&it.state), it.done));
+                // Outra ligação com o amigo não sabe deste arquivo. Na mesma, a oferta pode ainda estar a
+                // caminho da conversa: não aparecer não é ter acabado.
+                now = if link.number == number {
+                    let snapshot = link.tap.board.snapshot();
+                    let file = porter::mine(&snapshot, file);
+                    file.map_or((Step::Offered, 0), |it| (Step::of(&it.state), it.done))
+                } else {
+                    (Step::Cancelled, 0)
+                };
             } else if let Some(file) = porter::theirs(&kin.room.snapshot(), upload.file) {
                 if porter::is_over(&file.state) {
                     now.0 = Step::Cancelled;
