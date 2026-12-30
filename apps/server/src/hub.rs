@@ -13,10 +13,10 @@ use aws_lc_rs::constant_time::verify_slices_are_equal;
 use aws_lc_rs::pbkdf2;
 use nekoyobu_hub::{
     Apart, Ask, Bell, Category, Channel, Circles, Deed, Doing, Edit, Face, Glimpse, Grade, Guard,
-    Invitation, Letter, Likeness, Limits, LinkPreview, MOST_COUNTED, Mode, Music, Named, Penalty,
-    Piece, Poll, Post, Power, Proposal, Reaction, Refusal, Report, Result, Role, Rules, Said,
-    Setup, Sign, Smalls, Sound, Space, Switch, Tell, Trouble, VoiceChannel, clean_title, is_pin,
-    sha256,
+    Hello, Invitation, Letter, Likeness, Limits, LinkPreview, MOST_COUNTED, Mode, Music, Named,
+    Penalty, Piece, Poll, Post, Power, Proposal, Reaction, Refusal, Report, Result, Role, Rules,
+    Said, Setup, Sign, Smalls, Sound, Space, Switch, Tell, Trouble, VoiceChannel, clean_title,
+    is_pin, sha256,
 };
 use nekoyobu_protocol::{
     Badge, Change, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text,
@@ -97,6 +97,8 @@ pub struct Seat {
     pub badge: Option<Badge>,
     /// O canal de voz em que está.
     pub voice: Option<i64>,
+    /// A voz passou a outro dispositivo da conta, e este ainda não disse que saiu.
+    pub gave_way: bool,
     pub doing: Doing,
 }
 
@@ -609,17 +611,31 @@ impl Hub {
         lock(&self.store).likeness(key).ok().flatten()
     }
 
-    /// A conta fica ativa em um computador por vez: o último em que ela entrou. Falso se este já deu
-    /// lugar a outro, que continua ligado. Um que só perdeu a internet não toma o lugar de ninguém.
-    pub fn takes_over(&self, key: PublicKey, session: &str) -> bool {
+    /// Dispositivos vinculados convivem. Fora isso, a conta fica ativa em um por vez: o último em que ela
+    /// entrou. Falso se este já deu lugar a outro, que continua ligado. Um que só perdeu a internet não
+    /// toma o lugar de ninguém.
+    pub fn takes_over(&self, key: PublicKey, hello: &Hello) -> bool {
         const MOST: usize = 16;
+        /// O nível em que um programa sabe conviver com outro da mesma conta.
+        const TOGETHER: u32 = 12;
+        let session = &*hello.session;
+        let device = hello.badge.as_ref().map(|badge| badge.device);
         if session.is_empty() || session.len() > 64 {
             return true;
         }
         let (mut seats, mut past) = (lock(&self.seats), lock(&self.past));
         let past = past.entry(key).or_default();
-        let is_other =
-            |seat: &Seat| seat.key == key && !seat.session.is_empty() && seat.session != session;
+        let lives_with = |seat: &Seat| {
+            let theirs = seat.badge.as_ref().map(|badge| badge.device);
+            hello.level.min(seat.level) >= TOGETHER
+                && device.is_some()
+                && theirs.is_some()
+                && theirs != device
+        };
+        let is_other = |seat: &Seat| {
+            let is_mine = seat.key == key && !seat.session.is_empty() && seat.session != session;
+            is_mine && !lives_with(seat)
+        };
         let is_past = past.iter().any(|it| it == session);
         if is_past && seats.values().any(is_other) {
             return false;
@@ -1177,10 +1193,29 @@ impl Hub {
             }
         }
         if let Some(seat) = lock(&self.seats).get_mut(&id) {
-            seat.voice = channel;
-            seat.doing = doing;
+            // O que ele contou antes de saber não traz a voz de volta.
+            if seat.gave_way && channel.is_some() {
+                return Ok(());
+            }
+            seat.gave_way = false;
         }
-        self.end_radio(|voice, it| it == id && channel != Some(voice));
+        let mut others = Vec::new();
+        for (at, seat) in lock(&self.seats).iter_mut() {
+            if *at == id {
+                (seat.voice, seat.doing) = (channel, doing);
+            } else if channel.is_some()
+                && seat.key == key
+                && seat.voice.is_some()
+                && seat.level > 11
+            {
+                // A voz de alguém sai de um dispositivo só: o último em que entrou.
+                (seat.voice, seat.doing, seat.gave_way) = (None, Doing::default(), true);
+                let _ = seat.out.try_send(Tell::SpeaksElsewhere);
+                seat.bell.ring();
+                others.push(*at);
+            }
+        }
+        self.end_radio(|voice, it| others.contains(&it) || (it == id && channel != Some(voice)));
         self.forget_glimpses();
         self.show_voices(|_| true);
         Ok(())

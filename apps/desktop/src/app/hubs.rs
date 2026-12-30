@@ -433,6 +433,8 @@ pub struct Hubs {
     pub friends: bool,
     pub dialog: Option<HubDialog>,
     pub going: Option<Going>,
+    /// Quando saí de um canal de voz por este dispositivo.
+    pub left: Option<Instant>,
     pub name: String,
     pub address: String,
     pub code: String,
@@ -966,6 +968,12 @@ impl App {
                 self.news = Topic::Server.lead(words, Lead::Manage(key, Section::Members));
                 self.shine(glow::Place::Hub(key, None));
                 self.play(Cue::JoinRequest);
+            }
+            Event::SpeaksElsewhere => {
+                if self.voice_place().is_some_and(|(at, _)| at == index) {
+                    self.close_call(false);
+                    self.news = Topic::Call.tell(t.speaks_elsewhere);
+                }
             }
             Event::Expelled(by) => {
                 let words = (t.expelled)(by);
@@ -4384,14 +4392,15 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
-    /// Leo entra em outro computador: neste, a conta fecha, e quem entrou por último continua.
+    /// Leo copia a pasta para outro computador, sem vincular: neste, a conta fecha, e quem entrou por último
+    /// continua.
     #[test]
     fn the_last_computer_keeps_the_account() {
         let (mut ana, mut leo, server, folder) = toca("um-por-vez");
         let mut laptop = app("Leo");
         (laptop.seed, laptop.code) = (leo.seed, leo.code.clone());
         laptop.identity.clone_from(&leo.identity);
-        laptop.computers.join(&leo.computers, leo.seed.unwrap());
+        laptop.computers.copy_for_test(&leo.computers);
         laptop.settings.servers.clone_from(&leo.settings.servers);
         until([&mut leo, &mut laptop], "dar lugar", |leo, _| {
             let step = leo.gate.as_ref().map(|gate| &gate.step);
@@ -4409,6 +4418,40 @@ mod tests {
         let _ = leo.update(Message::Gate(crate::app::GateMessage::Back));
         assert!(matches!(leo.gate.as_ref().unwrap().step, crate::app::Step::Choose));
         drop((ana, leo, laptop, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Vinculados, os dois ficam abertos, e a voz é de um só: entrar no outro pergunta antes.
+    #[test]
+    fn linked_devices_stay_open_and_only_one_speaks() {
+        let (mut ana, mut leo, server, folder) = toca("juntos");
+        let mut phone = app("Leo");
+        (phone.seed, phone.code) = (leo.seed, leo.code.clone());
+        phone.identity.clone_from(&leo.identity);
+        phone.computers.join(&leo.computers, leo.seed.unwrap());
+        leo.computers.follow_for_test(&phone.computers);
+        phone.settings.servers.clone_from(&leo.settings.servers);
+        let is_open =
+            |app: &App| app.hubs.lives.first().is_some_and(|live| live.state.phase == Phase::Open);
+        until([&mut leo, &mut phone], "os dois abertos", |leo, phone| {
+            is_open(leo) && is_open(phone)
+        });
+        let voice = ana.hubs.lives[0].state.voices[0].id;
+        press(&mut leo, HubMessage::JoinVoice(0, voice));
+        until([&mut leo, &mut phone], "o celular saber", |_, phone| phone.speaks_elsewhere());
+        assert!(leo.voice_place().is_some() && !leo.speaks_elsewhere());
+        press(&mut phone, HubMessage::JoinVoice(0, voice));
+        assert!(phone.voice_place().is_none(), "entrou sem perguntar");
+        assert!(matches!(phone.hubs.dialog, Some(HubDialog::Switch)));
+        press(&mut phone, HubMessage::Switch);
+        until([&mut leo, &mut phone], "trocar", |leo, phone| {
+            leo.voice_place().is_none() && phone.voice_place().is_some()
+        });
+        assert!(leo.gate.is_none() && is_open(&leo) && is_open(&phone));
+        until([&mut ana, &mut phone], "Ana ver um só", |ana, _| {
+            ana.hubs.lives[0].state.voices[0].people.len() == 1
+        });
+        drop((ana, leo, phone, server));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

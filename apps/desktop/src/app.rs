@@ -4452,6 +4452,7 @@ impl App {
     /// Volta ao início. `for_all` encerra a sala dos outros também.
     fn close_call(&mut self, for_all: bool) {
         self.remember_room(true);
+        self.hubs.left = self.voice_place().map(|_| Instant::now());
         self.call_off();
         self.awake = None;
         // Os outros podem ter ficado lá. O servidor leva um instante para saber.

@@ -614,11 +614,11 @@ impl<'a> HubView<'a> {
         let ask =
             place.map_or_else(|| t.switch_ask.to_owned(), |name| (t.switch_to)(&shorten(name, 28)));
         let here = self.home.mini.map(|mini| (t.switch_text)(&shorten(mini.room, 28)));
+        let here = here.unwrap_or_else(|| t.switch_device.to_owned());
         let go = action(t.switch_yes, Kind::Primary, theme::LARGE);
         let go = go.on_press(send(HubMessage::Switch));
         let words = column![text(ask).size(18).font(fonts::BOLD)];
-        let words =
-            words.push(here.map(|it| text(it).size(14).style(theme::tinted(|c| c.secondary))));
+        let words = words.push(text(here).size(14).style(theme::tinted(|c| c.secondary)));
         column![words.spacing(6), footer(self.cancel(), go)].spacing(20).into()
     }
 

@@ -693,7 +693,7 @@ pub(crate) static TEXTS: Texts = Texts {
     },
     friends: FriendTexts {
         title: "Amigos",
-        elsewhere: "Sua conta está aberta em outro computador.",
+        elsewhere: "Sua conta está aberta em outro dispositivo.",
         use_here: "Usar aqui",
         pinned: "Fixados",
         pin: "Fixar no topo",
@@ -1227,6 +1227,8 @@ pub(crate) static TEXTS: Texts = Texts {
         radio_use: "Usar chave",
         radio_bad_key: "Esta chave não é de um bot deste servidor.",
         radio_credit: "A rádio usa o Aeri, de grapedjuice e colaboradores. O Nekoyobu não é ligado ao projeto.",
+        switch_device: "Você sai da chamada no outro dispositivo.",
+        speaks_elsewhere: "Você entrou na chamada por outro dispositivo.",
     },
     justice: JusticeTexts {
         punish: "Punir…",

@@ -2881,6 +2881,65 @@ fn an_account_is_active_on_one_computer_at_a_time() {
     assert!(again.with(is_open) && leo.with(is_open));
 }
 
+/// Dispositivos vinculados ficam juntos. A voz é de um só: o último em que a pessoa entrou.
+#[test]
+fn linked_devices_live_together_and_speak_one_at_a_time() {
+    let place = Place::new("juntos");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let account = Pair::from_seed([1; 32]).unwrap();
+    assert_eq!(account.public(), key(1).public());
+    let [keeper, desk, phone] = [(); 3].map(|()| Pair::random().unwrap());
+    let roster = Roster::new(&account, &keeper, 1, vec![desk.public(), phone.public()]);
+    let open = |session: &str, device: Pair| {
+        let linked = Linked { device, roster: roster.clone(), change: None };
+        let me = key(1).in_session(session).linked_by(Some(Arc::new(linked)));
+        Client::open(address(&server), me, "Ana".into(), None, None)
+    };
+    let is_open = |it: &State| it.phase == Phase::Open;
+    let desk = open("mesa", desk);
+    until(&desk, "abrir", is_open);
+    let phone = open("celular", phone);
+    until(&phone, "abrir no celular", is_open);
+    let leo = enter(&server, 2, "Leo", None);
+    // O que se escreve em um aparece no outro.
+    say(&phone, 1, 1, "do celular");
+    desk.ask(Ask::History { channel: 1, before: None });
+    until(&desk, "ler na mesa", |it| texts(it, 1).iter().any(|it| it == "do celular"));
+    desk.ask(Ask::NewVoice { name: "jogos".into() });
+    until(&leo, "o canal", |it| !it.voices.is_empty());
+    let voice = leo.with(|it| it.voices[0].id);
+    let speak = |client: &Client, channel| {
+        let ticket = Ticket::random().unwrap().to_string();
+        client.ask(Ask::Voice { channel, ticket, doing: Doing::default() });
+    };
+    let gave_way = |client: &Client| {
+        std::iter::from_fn(|| client.poll()).any(|it| it == Event::SpeaksElsewhere)
+    };
+    speak(&desk, Some(voice));
+    until(&leo, "Ana na voz", |it| it.voices[0].people.len() == 1);
+    assert!(!gave_way(&phone));
+    speak(&phone, Some(voice));
+    let start = Instant::now();
+    while !gave_way(&desk) {
+        assert!(start.elapsed() < Duration::from_secs(10), "a mesa não soube");
+        thread::sleep(Duration::from_millis(10));
+    }
+    // Uma notícia atrasada da mesa não toma a voz de volta. Depois de sair, ela pode entrar de novo.
+    speak(&desk, Some(voice));
+    thread::sleep(Duration::from_millis(200));
+    assert!(!gave_way(&phone) && desk.with(is_open) && phone.with(is_open));
+    speak(&desk, None);
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(leo.with(|it| it.voices[0].people.len()), 1);
+    speak(&desk, Some(voice));
+    let start = Instant::now();
+    while !gave_way(&phone) {
+        assert!(start.elapsed() < Duration::from_secs(10), "o celular não soube");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Do aviso ao banimento, sempre com o motivo, e só sobre quem está abaixo.
 #[test]
 fn a_penalty_says_why_and_until_when() {

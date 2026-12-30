@@ -90,6 +90,7 @@ impl Letter {
 }
 
 impl Hello {
+    /// 12: vários dispositivos da mesma conta juntos, com a voz em um só. Desde a 0.34.0.
     /// 11: guardiã nova para uma conta. Desde a 0.32.0.
     /// 10: canais de texto e de voz em uma ordem só. Desde a 0.30.0.
     /// 9: a imagem parada de quem transmite a tela. Desde a 0.25.0.
@@ -101,7 +102,7 @@ impl Hello {
     /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.18.0.
     /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
-    pub const LEVEL: u32 = 11;
+    pub const LEVEL: u32 = 12;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1482,6 +1483,8 @@ pub enum Tell {
         #[serde(default)]
         keep: bool,
     },
+    /// Entrei em um canal de voz por outro dispositivo meu: aqui, acabou. Só para programas de nível 12.
+    SpeaksElsewhere,
     /// Esta pessoa me tirou do canal de voz.
     Expelled {
         by: String,

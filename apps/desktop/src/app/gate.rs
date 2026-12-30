@@ -387,11 +387,16 @@ impl App {
         float
     }
 
-    /// A conta entrou em outro computador: este volta à escolha dos perfis, e diz por quê.
+    /// A conta entrou em outro computador sem ser vinculada a ele: este volta à escolha dos perfis, e diz
+    /// por quê. Os vinculados ficam abertos juntos.
     pub(super) fn follow_elsewhere(&mut self) -> Task<Message> {
         /// Quem acabou de entrar é quem fica. Se o relógio disser outra coisa, insiste.
         const NEW: std::time::Duration = std::time::Duration::from_secs(20);
         const CLAIMS: u8 = 3;
+        // Um servidor antigo só aceita um por vez, e não por isso o resto fecha.
+        if self.computers.has_others() {
+            return Task::none();
+        }
         let by_server = self.hubs.lives.iter().any(|live| live.state.phase == Phase::Elsewhere);
         if !by_server {
             if !self.computers.elsewhere {

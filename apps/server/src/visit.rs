@@ -214,7 +214,7 @@ fn prove(line: &mut Line, hub: &Hub, device: &str) -> Result<bool> {
 fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let me = line.other;
-    if !hub.takes_over(me, &hello.session) {
+    if !hub.takes_over(me, hello) {
         return Ok(line.send(&Tell::Elsewhere)?);
     }
     let knows_new = hello.level > 3;
@@ -264,6 +264,7 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
                 .unwrap_or_default(),
             badge: hello.badge.clone(),
             voice: None,
+            gave_way: false,
             doing: Doing::default(),
         },
     );

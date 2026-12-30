@@ -125,6 +125,20 @@ impl Computers {
         self.set(Some(theirs), linked);
     }
 
+    /// A pasta copiada para outro computador: o mesmo dispositivo, duas vezes.
+    #[cfg(test)]
+    pub fn copy_for_test(&mut self, first: &Self) {
+        self.set(first.links.clone(), first.linked.clone());
+    }
+
+    /// Fica sabendo da lista em que outro dispositivo entrou.
+    #[cfg(test)]
+    pub fn follow_for_test(&mut self, other: &Self) {
+        let device = Pair::from_seed(self.linked.as_ref().unwrap().device.seed()).unwrap();
+        let roster = other.linked.as_ref().unwrap().roster.clone();
+        self.linked = Some(Arc::new(Linked { device, roster, change: None }));
+    }
+
     /// Os dias que faltam mudam com o tempo.
     pub(super) fn look_again(&mut self) {
         self.shown = self.show();
@@ -141,6 +155,11 @@ impl Computers {
     /// Sem lista, qualquer um pode começar uma. Com ela, só quem tem a chave que a assina a muda.
     fn is_main(&self) -> bool {
         self.links.as_ref().is_none_or(|links| links.keeper.is_some() || links.locked.is_some())
+    }
+
+    /// Há outros dispositivos vinculados, e eles podem ficar abertos junto com este.
+    pub fn has_others(&self) -> bool {
+        self.linked.as_ref().is_some_and(|linked| linked.roster.devices.len() > 1)
     }
 
     pub const fn is_out(&self) -> bool {
@@ -420,11 +439,11 @@ mod tests {
         let saved = Computers::load(other.store.as_ref(), Some(a));
         assert!(saved.shown.all == other.computers.shown.all && !saved.shown.is_main);
 
-        // A conta fica ativa em um por vez: o de antes volta à escolha dos perfis, e diz por quê.
+        // Vinculados, os dois ficam abertos. Quem atende os amigos é o último que chegou.
         settle(&mut main);
-        until([&mut main, &mut other], "dar lugar", |main, _| gave_place(main));
+        until([&mut main, &mut other], "passar a vez", |main, _| main.computers.elsewhere);
         let is_me = |app: &App| app.identity.as_ref().is_some_and(|it| it.key() == a);
-        assert!(main.store.is_none() && !is_me(&main) && is_me(&other) && !gave_place(&other));
+        assert!(is_me(&main) && is_me(&other) && !gave_place(&main) && !gave_place(&other));
         until([&mut other, &mut leo], "no outro", |other, leo| online(other, l) && online(leo, a));
         // O que muda na lista de um aparece no outro, mesmo com ele fechado.
         let bia = Identity::from_seed(&Identity::new_seed().unwrap()).unwrap();
@@ -432,12 +451,13 @@ mod tests {
         let _ = other.update(Message::Friends(Said::Draft(bia.clone())));
         let _ = other.update(Message::Friends(Said::Add));
         until([&mut other, &mut leo], "deixar a lista", |other, _| other.computers.list.is_told());
+        drop(main);
         let mut main = again(&folders[0]);
         let has = |app: &App| app.settings.friends.iter().any(|friend| friend.code == bia);
         assert!(!has(&main));
         settle(&mut other);
-        until([&mut main, &mut other], "de volta", |_, other| gave_place(other));
-        assert!(main.gate.is_none());
+        until([&mut main, &mut other], "de volta", |_, other| other.computers.elsewhere);
+        assert!(main.gate.is_none() && other.gate.is_none());
         until([&mut main, &mut leo], "a lista do outro", |main, _| has(main));
         until([&mut main, &mut leo], "com Leo", |main, leo| online(main, l) && online(leo, a));
 
@@ -459,6 +479,7 @@ mod tests {
         until([&mut leo, &mut App::new(Default::default(), None, None)], "Ana saiu", |leo, _| {
             !online(leo, a)
         });
+        drop(other);
         // O outro entra de novo, Leo recusa, e ele fecha a conta e diz por quê.
         let mut other = again(&folders[1]);
         until([&mut other, &mut leo], "recusado", |other, leo| {

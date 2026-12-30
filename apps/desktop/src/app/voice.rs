@@ -86,7 +86,24 @@ impl App {
     pub(super) fn leaves_call_for(&self, index: usize, channel: i64) -> bool {
         let is_known = index < self.hubs.lives.len();
         let is_there = self.voice_place() == Some((index, channel));
-        is_known && !is_there && matches!(self.stage, Stage::Call(_))
+        is_known && !is_there && (matches!(self.stage, Stage::Call(_)) || self.speaks_elsewhere())
+    }
+
+    /// Estou em um canal de voz por outro dispositivo.
+    pub(super) fn speaks_elsewhere(&self) -> bool {
+        /// Quem acabou de sair daqui ainda aparece por um instante.
+        const LAG: std::time::Duration = std::time::Duration::from_secs(5);
+        let me = self.identity.as_ref().map(|it| it.key());
+        let has_just_left = self.hubs.left.is_some_and(|at| at.elapsed() < LAG);
+        self.computers.has_others()
+            && !has_just_left
+            && !matches!(self.stage, Stage::Call(_))
+            && self
+                .hubs
+                .lives
+                .iter()
+                .flat_map(|live| &live.state.voices)
+                .any(|voice| me.is_some_and(|me| voice.people.contains(&me)))
     }
 
     /// Uma chamada de cada vez: pergunta antes de trocar a de agora por outra.

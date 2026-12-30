@@ -1276,6 +1276,8 @@ pub struct HubTexts {
     pub radio_use: &'static str,
     pub radio_bad_key: &'static str,
     pub radio_credit: &'static str,
+    pub switch_device: &'static str,
+    pub speaks_elsewhere: &'static str,
 }
 
 /// As regras de um servidor, e as punições.

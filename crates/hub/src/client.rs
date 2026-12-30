@@ -296,6 +296,8 @@ pub enum Event {
     Knocked(String),
     /// Levado a este canal de voz, por esta pessoa, e se o que mostro continua no ar.
     Carried(i64, String, bool),
+    /// Entrei em um canal de voz por outro dispositivo meu.
+    SpeaksElsewhere,
     /// Tirado do canal de voz, por esta pessoa.
     Expelled(String),
     Punished(Box<Sentence>),
@@ -740,6 +742,7 @@ impl Worker {
             Tell::Skipped { voice, by } => {
                 let _ = self.tells.send(Event::Skipped(voice, by));
             }
+            Tell::SpeaksElsewhere => drop(self.tells.send(Event::SpeaksElsewhere)),
             Tell::Expelled { by } => {
                 let _ = self.tells.send(Event::Expelled(by));
             }
