@@ -111,6 +111,10 @@ CREATE TABLE IF NOT EXISTS proposals (
 CREATE TABLE IF NOT EXISTS likenesses (
     key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE,
     at INTEGER NOT NULL, sealed TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS reads (
+    key TEXT NOT NULL REFERENCES members (key) ON DELETE CASCADE,
+    channel INTEGER NOT NULL REFERENCES channels (id) ON DELETE CASCADE,
+    last INTEGER NOT NULL, PRIMARY KEY (key, channel)) STRICT;
 CREATE TABLE IF NOT EXISTS signs (
     kind INTEGER NOT NULL, target INTEGER NOT NULL,
     still TEXT NOT NULL REFERENCES files (sha256), motion TEXT REFERENCES files (sha256),
@@ -808,6 +812,19 @@ impl Store {
             Ok(Likeness { at, sealed: row.get(1)? })
         };
         self.0.query_row(query, [key.to_string()], read).optional()
+    }
+
+    /// Até onde esta pessoa leu cada canal.
+    pub fn reads(&self, key: PublicKey) -> Answer<Vec<(i64, i64)>> {
+        let mut query = self.0.prepare_cached("SELECT channel, last FROM reads WHERE key = ?")?;
+        query.query_map([key.to_string()], |row| Ok((row.get(0)?, row.get(1)?)))?.collect()
+    }
+
+    /// Só anda para a frente. Devolve se andou.
+    pub fn set_read(&self, key: PublicKey, channel: i64, last: i64) -> Answer<bool> {
+        let query = "INSERT INTO reads VALUES (?1, ?2, ?3) \
+            ON CONFLICT DO UPDATE SET last = ?3 WHERE last < ?3";
+        Ok(self.0.execute(query, params![key.to_string(), channel, last])? > 0)
     }
 
     /// Devolve se era mais nova que a de antes.

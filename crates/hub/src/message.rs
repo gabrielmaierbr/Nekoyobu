@@ -93,6 +93,7 @@ impl Letter {
 }
 
 impl Hello {
+    /// 13: o que cada um já leu, igual em todos os dispositivos. Desde a 0.34.0.
     /// 12: vários dispositivos da mesma conta juntos, com a voz em um só. Desde a 0.34.0.
     /// 11: guardiã nova para uma conta. Desde a 0.32.0.
     /// 10: canais de texto e de voz em uma ordem só. Desde a 0.30.0.
@@ -105,7 +106,7 @@ impl Hello {
     /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.18.0.
     /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
-    pub const LEVEL: u32 = 12;
+    pub const LEVEL: u32 = 13;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1232,6 +1233,9 @@ pub enum Ask {
     },
     /// O meu perfil, para os meus outros computadores. Só para servidores de nível 4, como o de baixo.
     Keep(Likeness),
+    /// Li até estas mensagens: o canal e a última. Vale para todos os meus dispositivos. Só depois de o
+    /// servidor mandar [`Tell::Reads`].
+    Read(Vec<(i64, i64)>),
     /// O meu nome mudou.
     Name(String),
     /// Põe um PIN em um canal, troca ou tira. Só para servidores de nível 4, como os de baixo.
@@ -1361,6 +1365,9 @@ pub enum Tell {
     /// O que outro computador meu mandou por último. Vem antes do `Welcome`, só para programas de
     /// nível 4.
     Kept(Option<Likeness>),
+    /// A última que li em cada canal, por qualquer dispositivo meu: todas ao entrar, e depois o que mudar.
+    /// Só para programas de nível 13.
+    Reads(Vec<(i64, i64)>),
     /// Só para a administração, em programas de nível 4.
     Circles(Circles),
     /// A conta entrou em outro computador. Só para programas de nível 4.

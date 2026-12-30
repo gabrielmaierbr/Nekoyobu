@@ -153,6 +153,7 @@ struct Hub {
     looked: u64,
     /// Canais cuja conversa já pedi nesta ligação.
     opened: Vec<i64>,
+    reads: nekoyobu_core::reads::Reads,
     ticket: u64,
     trouble: Option<Trouble>,
 }
@@ -380,8 +381,13 @@ impl Hub {
             self.ask(Ask::History { channel, before: None });
             self.opened.push(channel);
         }
+        // O que li em outro dispositivo também está lido aqui.
+        let before = saved.seen.clone();
+        if let Some(ask) = self.reads.follow(&self.state, &mut saved.seen) {
+            self.ask(ask);
+        }
         // Quem escreve em um canal, de qualquer dispositivo, leu o que havia antes.
-        let mut has_changed = false;
+        let mut has_changed = before != saved.seen;
         for (id, pages) in &self.state.pages {
             let mine = pages.all.iter().rev().find(|said| said.author == me);
             if let Some(mine) = mine.filter(|said| said.id > seen(saved, *id)) {
@@ -529,7 +535,7 @@ impl Hubs {
         let it = &account.settings.interface;
         let me = account.hub_key()?.in_mood(Mood::from_code(&it.mood));
         let me = me.with_phrase(&clean_phrase(&it.phrase)).looking(it.look_at);
-        // Sem dizer a sessão: um servidor de antes da 0.33 só aceita uma por conta, e o celular e o
+        // Sem dizer a sessão: um servidor de antes da 0.34 só aceita uma por conta, e o celular e o
         // computador se tirariam de lá. A lista de dispositivos já diz quem pode entrar.
         Some(Client::open(address, me, clean_name(&it.nickname), saved.parse().ok(), None))
     }

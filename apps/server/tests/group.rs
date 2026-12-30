@@ -1884,6 +1884,46 @@ fn a_phone_shows_only_without_a_computer() {
     until(&ana, "ninguém", |it| on_phone(it) == Some((false, false)));
 }
 
+/// O que alguém leu vale para todos os dispositivos dele, continua depois de reiniciar, e ninguém mais sabe.
+#[test]
+fn what_someone_read_is_kept_for_all_their_devices() {
+    let place = Place::new("lidas");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter_from(&server, 1, "Ana", "pc");
+    let bia = enter_from(&server, 2, "Bia", "pc");
+    let phone = enter_from(&server, 2, "Bia", "celular");
+    let is_in = |it: &State| it.phase == Phase::Open && it.reads.is_some() && !it.voices.is_empty();
+    for client in [&ana, &bia, &phone] {
+        until(client, "entrar", is_in);
+    }
+    let (text, talk) = ana.with(|it| (it.channels[0].id, it.voices[0].talk.as_ref().unwrap().id));
+    for (ticket, channel) in [(1, text), (2, talk)] {
+        let post = write(&ana, 1, channel, "oi", Vec::new());
+        ana.ask(Ask::Say { ticket, post });
+    }
+    let last = |it: &State, id| it.channel(id).map_or(0, |it| it.last);
+    until(&bia, "as mensagens", |it| last(it, text) > 0 && last(it, talk) > 0);
+    let (first, second) = bia.with(|it| (last(it, text), last(it, talk)));
+    // Dizer que leu o que ainda não existe não vale: a próxima continua nova. Nem um canal inventado.
+    bia.ask(Ask::Read(vec![(text, first + 50), (talk, second), (999, 4)]));
+    let both = std::collections::HashMap::from([(text, first), (talk, second)]);
+    until(&phone, "saber no celular", |it| it.reads.as_ref() == Some(&both));
+    // Para trás, não anda.
+    phone.ask(Ask::Read(vec![(text, first - 1)]));
+    let post = write(&ana, 1, text, "mais uma", Vec::new());
+    ana.ask(Ask::Say { ticket: 3, post });
+    until(&phone, "a próxima", |it| last(it, text) > first);
+    assert_eq!(phone.with(|it| it.reads.clone()), Some(both.clone()));
+    assert_eq!(ana.with(|it| it.reads.clone()), Some(std::collections::HashMap::new()));
+    drop((ana, bia, phone));
+    drop(server);
+    let server = start(&place.0, &setup).unwrap();
+    let bia = enter_from(&server, 2, "Bia", "outro pc");
+    until(&bia, "voltar", is_in);
+    assert_eq!(bia.with(|it| it.reads.clone()), Some(both));
+}
+
 /// Sem conta nenhuma: a chave é a pessoa, e o código prova que é ela em um computador novo.
 #[test]
 fn a_copied_key_is_not_enough_with_the_second_check() {

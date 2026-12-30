@@ -375,6 +375,8 @@ pub struct Live {
     pub sending: Option<Arc<AtomicU32>>,
     /// Canais de que já pedi as mensagens. A ligação os mantém em dia.
     opened: Vec<i64>,
+    /// O que li, igual nos meus outros dispositivos.
+    reads: nekoyobu_core::reads::Reads,
     /// De cada canal, o que já pedi para o servidor contar.
     asked: HashMap<i64, (i64, i64)>,
     /// As mensagens fechadas que mandei para cá, e que ele ainda não confirmou.
@@ -772,7 +774,7 @@ impl App {
             let phrase = clean_phrase(&self.settings.interface.phrase);
             let look = self.settings.interface.look_at;
             let me = me.map(|me| me.in_mood(mood).with_phrase(&phrase).looking(look));
-            // Entre dispositivos vinculados, um servidor de antes da 0.33 tiraria um para pôr o outro.
+            // Entre dispositivos vinculados, um servidor de antes da 0.34 tiraria um para pôr o outro.
             let session = if self.computers.has_others() { "" } else { self.session.as_str() };
             let me = me.map(|me| me.in_session(session));
             if let Some(me) = me.filter(|_| !name.is_empty()) {
@@ -873,9 +875,7 @@ impl App {
                 over = true;
             }
         }
-        if live.state.phase == Phase::Open {
-            saved.seen.retain(|id, _| ids().any(|known| known.to_string() == *id));
-        }
+        nekoyobu_core::reads::forget_gone(&live.state, &mut saved.seen);
         // Um canal que trancou pede as mensagens de novo quando abrir.
         let is_locked = |id: i64| live.state.channel(id).is_some_and(|it| it.locked == Some(true));
         let locked: Vec<_> = live.opened.iter().copied().filter(|id| is_locked(*id)).collect();
@@ -890,6 +890,9 @@ impl App {
             if saved.seen.get(&id.to_string()).copied().unwrap_or(0) < last {
                 saved.seen.insert(id.to_string(), last);
             }
+        }
+        if let Some(ask) = live.reads.follow(&live.state, &mut saved.seen) {
+            live.ask(ask);
         }
         // Do que falta ler, para saber se me marcaram enquanto eu estava fora.
         if live.state.phase == Phase::Open {
@@ -2578,6 +2581,50 @@ mod tests {
         tap(Tap::Page { hub: Some(0), text: Some(text) });
         until([&mut ana, &mut leo], "lido", |_, _| sees(&|it| it.alerts.is_empty()));
         tap(Tap::Page { hub: None, text: None });
+
+        // O que Leo lê no computador deixa de estar por ler no celular.
+        say(&mut ana, "para ler no computador");
+        until([&mut ana, &mut leo], "por ler no celular", |_, _| sees(&|it| it.alerts.len() == 1));
+        leo.focused = true;
+        press(&mut leo, HubMessage::OpenChannel(0, text));
+        until([&mut ana, &mut leo], "lido no celular", |_, _| sees(&|it| it.alerts.is_empty()));
+
+        // A conversa de um canal de voz, lida, não volta como nova ao abrir o programa outra vez.
+        let talk = ana.hubs.lives[0].state.voices[0].talk.as_ref().unwrap().id;
+        press(&mut ana, HubMessage::OpenChannel(0, talk));
+        say(&mut ana, "na conversa da voz");
+        let unread = |app: &App| {
+            let (live, saved) = (&app.hubs.lives[0], &app.settings.servers[0]);
+            let talk = live.state.channel(talk);
+            talk.map_or(0, |talk| live.unread_in(saved, talk, (Some(his), &HashSet::new())))
+        };
+        until([&mut ana, &mut leo], "chegar a Leo", |_, leo| {
+            tap(Tap::Look);
+            unread(leo) == 1
+        });
+        press(&mut leo, HubMessage::OpenChannel(0, talk));
+        until([&mut ana, &mut leo], "Leo ler", |_, leo| {
+            tap(Tap::Look);
+            unread(leo) == 0
+        });
+        press(&mut leo, HubMessage::Go(None));
+        leo.reopen_hubs();
+        until([&mut ana, &mut leo], "voltar", |_, leo| {
+            tap(Tap::Look);
+            let Some(state) = leo.hubs.lives.first().map(|it| &it.state) else { return false };
+            assert!(state.voices.is_empty() || unread(leo) == 0, "voltou como nova");
+            state.phase == Phase::Open && !state.voices.is_empty() && state.reads.is_some()
+        });
+        assert_eq!(leo.settings.servers[0].seen.len(), 2, "{:?}", leo.settings.servers[0].seen);
+        // Um computador que nunca viu nada daqui também sabe.
+        leo.settings.servers[0].seen.clear();
+        leo.reopen_hubs();
+        until([&mut ana, &mut leo], "saber pelo servidor", |_, leo| {
+            tap(Tap::Look);
+            leo.settings.servers[0].seen.len() == 2
+                && !leo.hubs.lives.is_empty()
+                && unread(leo) == 0
+        });
 
         leo.enter_voice(0, voice);
         assert!(matches!(leo.stage, crate::app::Stage::Call(_)));

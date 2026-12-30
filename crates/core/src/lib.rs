@@ -9,6 +9,7 @@ pub mod marks;
 pub mod mention;
 pub mod past;
 pub mod people;
+pub mod reads;
 pub mod same_list;
 pub mod same_servers;
 pub mod shelf;

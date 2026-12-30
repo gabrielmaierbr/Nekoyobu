@@ -123,6 +123,8 @@ pub struct State {
     pub members: Vec<Member>,
     pub waiting: Vec<Member>,
     pub pages: HashMap<i64, Pages>,
+    /// A última que li em cada canal, em qualquer dispositivo. `None`: o servidor não guarda isso.
+    pub reads: Option<HashMap<i64, i64>>,
     /// De cada canal, quantas mensagens de outras pessoas há entre estas duas, sem contá-las.
     pub counted: HashMap<i64, (i64, i64, u32)>,
     pub found: Option<(String, Vec<Said>)>,
@@ -588,6 +590,7 @@ impl Worker {
         {
             let mut state = lock(&self.state);
             (state.keeps, state.kept, state.is_behind) = (false, None, false);
+            state.reads = None;
             state.is_newest = false;
             state.musics.clear();
             state.glimpses = None;
@@ -867,6 +870,13 @@ impl Worker {
                 pages.all.splice(0..0, all);
                 pages.all.sort_by_key(|said| said.id);
                 (pages.more, pages.ready) = (more, true);
+            }
+            Tell::Reads(all) => {
+                let reads = state.reads.get_or_insert_default();
+                for (channel, last) in all {
+                    let known = reads.entry(channel).or_default();
+                    *known = last.max(*known);
+                }
             }
             Tell::Counted { channel, after, before, count } => {
                 state.counted.insert(channel, (after, before, count));

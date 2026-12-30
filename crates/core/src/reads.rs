@@ -1,0 +1,97 @@
+//! O que já li, igual em todos os meus dispositivos. Quem guarda é o servidor. Em um que não guarda, vale o
+//! que está salvo aqui.
+
+use std::collections::{BTreeMap, HashMap};
+use std::time::{Duration, Instant};
+
+use nekoyobu_hub::{Ask, Phase, State};
+
+/// Com a conversa aberta, cada mensagem nova é uma lida: contam-se juntas.
+const EVERY: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Default)]
+pub struct Reads {
+    /// O que já contei nesta ligação.
+    told: HashMap<i64, i64>,
+    at: Option<Instant>,
+}
+
+impl Reads {
+    /// Junta o que o servidor sabe a `seen`, o que está salvo aqui, e devolve o que falta contar a ele.
+    pub fn follow(&mut self, state: &State, seen: &mut BTreeMap<String, i64>) -> Option<Ask> {
+        let Some(known) = state.reads.as_ref().filter(|_| state.phase == Phase::Open) else {
+            *self = Self::default();
+            return None;
+        };
+        for (channel, last) in known {
+            let mine = seen.entry(channel.to_string()).or_default();
+            *mine = (*mine).max(*last);
+        }
+        if self.at.is_some_and(|at| at.elapsed() < EVERY) {
+            return None;
+        }
+        let new = seen.iter().filter_map(|(channel, last)| {
+            let channel = channel.parse().ok()?;
+            let there = known.get(&channel).max(self.told.get(&channel)).copied();
+            let is_new = there.unwrap_or(0) < *last && state.channel(channel).is_some();
+            is_new.then_some((channel, *last))
+        });
+        let new: Vec<_> = new.collect();
+        if new.is_empty() {
+            return None;
+        }
+        self.at = Some(Instant::now());
+        self.told.extend(new.iter().copied());
+        Some(Ask::Read(new))
+    }
+}
+
+/// Esquece o que li em canais que não existem mais. Os de voz chegam um instante depois dos outros: antes
+/// deles, não se sabe de quem são os números que sobram, e a conversa de cada um voltaria toda como nova.
+pub fn forget_gone(state: &State, seen: &mut BTreeMap<String, i64>) {
+    if state.phase == Phase::Open && !state.voices.is_empty() {
+        seen.retain(|id, _| id.parse().is_ok_and(|id| state.channel(id).is_some()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(id: i64) -> nekoyobu_hub::Channel {
+        nekoyobu_hub::Channel {
+            id,
+            ..serde_json::from_str(r#"{"id":0,"name":"a","last":9}"#).unwrap()
+        }
+    }
+
+    #[test]
+    fn what_i_read_goes_both_ways_and_is_told_once() {
+        let mut state =
+            State { phase: Phase::Open, channels: vec![text(1), text(2)], ..State::default() };
+        let mut seen =
+            BTreeMap::from([("1".to_owned(), 5), ("2".to_owned(), 3), ("77".to_owned(), 8)]);
+        let mut reads = Reads::default();
+        assert!(reads.follow(&state, &mut seen).is_none(), "um servidor que não guarda");
+        state.reads = Some(HashMap::from([(1, 2), (2, 7)]));
+        let told = reads.follow(&state, &mut seen);
+        assert!(matches!(told, Some(Ask::Read(all)) if all == [(1, 5)]));
+        assert_eq!(seen["2"], 7, "lida em outro dispositivo");
+        assert!(reads.follow(&state, &mut seen).is_none());
+        reads.at = None;
+        assert!(reads.follow(&state, &mut seen).is_none(), "já contada");
+        // Caiu e voltou: se ele não ficou sabendo, conta de novo.
+        state.phase = Phase::Lost;
+        assert!(reads.follow(&state, &mut seen).is_none());
+        state.phase = Phase::Open;
+        assert!(reads.follow(&state, &mut seen).is_some());
+    }
+
+    #[test]
+    fn a_talk_is_not_forgotten_before_its_voice_channel_arrives() {
+        let state = State { phase: Phase::Open, channels: vec![text(1)], ..State::default() };
+        let mut seen = BTreeMap::from([("1".to_owned(), 5), ("9".to_owned(), 3)]);
+        forget_gone(&state, &mut seen);
+        assert_eq!(seen.len(), 2);
+    }
+}

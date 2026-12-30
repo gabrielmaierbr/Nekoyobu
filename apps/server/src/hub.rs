@@ -659,6 +659,7 @@ impl Hub {
     pub fn sit(&self, id: u64, seat: Seat) {
         let key = seat.key;
         lock(&self.seats).insert(id, seat);
+        self.show_reads(key);
         self.show_grades(|other| other == key);
         self.show_image(|other| other == key);
         self.show_signs(|other| other == key);
@@ -987,6 +988,7 @@ impl Hub {
             let welcome = self.welcome(key, knows)?;
             self.tell_seats(&welcome, |seat| seat.key == key && (seat.level > 3) == knows);
         }
+        self.show_reads(key);
         self.show_grades(|other| other == key);
         self.show_image(|other| other == key);
         self.show_signs(|other| other == key);
@@ -1033,6 +1035,14 @@ impl Hub {
         let (role, limits) = (rights.role, self.limits());
         let version = env!("CARGO_PKG_VERSION").to_owned();
         Ok(Tell::Welcome { server, role, limits, channels, version })
+    }
+
+    /// O que esta pessoa já leu, aos dispositivos dela.
+    fn show_reads(&self, key: PublicKey) {
+        if self.rights_of(key).is_some() {
+            let tell = Tell::Reads(lock(&self.store).reads(key).unwrap_or_default());
+            self.tell_seats(&tell, |seat| seat.key == key && seat.level > 12);
+        }
     }
 
     fn show_channels(&self) -> Answer {
@@ -1858,6 +1868,31 @@ impl Hub {
                 if lock(&self.store).set_likeness(key, &new).map_err(broken)? {
                     let tell = Tell::Kept(Some(new));
                     self.tell_seats(&tell, |seat| seat.key == key && seat.level > 3);
+                }
+            }
+            Ask::Read(all) => {
+                const MOST: usize = 500;
+                if all.len() > MOST {
+                    return Err(Trouble::TooBig);
+                }
+                let mut changed = Vec::new();
+                for (channel, last) in all {
+                    // De um canal que deixei de ver, não há o que guardar.
+                    if sees(Kind::Text, channel).is_err() {
+                        continue;
+                    }
+                    let store = lock(&self.store);
+                    // Dizer que li o que ainda não existe esconderia as próximas.
+                    let last = last.min(store.last_for(channel, rights.eyes()).map_err(broken)?);
+                    // Zero: vazio, ou um canal que não existe.
+                    if last > 0 && store.set_read(key, channel, last).map_err(broken)? {
+                        changed.push((channel, last));
+                    }
+                }
+                // Só aos meus: ninguém fica sabendo o que o outro leu.
+                if !changed.is_empty() {
+                    let tell = Tell::Reads(changed);
+                    self.tell_seats(&tell, |seat| seat.key == key && seat.level > 12);
                 }
             }
             Ask::Letter { to, mark, sealed } => self.letter(key, to, mark, sealed)?,
