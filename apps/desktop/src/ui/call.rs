@@ -137,17 +137,20 @@ impl Dock {
         let board = if has_board { Self::ICON + APART } else { 0.0 };
         let fits = |it: &Self| it.width(true, true) + board + 18.0 <= size.width;
         let found = Self::ALL.into_iter().find(fits).unwrap_or(Self::ALL[3]);
-        let named = Self { stop: STOP, ..found };
-        if fits(&named) { named } else { found }
+        let stop = if found.width(true, true) + board + 18.0 + APART + STOP <= size.width {
+            STOP
+        } else {
+            Self::ICON
+        };
+        Self { stop, ..found }
     }
 
     fn width(self, has_sound: bool, can_end: bool) -> f32 {
         let sound = if has_sound { theme::CONTROL_LARGE + Joint::GAP } else { 0.0 };
         let end = if can_end { CHEVRON + APART } else { 0.0 };
         let audio = 2.0 * self.media + CHEVRON + Joint::GAP;
-        let others =
-            self.camera + self.share + sound + self.float + APART + self.leave + end + self.stop;
-        audio + others + 7.0 * APART
+        let others = self.camera + self.share + sound + self.float + APART + self.leave + end;
+        audio + others + 6.0 * APART
     }
 }
 
@@ -903,9 +906,20 @@ impl<'a> CallView<'a> {
         with_menu(stage::known_by(card.view(), Some(person.id)), Target::Person(person.id))
     }
 
+    /// Os da barra agora. Só para quem criou a sala e transmite com som em uma janela estreita, o nome da
+    /// câmera dá lugar ao botão de parar.
+    fn sizes(self, size: Size) -> Dock {
+        let dock = Dock::of(size, self.has_board());
+        let board = if self.has_board() { Dock::ICON + APART } else { 0.0 };
+        let has_sound = self.sharing.flatten().is_some();
+        let used = dock.width(has_sound, self.can_end()) + board + 18.0 + APART + dock.stop;
+        let is_tight = self.sharing.is_some() && used > size.width;
+        Dock { camera: if is_tight { Dock::ICON } else { dock.camera }, ..dock }
+    }
+
     fn dock(self, size: Size) -> Element<'a, Message> {
         let t = &self.t.room;
-        let dock = Dock::of(size, self.has_board());
+        let dock = self.sizes(size);
         let width = dock.media;
         let media = |icon, label, kind| {
             with_icon(icon, label, (13.0, 8.0), kind, (width, theme::CONTROL_LARGE))
@@ -1038,7 +1052,7 @@ impl<'a> CallView<'a> {
         });
         let usual = (cut > 0).then(|| item(t.reduce_off.to_owned(), Kind::Quiet, 0));
         let list = column(choices.into_iter().chain(usual)).spacing(2);
-        let media = Dock::of(size, self.has_board()).media;
+        let media = self.sizes(size).media;
         let width = media + Joint::GAP + CHEVRON;
         let menu = container(list).padding(6).width(width).style(theme::panel);
         let menu = opaque(unfold(1.0, menu));
@@ -1067,7 +1081,7 @@ impl<'a> CallView<'a> {
         let list = list.push(has_people.then(|| self.drawing_options()));
         let menu = container(list.spacing(2)).padding(6).width(SHARE_MENU).style(theme::panel);
         let menu = opaque(unfold(1.0, menu));
-        let dock = Dock::of(size, self.has_board());
+        let dock = self.sizes(size);
         let left = dock.media + APART + dock.media + Joint::GAP + CHEVRON + APART + dock.camera;
         let mut left = left + APART;
         let fold = self.share_fold.filter(|_| has_people).map(|fold| {

@@ -35,7 +35,9 @@ object Native {
     /** Fora da tela. Sem `listens`, só fica ligado ao servidor da chamada. */
     fun away(on: Boolean, listens: Boolean) = ask("away") { put("on", on).put("listens", listens) }
 
-    fun sit(hub: Int, channel: Long) = ask("sit") { put("hub", hub).put("channel", channel) }
+    fun sit(hub: Int, channel: Long, muted: Boolean, deafened: Boolean) = ask("sit") {
+        put("hub", hub).put("channel", channel).put("muted", muted).put("deafened", deafened)
+    }
 
     fun unlock(hub: Int, room: Room, pin: String) = ask("unlock") {
         put("hub", hub).put("channel", room.id).put("is_text", room.isText).put("pin", pin)
@@ -105,6 +107,9 @@ data class Talker(
     val onPhone: Boolean,
 )
 
+/** Um bot, e o que ele toca. */
+data class Player(val name: String, val face: String?, val title: String)
+
 /** Um canal, de texto ou de voz. */
 data class Room(
     val id: Long,
@@ -112,6 +117,7 @@ data class Room(
     val name: String,
     val banner: String?,
     val unread: Int,
+    val player: Player?,
     val people: List<Talker>,
     val isLocked: Boolean,
     val isHere: Boolean,
@@ -179,6 +185,9 @@ private fun readHub(it: JSONObject) = Hub(
                     name = room.getString("name"),
                     banner = room.word("banner"),
                     unread = room.getInt("unread"),
+                    player = room.optJSONObject("player")?.let {
+                        Player(it.getString("name"), it.word("face"), it.getString("title"))
+                    },
                     people = room.getJSONArray("people").each { one ->
                         Talker(
                             name = one.getString("name"),
@@ -287,6 +296,8 @@ data class Shown(
     val lines: List<Said> = emptyList(),
     val rings: List<Ring> = emptyList(),
     val alerts: List<Alert> = emptyList(),
+    /** A sala em que estou por outro dispositivo. */
+    val elsewhere: String? = null,
 ) {
     val isHome get() = stage == "home"
 
@@ -355,6 +366,7 @@ data class Shown(
                     Ring(one.getString("code"), one.getString("name"), one.getString("room"))
                 },
                 alerts = it.getJSONArray("alerts").each(::readAlert),
+                elsewhere = it.word("elsewhere"),
             )
         }
     }

@@ -148,6 +148,11 @@ impl Now {
         self.position * 1000 + u64::try_from(since.min(1500)).unwrap_or(0)
     }
 
+    /// Chegou ao fim sozinha, e nada veio depois.
+    pub const fn has_ended(&self) -> bool {
+        !self.playing && self.duration > 0 && self.position + 1 >= self.duration
+    }
+
     /// Quantas vezes esta música está nele, tocando ou na fila.
     fn count(&self, id: &str) -> usize {
         let next = self.up_next.iter().filter(|it| it.id.as_deref() == Some(id)).count();
@@ -424,7 +429,7 @@ fn follow(
 pub enum Wish {
     /// Ligar ou desligar. Só de quem é o computador, como o volume.
     Turn,
-    /// Só desligar.
+    /// Interromper a música. A rádio continua ligada.
     Stop,
     Volume(u8),
     /// Ouvir, só quem pediu.
@@ -536,6 +541,17 @@ mod tests {
         assert_eq!(nudge(&stopped), Some(Order::Pause));
         assert_eq!(nudge(&Now { up_next: vec![song], ..stopped.clone() }), Some(Order::Next));
         assert_eq!(nudge(&Now { playing: true, ..stopped }), None);
+    }
+
+    #[test]
+    fn a_song_that_ended_is_not_playing() {
+        let at = |position, playing| Now { position, duration: 19, playing, ..Now::default() };
+        assert!(at(19, false).has_ended() && at(18, false).has_ended());
+        assert!(!at(10, false).has_ended() && !at(19, true).has_ended());
+        assert!(!Now::default().has_ended());
+        for words in ["!parar", "!stop", "!detener"] {
+            assert_eq!(wish(words), Some(Wish::Stop));
+        }
     }
 
     #[test]

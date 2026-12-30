@@ -1376,6 +1376,9 @@ impl App {
             Message::Dismiss(told) => self.told.push(told),
             Message::AnswerCall(key, true)
                 if self.cautions(self.is_call_direct(key), Message::AnswerCall(key, true)) => {}
+            Message::AnswerCall(key, true) if self.speaks_elsewhere() => {
+                self.ask_switch(Some(self.name_of(key)), hubs::Place::Answer(key));
+            }
             Message::AnswerCall(key, yes) => return self.answer_call(key, yes),
             Message::Caution(yes) => return self.answer_caution(yes),
             Message::NeverCaution(on) => {

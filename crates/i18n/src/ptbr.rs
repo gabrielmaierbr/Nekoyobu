@@ -1366,7 +1366,7 @@ pub(crate) static TEXTS: Texts = Texts {
         failed: "Não deu para salvar este sticker.",
     },
     radio: RadioTexts {
-        on: "Rádio ligada. **!joingroup** toca para todos, e **!join**, só para você. Qualquer um pede com **!tocar** e o nome da música, ou um link do YouTube Music. **!pular** abre uma votação. Também: **!buscar** e **!fila**.",
+        on: "Rádio ligada. **!joingroup** toca para todos, e **!join**, só para você. Qualquer um pede com **!tocar** e o nome da música, ou um link do YouTube Music. **!pular** e **!parar** abrem uma votação. Também: **!buscar** e **!fila**. **!radio** de novo desliga.",
         off: "Rádio desligada.",
         stopped: |a0| format!("A rádio parou: {a0}"),
         already: "Já há uma música nesta chamada.",
@@ -1388,6 +1388,11 @@ pub(crate) static TEXTS: Texts = Texts {
             format!("Pular esta música? {a0} de {a1} votos. Escreva **!pular** para votar.")
         },
         skipped: "Música pulada.",
+        vote_stop: |a0, a1| {
+            format!("Parar esta música? {a0} de {a1} votos. Escreva **!parar** para votar.")
+        },
+        silenced: "Música interrompida.",
+        quiet: "Nada está tocando.",
         missing: "a parte que toca a rádio não está neste computador.",
         elsewhere: |a0| format!("A rádio atende em **#{a0}**."),
         no_runtime: "falta um componente da Microsoft neste computador. Instale-o e ligue a rádio de novo: https://aka.ms/vc14/vc_redist.x64.exe",

@@ -1263,6 +1263,9 @@ impl<'a> HubView<'a> {
         // Recolhido, a seta fica sempre ali: se só aparecesse com gente, contaria que há alguém.
         let is_shut = self.is_shut(index, voice.id);
         let has_arrow = !is_free && (is_shut || !voice.people.is_empty());
+        // Quem toca música ali fica à vista, com o nome dela.
+        let player = live.filter(|_| !is_free).and_then(|live| self.player(live, voice.id));
+        let line = line.push(player.is_some().then(|| space().width(24)));
         let line = line.push(has_arrow.then(|| space().width(20))).align_y(Center);
         let enter = match self.hubs.lives.get(index).filter(|_| has_signs) {
             Some(live) => self.entry(live, of, line, is_mine),
@@ -1291,9 +1294,16 @@ impl<'a> HubView<'a> {
             let arrow = hinted(arrow, if is_shut { t.voice_open } else { t.voice_shut });
             container(arrow).align_right(Fill).center_y(Fill).padding(Padding::ZERO.right(3))
         });
-        let enter = iced::widget::stack![enter].push(arrow);
+        let at = if has_arrow { 30.0 } else { 6.0 };
+        // A conversa e o que há por ler ficam antes dele.
+        let shift = if player.is_some() { 28.0 } else { 0.0 };
+        let player = player.map(|player| {
+            let player = container(player).align_right(Fill).center_y(Fill);
+            player.padding(Padding::ZERO.right(at))
+        });
+        let enter = iced::widget::stack![enter].push(arrow).push(player);
         let chat = send(HubMessage::OpenVoiceChat(index, voice.id));
-        let place = (if has_arrow { 28.0 } else { 10.0 }, sign.is_some());
+        let place = (if has_arrow { 28.0 } else { 10.0 } + shift, sign.is_some());
         let pinned = |row| counted(row, count, chat, place);
         if talk.is_none() || is_free {
             return pinned(enter.into());
@@ -1307,8 +1317,19 @@ impl<'a> HubView<'a> {
             .on_press(send(HubMessage::OpenVoiceChat(index, voice.id)));
         let open = hinted(open, self.t.hub.open_chat);
         let open = container(open).align_right(Fill).center_y(Fill);
-        let right = if has_arrow { 30.0 } else { 3.0 };
+        let right = if has_arrow { 30.0 } else { 3.0 } + shift;
         pinned(iced::widget::hover(enter, open.padding(Padding::ZERO.right(right))))
+    }
+
+    /// O bot que toca música neste canal agora.
+    fn player(self, live: &'a HubLive, voice: i64) -> Option<Element<'a, Message>> {
+        let (music, _) = live.state.music(voice).filter(|(it, _)| !it.is_paused())?;
+        let mut members = live.state.members.iter().enumerate();
+        let (place, bot) = members.find(|(_, member)| member.key == music.by)?;
+        let photo = self.portraits.of_member(bot.key);
+        let face = avatar(&bot.name, place + 1, 22.0, Voice::Speaking, photo);
+        let words = format!("{}: {}", shorten(&bot.name, 20), shorten(&music.title, 60));
+        Some(hint::hint(face, words, hint::Side::Above))
     }
 
     /// Um canal na lista, com a imagem dele atrás do nome, se tiver.

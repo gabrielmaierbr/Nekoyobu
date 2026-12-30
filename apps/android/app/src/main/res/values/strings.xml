@@ -109,4 +109,9 @@
     <string name="channel_hubs">Messages in servers</string>
     <string name="channel_wants">Friend requests</string>
     <string name="channel_fixed">Staying connected</string>
+    <string name="leaves_other">You will leave the call on your other device.</string>
+    <string name="nobody_here">Nobody here yet.</string>
+    <string name="microphone">Microphone</string>
+    <string name="switch_title">Switch calls?</string>
+    <string name="switch_go">Switch</string>
 </resources>

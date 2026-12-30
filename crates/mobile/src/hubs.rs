@@ -74,12 +74,22 @@ pub struct Room {
     pub banner: Option<String>,
     /// Na voz.
     pub people: Vec<Talker>,
+    /// Quem toca música nele agora.
+    pub player: Option<Player>,
     /// Mensagens por ler.
     pub unread: u32,
     /// Falta digitar o PIN.
     pub is_locked: bool,
     /// A minha voz está nele, por este celular.
     pub is_here: bool,
+}
+
+/// Um bot, e o que ele toca.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Player {
+    pub name: String,
+    pub face: Option<String>,
+    pub title: String,
 }
 
 /// Um arquivo de uma mensagem.
@@ -227,6 +237,16 @@ impl Hub {
         pictures.ready(&member.face.as_ref()?.still)
     }
 
+    fn player(&self, voice: i64, pictures: &Pictures) -> Option<Player> {
+        let (music, _) = self.state.music(voice).filter(|(it, _)| !it.is_paused())?;
+        let bot = self.state.members.iter().find(|member| member.key == music.by)?;
+        Some(Player {
+            name: bot.name.clone(),
+            face: self.face(bot.key, pictures),
+            title: music.title.clone(),
+        })
+    }
+
     fn voice_room(&self, voice: &VoiceChannel, view: &View<'_>) -> Room {
         let talker = |key: &PublicKey| {
             let member = self.state.members.iter().find(|member| member.key == *key)?;
@@ -246,7 +266,13 @@ impl Hub {
             kind: Kind::Voice,
             name: voice.name.clone(),
             banner: self.sign(Sign::Voice(voice.id), view.pictures),
-            people: voice.people.iter().filter_map(talker).collect(),
+            player: self.player(voice.id, view.pictures),
+            people: voice
+                .people
+                .iter()
+                .filter(|key| !view.has_left || **key != view.me)
+                .filter_map(talker)
+                .collect(),
             unread: 0,
             is_locked: voice.locked == Some(true),
             is_here: view.here == Some(voice.id),
@@ -272,6 +298,7 @@ impl Hub {
             name: channel.name.clone(),
             banner: self.sign(Sign::Text(channel.id), view.pictures),
             people: Vec::new(),
+            player: None,
             unread: self.unread(channel, view),
             is_locked: channel.locked == Some(true),
             is_here: false,
@@ -429,7 +456,11 @@ impl Hub {
         let pages = open.and_then(|id| self.state.pages.get(&id));
         let said: Vec<_> = pages.into_iter().flat_map(|it| &it.all).collect();
         let talking = self.state.voices.iter().flat_map(|voice| &voice.people);
-        let seen: HashSet<_> = talking.copied().chain(said.iter().map(|it| it.author)).collect();
+        let seen: HashSet<_> = talking
+            .copied()
+            .chain(said.iter().map(|it| it.author))
+            .chain(self.state.musics.iter().map(|(music, _)| music.by))
+            .collect();
         let seen = self.state.members.iter().filter(|member| seen.contains(&member.key));
         seen.for_each(|member| want(member.face.as_ref()));
         for said in said {
@@ -449,6 +480,8 @@ struct View<'a> {
     saved: &'a SavedServer,
     /// O canal de voz em que este celular está.
     here: Option<i64>,
+    /// E se acabou de sair de um: aí ainda não estou em outro dispositivo.
+    has_left: bool,
 }
 
 /// Uma imagem que vem sozinha, sem gastar os dados de ninguém.
@@ -499,6 +532,8 @@ pub struct Hubs {
     order: Option<Change>,
     /// De que servidor era a chamada que acabou de cair.
     fell: Option<(String, Instant)>,
+    /// Quando saí de um canal por este celular.
+    left: Option<Instant>,
     is_away: bool,
     /// Só fica o servidor da chamada.
     is_deaf: bool,
@@ -519,6 +554,20 @@ fn relay_address(Address { host, port }: &Address) -> String {
 impl Hubs {
     pub const fn set_away(&mut self, on: bool, is_deaf: bool) {
         (self.is_away, self.is_deaf) = (on, is_deaf);
+    }
+
+    /// Acabei de sair daqui: o servidor ainda me mostra lá por um instante.
+    fn has_just_left(&self) -> bool {
+        self.left.is_some_and(|at| at.elapsed() < LATE)
+    }
+
+    /// O nome do canal em que estou por outro dispositivo.
+    pub fn elsewhere(&self, me: PublicKey) -> Option<String> {
+        if self.has_just_left() {
+            return None;
+        }
+        let mut voices = self.all.iter().flat_map(|hub| &hub.state.voices);
+        voices.find(|voice| voice.people.contains(&me)).map(|voice| voice.name.clone())
     }
 
     /// O nome do canal em que estou.
@@ -687,10 +736,10 @@ impl Hubs {
     }
 
     pub fn shown(&self, account: &Account, pictures: &Pictures) -> Vec<Shown> {
-        let me = account.key();
+        let (me, has_left) = (account.key(), self.has_just_left());
         let shown = |(hub, saved): (&Hub, &SavedServer)| {
             let seat = self.seat.as_ref().filter(|seat| seat.address == hub.address);
-            let view = View { me, pictures, saved, here: seat.map(|seat| seat.channel) };
+            let view = View { me, pictures, saved, here: seat.map(|seat| seat.channel), has_left };
             let groups = hub.groups(&view);
             Shown {
                 name: saved.name.clone(),
@@ -757,7 +806,7 @@ impl Hubs {
     pub fn talk(&self, account: &Account, pictures: &Pictures) -> Option<Talk> {
         let index = self.all.iter().position(|hub| self.page.as_ref() == Some(&hub.address))?;
         let saved = account.settings.servers.iter().filter(|it| !it.here).nth(index)?;
-        let view = View { me: account.key(), pictures, saved, here: None };
+        let view = View { me: account.key(), pictures, saved, here: None, has_left: false };
         self.all[index].talk(self.text?, &view)
     }
 
@@ -867,6 +916,7 @@ impl Hubs {
         if let Some((hub, seat)) = self.seated() {
             let ticket = seat.ticket.to_string();
             hub.ask(Ask::Voice { channel: None, ticket, doing: Doing::default() });
+            self.left = Some(Instant::now());
         }
         self.seat = None;
     }

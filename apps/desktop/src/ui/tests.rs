@@ -2282,6 +2282,16 @@ fn sharing_stops_with_one_click() {
             assert_eq!(stops(&keyboard::sent_by(view(None), size)), 0, "{size:?}");
             assert_eq!(stops(&keyboard::sent_by(view(Some(Some(false))), size)), 1, "{size:?}");
         }
+        // Em toda largura, tudo o que há na barra cabe na janela, transmitindo com som ou não.
+        for width in (840..1700).step_by(37) {
+            let size = Size::new(width as f32, 700.0);
+            for (server, sharing) in [(None, Some(Some(false))), (Some(0), Some(Some(false)))] {
+                let view = CallView { server, sharing, ..call(t, &snapshot, &[]) }.view();
+                let mut screen = simulate(view, size);
+                let leave = screen.find(t.room.leave).unwrap().visible_bounds().unwrap();
+                assert!(leave.x + leave.width <= size.width - 20.0, "{width}: {leave:?}");
+            }
+        }
         assert_eq!(stops(&click(view(Some(None)), WIDE, t.share.stop)), 1);
         assert!(simulate(view(None), WIDE).find(t.share.stop).is_err());
     }
@@ -2343,6 +2353,23 @@ fn photo_of_who_is_talking_in_a_server() {
         let all: Vec<_> = state.members.iter().map(|it| it.key).take(count).collect();
         state.voices.iter_mut().for_each(|voice| voice.people.clear());
         state.voices[0].people = all;
+        // Com o Utaneko tocando no primeiro.
+        let by = state.members[1].key;
+        let music = nekoyobu_hub::Music {
+            voice: state.voices[0].id,
+            by,
+            title: "Uma música comprida demais para caber".into(),
+            sha256: String::new(),
+            size: 0,
+            lasts: 200_000,
+            at: 0,
+            live: true,
+            next: Vec::new(),
+            skips: false,
+            sleeve: None,
+        };
+        state.musics =
+            if count == 7 { Vec::new() } else { vec![(music, std::time::Instant::now())] };
         let view = hub_view(pt, &servers, &hubs).view(HubPage::Talk(0));
         let mut screen = simulate(view, USUAL);
         let at = iced::Point::new(48.0, 105.0);

@@ -336,6 +336,8 @@ pub(super) enum Place {
     Room(Box<Goal>),
     /// Chamar este amigo.
     Friend(PublicKey),
+    /// Atender este amigo.
+    Answer(PublicKey),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1702,6 +1704,7 @@ impl App {
                     Some(Place::Voice(index, id)) => self.enter_voice(index, id),
                     Some(Place::Room(goal)) => self.go_to(*goal),
                     Some(Place::Friend(key)) => self.ring_friend(key),
+                    Some(Place::Answer(key)) => return self.answer_call(key, true),
                     None => {}
                 }
             }
@@ -2501,7 +2504,7 @@ mod tests {
         until([&mut ana, &mut leo], "ver Ana", |_, _| {
             sees(&|it| voice_of(&it.hubs[0]).people.iter().any(|it| it.name == "Ana"))
         });
-        tap(Tap::Sit { hub: 0, channel: voice });
+        tap(Tap::Sit { hub: 0, channel: voice, muted: false, deafened: false });
         until([&mut ana, &mut leo], "falar", |ana, _| {
             let hears = matches!(&ana.stage, crate::app::Stage::Call(call) if
                 call.snapshot.people.iter().any(|it| it.connected && it.identity == Some(his)));
@@ -2612,8 +2615,16 @@ mod tests {
         until([&mut ana, &mut leo], "voltar", |_, leo| {
             tap(Tap::Look);
             let Some(state) = leo.hubs.lives.first().map(|it| &it.state) else { return false };
-            assert!(state.voices.is_empty() || unread(leo) == 0, "voltou como nova");
-            state.phase == Phase::Open && !state.voices.is_empty() && state.reads.is_some()
+            assert!(
+                state.voices.is_empty() || unread(leo) == 0,
+                "voltou como nova: {:?} {:?} {:?} reads {:?}",
+                leo.settings.servers[0].seen,
+                state.phase,
+                state.channel(talk).map(|it| it.last),
+                state.reads
+            );
+            // Até o servidor confirmar que sabe das duas.
+            state.reads.as_ref().is_some_and(|reads| reads.len() == 2)
         });
         assert_eq!(leo.settings.servers[0].seen.len(), 2, "{:?}", leo.settings.servers[0].seen);
         // Um computador que nunca viu nada daqui também sabe.
@@ -2635,16 +2646,28 @@ mod tests {
         until([&mut ana, &mut leo], "me ver no canal", |_, _| {
             sees(&|it| {
                 let room = voice_of(&it.hubs[0]);
-                !room.is_here && room.people.iter().any(|it| it.is_me && it.name == "Leo")
+                !room.is_here
+                    && room.people.iter().any(|it| it.is_me && it.name == "Leo")
+                    && it.elsewhere.as_deref() == Some("voz")
             })
         });
         // E de volta ao celular: o computador sai.
-        tap(Tap::Sit { hub: 0, channel: voice });
+        tap(Tap::Sit { hub: 0, channel: voice, muted: false, deafened: false });
         until([&mut ana, &mut leo], "voltar", |ana, leo| {
             tap(Tap::Look);
             let is_alone = matches!(&ana.stage, crate::app::Stage::Call(call) if
                 call.snapshot.people.iter().filter(|it| it.connected).count() == 1);
             is_alone && !matches!(leo.stage, crate::app::Stage::Call(_))
+        });
+        // Quem entra calado já aparece calado, e ao sair não fica “em outro dispositivo” nem por um instante.
+        tap(Tap::Leave);
+        assert_eq!(tap(Tap::Look).elsewhere, None);
+        assert!(voice_of(&tap(Tap::Look).hubs[0]).people.iter().all(|it| !it.is_me));
+        tap(Tap::Sit { hub: 0, channel: voice, muted: true, deafened: false });
+        assert!(tap(Tap::Look).muted);
+        until([&mut ana, &mut leo], "calado", |ana, _| {
+            tap(Tap::Look);
+            ana.hubs.lives[0].state.voices[0].doing(his).muted
         });
         tap(Tap::Leave);
         until([&mut ana, &mut leo], "sair", |ana, _| {
@@ -3087,9 +3110,22 @@ mod tests {
         until([&mut ana, &mut leo], "votar de lá", |ana, leo| {
             there(leo, text, "1 de 2 votos") == 1 && there(ana, talk, "1 de 2 votos") == before + 1
         });
+        // Tempo Perdido é de Leo, com outras na fila: ele a interrompe, e a rádio não sai.
         write(&mut leo, "!stop");
-        until([&mut ana, &mut leo], "não desliga", |_, leo| {
-            there(leo, text, "Só quem ligou") == 1
+        until([&mut ana, &mut leo], "interromper", |ana, leo| {
+            let is_paused = music(leo).is_some_and(|it| it.is_paused());
+            is_paused && there(leo, text, "Música interrompida.") == 1 && ana.station.is_some()
+        });
+        pass(&mut ana, &mut leo, 1.5);
+        assert!(music(&leo).is_some_and(|it| it.is_paused()), "não volta sozinha");
+        // Pular segue para a próxima, que é de Ana: parar a dela é por votos.
+        write(&mut leo, "!skip");
+        until([&mut ana, &mut leo], "a próxima", |_, leo| {
+            music(leo).is_some_and(|it| !it.is_paused() && it.title.starts_with("Me at the zoo"))
+        });
+        write(&mut leo, "!stop");
+        until([&mut ana, &mut leo], "votar", |_, leo| {
+            there(leo, text, "Parar esta música? 1 de 2") == 1
         });
         // Com um canal só para ela, os outros não valem, e tudo o que ela conta fica nele.
         press(&mut ana, HubMessage::More(MoreMessage::RadioRoom(Some(text))));
@@ -3125,13 +3161,13 @@ mod tests {
         write(&mut leo, "!skip");
         pass(&mut ana, &mut leo, 1.5);
         assert_eq!(there(&leo, text, "1. "), 1, "só a de antes");
-        assert!(music(&ana).is_some_and(|it| it.title.starts_with("Tempo Perdido")));
+        assert!(ana.station.is_some());
         press(&mut leo, HubMessage::JoinVoice(0, voice));
         until([&mut ana, &mut leo], "voltar", |ana, _| {
             ana.hubs.lives[0].state.voices[0].people.len() == 2
         });
         press(&mut leo, HubMessage::OpenVoiceChat(0, voice));
-        write(&mut ana, "!stop");
+        write(&mut ana, "!radio");
         until([&mut ana, &mut leo], "desligar", |ana, leo| {
             ana.station.is_none() && music(leo).is_none()
         });
@@ -3180,7 +3216,7 @@ mod tests {
         until([&mut ana, &mut leo], "pular na hora", |ana, _| {
             music(ana).is_some_and(|it| it.title.starts_with("Tempo Perdido"))
         });
-        write(&mut ana, "!stop");
+        write(&mut ana, "!radio");
         until([&mut ana, &mut leo], "desligar a dele", |ana, leo| {
             leo.station.is_none() && music(ana).is_none()
         });

@@ -238,6 +238,11 @@ pub enum RadioAct {
 }
 
 impl Music {
+    /// Pausada, ou interrompida: ninguém ouve nada.
+    pub fn is_paused(&self) -> bool {
+        self.sleeve.as_ref().is_some_and(|it| it.paused)
+    }
+
     pub const BIGGEST: u64 = 64 << 20;
     pub const LONGEST_TITLE: usize = 100;
     /// Nomes na fila.

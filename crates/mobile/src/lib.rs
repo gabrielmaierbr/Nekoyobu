@@ -24,7 +24,7 @@ use circle::Circle;
 pub use circle::{Line, Ring, Shown as FriendShown, Standing as Bond};
 use hubs::{Change, Hubs};
 pub use hubs::{
-    File, Group, Kind, Message, Room, Shown as HubShown, Standing, Talk as HubTalk, Talker,
+    File, Group, Kind, Message, Player, Room, Shown as HubShown, Standing, Talk as HubTalk, Talker,
 };
 use nekoyobu_hub::Sign;
 use pictures::Pictures;
@@ -56,6 +56,11 @@ pub enum Ask {
     Sit {
         hub: usize,
         channel: i64,
+        /// Como entro: calado, ou sem ouvir ninguém.
+        #[serde(default)]
+        muted: bool,
+        #[serde(default)]
+        deafened: bool,
     },
     /// O PIN de um canal, de texto ou de voz.
     Unlock {
@@ -144,6 +149,8 @@ pub struct Shown {
     pub rings: Vec<Ring>,
     /// O que há por ler.
     pub alerts: Vec<Alert>,
+    /// A sala em que estou por outro dispositivo. O nome pode ser vazio.
+    pub elsewhere: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -307,7 +314,14 @@ impl App {
                     self.join(&invite.to_string(), "");
                 }
             }
-            Ask::Sit { hub, channel } => self.sit(hub, channel),
+            Ask::Sit { hub, channel, muted, deafened } => {
+                self.sit(hub, channel);
+                match &mut self.call {
+                    Some(call) if deafened => call.deafen(true),
+                    Some(call) if muted => call.mute(true),
+                    _ => {}
+                }
+            }
             Ask::Unlock { hub, channel, is_text, pin } => {
                 let of = if is_text { Sign::Text(channel) } else { Sign::Voice(channel) };
                 self.hubs.unlock(hub, of, pin);
@@ -496,6 +510,9 @@ impl App {
                     all
                 })
                 .unwrap_or_default(),
+            elsewhere: account.filter(|_| self.call.is_none()).and_then(|it| {
+                self.hubs.elsewhere(it.key()).or_else(|| self.circle.elsewhere.clone())
+            }),
             talk: account.and_then(|it| self.hubs.talk(it, &self.pictures)),
             friends: account
                 .map(|it| self.circle.shown(it, &self.hubs, &self.pictures))
@@ -581,12 +598,15 @@ mod tests {
         }
     }
 
+    /// Uma foto precisa ser mesmo um JPEG.
+    const FACE: &[u8; 5078] = include_bytes!("../../../apps/server/examples/faixa.jpg");
+
     /// Entra com o convite, aparece para os outros, silencia, sai, e diz por que não deu.
     #[test]
     fn a_phone_joins_a_room_with_an_invite() {
         nekoyobu_audio::silence();
         let server = Server::start();
-        let (photo, motion): (Arc<[u8]>, Arc<[u8]>) = ((*b"parada").into(), (*b"quadros").into());
+        let (photo, motion): (Arc<[u8]>, Arc<[u8]>) = ((*FACE).into(), (*b"quadros").into());
         let network = Network {
             meeting: vec![server.address.clone()],
             photo: Some(photo.clone()),
@@ -652,7 +672,7 @@ mod tests {
         let shown = call(r#"{"do":"join","invite":"x","name":"Lia"}"#);
         assert_eq!(
             shown,
-            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"hubs":[],"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[]}"#
+            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"hubs":[],"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[],"elsewhere":null}"#
         );
         assert_eq!(call(r#"{"do":"algo novo"}"#), shown);
     }

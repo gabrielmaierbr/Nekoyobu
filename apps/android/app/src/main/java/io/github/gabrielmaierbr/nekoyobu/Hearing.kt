@@ -29,6 +29,9 @@ object Hearing {
     var others by mutableStateOf<List<Out.Other>>(emptyList())
         private set
 
+    /** Escolhido antes de entrar, para a próxima chamada. */
+    var wanted by mutableStateOf<Out?>(null)
+
     private const val INSIST = 5_000L
     private var chosenAt = 0L
 
@@ -42,7 +45,18 @@ object Hearing {
     fun begin(sound: AudioManager) {
         sound.mode = AudioManager.MODE_IN_COMMUNICATION
         others = found(sound)
-        choose(sound, others.find { isHeadset(sound, it) } ?: Out.Speaker)
+        choose(sound, usual(sound))
+        wanted = null
+    }
+
+    /** Por onde a chamada vai sair: o que a pessoa escolheu, o fone, se houver, ou o alto-falante. */
+    private fun usual(sound: AudioManager) =
+        wanted?.takeIf { it !is Out.Other || it in others } ?: others.find { isHeadset(sound, it) } ?: Out.Speaker
+
+    /** Antes de entrar: o que está ligado, e por onde sairia. */
+    fun look(sound: AudioManager) {
+        others = found(sound)
+        out = usual(sound)
     }
 
     /**

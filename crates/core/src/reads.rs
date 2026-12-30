@@ -46,10 +46,12 @@ impl Reads {
     }
 }
 
-/// Esquece o que li em canais que não existem mais. Os de voz chegam um instante depois dos outros: antes
-/// deles, não se sabe de quem são os números que sobram, e a conversa de cada um voltaria toda como nova.
+/// Esquece o que li em canais que não existem mais. Os de voz chegam um instante depois dos outros, e um
+/// trancado vem sem a conversa: sem conhecer todas, não se sabe de quem são os números que sobram, e a de
+/// cada um voltaria toda como nova.
 pub fn forget_gone(state: &State, seen: &mut BTreeMap<String, i64>) {
-    if state.phase == Phase::Open && !state.voices.is_empty() {
+    let knows_all = !state.voices.is_empty() && state.voices.iter().all(|it| it.talk.is_some());
+    if state.phase == Phase::Open && knows_all {
         seen.retain(|id, _| id.parse().is_ok_and(|id| state.channel(id).is_some()));
     }
 }
@@ -93,5 +95,19 @@ mod tests {
         let mut seen = BTreeMap::from([("1".to_owned(), 5), ("9".to_owned(), 3)]);
         forget_gone(&state, &mut seen);
         assert_eq!(seen.len(), 2);
+        // Trancado por um PIN, ele chega sem a conversa.
+        let voice = |talk| nekoyobu_hub::VoiceChannel {
+            talk,
+            ..serde_json::from_str(r#"{"id":3,"name":"voz","secret":"","pass":"","people":[]}"#)
+                .unwrap()
+        };
+        let mut state = State { voices: vec![voice(None)], ..state };
+        forget_gone(&state, &mut seen);
+        assert_eq!(seen.len(), 2);
+        // Aberto, sai só o que não é de ninguém.
+        seen.insert("50".into(), 1);
+        state.voices = vec![voice(Some(text(9)))];
+        forget_gone(&state, &mut seen);
+        assert!(seen.len() == 2 && seen.contains_key("9"));
     }
 }

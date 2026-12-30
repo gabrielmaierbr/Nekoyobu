@@ -52,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,6 +102,9 @@ class MainActivity : ComponentActivity() {
             askBattery()
         }
 
+    /** A chamada que espera a pessoa dizer que pode sair da outra. */
+    private var switching by mutableStateOf<(() -> Shown)?>(null)
+
     /** Aonde um aviso leva. */
     private var goes by mutableStateOf<Goal?>(null)
 
@@ -125,11 +129,19 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 Box(Modifier.fillMaxSize().background(Dark.background).systemBarsPadding()) {
-                    if (shown.isHome) Outside() else InCall(shown)
+                    // A chamada toma a tela, e ao sair dela tudo está onde estava.
+                    val places = rememberSaveableStateHolder()
+                    if (shown.isHome) places.SaveableStateProvider("fora") { Outside() } else InCall(shown)
                     LaunchedEffect(shown.me?.id) { if (shown.me != null) watch() }
                     shown.rings.firstOrNull()?.let { ring ->
                         Ringing(ring) { yes ->
-                            if (yes) call { Native.pickUp(ring.code, true) } else shown = Native.pickUp(ring.code, false)
+                            if (yes) switchTo { Native.pickUp(ring.code, true) } else shown = Native.pickUp(ring.code, false)
+                        }
+                    }
+                    switching?.let { go ->
+                        Switching(onNo = { switching = null }) {
+                            switching = null
+                            call(go)
                         }
                     }
                 }
@@ -163,7 +175,7 @@ class MainActivity : ComponentActivity() {
         setIntent(Intent())
         val pick = intent.getStringExtra(WatchService.PICK)
         if (pick != null && intent.getStringExtra(WatchService.TOKEN) == WatchService.token) {
-            call { Native.pickUp(pick, true) }
+            switchTo { Native.pickUp(pick, true) }
             return
         }
         val code = intent.getStringExtra(WatchService.CODE).orEmpty()
@@ -222,7 +234,12 @@ class MainActivity : ComponentActivity() {
 
     private fun join(invite: String, name: String) {
         saved.edit().putString("nome", name).apply()
-        call { Native.join(invite, name) }
+        switchTo { Native.join(invite, name) }
+    }
+
+    /** Em uma chamada por outro dispositivo, pergunta antes de tirá-la de lá. */
+    private fun switchTo(start: () -> Shown) {
+        if (shown.elsewhere != null) switching = start else call(start)
     }
 
     private fun call(start: () -> Shown) {
@@ -280,7 +297,8 @@ class MainActivity : ComponentActivity() {
         var open by rememberSaveable { mutableStateOf<Int?>(null) }
         var talk by rememberSaveable { mutableStateOf<String?>(null) }
         val friend = shown.friends.find { it.code == talk }
-        var direct by remember { mutableStateOf<(() -> Unit)?>(null) }
+        // O canal de voz em que penso em entrar.
+        var peek by rememberSaveable { mutableStateOf<Long?>(null) }
         // O canal de texto aberto no servidor.
         var text by rememberSaveable { mutableStateOf<Long?>(null) }
         val hub = open?.let(shown.hubs::getOrNull)
@@ -378,12 +396,7 @@ class MainActivity : ComponentActivity() {
                                 hub,
                                 wrong,
                                 onRoom = { room ->
-                                    val sit = { call { Native.sit(at, room.id) } }
-                                    when {
-                                        room.isText -> text = room.id
-                                        hub.isDirect -> direct = sit
-                                        else -> sit()
-                                    }
+                                    if (room.isText) text = room.id else peek = room.id
                                 },
                                 onUnlock = { room, pin -> shown = Native.unlock(at, room, pin) },
                                 onProve = { shown = Native.prove(at, it) },
@@ -405,10 +418,15 @@ class MainActivity : ComponentActivity() {
                 tab = it
             }
         }
-        direct?.let { go ->
-            Caution(onNo = { direct = null }) {
-                direct = null
-                go()
+        val room = hub?.groups?.firstNotNullOfOrNull { group -> group.rooms.find { it.id == peek && !it.isText } }
+        if (hub != null && room != null && tab == Tab.Hubs) {
+            val wrong = if (lacksMicrophone) stringResource(R.string.needs_microphone) else null
+            Lobby(room, hub.isDirect, shown.elsewhere != null, wrong, onClose = { peek = null }) { muted, deafened ->
+                val at = open ?: 0
+                call {
+                    peek = null
+                    Native.sit(at, room.id, muted, deafened)
+                }
             }
         }
     }
@@ -459,6 +477,17 @@ class MainActivity : ComponentActivity() {
         text = { Words(stringResource(R.string.direct_text), color = Dark.secondary) },
         dismissButton = { Press(stringResource(R.string.cancel), onPress = onNo) },
         confirmButton = { Press(stringResource(R.string.direct_go), kind = Kind.Main, onPress = onYes) },
+    )
+
+    @Composable
+    private fun Switching(onNo: () -> Unit, onYes: () -> Unit) = AlertDialog(
+        onDismissRequest = onNo,
+        containerColor = Dark.surface,
+        shape = RoundedCornerShape(16.dp),
+        title = { Words(stringResource(R.string.switch_title), size = 19, weight = FontWeight.Bold) },
+        text = { Words(stringResource(R.string.leaves_other), color = Dark.secondary) },
+        dismissButton = { Press(stringResource(R.string.cancel), onPress = onNo) },
+        confirmButton = { Press(stringResource(R.string.switch_go), kind = Kind.Main, onPress = onYes) },
     )
 
     @Composable
@@ -522,7 +551,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 Tool(Icons.exit, stringResource(R.string.leave), each, Kind.Danger) {
-                    shown = Shown()
+                    // O resto continua: é para a tela de antes que se volta.
+                    shown = shown.copy(stage = "home", people = emptyList())
                     thread { Native.leave() }
                 }
             }
@@ -541,11 +571,7 @@ class MainActivity : ComponentActivity() {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 (listOf(Out.Speaker, Out.Ear) + Hearing.others).forEach { out ->
-                    val label = when (out) {
-                        Out.Speaker -> stringResource(R.string.speaker)
-                        Out.Ear -> stringResource(R.string.ear)
-                        is Out.Other -> out.name.ifEmpty { stringResource(R.string.headset) }
-                    }
+                    val label = outName(out)
                     val kind = if (out == Hearing.out) Kind.Main else Kind.Plain
                     Press(label, Modifier.fillMaxWidth(), kind = kind) {
                         hearBy(out)

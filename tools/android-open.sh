@@ -227,13 +227,19 @@ alive "de volta dos avisos"
 photo 10b5-de-volta
 tap "Back"
 tap "voz"
-tap "Join anyway"
+sleep 1
+photo 10b6-previa
+tap "Microphone"
+tap "Join"
 sleep 8
 photo 10c-na-voz
 alive "no canal de voz"
 [ "$(service)" = 2 ] || { echo "o canal de voz não abriu"; cat casa.txt; exit 1; }
 tap "Leave"
 sleep 3
+photo 10d-de-volta-ao-servidor
+"$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
+"$adb" shell cat /sdcard/tela.xml | grep -q "text=\"geral\"" || { echo "não voltou ao servidor"; exit 1; }
 tap "You"
 photo 10-conta
 tap "This device"

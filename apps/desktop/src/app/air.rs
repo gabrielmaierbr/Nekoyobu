@@ -241,7 +241,7 @@ mod tests {
         write(&mut ana, "!volume 4");
         until([&mut ana, &mut leo], "ligar", |_, leo| said(leo, "Rádio ligada"));
         write(&mut leo, "!parar");
-        until([&mut ana, &mut leo], "não manda", |_, leo| said(leo, "Só quem ligou a rádio"));
+        until([&mut ana, &mut leo], "ainda não", |_, leo| said(leo, "ainda não toca para todos"));
         // Só para quem ligou: a barra aparece para ela, com o som.
         write(&mut ana, "!join");
         write(&mut ana, "!tocar never gonna give you up rick astley");
@@ -281,6 +281,27 @@ mod tests {
         });
         write(&mut ana, "!pausar");
         until([&mut ana, &mut leo], "voltar", |_, leo| leo.my_music().is_some());
+        // Leo pediu a que toca, e é a última: parar é com ele, e a rádio continua ligada.
+        write(&mut leo, "!pular");
+        until([&mut ana, &mut leo], "interromper", |ana, leo| {
+            said(leo, "Música interrompida.")
+                && ana.my_music().is_none()
+                && leo.my_music().is_none()
+        });
+        assert!(ana.station.is_some());
+        // Pausar não a traz de volta. Outra, pedida, toca na hora, e parar a de outra pessoa é por votos.
+        write(&mut ana, "!pausar");
+        until([&mut ana, &mut leo], "nada a retomar", |_, leo| said(leo, "Nada está tocando."));
+        write(&mut ana, "!tocar construção chico buarque");
+        until([&mut ana, &mut leo], "a de Ana", |_, leo| {
+            leo.my_music().is_some_and(|it| it.music.title.starts_with("Construção"))
+        });
+        write(&mut leo, "!parar");
+        until([&mut ana, &mut leo], "a votação", |_, leo| said(leo, "Parar esta música? 1 de 2"));
+        assert!(leo.my_music().is_some());
+        write(&mut ana, "!parar");
+        until([&mut ana, &mut leo], "a dona", |_, leo| leo.my_music().is_none());
+        assert!(ana.station.is_some());
         more(&mut ana, MoreMessage::StopMusic);
         until([&mut ana, &mut leo], "desligar", |ana, leo| {
             ana.station.is_none() && leo.room_radio.is_none() && said(leo, "Rádio desligada")

@@ -122,6 +122,8 @@ pub struct Circle {
     told: Option<String>,
     /// A sala em que outro dispositivo meu acaba de entrar.
     pub speaks: Option<String>,
+    /// A sala em que ele está agora.
+    pub elsewhere: Option<String>,
     pub is_unlinked: bool,
     has_changed: bool,
 }
@@ -139,6 +141,7 @@ impl Circle {
     /// Fica fora. As despedidas não seguram ninguém.
     pub fn close(&mut self) {
         self.desk = None;
+        self.elsewhere = None;
         self.told = None;
         for live in self.lives.values_mut() {
             Self::unlink(live);
@@ -266,7 +269,10 @@ impl Circle {
                 let rooms = self.lives.values().filter_map(|live| live.link.as_ref());
                 rooms.for_each(|(_, room)| room.set_presence(presence.clone()));
             }
-            FriendEvent::Speaks(room) => self.speaks = room,
+            FriendEvent::Speaks(room) => {
+                self.elsewhere.clone_from(&room);
+                self.speaks = room;
+            }
             FriendEvent::Note(page) => self.has_changed |= account.hear_note(page),
             FriendEvent::Unlinked(roster) => self.is_unlinked |= account.is_out(&roster),
             FriendEvent::Linked { key, link, room } => match self.lives.get_mut(&key) {

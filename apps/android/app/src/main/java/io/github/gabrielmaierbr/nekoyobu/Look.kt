@@ -159,6 +159,7 @@ enum class Kind(val edge: Color, val ink: Color) {
     Main(Dark.accent, Dark.accent),
     Danger(Dark.danger, Dark.danger),
     Hushed(Dark.hushed, Dark.hushed),
+    Open(Dark.success, Dark.success),
 }
 
 private fun Kind.back() =

@@ -726,13 +726,19 @@ mod tests {
                 !room.is_here && room.people.iter().any(|it| it.is_me)
             })
         });
-        tap(Tap::Sit { hub: 0, channel: voice });
+        tap(Tap::Sit { hub: 0, channel: voice, muted: false, deafened: false });
         until([&mut ana, &mut leo], "a voz no celular", |ana, _| {
             sees(&|it| it.stage == Place::InCall) && !is_calling(ana)
         });
-        // Sem saber da chamada no celular, entrar aqui perguntaria antes.
-        ana.computers.speaks = None;
-        ana.enter_voice(0, voice);
+        // Entrar aqui tira a voz de lá: pergunta antes.
+        ana.settings.interface.warn_direct = false;
+        until([&mut ana, &mut leo], "saber do celular", |ana, _| {
+            tap(Tap::Look);
+            ana.speaks_elsewhere()
+        });
+        let _ = ana.update(Message::Hub(HubMessage::JoinVoice(0, voice)));
+        assert!(!is_calling(&ana), "entrou sem perguntar");
+        let _ = ana.update(Message::Hub(HubMessage::Switch));
         assert!(is_calling(&ana));
         until([&mut ana, &mut leo], "a voz no computador", |ana, _| {
             sees(&|it| it.stage == Place::Home) && is_calling(ana)

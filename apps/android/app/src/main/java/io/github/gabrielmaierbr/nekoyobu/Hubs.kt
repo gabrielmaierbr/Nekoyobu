@@ -161,6 +161,12 @@ private fun Channel(room: Room, isOpen: Boolean, onPress: () -> Unit) = Column(
             Icon(icon, null, Modifier.size(19.dp), color)
             Words(room.name, Modifier.weight(1f), weight = FontWeight.SemiBold, size = 16, lines = 1)
             if (room.unread > 0) Unread(room.unread)
+            // Toca música ali agora.
+            room.player?.let {
+                Box(Modifier.border(BorderStroke(2.dp, Dark.success), RoundedCornerShape(11.dp))) {
+                    Portrait(it.name, 1, 28.dp, it.face)
+                }
+            }
         }
     }
     if (room.people.isNotEmpty()) {
