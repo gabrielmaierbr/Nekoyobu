@@ -273,6 +273,9 @@ impl App {
             self.trouble = Some(Trouble::Unlinked);
             return;
         }
+        if self.call.is_none() {
+            self.trouble = self.hubs.why_fell().or(self.trouble);
+        }
         let (Some(call), true) = (&mut self.call, self.hubs.is_seated()) else { return };
         let Some(me) = self.account.as_ref().map(Account::key) else { return };
         let (hushed, is_me) = self.hubs.hushed(me);
@@ -340,7 +343,7 @@ impl App {
         if let Some(end) = self.call.as_mut().and_then(Call::follow) {
             self.trouble = why(&end);
             self.call = None;
-            self.hubs.stand();
+            self.hubs.fall();
         }
         let Some(call) = &self.call else {
             return Shown { trouble: self.trouble, ..Shown::default() };

@@ -17,6 +17,8 @@ use crate::account::Account;
 
 /// Ligar e desligar o microfone várias vezes seguidas não vira uma mensagem a cada vez.
 const TELL_EVERY: Duration = Duration::from_millis(700);
+/// Quanto o motivo de uma chamada ter caído pode demorar a chegar pelo servidor.
+const LATE: Duration = Duration::from_secs(5);
 
 /// Em que pé está a ligação com um servidor.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -222,6 +224,8 @@ pub struct Hubs {
     seat: Option<Seat>,
     /// O que o servidor mandou, para a chamada saber.
     order: Option<Change>,
+    /// De que servidor era a chamada que acabou de cair.
+    fell: Option<(String, Instant)>,
     /// Com o app fora da tela, só fica o servidor da chamada.
     is_away: bool,
     /// A conta deixou de valer neste celular.
@@ -308,7 +312,9 @@ impl Hubs {
         client.refresh(&mut hub.state);
         let events: Vec<_> = std::iter::from_fn(|| client.poll()).collect();
         for event in events {
-            let is_mine = self.seat.as_ref().is_some_and(|seat| seat.address == hub.address);
+            let fell = self.fell.as_ref().filter(|(_, at)| at.elapsed() < LATE);
+            let place = self.seat.as_ref().map(|it| &it.address).or(fell.map(|(place, _)| place));
+            let is_mine = place == Some(&hub.address);
             match event {
                 Event::Trouble(trouble) => {
                     hub.trouble = Some(match trouble {
@@ -404,7 +410,7 @@ impl Hubs {
     /// Senta em um canal. Quem chama abre a chamada, já fora da anterior.
     pub fn sit(&mut self, index: usize, channel: i64, network: &Network) -> Option<Entry> {
         self.stand();
-        self.order = None;
+        (self.order, self.fell) = (None, None);
         let hub = self.all.get_mut(index).filter(|hub| hub.state.phase == Phase::Open)?;
         hub.trouble = None;
         let voice = hub.voice(channel).filter(|voice| voice.locked != Some(true))?.clone();
@@ -446,6 +452,20 @@ impl Hubs {
             hub.ask(Ask::Voice { channel: None, ticket, doing: Doing::default() });
         }
         self.seat = None;
+    }
+
+    /// A chamada acabou sem eu pedir: o servidor ainda pode dizer por quê.
+    pub fn fall(&mut self) {
+        self.fell = self.seat.as_ref().map(|seat| (seat.address.clone(), Instant::now()));
+        self.stand();
+    }
+
+    /// Por que a chamada que caiu acabou, se o servidor já disse.
+    pub fn why_fell(&mut self) -> Option<Trouble> {
+        self.fell.as_ref()?;
+        let Some(Change::Over(why)) = self.order.take() else { return None };
+        self.fell = None;
+        why
     }
 
     /// Mantém a chamada em dia com o servidor. `shown` é a senha que ela usa, se fui eu que a abri.

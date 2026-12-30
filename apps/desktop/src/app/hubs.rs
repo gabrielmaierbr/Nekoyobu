@@ -2513,9 +2513,11 @@ mod tests {
         press(&mut leo, HubMessage::Enter);
         until([&mut ana, &mut leo], "Leo no computador", |_, leo| {
             tap(Tap::Look);
-            leo.hubs.lives[0].state.phase == Phase::Open
+            let state = &leo.hubs.lives[0].state;
+            state.phase == Phase::Open && !state.voices.is_empty() && state.members.len() == 2
         });
         leo.enter_voice(0, voice);
+        assert!(matches!(leo.stage, crate::app::Stage::Call(_)));
         until([&mut ana, &mut leo], "sair do celular", |_, _| {
             sees(&|it| it.stage == Place::Home && it.trouble == Some(Trouble::Elsewhere))
         });
