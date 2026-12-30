@@ -83,6 +83,9 @@ jobs:
         run: tools/android-emulator.sh $LEVEL
       - name: Abre
         run: tools/android-open.sh
+      # Quem assina é o dono do projeto, no computador dele, com a ferramenta que o Google fez para isso.
+      - run: mkdir -p assina && cp "$(ls -d "$ANDROID_HOME"/build-tools/*/lib/apksigner.jar | sort -V | tail -1)" assina/
+        if: always()
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
@@ -90,4 +93,5 @@ jobs:
           path: |
             apps/android/app/build/outputs/apk/release/*.apk
             fotos
+            assina
           retention-days: 7

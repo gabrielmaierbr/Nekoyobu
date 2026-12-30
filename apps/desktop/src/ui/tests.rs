@@ -3426,8 +3426,10 @@ fn a_profile_leaves_and_arrives_by_the_buttons() {
         // Vincular pede um nome antes. Só o principal vincula, copia a conta e desvincula.
         let sent = press(&Carry::Idle, false, t.prefs.link);
         assert!(matches!(sent[..], [Message::Carry(CarryMessage::Link)]), "{sent:?}");
-        assert!(press(&naming(" "), false, s.link).is_empty());
-        let sent = press(&naming("Notebook"), false, s.link);
+        assert!(press(&naming(" "), false, s.link_show).is_empty());
+        let sent = press(&naming("Notebook"), false, s.link_show);
+        assert!(matches!(sent[..], [Message::Carry(CarryMessage::Show)]), "{sent:?}");
+        let sent = press(&naming("Notebook"), false, s.link_file);
         assert!(matches!(sent[..], [Message::Carry(CarryMessage::Make)]), "{sent:?}");
         for is_main in [true, false] {
             let computers = computers(is_main);
