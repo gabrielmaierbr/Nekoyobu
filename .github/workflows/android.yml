@@ -54,7 +54,8 @@ jobs:
       - name: Liga o celular
         run: tools/android-emulator.sh $LEVEL
       - name: Provas
-        env:
-          CARGO_TARGET_X86_64_LINUX_ANDROID_RUNNER: ${{ github.workspace }}/tools/android-run.sh
-        # Medem tempo: um por vez.
-        run: cargo ndk -t x86_64 -P $LEVEL test --release --locked --no-fail-fast --lib --bins --tests $BASE -- --test-threads 1
+        # Medem tempo: um por vez. O cargo-ndk tem o próprio jeito de rodar, sem pasta pessoal: `--config` vale mais.
+        run: >-
+          cargo ndk -t x86_64 -P $LEVEL test --release --locked --no-fail-fast --lib --bins --tests
+          --config "target.x86_64-linux-android.runner='$GITHUB_WORKSPACE/tools/android-run.sh'"
+          $BASE -- --test-threads 1

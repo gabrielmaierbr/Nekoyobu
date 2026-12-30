@@ -94,7 +94,7 @@ mod system {
             // Só o dono lê.
             let mut file = options.write(true).create_new(true).mode(0o600).open(&draft).ok()?;
             let written = file.write_all(&bytes).and_then(|()| file.sync_all());
-            // O Android não deixa um arquivo ter dois nomes. Lá só há uma cópia do programa.
+            // Onde o sistema não deixa um arquivo ter dois nomes, como para os apps do Android.
             let is_taken = |it: &std::io::Error| it.kind() == std::io::ErrorKind::AlreadyExists;
             if fs::hard_link(&draft, &place).is_err_and(|it| !is_taken(&it)) && !place.exists() {
                 let _ = fs::rename(&draft, &place);
