@@ -36,7 +36,7 @@
     <string name="has_computer">Já uso no computador</string>
     <string name="with_invite">Entrar com um convite</string>
     <string name="bring">Trazer o perfil</string>
-    <string name="bring_text">No computador, abra Perfis e dispositivos, Vincular dispositivo, Mostrar QR.</string>
+    <string name="bring_text">No computador, abra Meu perfil, Vincular, Mostrar QR.</string>
     <string name="bring_code">Ou digite o código</string>
     <string name="bringing">Trazendo o perfil…</string>
     <string name="no_camera">Sem câmera</string>

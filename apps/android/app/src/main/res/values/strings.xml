@@ -36,7 +36,7 @@
     <string name="has_computer">I use it on my computer</string>
     <string name="with_invite">Join with an invite</string>
     <string name="bring">Bring your profile</string>
-    <string name="bring_text">On your computer, open Profiles and devices, Link device, Show QR.</string>
+    <string name="bring_text">On your computer, open My profile, Link, Show QR.</string>
     <string name="bring_code">Or type the code</string>
     <string name="bringing">Bringing your profile…</string>
     <string name="no_camera">No camera</string>
