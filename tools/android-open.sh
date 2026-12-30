@@ -22,6 +22,13 @@ alive() {
 # Onde está o centro do que tem este texto, ou este nome para o leitor de tela.
 tap() {
     "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
+    # O simulado, sobrecarregado, trava a barra dele e cobre o app com esta pergunta.
+    if [ "$1" != Wait ] && "$adb" shell cat /sdcard/tela.xml | grep -q "System UI isn.t responding"; then
+        echo "o simulado travou a barra: espero"
+        (tap Wait)
+        sleep 8
+        "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
+    fi
     place=$("$adb" shell cat /sdcard/tela.xml | tr '>' '\n' | grep -E "(text|content-desc)=\"$1\"" | tail -1 |
         sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/')
     [ -n "$place" ] || { echo "não achei: $1"; photo nao-achei; "$adb" logcat -d | grep -i neko | tail -40; exit 1; }
