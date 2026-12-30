@@ -102,6 +102,14 @@ pub use linux_tray::Tray;
 pub use mac_tray::Tray;
 #[cfg(windows)]
 pub use tray::Tray;
+#[cfg(target_os = "linux")]
+mod linux_notice;
+#[cfg(target_os = "macos")]
+mod mac_notice;
+#[cfg(target_os = "linux")]
+pub use linux_notice::notify_system;
+#[cfg(target_os = "macos")]
+pub use mac_notice::notify_system;
 
 /// Um instante no relógio da pessoa.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,7 +175,7 @@ fn is_web(link: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayEvent {
     Open,
-    /// O último aviso do sistema. Só no Windows.
+    /// O último aviso do sistema.
     Notice,
     /// O menu, com o mouse neste ponto da tela. Só no Windows, onde quem o desenha é o programa.
     Menu(i32, i32),

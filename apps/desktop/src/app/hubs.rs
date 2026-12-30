@@ -954,6 +954,14 @@ impl App {
                 let server = shorten(&live.state.server, 28);
                 let words = place
                     .map(|place| format!("{} · {server}", words(&shorten(&said.name, 20), &place)));
+                if let Some(title) = &words {
+                    let files = said.post.files.iter().map(|file| file.name.as_str());
+                    let text = match said.text() {
+                        "" => files.collect::<Vec<_>>().join(", "),
+                        text => text.to_owned(),
+                    };
+                    self.notify_system(title, &text, Lead::Hub(key, Some(channel)));
+                }
                 self.is_calling |= !self.focused;
                 self.shine(glow::Place::Hub(key, Some(channel)));
                 self.play(if calls_me { Cue::MessagePrivate } else { Cue::MessageGroup });
@@ -2547,7 +2555,14 @@ mod tests {
         until([&mut ana, &mut leo], "por ler", |_, _| sees(&|it| it.hubs[0].unread == 1));
         // Com o app fechado, os avisos continuam a chegar. Lida, a mensagem sai deles.
         tap(Tap::Away { on: true, listens: true });
+        // No computador dele, em segundo plano, o sistema avisa da menção, e só dela.
+        leo.focused = false;
+        assert!(leo.noticed.is_none());
         say(&mut ana, "@Leo vem");
+        until([&mut ana, &mut leo], "o aviso do sistema", |_, leo| leo.noticed.is_some());
+        let (title, words, _) = leo.noticed.take().unwrap();
+        assert!(title.starts_with("Ana") && title.contains("geral"), "{title}");
+        assert_eq!(words, "@Leo vem");
         until([&mut ana, &mut leo], "a menção", |_, _| {
             sees(&|it| it.alerts.iter().any(|it| it.count == 2))
         });

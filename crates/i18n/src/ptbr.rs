@@ -375,6 +375,8 @@ pub(crate) static TEXTS: Texts = Texts {
         testing: "Testando…",
         play_sounds: "Tocar avisos sonoros",
         play_sounds_hint: "Só você ouve os avisos. Eles não entram na sua voz.",
+        system_notices: "Avisos do sistema",
+        system_notices_hint: "Mensagens privadas e menções, com o programa em segundo plano.",
         volume: "Volume dos avisos",
         listen: "Ouvir",
         theme: "Tema de cores",

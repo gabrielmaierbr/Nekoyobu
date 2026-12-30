@@ -318,6 +318,7 @@ pub struct Preferences<'a> {
     pub previews: bool,
     /// Nos canais de voz da tela inicial, só quem é amigo.
     pub only_friends: bool,
+    pub system_notices: bool,
     /// O meu ID, e se acabou de ser copiado.
     pub code: Option<&'a str>,
     pub code_copied: Option<std::time::Instant>,
@@ -897,6 +898,9 @@ impl<'a> Preferences<'a> {
             });
         let board = column![board, caption(p.board_hint)].spacing(8);
         let alerts = column![head(Icon::Sound, p.alerts), switch, volume];
+        let (on, hint) = (self.system_notices, t.system_notices_hint);
+        let system = option(t.system_notices, hint, on, Message::SystemNotices);
+        let alerts = alerts.push(super::shell::line()).push(system);
         let alerts = alerts.push(super::shell::line()).push(board).spacing(16);
         let all = cues(self.t);
         let is_seeking = !self.seeking.cue.trim().is_empty();

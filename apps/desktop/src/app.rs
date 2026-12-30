@@ -413,6 +413,7 @@ pub enum Message {
     Dress(DressMessage),
     SystemTheme(Mode),
     SoundsEnabled(bool),
+    SystemNotices(bool),
     SoundsVolume(u8),
     TryCue(Cue),
     OwnSound(OwnSound),
@@ -744,7 +745,7 @@ pub struct App {
     focused: bool,
     /// Chegou mensagem com outro programa na frente.
     is_calling: bool,
-    /// O último aviso do Windows, e aonde ele leva.
+    /// O último aviso do sistema, e aonde ele leva.
     noticed: Option<(String, String, alerts::Lead)>,
     /// Escolhendo as teclas desta ação. O sinal cancela a espera.
     recording: Option<(Action, Arc<AtomicBool>)>,
@@ -1882,6 +1883,10 @@ impl App {
             }
             Message::Dress(message) => return self.change_look(message),
             Message::SystemTheme(mode) => self.system_dark = mode != Mode::Light,
+            Message::SystemNotices(on) => {
+                self.settings.interface.system_notices = on;
+                self.persist();
+            }
             Message::SoundsEnabled(on) => {
                 self.settings.sounds.enabled = on;
                 self.persist();
@@ -3404,7 +3409,7 @@ impl App {
             None => private.then_some(Lead::Call),
         };
         if let Some(lead) = lead.filter(|_| !is_quiet) {
-            self.notify_private(&name, sent.as_deref().unwrap_or(&text), lead);
+            self.notify_system(&name, sent.as_deref().unwrap_or(&text), lead);
         }
         if !self.is_chat_open() {
             let words = sent.as_deref().unwrap_or(&text);
@@ -5403,6 +5408,7 @@ impl App {
                 in_call: matches!(self.stage, Stage::Call(_)),
                 previews: self.settings.interface.link_previews,
                 only_friends: self.settings.interface.only_friends,
+                system_notices: self.settings.interface.system_notices,
                 starts: self.starts,
                 code: self.code.as_deref().map(nekoyobu_network::shown_code),
                 code_copied: self.circle.copied,

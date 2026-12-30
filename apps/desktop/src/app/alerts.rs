@@ -266,17 +266,18 @@ impl App {
     }
 
     /// Leva ao lugar de que o aviso falava.
-    /// Uma mensagem só para mim, com outro programa na frente: também avisa fora da janela. Na tela, ou
-    /// ocupado, não.
-    pub(super) fn notify_private(&mut self, name: &str, words: &str, lead: Lead) {
-        if self.focused || self.is_busy() {
+    /// Uma mensagem só para mim, ou que me marca, com outro programa na frente: também avisa pelo sistema.
+    /// Na tela, ocupado, ou para quem quer só os sons, não.
+    pub(super) fn notify_system(&mut self, name: &str, words: &str, lead: Lead) {
+        if self.focused || self.is_busy() || !self.settings.interface.system_notices {
             return;
         }
         let name = if name.is_empty() { "Nekoyobu" } else { name };
         let words = crate::marks::plain(words).split_whitespace().collect::<Vec<_>>().join(" ");
-        let (title, text) = (shorten(name, 40), shorten(&words, 120));
-        if let Some(tray) = &self.tray {
-            tray.notify_message(&title, &text);
+        let (title, text) = (shorten(name, 60), shorten(&words, 120));
+        // As provas não enchem a tela de ninguém.
+        if !cfg!(test) {
+            crate::tray::notify(self.tray.as_ref(), &title, &text);
         }
         self.noticed = Some((title, text, lead));
     }

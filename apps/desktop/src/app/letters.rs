@@ -178,7 +178,7 @@ impl App {
                 app.talk.chat.announce(name, &text);
             }
             if !app.is_quiet(key) {
-                app.notify_private(&who_wrote, &text, super::alerts::Lead::Friend(key));
+                app.notify_system(&who_wrote, &text, super::alerts::Lead::Friend(key));
                 app.is_calling |= !app.focused;
                 app.shine(crate::ui::glow::Place::Friend(key));
                 app.play(Cue::MessagePrivate);

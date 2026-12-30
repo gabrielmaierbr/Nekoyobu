@@ -77,8 +77,6 @@ impl Tray {
 
     /// Cada ambiente mostra avisos do seu jeito. Aqui, o ícone já basta.
     pub const fn notify(&self, _: &str, _: &str) {}
-
-    pub const fn notify_message(&self, _: &str, _: &str) {}
 }
 
 impl Drop for Tray {

@@ -373,6 +373,8 @@ pub(crate) static TEXTS: Texts = Texts {
         testing: "Testing…",
         play_sounds: "Play sound alerts",
         play_sounds_hint: "Only you hear the alerts. They never go into your voice.",
+        system_notices: "System notifications",
+        system_notices_hint: "Private messages and mentions, with the app in the background.",
         volume: "Alert volume",
         listen: "Play",
         theme: "Color theme",

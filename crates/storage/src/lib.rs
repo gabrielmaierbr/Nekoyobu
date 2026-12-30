@@ -54,6 +54,8 @@ pub struct Interface {
     pub close_to_tray: bool,
     /// A pessoa já sabe que ele fica lá.
     pub knows_tray: bool,
+    /// Mensagens privadas e menções também avisam pelo sistema, com o programa em segundo plano.
+    pub system_notices: bool,
     /// A sala que eu crio fica guardada, e os outros também podem abri-la.
     pub keep_rooms: bool,
     pub guests_reopen: bool,
@@ -160,6 +162,7 @@ impl Default for Interface {
             auto_update: true,
             download_folder: None,
             close_to_tray: true,
+            system_notices: true,
             knows_tray: false,
             keep_rooms: true,
             guests_reopen: false,
@@ -1440,6 +1443,7 @@ mod tests {
                 auto_update: false,
                 download_folder: Some("D:\\Coisas “X”".into()),
                 close_to_tray: false,
+                system_notices: false,
                 knows_tray: true,
                 keep_rooms: false,
                 guests_reopen: true,

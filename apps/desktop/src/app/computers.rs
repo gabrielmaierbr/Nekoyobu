@@ -528,6 +528,11 @@ mod tests {
         });
         assert!(ana.noticed.is_none());
         ana.focused = false;
+        // Quem quer só os sons não recebe nada do sistema.
+        let _ = ana.update(Message::SystemNotices(false));
+        ana.notify_system("Leo", "não", crate::app::alerts::Lead::Friend(l));
+        assert!(ana.noticed.is_none());
+        let _ = ana.update(Message::SystemNotices(true));
         write(&mut leo, a, "sem **ver**");
         until([&mut ana, &mut leo], "o aviso do Windows", |ana, _| ana.noticed.is_some());
         let (title, text, _) = ana.noticed.clone().unwrap();

@@ -3638,6 +3638,7 @@ fn preferences<'a>(
 ) -> Preferences<'a> {
     Preferences {
         home: home(t),
+        system_notices: true,
         servers: &[],
         hubs: no_hubs(),
         pin_form: None,

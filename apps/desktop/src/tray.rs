@@ -36,6 +36,17 @@ pub async fn next() -> TrayEvent {
     }
 }
 
+/// Um aviso do sistema, fora da janela. No Windows, ele sai do ícone.
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub fn notify(tray: Option<&Tray>, title: &str, text: &str) {
+    #[cfg(windows)]
+    if let Some(tray) = tray {
+        tray.notify_message(title, text);
+    }
+    #[cfg(not(windows))]
+    nekoyobu_window::notify_system(title, text, send);
+}
+
 pub fn open(t: &Texts) -> Option<Tray> {
     Tray::open(menu(t, None, false, false), send)
 }

@@ -59,6 +59,7 @@ jobs:
         run: |
           dbus-run-session -- cargo test --locked -p nekoyobu-window desktop_is_asked -- --ignored --nocapture
           dbus-run-session -- cargo test --locked -p nekoyobu-window a_player_on_linux -- --ignored --nocapture
+          dbus-run-session -- cargo test --locked -p nekoyobu-window a_notice_on_linux -- --ignored --nocapture
       - name: Testes de som
         if: success() || failure()
         run: cargo test --locked -p nekoyobu-audio -- --ignored --nocapture --test-threads 1

@@ -408,6 +408,8 @@ pub struct SettingsTexts {
     pub testing: &'static str,
     pub play_sounds: &'static str,
     pub play_sounds_hint: &'static str,
+    pub system_notices: &'static str,
+    pub system_notices_hint: &'static str,
     pub volume: &'static str,
     pub listen: &'static str,
     pub theme: &'static str,
