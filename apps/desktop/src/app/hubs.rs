@@ -2632,7 +2632,14 @@ mod tests {
         assert!(leo.settings.people.is_empty(), "nunca se falaram");
         assert_eq!(offers(&leo, ana_key), Some((ana_key, true)));
         assert_eq!(offers(&leo, leo_key), None, "não em si");
+        // Antes, diz que os dois passam a ver o IP um do outro. Desistir deixa como estava.
         let _ = leo.update(Message::Checked(ana_key, true));
+        assert_eq!(leo.caution.as_ref().and_then(|it| it.trusts.as_deref()), Some("Ana"));
+        let _ = leo.update(Message::Caution(false));
+        assert_eq!(offers(&leo, ana_key), Some((ana_key, true)));
+        let _ = leo.update(Message::Checked(ana_key, true));
+        let _ = leo.update(Message::Caution(true));
+        assert!(leo.caution.is_none());
         assert_eq!(offers(&leo, ana_key), Some((ana_key, false)));
         assert_eq!(leo.settings.people[0].name, "Ana");
         drop((ana, leo, server));
@@ -3751,8 +3758,10 @@ mod tests {
         until([&mut ana, &mut leo], "pelo servidor outra vez", |ana, leo| {
             both(ana, leo) == [Some(Path::Relayed); 2]
         });
-        let _ = ana.update(Message::Checked(keys[1], true));
-        let _ = leo.update(Message::Checked(keys[0], true));
+        for (app, key) in [(&mut ana, keys[1]), (&mut leo, keys[0])] {
+            let _ = app.update(Message::Checked(key, true));
+            let _ = app.update(Message::Caution(true));
+        }
         until([&mut ana, &mut leo], "direto na mesma chamada", |ana, leo| {
             both(ana, leo).iter().all(|it| it.is_some_and(|path| path != Path::Relayed))
         });

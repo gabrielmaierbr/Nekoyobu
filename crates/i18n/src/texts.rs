@@ -274,6 +274,9 @@ pub struct RoomTexts {
     pub direct_advice: &'static str,
     pub direct_never: &'static str,
     pub direct_go: &'static str,
+    pub trust_title: fn(&str) -> String,
+    pub trust_text: &'static str,
+    pub trust_go: &'static str,
 }
 
 /// Por que a chamada acabou.

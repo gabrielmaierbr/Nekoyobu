@@ -24,6 +24,8 @@ android {
         targetSdk = 36
         versionCode = release[0] * 1_000_000 + release[1] * 1_000 + release[2]
         versionName = release.joinToString(".")
+        // O app de teste mostra o que o sensor do ouvido conta: `gradle -Ptrial=true`.
+        buildConfigField("boolean", "TRIAL", (findProperty("trial") == "true").toString())
     }
 
     // Um app para cada tipo de aparelho: o dos celulares, e o do simulado, que é só para as provas.
@@ -46,6 +48,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     sourceSets["main"].apply {

@@ -30,8 +30,7 @@ class CallService : Service() {
     private lateinit var awake: PowerManager.WakeLock
     private lateinit var focus: AudioFocusRequest
 
-    /** Apaga a tela com o celular no ouvido, como em uma ligação. Nem todo aparelho sabe fazer isso. */
-    private var ear: PowerManager.WakeLock? = null
+    private var ear: Ear? = null
     private var hadHeadset = false
     private val sound by lazy { getSystemService(AudioManager::class.java) }
 
@@ -66,10 +65,7 @@ class CallService : Service() {
         awake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nekoyobu:chamada")
         // O prazo é só para o caso de algo aqui falhar: a chamada o renova.
         awake.setReferenceCounted(false)
-        if (power.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
-            ear = power.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "nekoyobu:ouvido")
-                .apply { setReferenceCounted(false) }
-        }
+        ear = Ear(this)
         val voice = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -102,7 +98,7 @@ class CallService : Service() {
         if (isOn) {
             isOn = false
             if (awake.isHeld) awake.release()
-            letGoOfEar()
+            ear?.letGo()
             quiet(sound)
             sound.mode = AudioManager.MODE_NORMAL
             sound.abandonAudioFocusRequest(focus)
@@ -123,12 +119,23 @@ class CallService : Service() {
         if (isForgotten || hasHeadset != hadHeadset || isAstray(sound)) loud(this, isLoud)
         hadHeadset = hasHeadset
         // Quem decide é a escolha no botão: o que o aparelho diz sobre a saída nem sempre é verdade.
-        if (!isLoud && !hasHeadset) ear?.acquire(AWAKE) else letGoOfEar()
+        if (!isLoud && !isHeadsetOn(sound, hasHeadset)) ear?.hold(AWAKE) else ear?.letGo()
+        trace(hasHeadset)
     }
 
-    /** A tela só volta a acender quando o celular sai do ouvido. */
-    private fun letGoOfEar() {
-        ear?.let { if (it.isHeld) it.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY) }
+    private var traced = ""
+
+    /** Só no app de teste: por onde o Android diz que o som sai, quando isso muda. */
+    private fun trace(hasHeadset: Boolean) {
+        if (!BuildConfig.TRIAL) return
+        val out = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            "${sound.communicationDevice?.type} de ${sound.availableCommunicationDevices.map { it.type }}"
+        } else {
+            "?"
+        }
+        val now = "botão $isLoud, fone $hasHeadset, saída $out, modo ${sound.mode}"
+        if (now != traced) Ear.note(now)
+        traced = now
     }
 
     private fun show(shown: Shown) {
@@ -189,6 +196,14 @@ class CallService : Service() {
 
         private fun hasHeadset(sound: AudioManager) =
             sound.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in HEADSETS }
+
+        /** Um relógio também se apresenta como fone. O que vale é o som sair por ele. */
+        private fun isHeadsetOn(sound: AudioManager, hasHeadset: Boolean) =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                sound.communicationDevice?.type in HEADSETS
+            } else {
+                hasHeadset
+            }
 
         private var chosenAt = 0L
 

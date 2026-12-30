@@ -83,7 +83,7 @@ jobs:
       - name: Compila o Rust
         run: cargo ndk -t arm64-v8a -t x86_64 -P $LEVEL -o target/android/jniLibs build --release --locked -p nekoyobu-mobile
       - name: Monta o app
-        run: gradle -p apps/android --no-daemon assembleRelease
+        run: gradle -p apps/android --no-daemon assembleRelease -Ptrial=${{ github.ref_name == 'android' }}
       - name: Uma sala para ele entrar
         run: cargo build --release --locked -p nekoyobu-network --example sala
       - name: Liga o celular

@@ -247,6 +247,9 @@ pub(crate) static TEXTS: Texts = Texts {
         direct_advice: "Entre só com pessoas em quem você confia.",
         direct_never: "Não mostrar novamente",
         direct_go: "Entrar mesmo assim",
+        trust_title: |a0| format!("Confiar em {a0}?"),
+        trust_text: "Se vocês dois confiarem um no outro, a conexão entre vocês é direta (P2P), e cada um pode ver o endereço IP do outro.",
+        trust_go: "Confiar",
     },
     end: EndTexts {
         closed: "O anfitrião encerrou a sala.",

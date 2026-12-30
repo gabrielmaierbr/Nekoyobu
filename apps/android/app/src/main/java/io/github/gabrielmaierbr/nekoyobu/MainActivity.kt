@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -49,12 +50,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -94,7 +98,29 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize().background(Dark.background).systemBarsPadding()) {
                     if (shown.isHome) Home() else InCall(shown)
                 }
+                val isDark = !shown.isHome && Ear.isNear
+                LaunchedEffect(isDark) { darken(isDark) }
+                if (isDark) {
+                    // Por cima de tudo, e fica com os toques do rosto.
+                    Box(
+                        Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                            }
+                        },
+                    )
+                }
             }
+        }
+    }
+
+    private fun darken(on: Boolean) {
+        window.attributes = window.attributes.apply {
+            screenBrightness = if (on) 0f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
+        WindowCompat.getInsetsController(window, window.decorView).run {
+            val bars = WindowInsetsCompat.Type.systemBars()
+            if (on) hide(bars) else show(bars)
         }
     }
 
@@ -222,6 +248,11 @@ class MainActivity : ComponentActivity() {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 itemsIndexed(call.people) { index, face -> Tile(face, index) }
+            }
+            if (BuildConfig.TRIAL) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                    Ear.story.forEach { Words(it, size = 11, color = Dark.muted) }
+                }
             }
             Line()
             Row(

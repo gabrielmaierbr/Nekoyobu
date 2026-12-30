@@ -253,6 +253,20 @@ pub fn direct<'a>(t: &'a Texts, never: bool, frost: Option<&'a Handle>) -> Eleme
     dialog::over(frost, container(card).width(480), Some(Message::Caution(false)))
 }
 
+/// Antes de confiar em alguém: os dois passam a se ligar direto.
+pub fn trust<'a>(t: &'a Texts, name: &str, frost: Option<&'a Handle>) -> Element<'a, Message> {
+    let r = &t.room;
+    let ask = text((r.trust_title)(&super::widgets::shorten(name, 26))).size(18).font(fonts::BOLD);
+    let head = row![dialog::badge(Icon::Globe, 36.0), ask];
+    let buttons = footer(
+        action(t.actions.cancel, Kind::Secondary, theme::MEDIUM).on_press(Message::Caution(false)),
+        action(r.trust_go, Kind::Primary, theme::MEDIUM).on_press(Message::Caution(true)),
+    );
+    let content = column![head.spacing(12).align_y(Center), quiet(r.trust_text), buttons];
+    let card = card(content.spacing(16)).width(Fill);
+    dialog::over(frost, container(card).width(480), Some(Message::Caution(false)))
+}
+
 /// Todas as conversas salvas.
 pub fn all_calls<'a>(
     t: &'a Texts,

@@ -1714,6 +1714,7 @@ impl App {
                 self.with_room(|room| room.set_approval(on));
                 self.persist();
             }
+            Message::Checked(key, true) if self.cautions_trust(key) => {}
             Message::Checked(key, on) => {
                 let name = self.known_name(key).unwrap_or_default();
                 set_checked(&mut self.settings.people, (key, &name), on, now());
@@ -5247,7 +5248,10 @@ impl App {
         {
             Some(crate::ui::friends::request(self.t(), wants, frost))
         } else if let Some(caution) = &self.caution {
-            Some(safety::direct(self.t(), caution.never, frost))
+            Some(match &caution.trusts {
+                Some(name) => safety::trust(self.t(), name, frost),
+                None => safety::direct(self.t(), caution.never, frost),
+            })
         } else if self.asks_cache {
             Some(crate::ui::preferences::clearing(self.t(), frost))
         } else if let Some(naming) = &self.circle.naming {

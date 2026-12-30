@@ -1,6 +1,8 @@
-//! O que se diz antes de entrar em uma ligação direta: quem está nela pode ver o IP.
+//! O que se diz antes de uma ligação direta, e antes de confiar em alguém: a outra pessoa pode ver o IP.
 
 use iced::Task;
+
+use nekoyobu_network::PublicKey;
 
 use super::{App, Goal, Message, Stage};
 
@@ -9,6 +11,8 @@ pub struct Caution {
     again: Box<Message>,
     /// Não avisar mais.
     pub never: bool,
+    /// Em quem se vai confiar. `None` é uma ligação que vai começar.
+    pub trusts: Option<String>,
 }
 
 impl App {
@@ -16,9 +20,19 @@ impl App {
     pub(super) fn cautions(&mut self, is_direct: bool, again: Message) -> bool {
         let is_needed = is_direct && self.settings.interface.warn_direct && !self.is_warned;
         if is_needed {
-            self.caution = Some(Caution { again: Box::new(again), never: false });
+            self.caution = Some(Caution { again: Box::new(again), never: false, trusts: None });
         }
         is_needed
+    }
+
+    /// Confiando um no outro, os dois passam a se ligar direto. Diz isso todas as vezes.
+    pub(super) fn cautions_trust(&mut self, key: PublicKey) -> bool {
+        if !self.is_warned {
+            let name = self.known_name(key).unwrap_or_default();
+            let again = Box::new(Message::Checked(key, true));
+            self.caution = Some(Caution { again, never: false, trusts: Some(name) });
+        }
+        !self.is_warned
     }
 
     /// Nesta sala os computadores se ligam um ao outro. Em uma aberta pela VPS de alguém, não.
@@ -57,7 +71,11 @@ impl App {
         let Some(caution) = self.caution.take() else { return Task::none() };
         if !yes {
             // Quem pula a tela de antes não a pediu.
-            if self.settings.interface.skip_lobby && matches!(self.stage, Stage::Lobby(_)) {
+            let is_call = caution.trusts.is_none();
+            if is_call
+                && self.settings.interface.skip_lobby
+                && matches!(self.stage, Stage::Lobby(_))
+            {
                 self.stage = Stage::Home;
             }
             return Task::none();
