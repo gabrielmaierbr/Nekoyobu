@@ -498,7 +498,9 @@ pub(crate) static TEXTS: Texts = Texts {
     over: OverlayTexts {
         tab: "Overlay",
         games: "Juegos",
-        on: "Mostrar quién habla",
+        on: "Mostrar quién está en la llamada",
+        everyone: "Mostrar a todos",
+        everyone_hint: "Apagados, y se encienden al hablar. Desactivado, solo aparece quien habla.",
         on_hint: "Funciona en ventana o en pantalla completa sin bordes.",
         place: "Posición",
         opacity: "Opacidad",
@@ -756,10 +758,6 @@ pub(crate) static TEXTS: Texts = Texts {
         erased: "Conversación borrada.",
         erase_failed: "No se pudo borrar todo. Inténtalo de nuevo.",
         talk_empty: "Ningún mensaje todavía.",
-        talk_offline: |a0| {
-            format!("{a0} no está en línea. El mensaje llegará cuando los dos estén en línea.")
-        },
-        talk_asked: |a0| format!("El mensaje llegará cuando {a0} acepte tu solicitud."),
         talk_stranger: |a0| {
             format!("Al enviar, también le mandas a {a0} una solicitud de amistad.")
         },
@@ -798,14 +796,6 @@ pub(crate) static TEXTS: Texts = Texts {
         accept_short: "Aceptar solicitud",
         shared: "Servidores en común",
         expand: "Ver perfil",
-        talk_left: |a0| format!("{a0} no está en línea y recibirá el mensaje al volver."),
-        talk_reach: |a0| {
-            format!(
-                "{a0} recibe el mensaje aunque no esté entre tus amigos, y también una solicitud de amistad."
-            )
-        },
-        talk_sent: |a0| format!("{a0} recibe tus mensajes aunque no haya aceptado la solicitud."),
-        talk_back: |a0| format!("{a0} recibe tu respuesta aunque no sean amigos."),
     },
     hub: HubTexts {
         title: "Servidores",

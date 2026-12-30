@@ -83,6 +83,8 @@ pub struct Interface {
     pub overlay: bool,
     /// E também sem jogo nenhum, por cima de qualquer programa.
     pub overlay_always: bool,
+    /// Todos ficam à vista, apagados, e acendem ao falar. Sem isto, só aparece quem fala.
+    pub overlay_everyone: bool,
     pub overlay_corner: String,
     pub overlay_opacity: u8,
     /// Quantos segundos um desenho fica na minha tela. Com zero, até eu apagar.
@@ -178,6 +180,7 @@ impl Default for Interface {
             mood_until: None,
             overlay: false,
             overlay_always: false,
+            overlay_everyone: true,
             overlay_corner: "cima-esquerda".into(),
             overlay_opacity: 70,
             drawing_stays: 3,
@@ -1458,6 +1461,7 @@ mod tests {
                 mood_until: Some(1_800_000_000),
                 overlay: true,
                 overlay_always: true,
+                overlay_everyone: false,
                 overlay_corner: "baixo-direita".into(),
                 overlay_opacity: 45,
                 drawing_stays: 30,

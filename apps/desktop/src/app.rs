@@ -3409,7 +3409,8 @@ impl App {
             None => private.then_some(Lead::Call),
         };
         if let Some(lead) = lead.filter(|_| !is_quiet) {
-            self.notify_system(&name, sent.as_deref().unwrap_or(&text), lead);
+            let photo = self.portraits.file(Some(from), identity);
+            self.notify_system(&name, sent.as_deref().unwrap_or(&text), lead, photo);
         }
         if !self.is_chat_open() {
             let words = sent.as_deref().unwrap_or(&text);
@@ -5399,7 +5400,7 @@ impl App {
                 overlay: self.settings.interface.overlay.then(|| {
                     let it = &self.settings.interface;
                     let corner = nekoyobu_window::Corner::from_code(&it.overlay_corner);
-                    (corner, it.overlay_opacity, it.overlay_always)
+                    (corner, it.overlay_opacity, it.overlay_always, it.overlay_everyone)
                 }),
                 cards: &self.cards,
                 tallest: self.tallest,

@@ -530,7 +530,7 @@ mod tests {
         ana.focused = false;
         // Quem quer só os sons não recebe nada do sistema.
         let _ = ana.update(Message::SystemNotices(false));
-        ana.notify_system("Leo", "não", crate::app::alerts::Lead::Friend(l));
+        ana.notify_system("Leo", "não", crate::app::alerts::Lead::Friend(l), None);
         assert!(ana.noticed.is_none());
         let _ = ana.update(Message::SystemNotices(true));
         write(&mut leo, a, "sem **ver**");

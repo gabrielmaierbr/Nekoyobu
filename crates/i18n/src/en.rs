@@ -496,7 +496,9 @@ pub(crate) static TEXTS: Texts = Texts {
     over: OverlayTexts {
         tab: "Overlay",
         games: "Games",
-        on: "Show who is talking",
+        on: "Show who is in the call",
+        everyone: "Show everyone",
+        everyone_hint: "Dimmed, and they light up when talking. Off, only who is talking shows.",
         on_hint: "Works in a window or borderless full screen.",
         place: "Position",
         opacity: "Opacity",
@@ -752,10 +754,6 @@ pub(crate) static TEXTS: Texts = Texts {
         erased: "Conversation deleted.",
         erase_failed: "Could not delete everything. Try again.",
         talk_empty: "No messages yet.",
-        talk_offline: |a0| {
-            format!("{a0} is offline. The message arrives when you are both online.")
-        },
-        talk_asked: |a0| format!("The message arrives when {a0} accepts your request."),
         talk_stranger: |a0| format!("Sending also sends {a0} a friend request."),
         stranger: "Not in your friends",
         too_many: "Too many messages are already waiting for this person.",
@@ -792,14 +790,6 @@ pub(crate) static TEXTS: Texts = Texts {
         accept_short: "Accept request",
         shared: "Servers in common",
         expand: "View profile",
-        talk_left: |a0| format!("{a0} is offline and gets the message when they are back."),
-        talk_reach: |a0| {
-            format!(
-                "{a0} gets the message without being on your friends list, along with a friend request."
-            )
-        },
-        talk_sent: |a0| format!("{a0} gets your messages even without accepting your request."),
-        talk_back: |a0| format!("{a0} gets your reply even though you are not friends."),
     },
     hub: HubTexts {
         title: "Servers",

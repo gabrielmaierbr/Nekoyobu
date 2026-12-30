@@ -14,14 +14,15 @@ use crate::TrayEvent;
 
 const LOGO: &[u8] = include_bytes!("../../../assets/brand/icone-64.png");
 const PLACE: &str = "org.freedesktop.Notifications";
-type Words = (String, String);
+type Words = (String, String, Option<Vec<u8>>);
 
 static LINE: Mutex<Option<Sender<Words>>> = Mutex::new(None);
 
-/// Mostra um aviso do sistema, sem som. Clicar nele chama `send` com [`TrayEvent::Notice`].
-pub fn notify_system(title: &str, text: &str, send: fn(TrayEvent)) {
+/// Mostra um aviso do sistema, sem som, com uma foto em PNG ou o desenho do programa. Clicar nele chama
+/// `send` com [`TrayEvent::Notice`].
+pub fn notify_system(title: &str, text: &str, photo: Option<Vec<u8>>, send: fn(TrayEvent)) {
     let mut line = LINE.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut words = (title.to_owned(), text.to_owned());
+    let mut words = (title.to_owned(), text.to_owned(), photo);
     if let Some(open) = &*line {
         match open.send(words) {
             Ok(()) => return,
@@ -62,16 +63,16 @@ fn show_all(received: &Receiver<Words>, send: fn(TrayEvent)) -> zbus::Result<()>
             }
         });
     });
-    let picture = picture();
-    for (title, text) in received {
+    for (title, text, photo) in received {
+        let picture = photo.as_deref().and_then(picture).or_else(|| picture(LOGO));
         let text = if reads_marks { plain(&text) } else { text };
         let mut hints = HashMap::from([
             ("suppress-sound", Variant::from(true)),
             ("desktop-entry", Variant::from("nekoyobu")),
             ("category", Variant::from("im.received")),
         ]);
-        if let Some(picture) = &picture {
-            hints.insert("image-data", Variant::from(picture.try_clone()?));
+        if let Some(picture) = picture {
+            hints.insert("image-data", Variant::from(picture));
         }
         let actions = ["default", "Nekoyobu"].as_slice();
         let body = ("Nekoyobu", 0_u32, "nekoyobu", title, text, actions, hints, -1_i32);
@@ -86,8 +87,8 @@ fn plain(text: &str) -> String {
 }
 
 /// Largura, altura, bytes por linha, se é transparente, bits por cor, cores, e os pontos.
-fn picture() -> Option<Structure<'static>> {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(LOGO)).read_info().ok()?;
+fn picture(png: &[u8]) -> Option<Structure<'static>> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().ok()?;
     let mut data = vec![0; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut data).ok()?;
     data.truncate(info.buffer_size());
@@ -104,7 +105,7 @@ mod tests {
     use super::*;
 
     static CLICKED: AtomicBool = AtomicBool::new(false);
-    static SEEN: Mutex<Vec<Words>> = Mutex::new(Vec::new());
+    static SEEN: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
     /// Faz o papel do ambiente: mostra, e a pessoa clica.
     struct Desktop;
@@ -158,7 +159,7 @@ mod tests {
                 .await
         })
         .unwrap();
-        notify_system("Leo", "a <b>&</b> c", |event| {
+        notify_system("Leo", "a <b>&</b> c", Some(LOGO.to_vec()), |event| {
             assert_eq!(event, TrayEvent::Notice);
             CLICKED.store(true, Ordering::SeqCst);
         });

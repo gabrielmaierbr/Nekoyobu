@@ -299,7 +299,8 @@ pub struct Preferences<'a> {
     pub servers: &'a [SavedServer],
     pub hubs: &'a Hubs,
     /// Mostrar quem fala por cima do jogo: o canto, a opacidade, e se também sem jogo. `None` desligado.
-    pub overlay: Option<(Corner, u8, bool)>,
+    /// O canto, a opacidade, se vale fora dos jogos e se todos ficam à vista.
+    pub overlay: Option<(Corner, u8, bool, bool)>,
     /// Os que podem usar a conta. Vazio enquanto não vinculei nenhum.
     pub computers: &'a Computers,
     /// A frase do perfil, enquanto se escreve.
@@ -1113,7 +1114,7 @@ impl<'a> Preferences<'a> {
             Corner::BottomLeft => t.bottom_left,
             Corner::BottomRight => t.bottom_right,
         };
-        let adjust = self.overlay.map(|(corner, opacity, is_always)| {
+        let adjust = self.overlay.map(|(corner, opacity, is_always, has_everyone)| {
             let all = Corner::ALL.map(|corner| Place(corner, name(corner)));
             let place = select(all.to_vec(), Some(Place(corner, name(corner))), move |place| {
                 send(OverlayMessage::Corner(place.0))
@@ -1126,11 +1127,16 @@ impl<'a> Preferences<'a> {
             let always = option(t.always, t.always_hint, is_always, move |on| {
                 send(OverlayMessage::Always(on))
             });
-            column![always, field(t.place, place), bar].spacing(16)
+            let everyone = option(t.everyone, t.everyone_hint, has_everyone, move |on| {
+                send(OverlayMessage::Everyone(on))
+            });
+            column![everyone, always, field(t.place, place), bar].spacing(16)
         });
         let over = column![head(Icon::Mic, p.over_game), on].push(adjust).spacing(16);
         let people = [self.nickname, t.friend];
-        let shown = self.overlay.map(|(corner, opacity, _)| (corner, f32::from(opacity) / 100.0));
+        let shown = self.overlay.map(|(corner, opacity, _, has_everyone)| {
+            (corner, f32::from(opacity) / 100.0, has_everyone)
+        });
         let sample = column![
             head(Icon::Screen, p.sample),
             super::overlay::sample(people, shown),

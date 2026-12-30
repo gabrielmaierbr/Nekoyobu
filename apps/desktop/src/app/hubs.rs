@@ -960,7 +960,8 @@ impl App {
                         "" => files.collect::<Vec<_>>().join(", "),
                         text => text.to_owned(),
                     };
-                    self.notify_system(title, &text, Lead::Hub(key, Some(channel)));
+                    let photo = self.portraits.file(None, Some(said.author));
+                    self.notify_system(title, &text, Lead::Hub(key, Some(channel)), photo);
                 }
                 self.is_calling |= !self.focused;
                 self.shine(glow::Place::Hub(key, Some(channel)));

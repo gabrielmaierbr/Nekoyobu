@@ -2,23 +2,24 @@
 #![allow(unsafe_code)] // Janela invisível que recebe os cliques do ícone.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NONE, NIIF_NOSOUND,
-    NIIF_RESPECT_QUIET_TIME, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_SELECT,
-    NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONDATAW_0,
-    Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_LARGE_ICON, NIIF_NONE,
+    NIIF_NOSOUND, NIIF_RESPECT_QUIET_TIME, NIIF_USER, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NIM_SETVERSION, NIN_SELECT, NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
+    NOTIFYICONDATAW_0, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconFromResourceEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetMessageW, GetSystemMetrics, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, MSG,
-    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON,
-    SM_CYSMICON, SetForegroundWindow, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
-    WM_DESTROY, WM_USER, WNDCLASSW, WS_POPUP,
+    CreateIconFromResourceEx, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow,
+    DispatchMessageW, GetMessageW, GetSystemMetrics, HICON, IMAGE_ICON, LR_DEFAULTCOLOR,
+    LoadImageW, MSG, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+    SM_CXSMICON, SM_CYSMICON, SetForegroundWindow, WINDOW_EX_STYLE, WM_APP, WM_CLOSE,
+    WM_CONTEXTMENU, WM_DESTROY, WM_USER, WNDCLASSW, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -27,6 +28,8 @@ use crate::{TrayEvent, TrayMenu};
 const CLICK: u32 = WM_APP + 1;
 const NOTICE: u32 = WM_APP + 2;
 const NEWS: u32 = WM_APP + 3;
+/// Quantas fotos de avisos ficam.
+const KEPT: usize = 8;
 const MARKED: &[u8] = include_bytes!("../../../assets/brand/icone-aviso-32.png");
 /// Clicaram no aviso do sistema.
 const NIN_BALLOONUSERCLICK: u32 = WM_USER + 5;
@@ -38,6 +41,8 @@ struct Shared {
     notice: Option<(String, String)>,
     /// O programa já toca o som dele.
     is_silent: bool,
+    /// A foto que vai no aviso, em PNG.
+    photo: Option<Vec<u8>>,
     /// Há algo novo para ver: o ícone ganha um ponto vermelho.
     has_news: bool,
 }
@@ -48,6 +53,8 @@ struct State {
     send: Box<dyn Fn(TrayEvent)>,
     /// O Explorer reiniciou, e o ícone precisa voltar.
     created: u32,
+    /// As dos últimos avisos.
+    photos: VecDeque<HICON>,
 }
 
 thread_local! {
@@ -79,19 +86,19 @@ impl Tray {
 
     /// Aviso do sistema, ao lado do ícone.
     pub fn notify(&self, title: &str, text: &str) {
-        self.put_notice(title, text, false);
+        self.put_notice(title, text, false, None);
     }
 
     /// De uma mensagem: sem o som do sistema, e só fora do "Não perturbe" dele. Clicar manda
     /// [`TrayEvent::Notice`].
-    pub fn notify_message(&self, title: &str, text: &str) {
-        self.put_notice(title, text, true);
+    pub fn notify_message(&self, title: &str, text: &str, photo: Option<Vec<u8>>) {
+        self.put_notice(title, text, true, photo);
     }
 
-    fn put_notice(&self, title: &str, text: &str, is_silent: bool) {
+    fn put_notice(&self, title: &str, text: &str, is_silent: bool, photo: Option<Vec<u8>>) {
         let mut shared = lock(&self.shared);
         shared.notice = Some((title.to_owned(), text.to_owned()));
-        shared.is_silent = is_silent;
+        (shared.is_silent, shared.photo) = (is_silent, photo);
         drop(shared);
         self.post(NOTICE);
     }
@@ -125,7 +132,7 @@ fn run(shared: Arc<Mutex<Shared>>, send: Box<dyn Fn(TrayEvent)>, ready: &Sender<
         // Já registrada, em outra vez que o ícone abriu, também serve.
         RegisterClassW(&raw const kind);
         let created = RegisterWindowMessageW(w!("TaskbarCreated"));
-        STATE.set(Some(State { shared, send, created }));
+        STATE.set(Some(State { shared, send, created, photos: VecDeque::new() }));
         // Invisível, mas de primeiro nível: só essas recebem o aviso do Explorer.
         let none = WINDOW_EX_STYLE::default();
         let window =
@@ -209,16 +216,39 @@ fn own_icon() -> HICON {
 fn show_notice(window: HWND) {
     let notice = STATE.with_borrow(|state| {
         let mut shared = lock(&state.as_ref()?.shared);
-        Some((shared.notice.take()?, shared.is_silent))
+        Some((shared.notice.take()?, shared.is_silent, shared.photo.take()))
     });
-    let Some(((title, text), is_silent)) = notice else { return };
+    let Some(((title, text), is_silent, photo)) = notice else { return };
     let mut icon = data(window);
     icon.uFlags = NIF_INFO;
     let silent = NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
     icon.dwInfoFlags = if is_silent { silent } else { NIIF_NONE };
     put(&title, &mut icon.szInfoTitle);
     put(&text, &mut icon.szInfo);
-    tell(NIM_MODIFY, &icon);
+    // SAFETY: o Windows só lê a imagem, e devolve erro se ela não servir.
+    let photo = photo.and_then(|photo| unsafe {
+        CreateIconFromResourceEx(&photo, true, 0x0003_0000, 0, 0, LR_DEFAULTCOLOR).ok()
+    });
+    let Some(photo) = photo else {
+        tell(NIM_MODIFY, &icon);
+        return;
+    };
+    let plain = icon;
+    icon.hBalloonIcon = photo;
+    icon.dwInfoFlags |= NIIF_USER | NIIF_LARGE_ICON;
+    if !tell(NIM_MODIFY, &icon) {
+        tell(NIM_MODIFY, &plain);
+    }
+    // O Windows só a lê depois, sem dizer quando: solta agora, o aviso nem aparece.
+    let old = STATE.with_borrow_mut(|state| {
+        let photos = &mut state.as_mut()?.photos;
+        photos.push_back(photo);
+        (photos.len() > KEPT).then(|| photos.pop_front())?
+    });
+    if let Some(old) = old {
+        // SAFETY: é nossa, e de um aviso de antes dos últimos.
+        let _ = unsafe { DestroyIcon(old) };
+    }
 }
 
 fn send(event: TrayEvent) {
@@ -274,5 +304,19 @@ mod tests {
         let icon =
             unsafe { CreateIconFromResourceEx(MARKED, true, 0x0003_0000, 20, 20, LR_DEFAULTCOLOR) };
         assert!(!icon.unwrap().is_invalid());
+    }
+
+    /// Mostra um aviso de verdade, por uns segundos.
+    #[test]
+    #[ignore = "aparece na tela"]
+    fn a_notice_shows_the_photo() {
+        let tray = Tray::open(TrayMenu::new(), |_| {}).unwrap();
+        let photo = std::env::var_os("NEKO_FOTO").and_then(|path| std::fs::read(path).ok());
+        assert!(photo.is_some(), "NEKO_FOTO: um PNG de 96 pontos");
+        // Sem um ícone, como neste programa de provas, o Windows não mostra aviso nenhum.
+        tray.set_news(true);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        tray.notify_message("Prova do Nekoyobu", "um aviso com foto", photo);
+        std::thread::sleep(std::time::Duration::from_secs(6));
     }
 }

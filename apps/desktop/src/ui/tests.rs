@@ -1777,6 +1777,16 @@ fn friends_are_reachable() {
             let is_it =
                 |it: &Message| matches!(it, Message::Friend(key, ChatMessage::Send) if *key == leo);
             assert!(sent.iter().any(is_it), "{sent:?}");
+            // Com ele fora também se envia, e a conversa não fala disso: o status já mostra.
+            let live = all.lives.get_mut(&leo).unwrap();
+            live.snapshot.people.clear();
+            live.peer = None;
+            let mut screen = simulate(with_friends(t, &all), size);
+            screen.click(iced_test::selector::id(super::chat::TO_FRIEND)).unwrap();
+            let _ = screen.tap_key(iced::keyboard::key::Named::Enter);
+            assert!(screen.find((f.talk_stranger)("Leo")).is_err());
+            let sent: Vec<_> = screen.into_messages().collect();
+            assert!(sent.iter().any(is_it), "fora: {sent:?}");
         }
     }
 }
@@ -6632,7 +6642,7 @@ fn photos() {
     let asked = crate::app::Computers { waiting: Some(waiting), ..main.clone() };
     photo("computadores-codigo-novo", true, TALL, of(pt, &asked).view());
     photo("computadores-outro-es", false, TALL, of(es, &guest).view());
-    let over = Some((nekoyobu_window::Corner::TopRight, 70, true));
+    let over = Some((nekoyobu_window::Corner::TopRight, 70, true, true));
     for (name, t, size) in [
         ("pref-overlay", pt, USUAL),
         ("pref-overlay-larga-en", en, WIDE),
@@ -6641,7 +6651,11 @@ fn photos() {
         let page = Preferences { overlay: over, ..preferences(t, Tab::Games, &sounds, &devices) };
         photo(name, true, size, page.view());
     }
-    let talking = [(0, None, "Gabriel"), (1, None, "Leo"), (2, None, "Um nome comprido demais")];
+    let talking = [
+        (0, None, "Gabriel", false),
+        (1, None, "Leo", true),
+        (2, None, "Um nome comprido demais", false),
+    ];
     for (name, dark, people) in [("overlay", true, 3), ("overlay-clara", false, 1)] {
         let some = talking.iter().take(people).copied().collect();
         photo(name, dark, super::overlay::size(people), super::overlay::view(some, portraits()));

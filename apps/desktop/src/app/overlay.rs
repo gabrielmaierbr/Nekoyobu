@@ -1,5 +1,6 @@
-//! Quem está falando, por cima do jogo, ou de qualquer programa para quem quer. A janela só fica na tela enquanto alguém fala: no resto do
-//! tempo o jogo desenha direto no monitor, como se ela não existisse.
+//! Quem está na chamada, por cima do jogo, ou de qualquer programa para quem quer. Todos ficam à vista,
+//! apagados, e acendem ao falar. Para quem prefere só quem fala, a janela some no resto do tempo, e o jogo
+//! desenha direto no monitor, como se ela não existisse.
 
 use std::time::{Duration, Instant};
 
@@ -10,7 +11,7 @@ use nekoyobu_window::Corner;
 
 use super::{App, Message, Stage};
 use crate::bootstrap::overlay_settings;
-use crate::ui::overlay::{self, MOST};
+use crate::ui::overlay::{self, MOST, MOST_TALKING};
 use crate::ui::stage::is_talking;
 
 /// Uma pausa entre duas palavras não faz ninguém piscar.
@@ -23,6 +24,8 @@ pub enum OverlayMessage {
     Enable(bool),
     /// Também sem jogo nenhum.
     Always(bool),
+    /// Todos à vista, ou só quem fala.
+    Everyone(bool),
     Corner(Corner),
     /// Em porcentagem.
     Opacity(u8),
@@ -94,12 +97,13 @@ impl App {
             let front = game.and_then(nekoyobu_window::in_front);
             front.or_else(|| is_always.then(|| nekoyobu_window::desktop(self.shown_monitor()))?)
         };
-        let place = (!self.overlay.talked.is_empty()).then(place).flatten();
+        let count = self.in_overlay().len();
+        let place = (count > 0).then(place).flatten();
         let (Some(place), Some(handle)) = (place, self.overlay.handle) else {
             self.overlay.hide();
             return Task::none();
         };
-        let size = overlay::size(self.overlay.talked.len());
+        let size = overlay::size(count);
         if self.overlay.size != Some(size) {
             // Aparece na volta seguinte, já do tamanho certo e no lugar certo.
             self.overlay.size = Some(size);
@@ -128,16 +132,34 @@ impl App {
         call.am_speaking().then_some(None).into_iter().chain(people).collect()
     }
 
+    /// Quem aparece, e se está aceso.
+    fn in_overlay(&self) -> Vec<(Option<PeerId>, bool)> {
+        let Stage::Call(call) = &self.stage else { return Vec::new() };
+        let talked = self.overlay.talked.iter().map(|(id, _)| *id);
+        if !self.settings.interface.overlay_everyone {
+            return talked.take(MOST_TALKING).map(|id| (id, true)).collect();
+        }
+        let talked: Vec<_> = talked.collect();
+        let people = call.snapshot.people.iter().filter(|it| it.connected).map(|it| Some(it.id));
+        let all = std::iter::once(None).chain(people);
+        let mut all: Vec<_> = all.map(|id| (id, talked.contains(&id))).collect();
+        // Sem lugar para todos, saem os últimos calados: quem fala sempre aparece.
+        while all.len() > MOST {
+            let quiet = all.iter().rposition(|(_, is_lit)| !is_lit);
+            all.remove(quiet.unwrap_or(all.len() - 1));
+        }
+        all
+    }
+
     pub(super) fn overlay_view(&self) -> Element<'_, Message> {
         let Stage::Call(call) = &self.stage else { return iced::widget::space().into() };
-        let talked = self.overlay.talked.iter().take(MOST);
-        let people = talked.filter_map(|(id, _)| {
+        let people = self.in_overlay().into_iter().filter_map(|(id, is_lit)| {
             let Some(id) = id else {
-                return Some((0, None, self.settings.interface.nickname.as_str()));
+                return Some((0, None, self.settings.interface.nickname.as_str(), is_lit));
             };
             let mut all = call.snapshot.people.iter().enumerate();
-            let (index, person) = all.find(|(_, person)| person.id == *id)?;
-            Some((index + 1, Some(*id), person.name.as_str()))
+            let (index, person) = all.find(|(_, person)| person.id == id)?;
+            Some((index + 1, Some(id), person.name.as_str(), is_lit))
         });
         overlay::view(people.collect(), &self.portraits)
     }
@@ -155,6 +177,7 @@ impl App {
             }
             OverlayMessage::Enable(on) => interface.overlay = on,
             OverlayMessage::Always(on) => interface.overlay_always = on,
+            OverlayMessage::Everyone(on) => interface.overlay_everyone = on,
             OverlayMessage::Corner(corner) => {
                 corner.code().clone_into(&mut interface.overlay_corner)
             }
@@ -196,7 +219,22 @@ mod tests {
         assert!(shows(&mut ana));
         let id = ana.overlay.window.unwrap();
         let _ = ana.update(Message::Overlay(OverlayMessage::Ready(id, 1)));
+        // Todos à vista, apagados. Quem fala acende. Com a opção desligada, só quem fala.
+        assert_eq!(ana.in_overlay(), [(None, false)]);
         ana.overlay.hear(&[None], Instant::now());
+        assert_eq!(ana.in_overlay(), [(None, true)]);
+        let person = |id: u16| nekoyobu_core::trial::person(PeerId(id.into()), "Leo");
+        let Stage::Call(call) = &mut ana.stage else { panic!() };
+        call.snapshot.people = (1..=14).map(person).collect();
+        ana.overlay.hear(&[Some(PeerId(14))], Instant::now());
+        let shown = ana.in_overlay();
+        assert_eq!(shown.len(), MOST);
+        assert_eq!(
+            (shown[1], shown[MOST - 1]),
+            ((Some(PeerId(1)), false), (Some(PeerId(14)), true))
+        );
+        let _ = ana.update(Message::Overlay(OverlayMessage::Everyone(false)));
+        assert_eq!(ana.in_overlay(), [(None, true), (Some(PeerId(14)), true)]);
         drop(ana.overlay_view());
         // Um valor estranho no arquivo não a deixa invisível.
         let _ = ana.update(Message::Overlay(OverlayMessage::Opacity(5)));

@@ -36,15 +36,15 @@ pub async fn next() -> TrayEvent {
     }
 }
 
-/// Um aviso do sistema, fora da janela. No Windows, ele sai do ícone.
+/// Um aviso do sistema, fora da janela, com a foto de alguém em PNG. No Windows, ele sai do ícone.
 #[cfg_attr(not(windows), allow(unused_variables))]
-pub fn notify(tray: Option<&Tray>, title: &str, text: &str) {
+pub fn notify(tray: Option<&Tray>, title: &str, text: &str, photo: Option<Vec<u8>>) {
     #[cfg(windows)]
     if let Some(tray) = tray {
-        tray.notify_message(title, text);
+        tray.notify_message(title, text, photo);
     }
     #[cfg(not(windows))]
-    nekoyobu_window::notify_system(title, text, send);
+    nekoyobu_window::notify_system(title, text, photo, send);
 }
 
 pub fn open(t: &Texts) -> Option<Tray> {

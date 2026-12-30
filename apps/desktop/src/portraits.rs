@@ -146,6 +146,30 @@ pub struct Portraits {
     pub medals: Medals,
 }
 
+/// A foto pequena, em PNG e com os cantos do programa, para um aviso do sistema.
+pub fn badge(photo: &[u8]) -> Option<Vec<u8>> {
+    const SIDE: u32 = 96;
+    const ROUND: f32 = 22.0;
+    let photo = image::load_from_memory(photo).ok()?;
+    let filter = image::imageops::FilterType::Lanczos3;
+    let mut photo = photo.resize_to_fill(SIDE, SIDE, filter).to_rgba8();
+    for (x, y, pixel) in photo.enumerate_pixels_mut() {
+        // Quanto passa do centro da curva deste canto.
+        #[allow(clippy::cast_precision_loss)]
+        let past = |at: u32| {
+            let (at, side) = (at as f32 + 0.5, SIDE as f32);
+            (ROUND - at.min(side - at)).max(0.0)
+        };
+        let inside = (ROUND - past(x).hypot(past(y)) + 0.5).clamp(0.0, 1.0);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let alpha = (f32::from(pixel.0[3]) * inside) as u8;
+        pixel.0[3] = alpha;
+    }
+    let mut file = std::io::Cursor::new(Vec::new());
+    photo.write_to(&mut file, image::ImageFormat::Png).ok()?;
+    Some(file.into_inner())
+}
+
 /// Até soltar os quadros. Quem só foi ver outra janela não espera nada ao voltar.
 const REST: Duration = Duration::from_secs(20);
 
@@ -176,6 +200,18 @@ impl Portraits {
 
     pub fn of(&self, id: Option<PeerId>) -> Option<&Handle> {
         self.face(self.all.get(&id)?, self.heard.get(&id))
+    }
+
+    /// O arquivo da foto de alguém, parada, por onde ela for conhecida.
+    pub fn file(&self, id: Option<PeerId>, key: Option<PublicKey>) -> Option<Arc<[u8]>> {
+        let here = id.and_then(|id| self.all.get(&Some(id)));
+        let known = |all: &HashMap<PublicKey, Portrait>| {
+            Some(all.get(&key?)?.photo.clone()).filter(|photo| !photo.is_empty())
+        };
+        here.map(|it| it.photo.clone())
+            .filter(|photo| !photo.is_empty())
+            .or_else(|| known(&self.members))
+            .or_else(|| known(&self.friends))
     }
 
     pub fn of_member(&self, key: PublicKey) -> Option<&Handle> {

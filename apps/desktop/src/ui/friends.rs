@@ -609,16 +609,12 @@ impl<'a> FriendsView<'a> {
         let stranger = self.circle.stranger.as_ref().map_or("", |(_, name)| name.as_str());
         let name = friend.map_or(stranger, |friend| friend.name.as_str());
         let is_online = live.is_online();
-        let reaches = self.circle.reaches == Some(key);
-        let (away, later) = match friend.map(|friend| friend.bond) {
-            Some(Bond::Friends) if reaches => (t.offline, t.talk_left),
-            Some(Bond::Friends) => (t.offline, t.talk_offline),
-            Some(Bond::Asked) if reaches => (t.waiting_answer, t.talk_sent),
-            Some(Bond::Asked) => (t.waiting_answer, t.talk_asked),
-            Some(Bond::Wants) if reaches => (t.wants, t.talk_back),
-            Some(Bond::Wants) => (t.wants, t.talk_offline),
-            _ if reaches => (t.stranger, t.talk_reach),
-            _ => (t.stranger, t.talk_stranger),
+        // Quem está fora se vê pelo status. Só se diz o que enviar faz além de enviar.
+        let (away, besides) = match friend.map(|friend| friend.bond) {
+            Some(Bond::Friends) => (t.offline, None),
+            Some(Bond::Asked) => (t.waiting_answer, None),
+            Some(Bond::Wants) => (t.wants, None),
+            _ => (t.stranger, Some(t.talk_stranger)),
         };
         let mood = live.mood().filter(|mood| mood.is_visible());
         let status = match live.playing() {
@@ -671,7 +667,8 @@ impl<'a> FriendsView<'a> {
             showing: live.talk.showing.as_ref(),
             wish: super::menu::Wish::Friend(key),
             friend: Some(name),
-            later: Some(later),
+            can_wait: true,
+            besides,
             width: if is_large { LARGE } else { super::files::WIDTH },
             members: &[],
             dark: true,

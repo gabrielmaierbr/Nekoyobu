@@ -53,8 +53,10 @@ pub struct ChatView<'a> {
     pub wish: Wish,
     /// Entre dois amigos, o nome do outro: não há a quem mais escrever.
     pub friend: Option<&'a str>,
-    /// Com o outro fora, a mensagem espera por ele. O que dizer sobre isso.
-    pub later: Option<fn(&str) -> String>,
+    /// Com o outro fora, a mensagem espera por ele.
+    pub can_wait: bool,
+    /// O que enviar faz além de enviar, com o nome da pessoa.
+    pub besides: Option<fn(&str) -> String>,
     /// O máximo que uma imagem ou prévia ocupa.
     pub width: f32,
     /// Quem pode ser marcado com @. Vazio fora dos servidores.
@@ -524,11 +526,11 @@ impl<'a> ChatView<'a> {
         let to = select(options, Some(chosen), |recipient| send(ChatMessage::To(recipient)));
 
         let is_alone = self.snapshot.people.is_empty();
-        let later = self.later.filter(|_| is_alone);
+        let besides = self.besides.filter(|_| is_alone);
         // Para um amigo que não está, só o que pode esperar por ele. Na sala, sozinho também se escreve.
         let is_waiting = is_alone && self.friend.is_some();
         let ready = match is_waiting {
-            true => later.and(self.chat.for_later()),
+            true => self.can_wait.then(|| self.chat.for_later()).flatten(),
             false => self.chat.ready(self.snapshot),
         };
         let ready = ready.map(|_| send(ChatMessage::Send));
@@ -547,7 +549,7 @@ impl<'a> ChatView<'a> {
         };
         let color: theme::Pick = if is_alone { |c| c.secondary } else { |c| c.warning };
         let warning = warning.map(|words| caption(words).style(theme::tinted(color)));
-        let note = later.zip(self.friend).map(|(words, name)| caption(words(name)));
+        let note = besides.zip(self.friend).map(|(words, name)| caption(words(name)));
         let files = (!self.chat.files.is_empty()).then(|| self.attachments(room));
         let to = row![caption(t.to), to].spacing(8).align_y(Center);
         let to = self.friend.is_none().then(|| to.into());

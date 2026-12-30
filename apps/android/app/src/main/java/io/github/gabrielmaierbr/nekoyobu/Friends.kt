@@ -202,8 +202,8 @@ private fun Bubble(line: Said) {
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             Arrangement.spacedBy(2.dp),
         ) {
-            Words(line.text, size = 15)
-            Words(if (line.isWaiting) stringResource(R.string.waits) else at, color = Dark.muted, size = 11)
+            Words(line.text, size = 15, color = if (line.isWaiting) Dark.secondary else Dark.text)
+            Words(at, color = Dark.muted, size = 11)
         }
     }
 }

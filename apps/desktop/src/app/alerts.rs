@@ -1,5 +1,6 @@
 //! O que o programa avisa: o que aconteceu, o que falta e quem está chamando.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use iced::Task;
@@ -268,7 +269,13 @@ impl App {
     /// Leva ao lugar de que o aviso falava.
     /// Uma mensagem só para mim, ou que me marca, com outro programa na frente: também avisa pelo sistema.
     /// Na tela, ocupado, ou para quem quer só os sons, não.
-    pub(super) fn notify_system(&mut self, name: &str, words: &str, lead: Lead) {
+    pub(super) fn notify_system(
+        &mut self,
+        name: &str,
+        words: &str,
+        lead: Lead,
+        photo: Option<Arc<[u8]>>,
+    ) {
         if self.focused || self.is_busy() || !self.settings.interface.system_notices {
             return;
         }
@@ -277,7 +284,8 @@ impl App {
         let (title, text) = (shorten(name, 60), shorten(&words, 120));
         // As provas não enchem a tela de ninguém.
         if !cfg!(test) {
-            crate::tray::notify(self.tray.as_ref(), &title, &text);
+            let photo = photo.and_then(|photo| crate::portraits::badge(&photo));
+            crate::tray::notify(self.tray.as_ref(), &title, &text, photo);
         }
         self.noticed = Some((title, text, lead));
     }

@@ -8,10 +8,11 @@ use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, define_class, msg_send};
-use objc2_foundation::{NSBundle, NSError, NSObject, NSString};
+use objc2_foundation::{NSArray, NSBundle, NSError, NSObject, NSString, NSURL};
 use objc2_user_notifications::{
-    UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest,
-    UNNotificationResponse, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationAttachment,
+    UNNotificationRequest, UNNotificationResponse, UNUserNotificationCenter,
+    UNUserNotificationCenterDelegate,
 };
 
 use crate::TrayEvent;
@@ -46,9 +47,28 @@ thread_local! {
 
 static NUMBER: AtomicU64 = AtomicU64::new(0);
 
-/// Mostra um aviso do sistema, sem som. Clicar nele chama `send` com [`TrayEvent::Notice`]. Só na thread da
+/// O sistema só aceita um arquivo, e o leva daqui.
+fn attach(photo: &[u8], name: &str) -> Option<Retained<UNNotificationAttachment>> {
+    let path = std::env::temp_dir().join(format!("nekoyobu-{}-{name}.png", std::process::id()));
+    std::fs::write(&path, photo).ok()?;
+    let place = NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?));
+    // SAFETY: sem opções, não há nada do tipo errado.
+    let made = unsafe {
+        UNNotificationAttachment::attachmentWithIdentifier_URL_options_error(
+            &NSString::from_str("foto"),
+            &place,
+            None,
+        )
+    };
+    if made.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    made.ok()
+}
+
+/// Mostra um aviso do sistema, sem som, com uma foto em PNG. Clicar nele chama `send` com [`TrayEvent::Notice`]. Só na thread da
 /// janela.
-pub fn notify_system(title: &str, text: &str, send: fn(TrayEvent)) {
+pub fn notify_system(title: &str, text: &str, photo: Option<Vec<u8>>, send: fn(TrayEvent)) {
     // Fora de um .app, a central derruba o programa.
     if NSBundle::mainBundle().bundleIdentifier().is_none() {
         return;
@@ -73,6 +93,9 @@ pub fn notify_system(title: &str, text: &str, send: fn(TrayEvent)) {
         content.setTitle(&NSString::from_str(&title));
         content.setBody(&NSString::from_str(&text));
         let name = format!("mensagem-{}", NUMBER.fetch_add(1, Ordering::Relaxed));
+        if let Some(photo) = photo.as_deref().and_then(|photo| attach(photo, &name)) {
+            content.setAttachments(&NSArray::from_retained_slice(&[photo]));
+        }
         let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
             &NSString::from_str(&name),
             &content,

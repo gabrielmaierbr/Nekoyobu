@@ -552,6 +552,8 @@ pub struct OverlayTexts {
     pub tab: &'static str,
     pub games: &'static str,
     pub on: &'static str,
+    pub everyone: &'static str,
+    pub everyone_hint: &'static str,
     pub on_hint: &'static str,
     pub place: &'static str,
     pub opacity: &'static str,
@@ -818,8 +820,6 @@ pub struct FriendTexts {
     pub erased: &'static str,
     pub erase_failed: &'static str,
     pub talk_empty: &'static str,
-    pub talk_offline: fn(&str) -> String,
-    pub talk_asked: fn(&str) -> String,
     pub talk_stranger: fn(&str) -> String,
     pub stranger: &'static str,
     pub too_many: &'static str,
@@ -856,10 +856,6 @@ pub struct FriendTexts {
     pub accept_short: &'static str,
     pub shared: &'static str,
     pub expand: &'static str,
-    pub talk_left: fn(&str) -> String,
-    pub talk_reach: fn(&str) -> String,
-    pub talk_sent: fn(&str) -> String,
-    pub talk_back: fn(&str) -> String,
 }
 
 /// Servidores de grupo.
