@@ -140,6 +140,37 @@ mod tests {
     use super::super::*;
     use super::*;
 
+    /// A sala que aparece com gente é vista logo de novo, para sumir quando esvazia. As outras esperam.
+    #[test]
+    fn an_open_room_is_looked_at_again_soon() {
+        let mut ana = app("Ana");
+        let room = |key: &str| SavedRoom { key: key.into(), ..SavedRoom::default() };
+        ana.settings.rooms = vec![room("uma"), room("outra")];
+        (ana.focused, ana.rooms_seen) = (true, Some(Instant::now()));
+        let looks = |app: &mut App| app.follow_rooms().units() > 0;
+        let ago = |seconds| Instant::now().checked_sub(Duration::from_secs(seconds)).unwrap();
+        ana.open_seen = ago(200);
+        assert!(!looks(&mut ana), "sem nenhuma aberta, nada a ver antes da hora");
+        let _ = ana.update(Message::RoomsOpen(HashSet::from(["uma".to_owned()])));
+        assert!(!looks(&mut ana));
+        ana.open_seen = ago(11);
+        assert!(looks(&mut ana) && !looks(&mut ana));
+        // Cada vez mais espaçado, até um minuto.
+        ana.open_seen = ago(11);
+        assert!(!looks(&mut ana));
+        for seconds in [21, 41, 61, 61] {
+            ana.open_seen = ago(seconds);
+            assert!(looks(&mut ana), "{seconds}");
+        }
+        ana.open_seen = ago(59);
+        assert!(!looks(&mut ana));
+        // Com o programa atrás de outra janela, ninguém pergunta.
+        (ana.open_seen, ana.focused) = (ago(200), false);
+        assert!(!looks(&mut ana));
+        let _ = ana.update(Message::RoomsOpen(HashSet::new()));
+        assert!(ana.open_rooms.is_empty() && ana.open_wait == OPEN_ROOMS[0]);
+    }
+
     /// Ana cria com PIN. Leo entra pelo convite, sai, e os dois só voltam digitando.
     #[test]
     fn a_room_with_a_pin_asks_even_who_made_it() {

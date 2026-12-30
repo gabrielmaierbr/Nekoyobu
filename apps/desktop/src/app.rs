@@ -189,6 +189,8 @@ const PATIENCE: Duration = Duration::from_secs(120);
 /// ponto de encontro, que tem uma cota por dia para todos.
 const ROOMS: Duration = Duration::from_secs(5 * 60);
 const MOST_ROOMS: usize = 15;
+/// As que aparecem com gente são vistas antes disso: logo depois de mudarem, e cada vez mais espaçado.
+const OPEN_ROOMS: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(60)];
 
 /// Com microfone aberto a tela acompanha a voz.
 const TICK: Duration = Duration::from_millis(50);
@@ -596,6 +598,9 @@ pub struct App {
     /// Salas salvas com gente, pela chave, e a última vez que olhei.
     open_rooms: HashSet<String>,
     rooms_seen: Option<Instant>,
+    /// Quando olhar de novo só as que estão com gente, e a espera depois dessa.
+    open_seen: Instant,
+    open_wait: Duration,
     nat: Option<NatTest>,
     carrying: Carry,
     hubs: Hubs,
@@ -1033,6 +1038,8 @@ impl App {
             rings: rings::Rings::default(),
             open_rooms: HashSet::new(),
             rooms_seen: None,
+            open_seen: Instant::now(),
+            open_wait: OPEN_ROOMS[0],
             nat: None,
             carrying: Carry::default(),
             hubs: Hubs::default(),
@@ -1388,7 +1395,13 @@ impl App {
             Message::Idle(idle) => self.heard_idle(idle),
             Message::CallAll => self.call_all(),
             Message::Lends(server, works) => self.lends = Some((server, works)),
-            Message::RoomsOpen(open) => self.open_rooms = open,
+            Message::RoomsOpen(open) => {
+                if self.open_rooms != open {
+                    self.open_wait = OPEN_ROOMS[0];
+                }
+                self.open_seen = Instant::now();
+                self.open_rooms = open;
+            }
             Message::ConnectionLog => {
                 if let Some(path) = self.connection_log() {
                     nekoyobu_window::reveal(&path);
@@ -4334,11 +4347,18 @@ impl App {
     /// Vê em quais das salas salvas há gente, enquanto a pessoa olha para elas.
     fn follow_rooms(&mut self) -> Task<Message> {
         let is_seen = self.is_home_seen() && self.focused;
-        if !is_seen || self.rooms_seen.is_some_and(|at| at.elapsed() < ROOMS) {
+        let is_all = self.rooms_seen.is_none_or(|at| at.elapsed() >= ROOMS);
+        let is_due = !self.open_rooms.is_empty() && self.open_seen.elapsed() >= self.open_wait;
+        if !is_seen || !(is_all || is_due) {
             return Task::none();
         }
-        self.rooms_seen = Some(Instant::now());
+        if is_all {
+            self.rooms_seen = Some(Instant::now());
+        }
+        self.open_seen = Instant::now();
+        self.open_wait = (self.open_wait * 2).min(OPEN_ROOMS[1]);
         let keys = self.settings.rooms.iter().take(MOST_ROOMS).map(|room| room.key.clone());
+        let keys = keys.filter(|key| is_all || self.open_rooms.contains(key));
         let (keys, servers): (Vec<_>, _) = (keys.collect(), self.servers.clone());
         in_background(move || {
             let is_open = |key: &String| {
@@ -4505,6 +4525,7 @@ impl App {
         self.awake = None;
         // Os outros podem ter ficado lá. O servidor leva um instante para saber.
         self.rooms_seen = (Instant::now() + Duration::from_secs(2)).checked_sub(ROOMS);
+        self.open_wait = OPEN_ROOMS[0];
         self.told.clear();
         self.copied = None;
         self.question = None;
