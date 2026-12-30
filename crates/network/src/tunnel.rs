@@ -898,8 +898,79 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use str0m::change::{SdpAnswer, SdpOffer};
+    use str0m::channel::{ChannelConfig, Reliability};
     use str0m::net::{Protocol, Receive};
     use str0m::{Candidate, Event, Input, Output, Rtc};
+
+    /// Tudo o que chega de uma vez, com o computador ocupado, é lido. A cifra só guarda 30 pacotes, e jogava
+    /// fora os outros: a voz ao lado de um arquivo falhava.
+    #[test]
+    fn a_crowd_of_packets_at_once_is_all_read() {
+        const CROWD: u32 = 200;
+        let mut now = Instant::now();
+        let places: [SocketAddr; 2] =
+            ["1.1.1.1:1000", "2.2.2.2:2000"].map(|place| place.parse().unwrap());
+        let [mut a, mut b] = places.map(|place| {
+            let mut rtc = Rtc::builder().build(now);
+            rtc.add_local_candidate(Candidate::host(place, "udp").unwrap());
+            rtc
+        });
+        let mut changes = a.sdp_api();
+        let channel = changes.add_channel_with_config(ChannelConfig {
+            label: "soltos".into(),
+            ordered: false,
+            reliability: Reliability::MaxRetransmits { retransmits: 0 },
+            ..ChannelConfig::default()
+        });
+        let (offer, waiting) = changes.apply().unwrap();
+        let answer = b.sdp_api().accept_offer(offer).unwrap();
+        a.sdp_api().accept_answer(waiting, answer).unwrap();
+
+        // O que sai, e o que chegou aos canais.
+        let drain = |rtc: &mut Rtc| {
+            let (mut sent, mut heard) = (Vec::new(), Vec::new());
+            loop {
+                match rtc.poll_output().unwrap() {
+                    Output::Timeout(_) => return (sent, heard),
+                    Output::Transmit(packet) => sent.push(packet.contents.to_vec()),
+                    Output::Event(Event::ChannelData(data)) => heard.push(data.data),
+                    Output::Event(_) => {}
+                }
+            }
+        };
+        let give = |rtc: &mut Rtc, who: usize, packets: &[Vec<u8>], now| {
+            for data in packets {
+                let packet = Receive {
+                    proto: Protocol::Udp,
+                    source: places[1 - who],
+                    destination: places[who],
+                    contents: data.as_slice().try_into().unwrap(),
+                };
+                rtc.handle_input(Input::Receive(now, packet)).unwrap();
+            }
+        };
+        for _ in 0..3000 {
+            now += Duration::from_millis(1);
+            a.handle_input(Input::Timeout(now)).unwrap();
+            b.handle_input(Input::Timeout(now)).unwrap();
+            let (sent, _) = drain(&mut a);
+            give(&mut b, 1, &sent, now);
+            let (sent, _) = drain(&mut b);
+            give(&mut a, 0, &sent, now);
+        }
+        let mut crowd = Vec::new();
+        for number in 0..CROWD {
+            let mut channel = a.channel(channel).expect("o canal não abriu");
+            assert!(channel.write(true, &number.to_be_bytes()).unwrap());
+            crowd.extend(drain(&mut a).0);
+        }
+        assert!(crowd.len() >= CROWD as usize, "{}", crowd.len());
+        give(&mut b, 1, &crowd, now);
+        let (_, heard) = drain(&mut b);
+        let sent: Vec<_> = (0..CROWD).map(|it| it.to_be_bytes().to_vec()).collect();
+        assert_eq!(heard.len(), sent.len());
+        assert_eq!(heard, sent);
+    }
 
     /// Um pedaço que se perde não segura a voz que vem atrás dele por muito tempo. Tudo em um relógio
     /// de mentira: um caminho de 40 ms de ida e volta que perde um pacote em cada cem.

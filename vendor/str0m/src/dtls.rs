@@ -32,6 +32,12 @@ pub struct Dtls {
     /// Packets to be sent.
     pending_packets: VecDeque<DatagramSend>,
 
+    /// Nekoyobu: received datagrams the backend has no room for yet, in order.
+    waiting: VecDeque<Vec<u8>>,
+
+    /// Nekoyobu: how many datagrams the backend got and may not have read.
+    given: usize,
+
     /// Target MTU (start) and warn threshold (end). The target is forwarded to
     /// the backend's fragmenter; outgoing records larger than the warn
     /// threshold log a warning.
@@ -48,6 +54,12 @@ pub(crate) fn is_would_block(error: &DtlsError) -> bool {
         },
     }
 }
+
+/// Nekoyobu: the backend keeps 30 datagrams it has not read yet, and drops the rest.
+const MOST_GIVEN: usize = 24;
+
+/// Nekoyobu: more than anyone hands over between two polls.
+const MOST_WAITING: usize = 1024;
 
 impl UnwindSafe for Dtls {}
 impl RefUnwindSafe for Dtls {}
@@ -78,6 +90,8 @@ impl Dtls {
             remote_fingerprint: None,
             active_state: None,
             pending_packets: VecDeque::new(),
+            waiting: VecDeque::new(),
+            given: 0,
             mtu,
         })
     }
@@ -133,7 +147,31 @@ impl Dtls {
             return DtlsOutput::Timeout(not_happening());
         }
 
+        // Nekoyobu: what did not fit goes in as the rest is read. One that is refused is
+        // lost, as on the network.
+        while self.given < MOST_GIVEN {
+            let Some(packet) = self.waiting.pop_front() else {
+                break;
+            };
+            self.given += 1;
+            if let Err(e) = self.instance.handle_packet(&packet) {
+                debug!("Dropping a DTLS datagram that waited: {}", e);
+            }
+        }
+
         let next = self.instance.poll_output(buf);
+
+        match next {
+            DtlsOutput::ApplicationData(_) => self.given = self.given.saturating_sub(1),
+            // All read. Poll again if there is more.
+            DtlsOutput::Timeout(_) => {
+                self.given = 0;
+                if !self.waiting.is_empty() {
+                    return DtlsOutput::Timeout(already_happened());
+                }
+            }
+            _ => {}
+        }
 
         if let DtlsOutput::Packet(packet) = next {
             if packet.len() > self.mtu_warn() {
@@ -158,6 +196,15 @@ impl Dtls {
             debug!("Ignoring DTLS datagram prior to DTLS start");
             return Ok(());
         }
+
+        // Nekoyobu: many may arrive before the next poll.
+        if self.given >= MOST_GIVEN || !self.waiting.is_empty() {
+            if self.waiting.len() < MOST_WAITING {
+                self.waiting.push_back(packet.to_vec());
+            }
+            return Ok(());
+        }
+        self.given += 1;
 
         self.instance
             .handle_packet(packet)

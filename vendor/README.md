@@ -51,7 +51,7 @@ isto, texto claro em fundo escuro sai fino e parece serrilhado. Para ver: teste
 `photo_of_the_letters`, em `apps/desktop/src/ui/tests.rs`, que amplia as letras.
 
 `str0m` é a 0.26.0 de [algesten](https://github.com/algesten/str0m), com licença MIT ou Apache 2.0, sem os
-exemplos e testes dela, e quatro mudanças em `src`:
+exemplos e testes dela, e cinco mudanças em `src`:
 
 - `streams/register_nack.rs`: um pacote reenviado é aceito entre os 2048 últimos, e não os 100. Uma tela manda
   mais de mil por segundo: o de um amigo longe chegava sempre tarde demais, e a imagem parava.
@@ -59,12 +59,15 @@ exemplos e testes dela, e quatro mudanças em `src`:
   `crates/network/src/band.rs`.
 - `session.rs`: guarda os últimos 16 384 envios, e não 1000. Longe, a resposta voltava depois de o envio
   ser esquecido, a medida da rede parava e o atraso só crescia. E quem assiste pede o que faltou a cada 8 ms, e não 33.
+- `dtls.rs`: a cifra só guarda 30 pacotes à espera de leitura, e jogava fora o resto. Com o computador ocupado chegam
+  mais que isso de uma vez, e a voz ao lado de um arquivo falhava. Agora eles esperam. Teste:
+  `a_crowd_of_packets_at_once_is_all_read`, em `crates/network/src/tunnel.rs`.
 - `sctp/snap.rs`, `sctp/mod.rs` e `channel.rs`: até 8 MB recebidos sem confirmar, e não 1, e o acesso a
   `set_window`.
 
 Para medir: teste `a_friend_far_away_still_sees_the_screen_move` e
 `the_delay_does_not_grow_with_the_distance`, em `band.rs`. Ao atualizar, refazer as
-quatro; procurar por “Nekoyobu” no código.
+cinco; procurar por “Nekoyobu” no código.
 
 `mundy` é a 0.2.3 de [tautropfli](https://github.com/tautropfli/mundy), com licença Apache 2.0, e uma
 mudança só: usa o `zbus` 6.9, sem a falha RUSTSEC-2026-0724. Só existe no Linux, para seguir o tema
