@@ -113,6 +113,30 @@ fn later_shot(
     image::RgbaImage::from_raw(width, height, all).unwrap()
 }
 
+/// O convite da sala vazia fica no meio da caixa, em qualquer escala do Windows.
+#[test]
+fn the_invite_sits_in_the_middle_of_its_box() {
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "tamanho de tela")]
+    let point = |at: f32, scale: f32| (at * scale).round() as u32;
+    let alone = room(0);
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+        let view = call(Language::PortugueseBrazil.texts(), &alone, &[]).view();
+        let picture = real_shot(view, USUAL, Tone::Oled, scale);
+        // As linhas claras em uma faixa de colunas, na altura do convite.
+        let bright = |from: f32, to: f32, least: u8| {
+            let rows = point(650.0, scale)..point(700.0, scale);
+            let is_bright = |y: &u32| {
+                let mut columns = point(from, scale)..point(to, scale);
+                columns.any(|x| picture.get_pixel(x, *y).0[1] > least)
+            };
+            let all: Vec<_> = rows.filter(is_bright).collect();
+            (all[0] + all[all.len() - 1]) as f32 / 2.0
+        };
+        let (letters, edges) = (bright(517.0, 524.0, 140), bright(845.0, 850.0, 45));
+        assert!((letters - edges).abs() <= 1.0, "{scale}: letras {letters}, caixa {edges}");
+    }
+}
+
 /// Uma diagonal desenhada em SVG anda sempre o mesmo tanto de uma linha de pontos para a outra. Um ponto
 /// a mais no desenho fazia uma linha sumir, e a diagonal ganhava um degrau.
 #[test]

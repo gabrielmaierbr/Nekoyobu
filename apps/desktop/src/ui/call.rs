@@ -794,8 +794,8 @@ impl<'a> CallView<'a> {
         let code = responsive(move |size| {
             let code = super::widgets::fitted(&code, (13.0, fonts::SEMIBOLD), size.width);
             let code = text(code).size(13).font(fonts::SEMIBOLD);
-            // Só há letras altas: sem descer um pouco, sobra mais espaço embaixo do que em cima.
-            let code = container(code.wrapping(text::Wrapping::None)).padding(Padding::ZERO.top(3));
+            // Na mesma altura do texto do botão ao lado.
+            let code = super::widgets::level(code.wrapping(text::Wrapping::None));
             container(code).center_y(Fill).into()
         });
         let code = container(code).padding([0, 12]).height(theme::CONTROL_SMALL).width(Fill);
