@@ -4,21 +4,27 @@
 //!
 //! Só um dispositivo da lista da conta conta algo a outro. Ver `Node::kin`.
 
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::sync::mpsc::channel;
-use std::sync::{Arc, PoisonError};
 use std::thread;
 
 use nekoyobu_protocol::{PeerId, Presence, PublicKey};
+use nekoyobu_transfer::clean_file_name;
 use serde::{Deserialize, Serialize};
 
-use crate::node::{Command, read_presence, write_presence};
+use crate::node::{Command, Outgoing, read_presence, write_presence};
 use crate::room::Room;
-use crate::snapshot::{self, Board, End, Event, Person, Phase, Standing};
+use crate::snapshot::{
+    self, Board, End, Event, FileId, Person, Phase, Standing, Transfer, TransferState,
+};
 use crate::{Content, MOST_PHOTO, Proof, photo};
 
 /// Quem é o amigo, dentro do espelho dele.
 const FRIEND: PeerId = PeerId(1);
+/// Eu mesmo, em outro dispositivo.
+const MYSELF: PeerId = PeerId(2);
 /// As mensagens escritas em um espelho contam daqui, longe dos números das que saíram de quem atende.
 const FIRST: u32 = 1 << 24;
 
@@ -31,6 +37,26 @@ pub enum Own {
     Face(PublicKey, String),
     Gone(PublicKey),
     Told(PublicKey, Told),
+    /// O arquivo `file` da ligação entre nós é este da conversa com o amigo.
+    Coming {
+        friend: PublicKey,
+        number: u32,
+        mine: bool,
+        file: u32,
+    },
+    /// Não dá mais para tê-lo.
+    Lost {
+        friend: PublicKey,
+        number: u32,
+        mine: bool,
+    },
+    /// Como vai, até o amigo, o arquivo que este dispositivo mandou.
+    Sent {
+        friend: PublicKey,
+        number: u32,
+        step: Step,
+        done: u64,
+    },
     /// Que dispositivo está em uma chamada, e em que sala. A quem atende, cada um só fala de si.
     Speaks(Option<(PublicKey, String)>),
     /// A quem atende: faça isto na conversa com este amigo.
@@ -42,6 +68,46 @@ pub struct Seen {
     pub name: String,
     pub presence: Presence,
     pub phrase: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Step {
+    Offered,
+    Running,
+    Kept,
+    Refused,
+    Cancelled,
+}
+
+impl Step {
+    pub const fn of(state: &TransferState) -> Self {
+        match state {
+            TransferState::Offered => Self::Offered,
+            TransferState::Running | TransferState::Paused { .. } => Self::Running,
+            TransferState::Kept => Self::Kept,
+            TransferState::Refused => Self::Refused,
+            TransferState::Cancelled | TransferState::Failed(_) => Self::Cancelled,
+        }
+    }
+
+    const fn state(self) -> TransferState {
+        match self {
+            Self::Offered => TransferState::Offered,
+            Self::Running => TransferState::Running,
+            Self::Kept => TransferState::Kept,
+            Self::Refused => TransferState::Refused,
+            Self::Cancelled => TransferState::Cancelled,
+        }
+    }
+}
+
+/// O que se fez em um espelho.
+#[derive(Debug)]
+pub enum Deed {
+    Act(Act),
+    Offer(Outgoing),
+    Take(FileId, PathBuf, bool),
+    Stop(FileId),
 }
 
 /// O que aconteceu na conversa com um amigo.
@@ -56,6 +122,21 @@ pub enum Told {
     Mine {
         by: Option<(PublicKey, u32)>,
         proof: Box<Proof>,
+    },
+    /// O amigo ofereceu um arquivo.
+    File {
+        number: u32,
+        name: String,
+        size: u64,
+        group: u32,
+    },
+    /// E este fui eu. `by`, como em [`Self::Mine`].
+    MyFile {
+        by: Option<(PublicKey, u32)>,
+        number: u32,
+        name: String,
+        size: u64,
+        group: u32,
     },
     Typing,
     /// O convite, como texto, e o nome da sala.
@@ -74,19 +155,35 @@ pub enum Act {
     Decline,
     CallOff,
     Answered,
+    /// Manda ao amigo o arquivo `file` da ligação entre nós, com este número aqui.
+    Offer {
+        number: u32,
+        group: u32,
+        name: String,
+        file: u32,
+    },
+    /// Quero este arquivo da conversa, dele ou meu.
+    Take {
+        number: u32,
+        mine: bool,
+    },
+    /// Desisti de mandar.
+    Stop(u32),
 }
 
 impl Act {
     /// `to` é o amigo na sala de verdade, e `number` o da mensagem nela.
-    pub fn command(self, to: Option<PeerId>, number: u32) -> Command {
-        match self {
+    /// `None` para o que é de arquivos: ver [`crate::porter`].
+    pub fn command(self, to: Option<PeerId>, number: u32) -> Option<Command> {
+        Some(match self {
             Self::Say(_, text) => Command::Say(number, to, text),
             Self::Typing => Command::Typing(to),
             Self::Call(invite, room) => Command::Call(invite, room),
             Self::Decline => Command::Decline,
             Self::CallOff => Command::CallOff,
             Self::Answered => Command::Answered,
-        }
+            Self::Offer { .. } | Self::Take { .. } | Self::Stop(_) => return None,
+        })
     }
 }
 
@@ -98,6 +195,13 @@ pub fn tell(event: &Event, origin: impl FnOnce(u32) -> Option<(PublicKey, u32)>)
         }
         Event::Spoke { proof, .. } => {
             Told::Mine { by: origin(proof.statement.number), proof: proof.clone() }
+        }
+        Event::FileOffered { id, name, size, group, .. } => {
+            Told::File { number: id.number, name: name.clone(), size: *size, group: *group }
+        }
+        Event::Offered { number, name, size, group, .. } => {
+            let (by, number, group) = (origin(*number), *number, *group);
+            Told::MyFile { by, number, name: name.clone(), size: *size, group }
         }
         Event::Typing(_) => Told::Typing,
         Event::Called { invite, room } => Told::Called(invite.to_string(), room.clone()),
@@ -115,6 +219,9 @@ pub const fn is_told(event: &Event) -> bool {
         event,
         Event::Said { .. }
             | Event::Spoke { .. }
+            | Event::FileOffered { .. }
+            | Event::FileKept(_)
+            | Event::Offered { .. }
             | Event::Typing(_)
             | Event::Called { .. }
             | Event::Ringing
@@ -143,14 +250,26 @@ pub struct Mirror {
 
 impl Mirror {
     /// `act` leva o que se faz aqui a quem atende.
-    pub fn open(key: PublicKey, act: impl Fn(Act) + Send + 'static) -> (Self, Room) {
+    pub fn open(key: PublicKey, act: impl Fn(Deed) + Send + 'static) -> (Self, Room) {
         let (commands, received) = channel();
         let (board, view) = snapshot::board();
         board.update(|snapshot| snapshot.phase = Phase::InRoom);
         let writes = board.clone();
         let thread = thread::spawn(move || {
             for command in received {
-                act(match command {
+                let done = match command {
+                    Command::OfferFile(file) => {
+                        act(Deed::Offer(file));
+                        continue;
+                    }
+                    Command::TakeFile(id, target, replaces) => {
+                        act(Deed::Take(id, target, replaces));
+                        continue;
+                    }
+                    Command::StopFile(id) => {
+                        act(Deed::Stop(id));
+                        continue;
+                    }
                     Command::Say(number, _, text) => {
                         writes.update(|it| it.undelivered.push((number, FRIEND)));
                         Act::Say(number, text)
@@ -162,7 +281,8 @@ impl Mirror {
                     Command::Answered => Act::Answered,
                     Command::Leave | Command::Close | Command::Crash => return,
                     _ => continue,
-                });
+                };
+                act(Deed::Act(done));
             }
         });
         let room =
@@ -180,6 +300,44 @@ impl Mirror {
             (person.name, person.phrase) = (seen.name, seen.phrase);
             (person.mood, person.playing, person.listening) = (mood, playing, listening);
         });
+    }
+
+    /// O arquivo da conversa que tem este número em quem atende.
+    pub const fn file(number: u32, mine: bool) -> FileId {
+        FileId { owner: Some(if mine { MYSELF } else { FRIEND }), number }
+    }
+
+    pub fn is_mine(id: FileId) -> bool {
+        id.owner == Some(MYSELF)
+    }
+
+    /// Como vai um arquivo, para a tela.
+    pub fn carry(&self, id: FileId, state: TransferState, like: Option<&Transfer>) {
+        let like = like.cloned();
+        let new = Transfer {
+            id,
+            peer: FRIEND,
+            done: like.as_ref().map_or(0, |it| it.done),
+            state,
+            partial: like.as_ref().and_then(|it| it.partial.clone()),
+            path: like.and_then(|it| it.path),
+        };
+        self.board.update(|snapshot| match snapshot.transfers.iter_mut().find(|it| it.id == id) {
+            Some(old) => *old = new,
+            None => snapshot.transfers.push(new),
+        });
+    }
+
+    /// O amigo recebe o que mandei daqui.
+    pub fn sent(&self, number: u32, step: Step, done: u64) {
+        let id = FileId { owner: None, number };
+        let (peer, state) = (FRIEND, step.state());
+        let like = Transfer { id, peer, done, state: state.clone(), partial: None, path: None };
+        self.carry(id, state, Some(&like));
+    }
+
+    pub fn kept(&self, id: FileId) {
+        self.board.tell(Event::FileKept(id));
     }
 
     pub fn dress(&self, face: &str) {
@@ -205,6 +363,19 @@ impl Mirror {
                     self.board.tell(Event::Echoed { number, text: text.clone() });
                 }
                 Event::Spoke { to: Some(FRIEND), proof }
+            }
+            Told::File { number, name, size, group } => {
+                let id = Self::file(number, false);
+                self.carry(id, TransferState::Offered, None);
+                Event::FileOffered { id, name: clean_file_name(&name), size, private: true, group }
+            }
+            Told::MyFile { by, number, name, size, group } => {
+                if by.is_some_and(|(device, _)| Some(device) == me) {
+                    return;
+                }
+                let id = Self::file(number, true);
+                self.carry(id, TransferState::Offered, None);
+                Event::EchoedFile { id, name: clean_file_name(&name), size, group, path: None }
             }
             Told::Typing => Event::Typing(FRIEND),
             Told::Called(invite, room) => match invite.parse() {
@@ -232,7 +403,7 @@ pub struct Tap {
 
 impl Tap {
     pub fn person(&self) -> Option<Person> {
-        let snapshot = self.board.snapshot.lock().unwrap_or_else(PoisonError::into_inner);
-        snapshot.people.iter().find(|it| it.connected && it.identity.is_some()).cloned()
+        let people = self.board.snapshot().people;
+        people.into_iter().find(|it| it.connected && it.identity.is_some())
     }
 }

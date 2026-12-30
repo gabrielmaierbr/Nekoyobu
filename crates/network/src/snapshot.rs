@@ -450,6 +450,22 @@ pub enum Event {
         number: u32,
         text: String,
     },
+    /// Ofereci este arquivo, daqui.
+    Offered {
+        number: u32,
+        name: String,
+        size: u64,
+        group: u32,
+        path: PathBuf,
+    },
+    /// Um arquivo que mandei por outro dispositivo. `path`, se ele já está aqui.
+    EchoedFile {
+        id: FileId,
+        name: String,
+        size: u64,
+        group: u32,
+        path: Option<PathBuf>,
+    },
     /// Outro dispositivo da minha conta. Sem nada escrito, acabou de provar que é.
     Own(PublicKey, Option<String>),
     /// O resumo de um arquivo ficou conhecido, com a assinatura de quem o mandou.
@@ -554,7 +570,7 @@ pub enum End {
 /// Lado da rede: atualiza o retrato e avisa.
 #[derive(Clone)]
 pub(crate) struct Board {
-    pub(crate) snapshot: Arc<Mutex<Snapshot>>,
+    snapshot: Arc<Mutex<Snapshot>>,
     events: Sender<Event>,
     /// Quem mais quer saber do que acontece.
     ears: Arc<Mutex<Vec<Ear>>>,
@@ -580,6 +596,10 @@ pub(crate) fn board() -> (Board, View) {
 impl Board {
     pub fn update(&self, change: impl FnOnce(&mut Snapshot)) {
         change(&mut self.snapshot.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        self.snapshot.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// `ear` ouve tudo daqui em diante, na thread de quem conta.

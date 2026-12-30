@@ -26,6 +26,7 @@ mod offset;
 mod pace;
 mod peer;
 mod photo;
+mod porter;
 mod proof;
 mod relay;
 mod room;

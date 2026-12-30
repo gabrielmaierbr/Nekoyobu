@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use nekoyobu_meeting_point::Server;
 use nekoyobu_network::{
-    Book, Contact, End, Event, FriendEvent, Friends, Identity, Invite, Linked, Network, Pair,
-    PublicKey, Room, Roster, Rosters, code,
+    Book, Contact, End, Event, FileId, FriendEvent, Friends, Identity, Invite, Linked, Network,
+    Pair, PublicKey, Room, Roster, Rosters, TransferState, code,
 };
 
 struct Friend {
@@ -18,6 +18,8 @@ struct Friend {
     /// O que escrevi por outro dispositivo.
     echoed: Vec<String>,
     answered: bool,
+    /// Os arquivos que apareceram, e se fui eu que mandei por outro dispositivo.
+    files: Vec<(FileId, String, u64, bool)>,
     /// Onde outro dispositivo meu fala.
     speaks: Option<String>,
     elsewhere: bool,
@@ -48,6 +50,7 @@ impl Friend {
             unlinked: None,
             echoed: Vec::new(),
             answered: false,
+            files: Vec::new(),
             speaks: None,
             elsewhere: false,
             name,
@@ -135,6 +138,12 @@ impl Friend {
                 Some(Event::Ringing) => self.ringing = true,
                 Some(Event::Echoed { text, .. }) => self.echoed.push(text),
                 Some(Event::Answered) => self.answered = true,
+                Some(Event::FileOffered { id, name, size, .. }) => {
+                    self.files.push((id, name, size, false));
+                }
+                Some(Event::EchoedFile { id, name, size, .. }) => {
+                    self.files.push((id, name, size, true));
+                }
                 Some(Event::Listed(key, roster)) => {
                     self.rosters.insert(key, *roster);
                     let desk = self.desk.as_ref().unwrap();
@@ -303,16 +312,14 @@ fn an_unlinked_computer_is_nobody_to_the_friends() {
     until(&mut [&mut main, &mut leo], "o principal continua", together);
 }
 
-/// Dois dispositivos da mesma conta: um atende os amigos, e o outro vê e faz o mesmo. Leo não percebe.
-#[test]
-fn two_devices_share_the_friends() {
-    let server = Server::start();
+/// Ana na mesa, que atende, e no celular. E Leo, amigo dela.
+fn two_of_ana(server: &Server) -> (Friend, Friend, Friend) {
     let seed = Identity::new_seed().unwrap();
     let account = Pair::from_seed(seed).unwrap();
     let [keeper, desk, phone] = [(); 3].map(|()| Pair::random().unwrap());
     let roster = Roster::new(&account, &keeper, 1, vec![desk.public(), phone.public()]);
     let ana = |device, book: &Book| {
-        let mut ana = Friend::new("Ana", &[&server]);
+        let mut ana = Friend::new("Ana", &[server]);
         ana.quit(false);
         ana.identity = Arc::new(Identity::from_seed(&seed).unwrap());
         ana.linked = Some(Arc::new(Linked { device, roster: roster.clone(), change: None }));
@@ -320,7 +327,7 @@ fn two_devices_share_the_friends() {
         ana.open();
         ana
     };
-    let mut leo = Friend::new("Leo", &[&server]);
+    let mut leo = Friend::new("Leo", &[server]);
     let mut desk = ana(desk, &Book::default());
     desk.ask(&leo);
     until(&mut [&mut desk, &mut leo], "pedido", |it| !it[1].wants.is_empty());
@@ -332,7 +339,14 @@ fn two_devices_share_the_friends() {
         together(it) && it[2].sees(it[1])
     });
     assert_eq!((leo.links, desk.links, phone.links), (1, 1, 1));
+    (desk, phone, leo)
+}
 
+/// Dois dispositivos da mesma conta: um atende os amigos, e o outro vê e faz o mesmo. Leo não percebe.
+#[test]
+fn two_devices_share_the_friends() {
+    let server = Server::start();
+    let (mut desk, mut phone, mut leo) = two_of_ana(&server);
     // O que Leo escreve chega aos dois. O que Ana escreve em um aparece no outro, e a Leo em ordem.
     leo.say("oi");
     until(&mut [&mut phone, &mut leo, &mut desk], "ler nos dois", |it| {
@@ -389,6 +403,84 @@ fn two_devices_share_the_friends() {
         it[1].said.last().is_some_and(|it| it == "voltei")
             && it[2].echoed.last().is_some_and(|it| it == "voltei")
     });
+}
+
+/// Arquivos com um amigo, nos dois dispositivos: o que ele manda, o que mando de um e o que mando do outro.
+#[test]
+fn files_reach_both_devices() {
+    let folder = std::env::temp_dir().join(format!("neko-dois-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let make = |name: &str, len: usize| {
+        let data: Vec<u8> = (0..len).map(|at| (at * 7 % 251) as u8).collect();
+        let path = folder.join(name);
+        std::fs::write(&path, &data).unwrap();
+        (path, data)
+    };
+    let server = Server::start();
+    let (mut desk, mut phone, mut leo) = two_of_ana(&server);
+    let room = |of: &Friend| -> FileRoom { FileRoom(of.room.as_ref().unwrap().2.snapshot()) };
+    let save = |of: &Friend, id: FileId, name: &str| {
+        let place = folder.join(name);
+        of.room.as_ref().unwrap().2.take_file(id, place.clone(), false);
+        place
+    };
+
+    // Leo manda. O celular o vê e o guarda, sem ninguém tocar na mesa.
+    let (path, data) = make("de leo.png", 700_000);
+    leo.room.as_ref().unwrap().2.offer_file(None, path, 700_000, 0);
+    until(&mut [&mut phone, &mut leo, &mut desk], "aparecer nos dois", |it| {
+        it[0].files.len() == 1 && it[2].files.len() == 1
+    });
+    let (id, name, size, mine) = phone.files[0].clone();
+    assert_eq!((name.as_str(), size, mine), ("de leo.png", 700_000, false));
+    let place = save(&phone, id, "no celular.png");
+    until(&mut [&mut phone, &mut leo, &mut desk], "chegar ao celular", |it| room(it[0]).has(id));
+    assert!(std::fs::read(place).unwrap() == data);
+    // E a mesa ainda pode guardar o dela depois: já está lá.
+    let theirs = desk.files[0].0;
+    assert!(room(&desk).has(theirs));
+
+    // O celular manda. Leo recebe com o nome certo, e a mesa vê que fui eu.
+    let (path, data) = make("do celular.jpg", 900_000);
+    let phones = &phone.room.as_ref().unwrap().2;
+    let number = phones.say(None, "olha".into());
+    let sent = phones.offer_file(None, path, 900_000, number);
+    until(&mut [&mut phone, &mut leo, &mut desk], "Leo ver", |it| it[1].files.len() == 1);
+    let (id, name, ..) = leo.files[0].clone();
+    assert_eq!(
+        (name.as_str(), leo.said.last().map(String::as_str)),
+        ("do celular.jpg", Some("olha"))
+    );
+    let place = save(&leo, id, "com leo.jpg");
+    until(&mut [&mut phone, &mut leo, &mut desk], "Leo ter, e o celular saber", |it| {
+        room(it[1]).has(id) && room(it[0]).state(sent) == Some(TransferState::Kept)
+    });
+    assert!(std::fs::read(place).unwrap() == data);
+    assert_eq!(desk.files[1].1, "do celular.jpg");
+    assert!(desk.files[1].3 && phone.files.len() == 1, "o celular viu o próprio como de outro");
+
+    // A mesa manda, e o celular pode abrir.
+    let (path, data) = make("da mesa.txt", 1234);
+    desk.room.as_ref().unwrap().2.offer_file(None, path, 1234, 0);
+    until(&mut [&mut phone, &mut leo, &mut desk], "o celular ver", |it| it[0].files.len() == 2);
+    let (id, _, _, mine) = phone.files[1].clone();
+    assert!(mine);
+    let place = save(&phone, id, "da mesa, no celular.txt");
+    until(&mut [&mut phone, &mut leo, &mut desk], "vir da mesa", |it| room(it[0]).has(id));
+    assert!(std::fs::read(place).unwrap() == data);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+struct FileRoom(nekoyobu_network::Snapshot);
+
+impl FileRoom {
+    fn state(&self, id: FileId) -> Option<TransferState> {
+        self.0.transfers.iter().find(|it| it.id == id).map(|it| it.state.clone())
+    }
+
+    fn has(&self, id: FileId) -> bool {
+        self.state(id) == Some(TransferState::Kept)
+    }
 }
 
 /// Retomar a conta antes de saber que a conversa antiga acabou: o amigo é procurado assim que ela cai.

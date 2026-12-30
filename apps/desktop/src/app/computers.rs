@@ -372,7 +372,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::super::HubMessage;
-    use crate::chat::{Author, ChatMessage};
+    use crate::chat::{Attachment, Author, ChatMessage};
     use nekoyobu_network::Identity;
     use nekoyobu_storage::{Bond, Friend};
 
@@ -523,6 +523,38 @@ mod tests {
         assert!(main.gate.is_none() && other.gate.is_none());
         until([&mut main, &mut leo], "a lista do outro", |main, _| has(main));
         until([&mut main, &mut leo], "com Leo", |main, leo| online(main, l) && online(leo, a));
+
+        // Uma imagem mandada de um aparece no outro como minha, e abre sozinha.
+        let picture = folders[0].join("gato.png");
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([9, 9, 9, 255])).save(&picture).unwrap();
+        let size = std::fs::metadata(&picture).unwrap().len();
+        let name = "gato.png".to_owned();
+        let file = Attachment { path: picture, name, size, picture: None };
+        let _ = main.update(Message::Friend(l, ChatMessage::Attached(vec![file])));
+        let _ = main.update(Message::Friend(l, ChatMessage::Send));
+        let shows = |app: &App| {
+            let lines = &app.circle.talk(l).unwrap().chat.lines;
+            let last = lines.last().filter(|line| matches!(line.author, Author::Me(_)));
+            last.and_then(|line| Some(line.files.first()?.name.clone()))
+        };
+        until([&mut main, &mut other], "a imagem no outro", |_, other| {
+            shows(other).as_deref() == Some("gato.png")
+        });
+        // Um deles atende Leo, e o outro pede a ele o que quer ver: a imagem vai nos dois sentidos.
+        let has = |app: &App| {
+            let live = &app.circle.lives[&l];
+            let line = live.talk.chat.lines.last().and_then(|line| line.files.first());
+            line.and_then(|file| file.here(&live.snapshot)).is_some_and(std::path::Path::is_file)
+        };
+        until([&mut main, &mut other], "chegar inteira", |_, other| has(other));
+        let copy = folders[1].join("outro.png");
+        std::fs::copy(folders[0].join("gato.png"), &copy).unwrap();
+        let file = Attachment { path: copy, name: "outro.png".into(), size, picture: None };
+        let _ = other.update(Message::Friend(l, ChatMessage::Attached(vec![file])));
+        let _ = other.update(Message::Friend(l, ChatMessage::Send));
+        until([&mut main, &mut other], "e de volta", |main, _| {
+            shows(main).as_deref() == Some("outro.png") && has(main)
+        });
 
         // Em uma sala privada em um, entrar em outra no outro pergunta antes. Aceitando, a voz passa.
         let _ = other.update(Message::PrepareRoom);

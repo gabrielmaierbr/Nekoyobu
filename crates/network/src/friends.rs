@@ -18,15 +18,18 @@ use std::time::{Duration, Instant};
 
 use nekoyobu_protocol::{Approach, PublicKey, Refusal, Request, Response, Roster};
 
+use nekoyobu_transfer::clean_file_name;
+
 use crate::courier::{Courier, Return};
 use crate::entrance::Knock;
 use crate::identity::{code, is_mailbox_of};
 use crate::meeting::{self, Line, Meeting, Status};
-use crate::mirror::{self, Act, Mirror, Own, Tap, Told};
-use crate::node::Command;
+use crate::mirror::{self, Act, Deed, Mirror, Own, Step, Tap, Told};
+use crate::node::{Command, Outgoing};
+use crate::porter::{self, Porter, Taking, Upload, Want};
 use crate::room::newest_epoch;
 use crate::seal::Seal;
-use crate::snapshot::{End, Event};
+use crate::snapshot::{End, Event, FileId, TransferState};
 use crate::{Content, Identity, Linked, Look, Network, Room, Rosters, Standing};
 
 /// Tempo entre as voltas, quando nada acontece.
@@ -122,7 +125,7 @@ enum Ask {
     /// Algo aconteceu na conversa com este amigo, na ligação deste número.
     Heard(PublicKey, u64, Box<Event>),
     /// O que se fez aqui no espelho deste amigo.
-    Do(PublicKey, Act),
+    Do(PublicKey, Deed),
     /// Da ligação com outro dispositivo da minha conta.
     Kin(u64, Box<Event>),
 }
@@ -331,6 +334,7 @@ impl Friends {
             last_kin: 0,
             misses: 0,
             speaker: None,
+            porter: Porter::default(),
         };
         let closed = Arc::new(AtomicBool::new(false));
         let is_closed = closed.clone();
@@ -476,6 +480,7 @@ struct Desk {
     misses: usize,
     /// O dispositivo da conta que está em uma chamada, e a sala.
     speaker: Option<(PublicKey, String)>,
+    porter: Porter,
 }
 
 impl Desk {
@@ -541,7 +546,7 @@ impl Desk {
                 }
             }
             Ask::Heard(key, link, event) => self.heard_friend(key, link, &event),
-            Ask::Do(key, act) => self.send_kin(self.front.iter(), &Own::Do(key, act)),
+            Ask::Do(key, deed) => self.pass_on(key, deed),
             Ask::Kin(number, event) => self.heard_kin(number, *event),
             Ask::Reach(keys, expects) => {
                 self.expects = expects;
@@ -724,6 +729,7 @@ impl Desk {
             self.attend();
         }
         self.show_friends();
+        self.carry_files();
         // Quem procura os amigos é quem atende.
         if self.front.is_some() {
             return;
@@ -905,7 +911,12 @@ impl Desk {
         room.tap().board.listen(move |event| {
             let is_mine = matches!(
                 event,
-                Event::Own(..) | Event::Over(_) | Event::Unlinked(_) | Event::Changing(_)
+                Event::Own(..)
+                    | Event::Over(_)
+                    | Event::Unlinked(_)
+                    | Event::Changing(_)
+                    | Event::FileOffered { .. }
+                    | Event::FileKept(_)
             );
             if is_mine {
                 let _ = asks.send(Ask::Kin(number, Box::new(event.clone())));
@@ -951,6 +962,7 @@ impl Desk {
             self.set_speaker(None);
         }
         self.swept = None;
+        self.porter.takings.clear();
         for (_, link) in self.links.extract_if(|_, link| link.mirror.is_some()) {
             if let Some(mirror) = link.mirror {
                 mirror.close(end.clone());
@@ -1024,13 +1036,197 @@ impl Desk {
             return;
         };
         let mut said = 0;
-        if let Act::Say(theirs, _) = &act {
-            // Os números crescem para o amigo, venha de onde vier: só daqui eles saem.
-            said = link.tap.said.fetch_add(1, Ordering::Relaxed) + 1;
-            link.origins.insert(said, (device, *theirs));
+        match &act {
+            Act::Say(theirs, _) => {
+                // Os números crescem para o amigo, venha de onde vier: só daqui eles saem.
+                said = link.tap.said.fetch_add(1, Ordering::Relaxed) + 1;
+                link.origins.insert(said, (device, *theirs));
+                self.porter.numbers.insert((device, key, *theirs), said);
+            }
+            Act::Offer { number, group, name, file } => {
+                let (number, group, file) = (*number, *group, *file);
+                let name = clean_file_name(name);
+                let new = Upload { device, key, number, group, name, file, sent: None, told: None };
+                self.porter.uploads.push(new);
+            }
+            Act::Take { number, mine } => {
+                self.porter.wants.push(Want { device, key, number: *number, mine: *mine });
+            }
+            Act::Stop(number) => {
+                let is_it = |it: &Upload| (it.device, it.key, it.number) == (device, key, *number);
+                for upload in self.porter.uploads.extract_if(.., |it| is_it(it)) {
+                    if let Some((_, number)) = upload.sent {
+                        let id = FileId { owner: None, number };
+                        let _ = link.commands.send(Command::StopFile(id));
+                    }
+                }
+            }
+            _ => {}
         }
         let to = link.tap.person().map(|person| person.id);
-        let _ = link.commands.send(act.command(to, said));
+        if let Some(command) = act.command(to, said) {
+            let _ = link.commands.send(command);
+        }
+    }
+
+    /// O que se fez aqui no espelho de um amigo vai a quem atende.
+    fn pass_on(&mut self, key: PublicKey, deed: Deed) {
+        let Some(front) = &self.front else { return };
+        let link = self.links.get(&key).and_then(|link| link.mirror.as_ref());
+        let Some(mirror) = link else { return };
+        let act = match deed {
+            Deed::Act(act) => act,
+            Deed::Offer(Outgoing { number, name, path, size, group, .. }) => {
+                let file = front.room.offer_file(None, path, size, 0).number;
+                mirror.sent(number, Step::Offered, 0);
+                Act::Offer { number, group, name, file }
+            }
+            Deed::Take(id, target, replaces) => {
+                if self.porter.takings.iter().any(|it| (it.key, it.id) == (key, id)) {
+                    return;
+                }
+                mirror.carry(id, TransferState::Running, None);
+                self.porter.takings.push(Taking { key, id, target, replaces, file: None });
+                Act::Take { number: id.number, mine: Mirror::is_mine(id) }
+            }
+            Deed::Stop(id) if id.owner.is_none() => {
+                mirror.sent(id.number, Step::Cancelled, 0);
+                Act::Stop(id.number)
+            }
+            Deed::Stop(id) => {
+                mirror.carry(id, TransferState::Cancelled, None);
+                let is_it = |it: &mut Taking| (it.key, it.id) == (key, id);
+                for taking in self.porter.takings.extract_if(.., is_it) {
+                    let snapshot = front.room.snapshot();
+                    let file = taking.file.and_then(|file| porter::theirs(&snapshot, file));
+                    file.into_iter().for_each(|file| front.room.stop_file(file.id));
+                }
+                return;
+            }
+        };
+        self.send_kin(self.front.iter(), &Own::Do(key, act));
+    }
+
+    /// Leva adiante os arquivos que passam entre os meus dispositivos.
+    fn carry_files(&mut self) {
+        if self.porter.is_idle() {
+            return;
+        }
+        if self.front.is_some() {
+            self.carry_here();
+        } else {
+            self.carry_wants();
+            self.carry_uploads();
+        }
+    }
+
+    /// Outros dispositivos pediram arquivos da conversa com um amigo.
+    fn carry_wants(&mut self) {
+        for want in std::mem::take(&mut self.porter.wants) {
+            let Want { device, key: friend, number, mine } = want;
+            let Some(kin) = self.kin.iter().find(|kin| kin.device == Some(device)) else {
+                continue;
+            };
+            let link = self.links.get(&friend).filter(|link| link.mirror.is_none());
+            let mut path = self.porter.paths.get(&(friend, number)).filter(|_| mine).cloned();
+            if let Some(link) = link.filter(|_| !mine) {
+                let snapshot = link.tap.board.snapshot();
+                match porter::theirs(&snapshot, number) {
+                    Some(file) if file.path.is_some() => path.clone_from(&file.path),
+                    Some(file) if !porter::is_over(&file.state) => {
+                        if file.state == TransferState::Offered
+                            && let Some(place) = self.porter.place(&number.to_string())
+                        {
+                            let _ = link.commands.send(Command::TakeFile(file.id, place, false));
+                        }
+                        // Ainda vem.
+                        self.porter.wants.push(want);
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            let own = match path.and_then(|path| Some((porter::size(&path)?, path))) {
+                Some((size, path)) => {
+                    let file = kin.room.offer_file(None, path, size, 0).number;
+                    Own::Coming { friend, number, mine, file }
+                }
+                None => Own::Lost { friend, number, mine },
+            };
+            self.send_kin(std::iter::once(kin), &own);
+        }
+    }
+
+    /// Outros dispositivos mandam arquivos a um amigo.
+    fn carry_uploads(&mut self) {
+        for mut upload in std::mem::take(&mut self.porter.uploads) {
+            let kin = self.kin.iter().find(|kin| kin.device == Some(upload.device));
+            let link = self.links.get_mut(&upload.key).filter(|link| link.mirror.is_none());
+            let Some((kin, link)) = kin.zip(link) else { continue };
+            let mut now = (Step::Offered, 0);
+            if let Some((number, file)) = upload.sent {
+                // Outra ligação com o amigo não sabe deste arquivo.
+                let snapshot = link.tap.board.snapshot();
+                let file = porter::mine(&snapshot, file).filter(|_| link.number == number);
+                now = file.map_or((Step::Cancelled, 0), |it| (Step::of(&it.state), it.done));
+            } else if let Some(file) = porter::theirs(&kin.room.snapshot(), upload.file) {
+                if porter::is_over(&file.state) {
+                    now.0 = Step::Cancelled;
+                } else if let Some(path) = &file.path
+                    && let Some(size) = porter::size(path)
+                {
+                    let number = link.tap.said.fetch_add(1, Ordering::Relaxed) + 1;
+                    let known = |it| self.porter.numbers.get(&(upload.device, upload.key, it));
+                    let group = known(upload.group).copied().unwrap_or_default();
+                    link.origins.insert(number, (upload.device, upload.number));
+                    let whole = (upload.device, upload.key, upload.number);
+                    self.porter.numbers.insert(whole, number);
+                    let name = upload.name.clone();
+                    let to = link.tap.person().map(|person| person.id);
+                    let path = path.clone();
+                    let file = Outgoing { number, to, path, name, size, group };
+                    let _ = link.commands.send(Command::OfferFile(file));
+                    upload.sent = Some((link.number, number));
+                } else if file.state == TransferState::Offered
+                    && let Some(place) = self.porter.place(&upload.name)
+                {
+                    kin.room.take_file(file.id, place, false);
+                }
+            }
+            if upload.told != Some(now) {
+                upload.told = Some(now);
+                let (friend, number, (step, done)) = (upload.key, upload.number, now);
+                self.send_kin(std::iter::once(kin), &Own::Sent { friend, number, step, done });
+            }
+            if matches!(now.0, Step::Offered | Step::Running) {
+                self.porter.uploads.push(upload);
+            }
+        }
+    }
+
+    /// O que pedi a quem atende está chegando.
+    fn carry_here(&mut self) {
+        let Some(front) = &self.front else { return };
+        let snapshot = front.room.snapshot();
+        for taking in std::mem::take(&mut self.porter.takings) {
+            let link = self.links.get(&taking.key).and_then(|link| link.mirror.as_ref());
+            let Some(mirror) = link else { continue };
+            let file = taking.file.and_then(|file| porter::theirs(&snapshot, file));
+            if let Some(file) = file {
+                if file.state == TransferState::Offered {
+                    front.room.take_file(file.id, taking.target.clone(), taking.replaces);
+                } else {
+                    mirror.carry(taking.id, file.state.clone(), Some(file));
+                }
+                if file.state == TransferState::Kept {
+                    mirror.kept(taking.id);
+                }
+                if file.state == TransferState::Kept || porter::is_over(&file.state) {
+                    continue;
+                }
+            }
+            self.porter.takings.push(taking);
+        }
     }
 
     /// Conta aos meus outros dispositivos quem está online, e o que mudou nele.
@@ -1073,6 +1269,9 @@ impl Desk {
             }
             return;
         }
+        if let Event::Offered { number, path, .. } = event {
+            self.porter.paths.insert((key, *number), path.clone());
+        }
         let origins = &mut link.origins;
         let Some(told) = mirror::tell(event, |number| origins.remove(&number)) else { return };
         if let Told::Mine { by: Some(_), proof } = &told
@@ -1080,6 +1279,12 @@ impl Desk {
         {
             let number = proof.statement.number;
             link.tap.board.tell(Event::Echoed { number, text: text.clone() });
+        }
+        if let Told::MyFile { by: Some(_), number, name, size, group } = &told {
+            let id = FileId { owner: None, number: *number };
+            let path = self.porter.paths.get(&(key, *number)).cloned();
+            let (name, size, group) = (name.clone(), *size, *group);
+            link.tap.board.tell(Event::EchoedFile { id, name, size, group, path });
         }
         self.send_kin(self.kin.iter(), &Own::Told(key, told));
     }
@@ -1120,6 +1325,27 @@ impl Desk {
                 let link = self.links.get(&key);
                 if let Some(mirror) = link.and_then(|link| link.mirror.as_ref()) {
                     mirror.hear(told, me);
+                }
+            }
+            Own::Coming { friend, number, mine, file } => {
+                let id = Mirror::file(number, mine);
+                let mut all = self.porter.takings.iter_mut();
+                if let Some(taking) = all.find(|it| (it.key, it.id) == (friend, id)) {
+                    taking.file = Some(file);
+                }
+            }
+            Own::Lost { friend, number, mine } => {
+                let id = Mirror::file(number, mine);
+                self.porter.takings.retain(|it| (it.key, it.id) != (friend, id));
+                let link = self.links.get(&friend);
+                if let Some(mirror) = link.and_then(|link| link.mirror.as_ref()) {
+                    mirror.carry(id, TransferState::Cancelled, None);
+                }
+            }
+            Own::Sent { friend, number, step, done } => {
+                let link = self.links.get(&friend);
+                if let Some(mirror) = link.and_then(|link| link.mirror.as_ref()) {
+                    mirror.sent(number, step, done);
                 }
             }
             Own::Speaks(now) => self.set_speaker(now),

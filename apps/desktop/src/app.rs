@@ -3277,6 +3277,44 @@ impl App {
         Task::none()
     }
 
+    /// Um arquivo que mandei por outro dispositivo aparece como meu, na mensagem de que faz parte.
+    fn hear_my_file(
+        &mut self,
+        (id, name, size): (FileId, String, u64),
+        group: u32,
+        path: Option<PathBuf>,
+    ) {
+        if let Some(who) = self.myself() {
+            let (number, name) = (id.number, name.clone());
+            let to = self.talk.chat.to.as_ref().and_then(|to| to.id);
+            let to = to.and_then(|id| self.talk.journal.who(id).cloned());
+            self.note(What::File { who, to, number, name, size });
+        }
+        let is_picture = comes_alone(&name, size);
+        if let Some(path) = path.clone().filter(|_| is_picture) {
+            self.talk.arrived.push((id, path));
+        }
+        // O que apareceria sozinho, vindo de outra pessoa, também vem.
+        let place = path.is_none().then(|| self.talk.album.place_for(id, &name, size)).flatten();
+        let passing = place.is_some();
+        if let Some(place) = place {
+            self.with_line(|room| room.take_file(id, place.clone(), false));
+        }
+        let picture = (is_picture && (passing || path.is_some())).then_some(Picture::Waiting);
+        let from = String::new();
+        let card = FileCard { id, name, size, from, picture, mine: path, passing };
+        let number = if group == 0 { id.number } else { group };
+        let mut lines = self.talk.chat.lines.iter_mut().rev();
+        let line = lines.find(|line| line.author == Author::Me(number));
+        match line.filter(|line| line.files.len() < MOST_FILES) {
+            Some(line) => line.files.push(card),
+            None => {
+                let line = my_line(number, String::new());
+                self.talk.chat.add(Line { private: true, files: vec![card], ..line });
+            }
+        }
+    }
+
     fn hear_message(
         &mut self,
         (from, number): (PeerId, u32),
@@ -4830,6 +4868,9 @@ impl App {
             Event::Echoed { number, text } => {
                 let private = self.talking.is_some();
                 self.talk.chat.add(Line { private, ..my_line(number, text) });
+            }
+            Event::EchoedFile { id, name, size, group, path } => {
+                self.hear_my_file((id, name, size), group, path);
             }
             Event::Spoke { to, proof } => {
                 if let (Content::Text(text), Some(who)) =

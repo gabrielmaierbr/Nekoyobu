@@ -25,6 +25,7 @@ const CONFIRM: u64 = 256 * 1024;
 const MOST_OFFERS: usize = 100;
 
 /// Arquivo que eu ofereço.
+#[derive(Debug)]
 pub struct Outgoing {
     pub number: u32,
     /// `None` é para todos.
@@ -189,6 +190,13 @@ impl Node {
             |peer| Delivery { peer, state: State::new(), sent: 0, confirmed: 0, reader: None };
         let to: Vec<_> = to.map(new).collect();
         let people: Vec<_> = to.iter().map(|delivery| delivery.peer).collect();
+        if self.network.pair {
+            let Outgoing { number, name, size, group, path, .. } = &file;
+            let (name, path) = (name.clone(), path.clone());
+            let offered =
+                Event::Offered { number: *number, name, size: *size, group: *group, path };
+            self.board.tell(offered);
+        }
         self.files.offers.push(Offer { file, digest: None, signed: None, is_hashing: false, to });
         for id in people {
             self.repeat_offers(id);
