@@ -1,9 +1,15 @@
 //! Deixa um perfil inventado à espera de um celular, como o computador faz ao mostrar o QR, e diz o código.
 //! Com um endereço, o perfil já está naquele servidor. Só para as provas do GitHub. Ele some de lá quando o celular o lê.
+//!
+//! Com `mesa <endereço> <segundos>`, o computador dessa conta também está lá, no canal de voz.
 
-use nekoyobu_core::devices::hex;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use nekoyobu_core::devices::{hex, linked};
 use nekoyobu_core::luggage::Luggage;
-use nekoyobu_network::{MEETING_POINTS, Pair, Roster, Vault, new_code};
+use nekoyobu_hub::{Address, Ask, Client, Doing, Key};
+use nekoyobu_network::{Linked, MEETING_POINTS, Pair, Roster, Vault, new_code};
 use nekoyobu_storage::{Computer, Links, SavedServer, Settings, Store};
 
 fn main() {
@@ -13,7 +19,11 @@ fn main() {
     store.adopt(&hex(account.seed())).expect("a pasta de testes");
     let mut settings = Settings::default();
     settings.interface.nickname = "Ana".into();
-    let servers = std::env::args().skip(1);
+    let mut words: Vec<_> = std::env::args().skip(1).collect();
+    let is_open = words.first().is_some_and(|it| it == "mesa");
+    let seconds = if is_open { words.pop().and_then(|it| it.parse().ok()) } else { None };
+    words.retain(|it| it != "mesa");
+    let servers = words.iter().cloned();
     let servers = servers.map(|address| SavedServer { address, ..SavedServer::default() });
     settings.servers = servers.collect();
     let both = [(&here, "Mesa"), (&phone, "Celular")];
@@ -30,6 +40,7 @@ fn main() {
             .to_vec(),
         ..Links::default()
     };
+    let mine = Links { device: hex(here.seed()), ..links.clone() };
     let luggage = Luggage::of(&store, &settings, Some(links), false, Vec::new()).expect("perfil");
     let code = new_code().expect("código");
     let vault = Vault::of(&code).expect("código");
@@ -37,4 +48,26 @@ fn main() {
     let _ = std::fs::remove_dir_all(folder);
     assert!(vault.keep(&MEETING_POINTS.map(str::to_owned), &sealed), "ninguém ficou com ele");
     println!("{code}");
+    if let Some(seconds) = seconds {
+        // O simulado alcança esta máquina por outro endereço.
+        let address = words[0].replace("10.0.2.2", "127.0.0.1");
+        sit(&address, &account, linked(&mine, account.public()), seconds);
+    }
+}
+
+fn sit(address: &str, account: &Pair, linked: Option<Arc<Linked>>, seconds: u64) {
+    let me = Key::from_seed(account.seed()).expect("chave").on_device("mesa").linked_by(linked);
+    let address = address.parse::<Address>().expect("o endereço");
+    let client = Client::open(address, me, "Ana".into(), None, None);
+    let until = Instant::now() + Duration::from_secs(seconds);
+    let mut has_asked = false;
+    while Instant::now() < until {
+        let voice = client.with(|it| it.voices.first().map(|voice| voice.id));
+        if let Some(channel) = voice.filter(|_| !has_asked) {
+            let doing = Doing::default();
+            client.ask(Ask::Voice { channel: Some(channel), ticket: "mesa".into(), doing });
+            has_asked = true;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }

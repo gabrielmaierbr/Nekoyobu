@@ -12,6 +12,8 @@ signer=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
 "$adb" install -r prova.apk
 "$adb" shell pm grant $id android.permission.RECORD_AUDIO
 "$adb" shell pm grant $id android.permission.POST_NOTIFICATIONS 2> /dev/null || true
+# O mesmo que a pessoa tocar em Permitir, quando o Android pergunta da bateria.
+"$adb" shell dumpsys deviceidle whitelist +$id > /dev/null
 "$adb" logcat -c
 photo() { "$adb" exec-out screencap -p > "fotos/$1.png"; }
 alive() {
@@ -144,9 +146,11 @@ alive "ao sair"
 [ "$(service)" = 0 ] || { echo "o serviço ficou depois de sair"; exit 1; }
 # A conta, com o código que um computador mostraria. Fechado e aberto, o celular continua com ela.
 "$adb" shell pm grant $id android.permission.CAMERA
-target/release/examples/casa 47811 170 > casa.txt 2>&1 &
+target/release/examples/casa 47811 420 > casa.txt 2>&1 &
 # O simulado alcança esta máquina por este endereço.
-code=$(target/release/examples/perfil 10.0.2.2:47811)
+target/release/examples/perfil mesa 10.0.2.2:47811 400 > perfil.txt 2>&1 &
+for _ in $(seq 40); do grep -q . perfil.txt && break; sleep 1; done
+code=$(head -1 perfil.txt)
 "$adb" shell am force-stop $id
 "$adb" shell am start -W -n $id/.MainActivity
 sleep 3
@@ -172,12 +176,54 @@ photo 10a-servidores
 tap "Toca"
 sleep 1
 photo 10b-canais
+# A mesma conta está lá pelo "computador".
+"$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
+"$adb" shell cat /sdcard/tela.xml | grep -q "On another device" || { echo "não me vi no canal"; cat casa.txt perfil.txt; exit 1; }
+tap "geral"
+sleep 2
+photo 10b2-conversa
+tap "Message"
+"$adb" shell input text "do-celular"
+tap "Send"
+"$adb" shell input keyevent KEYCODE_BACK
+sleep 2
+photo 10b3-escrita
+"$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
+"$adb" shell cat /sdcard/tela.xml | grep -q "do-celular" || { echo "a mensagem não apareceu"; exit 1; }
+# Fora da tela e com o celular dormindo, quem escreve continua a chegar.
+notices() { "$adb" shell dumpsys notification --noredact | grep -c "tag=hub:" || true; }
+"$adb" shell input keyevent KEYCODE_HOME
+sleep 14
+[ "$(notices)" -gt 0 ] || { echo "nenhum aviso com o app fechado"; "$adb" shell dumpsys notification | grep -A3 "$id" | head -40; exit 1; }
+"$adb" shell cmd statusbar expand-notifications
+sleep 2
+photo 10b4-avisos
+"$adb" shell cmd statusbar collapse
+last() { "$adb" shell dumpsys notification --noredact | grep -o "recado [0-9]*" | sort -V | tail -1; }
+"$adb" shell input keyevent KEYCODE_SLEEP
+"$adb" shell dumpsys battery unplug
+"$adb" shell dumpsys deviceidle force-idle || true
+first=$(last)
+sleep 30
+second=$(last)
+"$adb" shell dumpsys deviceidle unforce > /dev/null || true
+"$adb" shell dumpsys battery reset
+"$adb" shell input keyevent KEYCODE_WAKEUP
+"$adb" shell wm dismiss-keyguard
+echo "dormindo: de $first a $second"
+[ "$first" != "$second" ] || { echo "dormindo, nada chegou"; "$adb" logcat -d | grep -i nekoyobu | tail -30; exit 1; }
+"$adb" shell am start -W -n $id/.MainActivity
+sleep 4
+alive "de volta dos avisos"
+[ "$(notices)" = 0 ] || echo "AVISO: os avisos continuaram com a conversa aberta"
+photo 10b5-de-volta
+tap "Back"
 tap "voz"
 tap "Join anyway"
 sleep 8
 photo 10c-na-voz
 alive "no canal de voz"
-[ "$(service)" = 1 ] || { echo "o canal de voz não abriu"; cat casa.txt; exit 1; }
+[ "$(service)" = 2 ] || { echo "o canal de voz não abriu"; cat casa.txt; exit 1; }
 tap "Leave"
 sleep 3
 tap "You"

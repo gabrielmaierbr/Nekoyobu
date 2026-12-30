@@ -1,10 +1,15 @@
-//! Um servidor só deste computador, para as provas do celular simulado: `casa <porta> <segundos>`.
+//! Um servidor só deste computador, para as provas do celular simulado: `casa <porta> <segundos>`. Quem cuida
+//! dele se chama Bia, que escreve no canal de texto de tempos em tempos.
 
 use std::net::Ipv4Addr;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use nekoyobu_hub::{Key, Setup};
+use nekoyobu_hub::{
+    Address, Ask, Attached, Client, Face, Key, Phase, Post, Setup, Sign, upload_bytes,
+};
 use nekoyobu_server::Server;
+
+const WIDE: &[u8] = include_bytes!("faixa.jpg");
 
 fn main() {
     let mut words = std::env::args().skip(1);
@@ -13,12 +18,49 @@ fn main() {
     let folder = std::env::temp_dir().join(format!("nekoyobu-casa-{}", std::process::id()));
     std::fs::create_dir_all(&folder).expect("a pasta de testes");
     // Sem um dono, todos ficariam esperando por ele.
-    let owner = Key::random_seed().ok().and_then(Key::from_seed).map(|key| key.public());
-    let setup = Setup::new("Toca", owner).expect("a configuração");
+    let seed = Key::random_seed().expect("sorteio");
+    let bia = Key::from_seed(seed).expect("chave");
+    let setup = Setup::new("Toca", Some(bia.public())).expect("a configuração");
     let setup = Setup { port, approval: false, ..setup };
     let server = Server::start(&folder, &setup, &[Ipv4Addr::LOCALHOST.into()]).expect("o servidor");
     println!("aberto em {}", server.address);
-    std::thread::sleep(Duration::from_secs(seconds));
+
+    let until = Instant::now() + Duration::from_secs(seconds);
+    let address = Address { host: "127.0.0.1".into(), port: server.address.port() };
+    let me = Key::from_seed(seed).expect("chave");
+    let client = Client::open(address.clone(), me, "Bia".into(), None, None);
+    let is_ready = || client.with(|it| it.phase == Phase::Open && !it.channels.is_empty());
+    while !is_ready() {
+        assert!(Instant::now() < until, "Bia não entrou");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let (known, text, voice) = client.with(|it| (it.key, it.channels[0].id, it.voices[0].id));
+    let known = known.expect("a chave do servidor");
+    let still = upload_bytes((&address, &bia, known), WIDE).expect("a imagem");
+    let face = Face { still: still.clone(), motion: None };
+    for of in [Sign::Server, Sign::Text(text), Sign::Voice(voice)] {
+        client.ask(Ask::Sign { of, picture: Some(face.clone()) });
+    }
+    client.ask(Ask::Image(Some(face)));
+    let mut ticket = 0;
+    let mut say = |words: String, files| {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+        let at = u64::try_from(now).unwrap_or_default();
+        ticket += 1;
+        let post = Post::write(&bia, known, (text, at), words, files);
+        client.ask(Ask::Say { ticket, post });
+    };
+    let size = WIDE.len() as u64;
+    let file = Attached { name: "faixa.jpg".into(), size, sha256: still };
+    say("olha a **faixa** nova".into(), vec![file]);
+    for number in 1.. {
+        std::thread::sleep(Duration::from_secs(8));
+        if Instant::now() > until {
+            break;
+        }
+        say(format!("@Ana recado {number}"), Vec::new());
+    }
+    drop(client);
     drop(server);
     let _ = std::fs::remove_dir_all(folder);
 }
