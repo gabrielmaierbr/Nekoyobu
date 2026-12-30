@@ -459,8 +459,6 @@ impl<'a> Home<'a> {
     /// Só os ícones: na janela estreita, e ao lado dos canais.
     /// O nome de um servidor e, embaixo, quem está na voz dele agora.
     fn about(self, index: usize, saved: &SavedServer) -> Element<'a, Message> {
-        const FACE: f32 = 24.0;
-        const STEP: f32 = 18.0;
         const MOST: usize = 5;
         let name = text(shorten(&saved.name, 28)).size(13).font(fonts::SEMIBOLD);
         let live = self.hubs.lives.get(index).filter(|live| live.state.phase == Phase::Open);
@@ -475,24 +473,17 @@ impl<'a> Home<'a> {
         }
         let count = talking.len();
         let shown = if count > MOST { MOST - 1 } else { count };
-        // Umas por cima das outras, com um contorno do fundo entre elas.
-        let faces = (0_u16..).zip(talking.into_iter().take(shown)).map(|(at, (index, member))| {
-            let photo = self.portraits.of_member(member.key);
-            let face = avatar(&member.name, index + 1, FACE, Voice::Quiet, photo);
-            let face = container(face).padding(2).style(|theme| container::Style {
-                border: iced::border::rounded(theme::RADIUS + 2.0),
-                ..container::background(theme::colors(theme).surface)
-            });
-            container(face).padding(Padding::ZERO.left(f32::from(at) * STEP)).into()
+        let faces = talking.into_iter().take(shown).map(|(index, member)| {
+            // A minha fica à parte das dos outros, também quando estou lá pelo celular.
+            let photo = match Some(member.key) == self.me {
+                true => self.portraits.of(None),
+                false => self.portraits.of_member(member.key),
+            };
+            (member.name.clone(), index + 1, photo.cloned())
         });
-        // A pilha tem o tamanho da primeira: um vão com o de todas vem antes.
-        #[allow(clippy::cast_precision_loss)] // Cinco, no máximo.
-        let wide = FACE + 4.0 + (shown - 1) as f32 * STEP;
-        let faces = std::iter::once(space().width(wide).height(FACE + 4.0).into()).chain(faces);
-        let faces = iced::widget::stack(faces);
+        let faces = super::crowd::crowd(faces.collect());
         let more = (count > shown).then(|| text(format!("+{}", count - shown)).size(12));
-        let sound = super::icons::icon(Icon::Sound, 16.0, |c| c.success);
-        let line = row![sound, faces].push(more).spacing(6).align_y(Center);
+        let line = row![faces].push(more).spacing(6).align_y(Center);
         column![name, line].spacing(6).into()
     }
 

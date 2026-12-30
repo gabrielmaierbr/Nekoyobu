@@ -2287,6 +2287,44 @@ fn sharing_stops_with_one_click() {
     }
 }
 
+/// Como `photos`, no meio do sumiço da dica: o que há nela some junto.
+#[test]
+#[ignore = "grava imagens em target/telas, e liga as animações"]
+fn photo_of_a_note_going_away() {
+    use super::hint::{Side, rich};
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+    super::motion::enable(true);
+    let photo = iced::widget::image::Handle::from_bytes(picture_file());
+    let faces = vec![
+        ("Ana".into(), 1, Some(photo.clone())),
+        ("Leo".into(), 2, None),
+        ("Bia".into(), 3, Some(photo)),
+    ];
+    let inside =
+        iced::widget::column![iced::widget::text("Toca dos gatos"), super::crowd::crowd(faces)];
+    let what =
+        iced::widget::container(iced::widget::space()).width(48).height(48).style(theme::panel);
+    let below = iced::widget::container(rich(what, inside.spacing(6), Side::Beside)).padding(20);
+    let mut screen = simulate(below.into(), Size::new(320.0, 90.0));
+    let go = |screen: &mut Simulator<'_, Message>, x: f32| {
+        let position = iced::Point::new(x, 40.0);
+        screen.point_at(position);
+        let moved = iced::mouse::Event::CursorMoved { position };
+        let _ = screen.simulate([iced::Event::Mouse(moved)]);
+    };
+    go(&mut screen, 40.0);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    for (name, wait) in [("dica-inteira", 0), ("dica-sumindo", 25), ("dica-fora", 400)] {
+        if wait > 0 {
+            go(&mut screen, 310.0);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        let _ = std::fs::remove_file(folder.join(format!("{name}-wgpu.png")));
+        let shot = screen.snapshot(&theme::new(Tone::Dark)).unwrap();
+        assert!(shot.matches_image(folder.join(name)).unwrap());
+    }
+}
+
 /// Como `photos`, com o mouse em um servidor da coluna.
 #[test]
 #[ignore = "grava imagens em target/telas"]

@@ -16,6 +16,7 @@ pub mod cinema;
 pub mod copied;
 pub mod cover;
 pub mod crop;
+mod crowd;
 pub mod dialog;
 pub mod done;
 pub mod doors;

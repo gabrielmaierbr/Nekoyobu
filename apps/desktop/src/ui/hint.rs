@@ -39,7 +39,8 @@ pub fn hint<'a, Message: 'a>(
     Element::new(Hint { content: content.into(), words, side })
 }
 
-/// Uma dica com mais do que palavras. Ela se abre, em vez de clarear: fotos não ficam meio transparentes.
+/// Uma dica com mais do que palavras. O que há nela precisa seguir a transparência do texto, como
+/// [`super::crowd`]: ela aparece e some inteira.
 pub fn rich<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
     inside: impl Into<Element<'a, Message>>,
@@ -350,21 +351,13 @@ impl<Message> overlay::Overlay<Message, Theme, Renderer> for Note<'_, '_, Messag
     ) {
         let Some(words) = layout.children().next() else { return };
         let (bounds, c, shown) = (layout.bounds(), theme::colors(theme), self.shown);
-        if self.side == Side::Beside {
-            let seen = Rectangle { width: bounds.width * shown, ..bounds };
-            renderer.with_layer(seen, |renderer| {
-                let border = iced::border::rounded(theme::RADIUS).width(theme::EDGE).color(c.edge);
-                let quad = renderer::Quad { bounds, border, ..renderer::Quad::default() };
-                renderer.fill_quad(quad, c.surface);
-                let (child, style) =
-                    (self.words.as_widget(), renderer::Style { text_color: c.text });
-                child.draw(self.tree, renderer, theme, &style, words, cursor, &bounds);
-            });
-            return;
-        }
-        let away = if self.side == Side::Below { -SLIDE } else { SLIDE };
+        let away = match self.side {
+            Side::Above => Vector::new(0.0, SLIDE),
+            Side::Below => Vector::new(0.0, -SLIDE),
+            Side::Beside => Vector::new(-SLIDE, 0.0),
+        };
         // Nasce junto do que explica e se afasta até o lugar.
-        renderer.with_translation(Vector::new(0.0, away * (1.0 - shown)), |renderer| {
+        renderer.with_translation(away * (1.0 - shown), |renderer| {
             let border = iced::border::rounded(theme::RADIUS)
                 .width(theme::EDGE)
                 .color(c.edge.scale_alpha(shown));
