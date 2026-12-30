@@ -20,6 +20,7 @@ mod letter;
 mod lock;
 mod luggage;
 mod meeting;
+mod mirror;
 mod node;
 mod offset;
 mod pace;

@@ -871,6 +871,25 @@ fn watching(person: &Person, by_me: bool) -> Vec<Option<PeerId>> {
     all
 }
 
+/// Algo que escrevi, para todos.
+fn my_line(number: u32, text: String) -> Line {
+    Line {
+        author: Author::Me(number),
+        name: String::new(),
+        private: false,
+        text,
+        time: nekoyobu_window::local_time(),
+        since: None,
+        at: Instant::now(),
+        files: Vec::new(),
+        number,
+        preview: None,
+        waits_for: None,
+        letter: None,
+        seems_late: None,
+    }
+}
+
 impl App {
     pub fn open() -> (Self, Task<Message>) {
         nekoyobu_window::follow_folder();
@@ -3352,21 +3371,7 @@ impl App {
             return;
         }
         let number = call.room().say(None, text.clone());
-        self.talk.chat.add(Line {
-            author: Author::Me(number),
-            name: String::new(),
-            private: false,
-            text,
-            time: nekoyobu_window::local_time(),
-            since: None,
-            at: Instant::now(),
-            files: Vec::new(),
-            number,
-            preview: None,
-            waits_for: None,
-            letter: None,
-            seems_late: None,
-        });
+        self.talk.chat.add(my_line(number, text));
     }
 
     fn add_line(
@@ -4820,6 +4825,10 @@ impl App {
                     self.overhear(who, &text);
                 }
                 self.hear_message((from, number), text, private, None);
+            }
+            Event::Echoed { number, text } => {
+                let private = self.talking.is_some();
+                self.talk.chat.add(Line { private, ..my_line(number, text) });
             }
             Event::Spoke { to, proof } => {
                 if let (Content::Text(text), Some(who)) =

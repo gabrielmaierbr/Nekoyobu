@@ -16,16 +16,18 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nekoyobu_protocol::{Approach, PublicKey, Refusal, Request, Response};
+use nekoyobu_protocol::{Approach, PublicKey, Refusal, Request, Response, Roster};
 
 use crate::courier::{Courier, Return};
 use crate::entrance::Knock;
 use crate::identity::{code, is_mailbox_of};
 use crate::meeting::{self, Line, Meeting, Status};
+use crate::mirror::{self, Act, Mirror, Own, Tap, Told};
 use crate::node::Command;
 use crate::room::newest_epoch;
 use crate::seal::Seal;
-use crate::{Identity, Linked, Look, Network, Room, Rosters, Standing};
+use crate::snapshot::{End, Event};
+use crate::{Content, Identity, Linked, Look, Network, Room, Rosters, Standing};
 
 /// Tempo entre as voltas, quando nada acontece.
 const TICK: Duration = Duration::from_millis(500);
@@ -69,6 +71,10 @@ pub enum FriendEvent {
     Elsewhere(bool),
     /// Um recado fechado, para um servidor em que estamos os dois levar.
     Carry { to: PublicKey, data: Vec<u8> },
+    /// Outro dispositivo meu diz que este não está mais na lista da conta.
+    Unlinked(Box<Roster>),
+    /// Ou que pediram uma guardiã nova, ou desistiram.
+    Changing(Box<nekoyobu_protocol::Change>),
     /// Uma insígnia que pedi, ou outra notícia delas.
     Medals(nekoyobu_protocol::Tidings),
     /// A cota do dia dos pontos de encontro acabou, ou voltou.
@@ -109,6 +115,12 @@ enum Ask {
     /// Alguém na porta, ou a situação dela.
     Door(Command),
     Answered(Target, Outcome),
+    /// Algo aconteceu na conversa com este amigo, na ligação deste número.
+    Heard(PublicKey, u64, Box<Event>),
+    /// O que se fez aqui no espelho deste amigo.
+    Do(PublicKey, Act),
+    /// Da ligação com outro dispositivo da minha conta.
+    Kin(u64, Box<Event>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -310,6 +322,10 @@ impl Friends {
             door,
             asks: asks.clone(),
             events: sender,
+            kin: Vec::new(),
+            front: None,
+            last_kin: 0,
+            misses: 0,
         };
         let closed = Arc::new(AtomicBool::new(false));
         let is_closed = closed.clone();
@@ -377,6 +393,28 @@ struct Link {
     number: u64,
     commands: Sender<Command>,
     since: Instant,
+    tap: Tap,
+    /// Quem fala com ele é outro dispositivo meu.
+    mirror: Option<Mirror>,
+    /// O que já contei dele aos meus outros dispositivos.
+    shown: Option<(String, Standing, String)>,
+    face: Option<String>,
+    /// De que dispositivo veio cada mensagem minha, e o número que ela tem nele.
+    origins: HashMap<u32, (PublicKey, u32)>,
+}
+
+/// A ligação com outro dispositivo da minha conta.
+struct Kin {
+    room: Room,
+    number: u64,
+    /// Qual deles. `None` até provar que é.
+    device: Option<PublicKey>,
+}
+
+impl Kin {
+    const fn is_ready(&self) -> bool {
+        self.device.is_some()
+    }
 }
 
 /// Quem cuida da porta e de procurar os amigos.
@@ -419,6 +457,13 @@ struct Desk {
     door: Sender<Command>,
     asks: Sender<Ask>,
     events: Sender<FriendEvent>,
+    /// Os dispositivos da minha conta que me ouvem: quem atende os amigos sou eu.
+    kin: Vec<Kin>,
+    /// O que atende por mim, ou que procuro.
+    front: Option<Kin>,
+    last_kin: u64,
+    /// Quantas vezes procurei em vão quem atende.
+    misses: usize,
 }
 
 impl Desk {
@@ -435,8 +480,16 @@ impl Desk {
         }
     }
 
-    /// Abre a porta em todos os pontos de encontro.
+    /// Com outros dispositivos na conta, um deles pode já estar atendendo: então me ligo a ele. Sem
+    /// nenhum, atendo eu.
     fn attend(&mut self) {
+        if !self.has_kin() || !self.seek_front() {
+            self.open_doors();
+        }
+    }
+
+    /// Abre a porta em todos os pontos de encontro.
+    fn open_doors(&mut self) {
         self.meetings.clear();
         let pass = self.me.door_pass();
         for server in self.network.meeting.iter().cloned().enumerate() {
@@ -461,7 +514,23 @@ impl Desk {
             Ask::Medals(medals) => self.network.medals = medals,
             Ask::Link(linked, rosters) => {
                 (self.network.linked, self.network.rosters) = (linked, rosters);
+                let network = self.kin_network();
+                for kin in self.kin.iter().chain(&self.front) {
+                    kin.room.set_links(network.linked.clone(), network.rosters.clone());
+                }
+                // Quem saiu da lista já ouviu isto. Daqui em diante, não ouve mais nada.
+                let linked = self.network.linked.as_ref();
+                let all = linked.map(|linked| linked.roster.devices.clone()).unwrap_or_default();
+                let stays = |kin: &Kin| kin.device.is_none_or(|device| all.contains(&device));
+                self.kin.retain(stays);
+                // Era justamente o que atendia: assumo, mesmo que ele ainda esteja lá.
+                if self.front.as_ref().is_some_and(|kin| !stays(kin)) {
+                    self.take_over();
+                }
             }
+            Ask::Heard(key, link, event) => self.heard_friend(key, link, &event),
+            Ask::Do(key, act) => self.send_kin(self.front.iter(), &Own::Do(key, act)),
+            Ask::Kin(number, event) => self.heard_kin(number, *event),
             Ask::Reach(keys, expects) => {
                 self.expects = expects;
                 for key in self.courier.set_reach(keys) {
@@ -471,6 +540,8 @@ impl Desk {
                     }
                 }
             }
+            // Quem atende por mim também o recebeu.
+            Ask::Carried(..) if self.front.is_some() => {}
             Ask::Carried(from, data) => {
                 let Some(door) = self.doors.get(&from).cloned() else { return };
                 if let Some((request, mark)) = self.courier.receive(&door.pair, &data) {
@@ -479,17 +550,7 @@ impl Desk {
                     self.receive(Knock::new(request, Line::by_courier(back)));
                 }
             }
-            Ask::Claim => {
-                // O relógio do outro computador pode estar adiantado.
-                self.epoch = newest_epoch().max(self.epoch + 3600);
-                (self.reopen, self.swept) = (None, None);
-                self.stale = self.last_link;
-                if std::mem::take(&mut self.is_elsewhere) {
-                    let _ = self.events.send(FriendEvent::Elsewhere(false));
-                }
-                self.status.fill(Status::Connecting);
-                self.attend();
-            }
+            Ask::Claim => self.take_over(),
             Ask::Ended { key, link, connected, farewell } => {
                 if self.links.get(&key).is_none_or(|known| known.number != link) {
                     return;
@@ -511,8 +572,11 @@ impl Desk {
                 if let Some(known) = self.status.get_mut(place) {
                     *known = status;
                 }
-                let is_elsewhere =
-                    self.status.contains(&Status::Taken) && !self.status.contains(&Status::Online);
+                // Outro dispositivo meu acabou de chegar: antes de incomodar alguém, me ligo a ele.
+                let is_kin = self.has_kin() && self.misses == 0;
+                let is_elsewhere = self.status.contains(&Status::Taken)
+                    && !self.status.contains(&Status::Online)
+                    && !is_kin;
                 if self.is_elsewhere != is_elsewhere && status != Status::Connecting {
                     self.is_elsewhere = is_elsewhere;
                     let _ = self.events.send(FriendEvent::Elsewhere(is_elsewhere));
@@ -539,7 +603,10 @@ impl Desk {
                             self.due.insert(target, now + wait);
                         });
                     }
-                    Status::Taken => _ = self.reopen.get_or_insert(now + REOPEN),
+                    Status::Taken => {
+                        let wait = if is_kin { Duration::ZERO } else { self.patience() };
+                        self.reopen.get_or_insert(now + wait);
+                    }
                     _ => {}
                 }
             }
@@ -636,6 +703,11 @@ impl Desk {
             self.reopen = None;
             self.attend();
         }
+        self.show_friends();
+        // Quem procura os amigos é quem atende.
+        if self.front.is_some() {
+            return;
+        }
         let (left, since) = self.allowance;
         let earned = now.duration_since(since).as_secs_f32() * PER_SECOND;
         self.allowance = ((left + earned).min(BURST), now);
@@ -727,10 +799,293 @@ impl Desk {
     }
 
     fn add_link(&mut self, key: PublicKey, room: Room) {
+        self.add_with(key, room, None);
+    }
+
+    fn add_with(&mut self, key: PublicKey, room: Room, mirror: Option<Mirror>) {
         self.last_link += 1;
-        let number = self.last_link;
-        self.links.insert(key, Link { number, commands: room.sender(), since: Instant::now() });
+        let (number, tap) = (self.last_link, room.tap());
+        if mirror.is_none() {
+            let asks = self.asks.clone();
+            tap.board.listen(move |event| {
+                if mirror::is_told(event) {
+                    let _ = asks.send(Ask::Heard(key, number, Box::new(event.clone())));
+                }
+            });
+        }
+        let link = Link {
+            number,
+            commands: room.sender(),
+            since: Instant::now(),
+            tap,
+            mirror,
+            shown: None,
+            face: None,
+            origins: HashMap::new(),
+        };
+        self.links.insert(key, link);
         let _ = self.events.send(FriendEvent::Linked { key, link: number, room });
+    }
+
+    fn has_kin(&self) -> bool {
+        self.network.linked.as_ref().is_some_and(|linked| linked.roster.devices.len() > 1)
+    }
+
+    /// Quanto esperar para procurar de novo quem atende. Cada vez custa ao ponto de encontro.
+    fn patience(&self) -> Duration {
+        if self.has_kin() { REOPEN * [1, 5, 15][self.misses.clamp(1, 3) - 1] } else { REOPEN }
+    }
+
+    /// Para falar com os meus outros dispositivos. A lista que eu conheço decide quem é um deles.
+    fn kin_network(&self) -> Network {
+        let mut network = Network {
+            identity: self.network.identity.clone(),
+            linked: self.network.linked.clone(),
+            meeting: self.network.meeting.clone(),
+            stun: self.network.stun.clone(),
+            pair: true,
+            ..Network::default()
+        };
+        if let Some(linked) = &self.network.linked {
+            network.rosters.insert(self.me.key(), linked.roster.clone());
+        }
+        network
+    }
+
+    fn new_kin(&mut self, room: Room) -> Kin {
+        self.last_kin += 1;
+        let (number, asks) = (self.last_kin, self.asks.clone());
+        room.tap().board.listen(move |event| {
+            let is_mine = matches!(
+                event,
+                Event::Own(..) | Event::Over(_) | Event::Unlinked(_) | Event::Changing(_)
+            );
+            if is_mine {
+                let _ = asks.send(Ask::Kin(number, Box::new(event.clone())));
+            }
+        });
+        Kin { room, number, device: None }
+    }
+
+    /// Liga para o dispositivo que atende pela minha conta. Falso se não dá nem para tentar.
+    fn seek_front(&mut self) -> bool {
+        let me = (self.me.key(), self.me.approach(&self.code).mailbox);
+        let Some(door) = Door::to(&self.me, me, &Arc::new(Courier::new(self.events.clone())))
+        else {
+            return false;
+        };
+        self.meetings.clear();
+        self.status.fill(Status::Connecting);
+        let network = Network { door: Some(Arc::new(door)), ..self.kin_network() };
+        let room = Room::call_friend(self.code.clone(), &self.name, network);
+        self.front = Some(self.new_kin(room));
+        true
+    }
+
+    /// Passo a atender os amigos aqui, haja quem houver no lugar.
+    fn take_over(&mut self) {
+        // O relógio do outro computador pode estar adiantado.
+        self.epoch = newest_epoch().max(self.epoch + 3600);
+        self.reopen = None;
+        self.stale = self.last_link;
+        if std::mem::take(&mut self.is_elsewhere) {
+            let _ = self.events.send(FriendEvent::Elsewhere(false));
+        }
+        self.status.fill(Status::Connecting);
+        self.leave_front(End::Closed);
+        self.open_doors();
+    }
+
+    /// O que atendia por mim se foi, ou assumo o lugar dele: os espelhos acabam.
+    fn leave_front(&mut self, end: End) {
+        self.front = None;
+        self.swept = None;
+        for (_, link) in self.links.extract_if(|_, link| link.mirror.is_some()) {
+            if let Some(mirror) = link.mirror {
+                mirror.close(end.clone());
+            }
+        }
+    }
+
+    fn send_kin<'a>(&self, all: impl Iterator<Item = &'a Kin>, own: &Own) {
+        let Ok(words) = serde_json::to_string(own) else { return };
+        all.filter(|kin| kin.is_ready()).for_each(|kin| kin.room.tell_kin(words.clone()));
+    }
+
+    fn heard_kin(&mut self, number: u64, event: Event) {
+        let is_front = self.front.as_ref().is_some_and(|kin| kin.number == number);
+        match event {
+            Event::Over(_) if is_front => {
+                let was_ready = self.front.as_ref().is_some_and(Kin::is_ready);
+                self.leave_front(End::Lost);
+                if was_ready {
+                    // Ele pode só ter caído, ou outro já ter assumido.
+                    self.attend();
+                } else {
+                    self.misses += 1;
+                    self.open_doors();
+                }
+            }
+            Event::Over(_) => self.kin.retain(|kin| kin.number != number),
+            Event::Own(device, None) if is_front => {
+                self.misses = 0;
+                self.front.iter_mut().for_each(|kin| kin.device = Some(device));
+                if std::mem::take(&mut self.is_elsewhere) {
+                    let _ = self.events.send(FriendEvent::Elsewhere(false));
+                }
+            }
+            Event::Own(device, None) => {
+                let new = self.kin.iter_mut().filter(|kin| kin.number == number);
+                new.for_each(|kin| kin.device = Some(device));
+                // A quem chega, tudo de novo. Os outros recebem o que já sabem, e nada muda.
+                for link in self.links.values_mut() {
+                    (link.shown, link.face) = (None, None);
+                }
+                self.show_friends();
+            }
+            Event::Own(device, Some(words)) => match serde_json::from_str(&words) {
+                Ok(Own::Do(key, act)) if !is_front => self.act_for(device, key, act),
+                Ok(own) if is_front => self.mirror(own),
+                // De uma versão mais nova.
+                _ => {}
+            },
+            Event::Unlinked(roster) => _ = self.events.send(FriendEvent::Unlinked(roster)),
+            Event::Changing(change) => _ = self.events.send(FriendEvent::Changing(change)),
+            _ => {}
+        }
+    }
+
+    /// Outro dispositivo meu quer isto na conversa com este amigo.
+    fn act_for(&mut self, device: PublicKey, key: PublicKey, act: Act) {
+        let Some(link) = self.links.get_mut(&key).filter(|link| link.mirror.is_none()) else {
+            return;
+        };
+        let mut said = 0;
+        if let Act::Say(theirs, _) = &act {
+            // Os números crescem para o amigo, venha de onde vier: só daqui eles saem.
+            said = link.tap.said.fetch_add(1, Ordering::Relaxed) + 1;
+            link.origins.insert(said, (device, *theirs));
+        }
+        let to = link.tap.person().map(|person| person.id);
+        let _ = link.commands.send(act.command(to, said));
+    }
+
+    /// Conta aos meus outros dispositivos quem está online, e o que mudou nele.
+    fn show_friends(&mut self) {
+        if !self.kin.iter().any(Kin::is_ready) {
+            return;
+        }
+        let mut news = Vec::new();
+        for (key, link) in self.links.iter_mut().filter(|(_, link)| link.mirror.is_none()) {
+            let Some(person) = link.tap.person().filter(|it| it.identity == Some(*key)) else {
+                continue;
+            };
+            let standing = Standing {
+                mood: person.mood,
+                playing: person.playing.clone(),
+                listening: person.listening.clone(),
+            };
+            let now = (person.name.clone(), standing, person.phrase.clone());
+            if link.shown.as_ref() != Some(&now) {
+                link.shown = Some(now);
+                news.push(Own::Friend(*key, Box::new(mirror::see(&person))));
+            }
+            let face = mirror::face(&person);
+            if link.face.as_ref() != Some(&face) {
+                news.push(Own::Face(*key, face.clone()));
+                link.face = Some(face);
+            }
+        }
+        news.iter().for_each(|own| self.send_kin(self.kin.iter(), own));
+    }
+
+    /// Algo aconteceu com um amigo que atendo.
+    fn heard_friend(&mut self, key: PublicKey, number: u64, event: &Event) {
+        let Some(link) = self.links.get_mut(&key).filter(|link| link.number == number) else {
+            return;
+        };
+        if matches!(event, Event::Over(_)) {
+            if link.shown.take().is_some() {
+                self.send_kin(self.kin.iter(), &Own::Gone(key));
+            }
+            return;
+        }
+        let origins = &mut link.origins;
+        let Some(told) = mirror::tell(event, |number| origins.remove(&number)) else { return };
+        if let Told::Mine { by: Some(_), proof } = &told
+            && let Content::Text(text) = &proof.statement.content
+        {
+            let number = proof.statement.number;
+            link.tap.board.tell(Event::Echoed { number, text: text.clone() });
+        }
+        self.send_kin(self.kin.iter(), &Own::Told(key, told));
+    }
+
+    /// O dispositivo que atende contou isto.
+    fn mirror(&mut self, own: Own) {
+        let me = self.network.linked.as_ref().map(|linked| linked.device.public());
+        match own {
+            Own::Friend(key, seen) => {
+                if !self.is_friend(key) {
+                    return;
+                }
+                if self.links.get(&key).is_none_or(|link| link.mirror.is_none()) {
+                    let asks = self.asks.clone();
+                    let act = move |act| drop(asks.send(Ask::Do(key, act)));
+                    let (mirror, room) = Mirror::open(key, act);
+                    self.add_with(key, room, Some(mirror));
+                }
+                let link = self.links.get(&key);
+                if let Some(mirror) = link.and_then(|link| link.mirror.as_ref()) {
+                    mirror.show(*seen);
+                }
+            }
+            Own::Face(key, face) => {
+                let link = self.links.get(&key);
+                if let Some(mirror) = link.and_then(|link| link.mirror.as_ref()) {
+                    mirror.dress(&face);
+                }
+            }
+            Own::Gone(key) => {
+                if self.links.get(&key).is_some_and(|link| link.mirror.is_some())
+                    && let Some(mirror) = self.links.remove(&key).and_then(|link| link.mirror)
+                {
+                    mirror.close(End::Closed);
+                }
+            }
+            Own::Told(key, told) => {
+                let link = self.links.get(&key);
+                if let Some(mirror) = link.and_then(|link| link.mirror.as_ref()) {
+                    mirror.hear(told, me);
+                }
+            }
+            Own::Do(..) => {}
+        }
+    }
+
+    /// Outro dispositivo da minha conta quer me ouvir. Ele ainda vai provar que é.
+    fn receive_kin(&mut self, knock: Knock, approach: &Approach) {
+        const MOST: usize = 10;
+        let refuse = |knock: Knock| _ = knock.answer(Err(Refusal::Denied));
+        let call = Door::to(&self.me, (approach.key, approach.mailbox), &self.courier);
+        let request = call.and_then(|door| {
+            let (content, _) = door.pair.open(&unhex(&approach.call)?, None)?;
+            Request::read(&mut content.as_slice()).ok().flatten()
+        });
+        let is_call =
+            |it: &Request| it.secret == self.code && !it.offer.is_empty() && it.returning.is_none();
+        let Some(request) = request.filter(is_call) else { return refuse(knock) };
+        if !self.has_kin() || self.front.is_some() || self.kin.len() >= MOST {
+            return refuse(knock);
+        }
+        match Room::receive_friend(self.code.clone(), &self.name, self.kin_network()) {
+            Ok(room) => {
+                let _ = room.sender().send(Command::Knock(Box::new(knock.with(request))));
+                let kin = self.new_kin(room);
+                self.kin.push(kin);
+            }
+            Err(_) => refuse(knock),
+        }
     }
 
     /// Alguém bateu. Só chega aqui quem sabe o meu ID.
@@ -747,6 +1102,9 @@ impl Desk {
         };
         let (key, mailbox) = (approach.key, approach.mailbox);
         let is_blocked = self.book.blocked.contains(&key);
+        if key == self.me.key() && !approach.call.is_empty() {
+            return self.receive_kin(knock, &approach);
+        }
         if key == self.me.key() || (is_blocked && !approach.call.is_empty()) {
             return refuse(knock);
         }

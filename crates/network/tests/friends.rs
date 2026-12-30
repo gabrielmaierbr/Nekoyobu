@@ -15,6 +15,9 @@ struct Friend {
     linked: Option<Arc<Linked>>,
     rosters: Rosters,
     unlinked: Option<Roster>,
+    /// O que escrevi por outro dispositivo.
+    echoed: Vec<String>,
+    answered: bool,
     elsewhere: bool,
     name: &'static str,
     servers: Vec<String>,
@@ -41,6 +44,8 @@ impl Friend {
             linked: None,
             rosters: Rosters::default(),
             unlinked: None,
+            echoed: Vec::new(),
+            answered: false,
             elsewhere: false,
             name,
             servers: match std::env::var("NEKO_MEETING") {
@@ -108,7 +113,8 @@ impl Friend {
                 FriendEvent::Elsewhere(on) => self.elsewhere = on,
                 FriendEvent::Carry { to, data } => self.mail.push((to, data)),
                 FriendEvent::Full(on) => self.is_full = on,
-                FriendEvent::Medals(_) => {}
+                FriendEvent::Medals(_) | FriendEvent::Changing(_) => {}
+                FriendEvent::Unlinked(roster) => self.unlinked = Some(*roster),
                 FriendEvent::Linked { key, link, room } => {
                     self.links += 1;
                     self.room = Some((key, link, room));
@@ -123,6 +129,8 @@ impl Friend {
                 }
                 Some(Event::Called { invite, room }) => self.called = Some((invite, room)),
                 Some(Event::Ringing) => self.ringing = true,
+                Some(Event::Echoed { text, .. }) => self.echoed.push(text),
+                Some(Event::Answered) => self.answered = true,
                 Some(Event::Listed(key, roster)) => {
                     self.rosters.insert(key, *roster);
                     let desk = self.desk.as_ref().unwrap();
@@ -242,18 +250,16 @@ fn an_unlinked_computer_is_nobody_to_the_friends() {
     until(&mut [&mut main, &mut leo], "ligados", together);
     assert_eq!(leo.rosters.get(&account.public()), Some(&both));
 
-    // Abre o outro: ele passa a atender, e o primeiro fica sabendo.
+    // Abre o outro: os dois ficam com Leo, e nenhum incomoda o outro.
     let mut other = Friend::new("Ana", &[&server]);
     other.quit(false);
     (other.identity, other.linked) = (main.identity.clone(), on(laptop, &both));
     other.book.clone_from(&main.book);
     other.open();
-    until(&mut [&mut other, &mut leo, &mut main], "no outro", |it| together(it) && it[2].elsewhere);
-    // E o primeiro pode tomar de volta.
-    main.desk.as_ref().unwrap().claim();
-    until(&mut [&mut main, &mut leo, &mut other], "de volta", |it| {
-        together(it) && it[2].elsewhere && !it[0].elsewhere
+    until(&mut [&mut other, &mut leo, &mut main], "no outro", |it| {
+        together(it) && it[2].sees(it[1])
     });
+    assert!(!main.elsewhere && !other.elsewhere && main.links == 1);
 
     // Desvincula o outro, com Leo por perto.
     main.linked = on(Pair::from_seed(desktop_seed).unwrap(), &one);
@@ -264,10 +270,18 @@ fn an_unlinked_computer_is_nobody_to_the_friends() {
         it[1].rosters.get(&account.public()) == Some(&one)
     });
     assert!(together(&[&mut main, &mut leo]) && main.unlinked.is_none());
+    // O que ficou de fora fica sabendo na hora, e não ouve mais nada dos amigos.
+    until(&mut [&mut other], "saber que saiu", |it| it[0].unlinked.as_ref() == Some(&one));
+    other.quit(false);
+    other.unlinked = None;
+    let said = other.said.len();
+    leo.say("só para a principal");
+    until(&mut [&mut main, &mut leo], "ler", |it| !it[0].said.is_empty());
+    assert_eq!(other.said.len(), said);
     main.quit(false);
     until(&mut [&mut leo], "despedida", |it| it[0].room.is_none());
     // O que ficou de fora ainda tem a chave da conta, mas Leo não o aceita, e ele fica sabendo.
-    other.desk.as_ref().unwrap().claim();
+    other.open();
     until(&mut [&mut other, &mut leo], "recusado", |it| {
         assert!(!it[1].sees(it[0]), "aceitou quem ficou de fora");
         it[0].unlinked.as_ref() == Some(&one)
@@ -283,6 +297,79 @@ fn an_unlinked_computer_is_nobody_to_the_friends() {
     other.quit(false);
     main.open();
     until(&mut [&mut main, &mut leo], "o principal continua", together);
+}
+
+/// Dois dispositivos da mesma conta: um atende os amigos, e o outro vê e faz o mesmo. Leo não percebe.
+#[test]
+fn two_devices_share_the_friends() {
+    let server = Server::start();
+    let seed = Identity::new_seed().unwrap();
+    let account = Pair::from_seed(seed).unwrap();
+    let [keeper, desk, phone] = [(); 3].map(|()| Pair::random().unwrap());
+    let roster = Roster::new(&account, &keeper, 1, vec![desk.public(), phone.public()]);
+    let ana = |device, book: &Book| {
+        let mut ana = Friend::new("Ana", &[&server]);
+        ana.quit(false);
+        ana.identity = Arc::new(Identity::from_seed(&seed).unwrap());
+        ana.linked = Some(Arc::new(Linked { device, roster: roster.clone(), change: None }));
+        ana.book.clone_from(book);
+        ana.open();
+        ana
+    };
+    let mut leo = Friend::new("Leo", &[&server]);
+    let mut desk = ana(desk, &Book::default());
+    desk.ask(&leo);
+    until(&mut [&mut desk, &mut leo], "pedido", |it| !it[1].wants.is_empty());
+    let contact = leo.wants.remove(0);
+    leo.befriend(&contact);
+    until(&mut [&mut desk, &mut leo], "ligados", together);
+    let mut phone = ana(phone, &desk.book);
+    until(&mut [&mut phone, &mut leo, &mut desk], "no celular", |it| {
+        together(it) && it[2].sees(it[1])
+    });
+    assert_eq!((leo.links, desk.links, phone.links), (1, 1, 1));
+
+    // O que Leo escreve chega aos dois. O que Ana escreve em um aparece no outro, e a Leo em ordem.
+    leo.say("oi");
+    until(&mut [&mut phone, &mut leo, &mut desk], "ler nos dois", |it| {
+        it[0].said == ["oi"] && it[2].said == ["oi"]
+    });
+    desk.say("da mesa");
+    until(&mut [&mut phone, &mut leo, &mut desk], "da mesa", |it| it[0].echoed == ["da mesa"]);
+    phone.say("do celular");
+    until(&mut [&mut phone, &mut leo, &mut desk], "do celular", |it| {
+        it[2].echoed == ["do celular"] && it[1].said.len() == 2
+    });
+    desk.say("da mesa de novo");
+    until(&mut [&mut phone, &mut leo, &mut desk], "de novo", |it| it[1].said.len() == 3);
+    assert_eq!(leo.said, ["da mesa", "do celular", "da mesa de novo"]);
+    assert!(phone.room.as_ref().unwrap().2.snapshot().undelivered.is_empty());
+
+    // A chamada toca nos dois, e atendida em um, para no outro.
+    let invite = Invite { server: Some("x".into()), ..Invite::new(Vec::new()).unwrap() };
+    leo.room.as_ref().unwrap().2.call(&invite, "Jogo");
+    until(&mut [&mut phone, &mut leo, &mut desk], "tocar nos dois", |it| {
+        it[0].called.is_some() && it[2].called.is_some() && it[1].ringing
+    });
+    assert_eq!(phone.called, Some((invite, "Jogo".to_owned())));
+    phone.room.as_ref().unwrap().2.answered();
+    until(&mut [&mut phone, &mut leo, &mut desk], "parar no outro", |it| it[2].answered);
+
+    // O que atendia fecha: o outro assume, e Leo continua com Ana.
+    desk.quit(false);
+    until(&mut [&mut phone, &mut leo], "assumir", together);
+    phone.say("sozinho");
+    until(&mut [&mut phone, &mut leo], "do que ficou", |it| {
+        it[1].said.last().is_some_and(|it| it == "sozinho")
+    });
+    // E o primeiro, ao voltar, é quem ouve por ele.
+    desk.open();
+    until(&mut [&mut desk, &mut leo, &mut phone], "voltar", |it| together(it) && it[2].sees(it[1]));
+    desk.say("voltei");
+    until(&mut [&mut desk, &mut leo, &mut phone], "ao voltar", |it| {
+        it[1].said.last().is_some_and(|it| it == "voltei")
+            && it[2].echoed.last().is_some_and(|it| it == "voltei")
+    });
 }
 
 /// Retomar a conta antes de saber que a conversa antiga acabou: o amigo é procurado assim que ela cai.

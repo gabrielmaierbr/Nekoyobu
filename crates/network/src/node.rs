@@ -145,6 +145,10 @@ pub enum Command {
     /// Recusa a chamada dele, ou desiste da minha.
     Decline,
     CallOff,
+    /// Respondi a chamada dele: para de tocar nos meus outros dispositivos.
+    Answered,
+    /// Aos meus outros dispositivos. Ver [`crate::mirror`].
+    Own(String),
     Presence(Standing),
     Phrase(String),
     Medals(Medals),
@@ -217,6 +221,31 @@ enum Stop {
     Crash,
     /// A sala foi aberta em outro computador, e aqui não há ninguém.
     Elsewhere,
+}
+
+/// Como se conta aos outros o que se joga e o que se ouve.
+pub fn write_presence(standing: &Standing) -> Presence {
+    let Standing { mood, playing, listening } = standing;
+    let icon = playing.as_ref().and_then(Playing::write_icon);
+    let playing = playing.as_ref().map(|it| {
+        (it.name.clone(), u32::try_from(it.since.elapsed().as_secs()).unwrap_or(u32::MAX))
+    });
+    let tune = |player| listening.as_ref().filter(|it| it.player == player).map(Listening::write);
+    let (listening, youtube) = (tune(Player::Spotify), tune(Player::YouTube).map(Box::new));
+    Presence { mood: *mood, playing, listening, youtube, icon }
+}
+
+pub fn read_presence(presence: Presence) -> Standing {
+    let Presence { mood, playing, listening, youtube, icon } = presence;
+    let playing = playing.and_then(|(name, seconds)| {
+        let since = Instant::now().checked_sub(Duration::from_secs(seconds.into()))?;
+        let name = clean_name(&name);
+        let icon = icon.and_then(|icon| Playing::read_icon(&icon));
+        (!name.is_empty()).then_some(Playing { name, since, icon })
+    });
+    let spotify = listening.and_then(|it| Listening::read(Player::Spotify, it));
+    let youtube = || Listening::read(Player::YouTube, *youtube?);
+    Standing { mood, playing, listening: spotify.or_else(youtube) }
 }
 
 impl Node {
@@ -476,15 +505,19 @@ impl Node {
     }
 
     fn presence(&self) -> Control {
-        let Standing { mood, playing, listening } = &self.network.presence;
-        let icon = playing.as_ref().and_then(Playing::write_icon);
-        let playing = playing.as_ref().map(|it| {
-            (it.name.clone(), u32::try_from(it.since.elapsed().as_secs()).unwrap_or(u32::MAX))
-        });
-        let tune =
-            |player| listening.as_ref().filter(|it| it.player == player).map(Listening::write);
-        let (listening, youtube) = (tune(Player::Spotify), tune(Player::YouTube).map(Box::new));
-        Control::Presence(Presence { mood: *mood, playing, listening, youtube, icon })
+        Control::Presence(write_presence(&self.network.presence))
+    }
+
+    /// Que outro dispositivo da minha conta é este. Só o que provou ter a chave dela, e que está na lista que
+    /// eu conheço.
+    fn kin(&self, id: PeerId) -> Option<PublicKey> {
+        let me = self.network.identity.as_ref()?.key();
+        let mine = self.network.linked.as_ref()?.device.public();
+        let peer = self.peers.iter().find(|peer| peer.member.id == id)?;
+        let device = peer.badge.as_ref()?.device;
+        let is_known = self.network.rosters.get(&me)?.devices.contains(&device);
+        let is_other = peer.identity == Some(me) && device != mine;
+        (self.network.pair && is_known && is_other).then_some(device)
     }
 
     /// A conexão caiu ou não se formou. Quem saiu de propósito se despede antes.
@@ -551,19 +584,16 @@ impl Node {
                     self.board.tell(Event::CallOff);
                     return None;
                 }
-                Control::Presence(Presence { mood, playing, listening, youtube, icon }) => {
-                    let playing = playing.and_then(|(name, seconds)| {
-                        let since = Duration::from_secs(seconds.into());
-                        let since = Instant::now().checked_sub(since)?;
-                        let name = clean_name(&name);
-                        let icon = icon.and_then(|icon| Playing::read_icon(&icon));
-                        (!name.is_empty()).then_some(Playing { name, since, icon })
-                    });
+                Control::Presence(presence) => {
+                    let Standing { mood, playing, listening } = read_presence(presence);
                     if let Some(peer) = self.peer(from) {
-                        (peer.mood, peer.playing) = (mood, playing);
-                        let spotify = listening.and_then(|it| Listening::read(Player::Spotify, it));
-                        let youtube = || Listening::read(Player::YouTube, *youtube?);
-                        peer.listening = spotify.or_else(youtube);
+                        (peer.mood, peer.playing, peer.listening) = (mood, playing, listening);
+                    }
+                    return None;
+                }
+                Control::Own(words) => {
+                    if let Some(device) = self.kin(from) {
+                        self.board.tell(Event::Own(device, Some(words)));
                     }
                     return None;
                 }
@@ -706,6 +736,9 @@ impl Node {
                         self.send(from, &Control::Have(hash));
                     }
                     self.draw_near(from);
+                    if let Some(device) = self.kin(from) {
+                        self.board.tell(Event::Own(device, None));
+                    }
                 }
             }
             Control::Have(hash) => {
@@ -1066,7 +1099,17 @@ impl Node {
                 ids.into_iter().for_each(|id| self.show_badge(id));
                 self.review_all();
             }
-            Command::Decline if self.network.pair => self.broadcast(&Control::Declined),
+            Command::Decline if self.network.pair => {
+                self.broadcast(&Control::Declined);
+                self.board.tell(Event::Answered);
+            }
+            Command::Answered => self.board.tell(Event::Answered),
+            Command::Own(words) => {
+                let all: Vec<_> = self.peers.iter().map(|peer| peer.member.id).collect();
+                for id in all.into_iter().filter(|id| self.kin(*id).is_some()).collect::<Vec<_>>() {
+                    self.send(id, &Control::Own(words.clone()));
+                }
+            }
             Command::CallOff if self.network.pair => self.broadcast(&Control::CallOff),
             Command::Unplug(out) => self.sockets.unplugged = out,
             Command::Knock(_) if self.sockets.unplugged => {}

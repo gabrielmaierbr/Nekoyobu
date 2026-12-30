@@ -324,6 +324,9 @@ impl App {
             }
             return self.follow_calls();
         }
+        if let Some((Some(room), _)) = self.circle.line(key) {
+            room.answered();
+        }
         if self.tab.is_some() {
             self.close_settings();
         }

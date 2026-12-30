@@ -18,6 +18,7 @@ use nekoyobu_transfer::clean_file_name;
 
 use crate::feed::Feed;
 use crate::meeting;
+use crate::mirror::Tap;
 use crate::node::{
     Chat, Command, Continuity, Cue, Files, Hosting, MyVideo, Node, Outgoing, TOGETHER,
 };
@@ -41,7 +42,8 @@ pub struct Room {
     view: View,
     thread: Option<JoinHandle<()>>,
     /// Quantas mensagens escritas já mandei.
-    said: AtomicU32,
+    said: Arc<AtomicU32>,
+    board: Board,
 }
 
 /// Caminho da voz, do som e da tela até as outras pessoas, para as threads que os produzem.
@@ -71,6 +73,32 @@ impl MediaSender {
 }
 
 impl Room {
+    /// Uma sala em que outra coisa, e não a rede, atende. Ver [`crate::mirror`].
+    pub(crate) const fn on(
+        commands: Sender<Command>,
+        view: View,
+        board: Board,
+        thread: Option<JoinHandle<()>>,
+        said: Arc<AtomicU32>,
+    ) -> Self {
+        Self { commands, view, thread, said, board }
+    }
+
+    /// Para acompanhar a conversa sem ficar com ela.
+    pub(crate) fn tap(&self) -> Tap {
+        Tap { board: self.board.clone(), said: self.said.clone() }
+    }
+
+    /// Conta algo aos meus outros dispositivos.
+    pub(crate) fn tell_kin(&self, words: String) {
+        self.command(Command::Own(words));
+    }
+
+    /// Respondi a chamada deste amigo: nos meus outros dispositivos, para de tocar.
+    pub fn answered(&self) {
+        self.command(Command::Answered);
+    }
+
     /// Abre uma sala neste computador.
     ///
     /// # Errors
@@ -100,13 +128,14 @@ impl Room {
         let lent = network.lent.clone();
         let network = network.through(lent.as_ref());
         let about = About { owner, ..about };
+        let known = board.clone();
         let visitor = Visitor::new(name, muted, network, sinks, board, commands.clone());
         let server = visitor.network.meeting.first().cloned();
         let invite = Invite { addresses: Vec::new(), secret, server, lent };
         let key = Key { invite, pass: random_secret()? };
         let node = visitor.open(about, key, 0)?;
         let thread = thread::spawn(move || stay(node, &sender, &received));
-        Ok(Self { commands, view, thread: Some(thread), said: AtomicU32::new(0) })
+        Ok(Self::on(commands, view, known, Some(thread), Arc::default()))
     }
 
     /// Entra em uma sala. O resultado chega como [`Event`].
@@ -123,12 +152,13 @@ impl Room {
         let sender = commands.clone();
         let network = network.through(invite.lent.as_ref());
         let visitor = Visitor::new(name, muted, network, sinks, board.clone(), commands.clone());
+        let known = board.clone();
         let thread = thread::spawn(move || match visitor.ask(&invite) {
             // O que a pessoa fez enquanto entrava está na fila, inclusive desistir.
             Ok(entry) => stay(visitor.enter(entry, &invite), &sender, &received),
             Err(door) => board.finish(door.into()),
         });
-        Self { commands, view, thread: Some(thread), said: AtomicU32::new(0) }
+        Self::on(commands, view, known, Some(thread), Arc::default())
     }
 
     /// Liga para um amigo, pela porta em `network.door`.
@@ -169,11 +199,12 @@ impl Room {
         let found = move || {
             if may_open { visitor.find(about, key) } else { visitor.wait_for(&key.invite) }
         };
+        let known = board.clone();
         let thread = thread::spawn(move || match found() {
             Ok(node) => stay(node, &sender, &received),
             Err(end) => board.finish(end),
         });
-        Self { commands, view, thread: Some(thread), said: AtomicU32::new(0) }
+        Self::on(commands, view, known, Some(thread), Arc::default())
     }
 
     pub fn snapshot(&self) -> Snapshot {

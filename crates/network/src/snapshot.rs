@@ -92,6 +92,43 @@ pub struct Person {
     pub phrase: String,
 }
 
+impl Person {
+    /// Um amigo que outro dispositivo meu atende.
+    pub(crate) fn beyond(id: PeerId, key: PublicKey) -> Self {
+        Self {
+            id,
+            name: String::new(),
+            is_host: false,
+            connected: true,
+            returning: false,
+            mic_muted: false,
+            deafened: false,
+            reduced: 0,
+            round_trip: Duration::ZERO,
+            path: None,
+            voice_received: 0,
+            voice_lost: 0,
+            stream: Each::default(),
+            watched: Each::default(),
+            watches_me: Each::default(),
+            watchers: Vec::new(),
+            lets_draw: false,
+            plays: Vec::new(),
+            identity: Some(key),
+            unproven: false,
+            address: None,
+            photo: None,
+            motion: None,
+            banner: Look::default(),
+            effect: Look::default(),
+            mood: Mood::default(),
+            playing: None,
+            listening: None,
+            phrase: String::new(),
+        }
+    }
+}
+
 /// Como apareço para os amigos.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Standing {
@@ -408,6 +445,13 @@ pub enum Event {
         to: Option<PeerId>,
         proof: Box<Proof>,
     },
+    /// Uma mensagem minha, escrita em outro dispositivo.
+    Echoed {
+        number: u32,
+        text: String,
+    },
+    /// Outro dispositivo da minha conta. Sem nada escrito, acabou de provar que é.
+    Own(PublicKey, Option<String>),
     /// O resumo de um arquivo ficou conhecido, com a assinatura de quem o mandou.
     FileProven {
         id: FileId,
@@ -439,6 +483,8 @@ pub enum Event {
     Declined,
     /// O amigo que me chamou desistiu.
     CallOff,
+    /// Respondi a chamada dele, aqui ou em outro dispositivo.
+    Answered,
     /// Fiquei sabendo quais computadores podem usar esta conta.
     Listed(PublicKey, Box<Roster>),
     /// A minha conta tem esta lista, e este computador não está nela.
@@ -508,9 +554,13 @@ pub enum End {
 /// Lado da rede: atualiza o retrato e avisa.
 #[derive(Clone)]
 pub(crate) struct Board {
-    snapshot: Arc<Mutex<Snapshot>>,
+    pub(crate) snapshot: Arc<Mutex<Snapshot>>,
     events: Sender<Event>,
+    /// Quem mais quer saber do que acontece.
+    ears: Arc<Mutex<Vec<Ear>>>,
 }
+
+type Ear = Box<dyn Fn(&Event) + Send>;
 
 /// Lado da tela.
 pub(crate) struct View {
@@ -521,7 +571,10 @@ pub(crate) struct View {
 pub(crate) fn board() -> (Board, View) {
     let snapshot = Arc::new(Mutex::new(Snapshot::default()));
     let (sender, events) = channel();
-    (Board { snapshot: snapshot.clone(), events: sender }, View { snapshot, events })
+    (
+        Board { snapshot: snapshot.clone(), events: sender, ears: Arc::default() },
+        View { snapshot, events },
+    )
 }
 
 impl Board {
@@ -529,7 +582,15 @@ impl Board {
         change(&mut self.snapshot.lock().unwrap_or_else(PoisonError::into_inner));
     }
 
+    /// `ear` ouve tudo daqui em diante, na thread de quem conta.
+    pub fn listen(&self, ear: impl Fn(&Event) + Send + 'static) {
+        self.ears.lock().unwrap_or_else(PoisonError::into_inner).push(Box::new(ear));
+    }
+
     pub fn tell(&self, event: Event) {
+        let ears = self.ears.lock().unwrap_or_else(PoisonError::into_inner);
+        ears.iter().for_each(|ear| ear(&event));
+        drop(ears);
         let _ = self.events.send(event);
     }
 

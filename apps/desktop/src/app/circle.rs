@@ -330,6 +330,8 @@ impl App {
                 FriendEvent::Elsewhere(on) => self.computers.elsewhere = on,
                 FriendEvent::Carry { to, data } => self.whisper(to, &data),
                 FriendEvent::Medals(news) => self.hear_news(news),
+                FriendEvent::Unlinked(roster) => self.heard_unlinked(&roster),
+                FriendEvent::Changing(change) => self.heard_change(&change),
                 FriendEvent::Full(on) => self.meeting_is_full(on),
                 FriendEvent::Linked { key, link, room } => {
                     let name = self.name_of(key);
@@ -409,6 +411,11 @@ impl App {
                 }
                 Event::CallOff => {
                     self.missed(key);
+                    continue;
+                }
+                // Aqui ou em outro dispositivo meu: não é uma chamada perdida.
+                Event::Answered => {
+                    self.rings.called.retain(|called| called.key != key);
                     continue;
                 }
                 Event::Listed(key, roster) => {

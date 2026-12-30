@@ -305,6 +305,8 @@ pub enum Control {
     Sketch(Sketch),
     /// Desde a 0.34.0. Quem é de antes some com cada traço em três segundos.
     Ink(Ink),
+    /// Entre dois dispositivos da mesma conta, sobre os amigos dela. Desde a 0.34.0.
+    Own(String),
     /// Onde ninguém vê o endereço de ninguém: por quem envia, os dois podem se ligar direto. Só com
     /// os dois dizendo isto alguém conta o endereço. Desde a 0.21.0, como a de baixo.
     Near,

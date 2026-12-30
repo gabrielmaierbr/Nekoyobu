@@ -337,6 +337,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::chat::{Author, ChatMessage};
     use nekoyobu_network::Identity;
     use nekoyobu_storage::{Bond, Friend};
 
@@ -439,9 +440,34 @@ mod tests {
         let saved = Computers::load(other.store.as_ref(), Some(a));
         assert!(saved.shown.all == other.computers.shown.all && !saved.shown.is_main);
 
-        // Vinculados, os dois ficam abertos. Quem atende os amigos é o último que chegou.
+        // Vinculados, os dois ficam abertos, e os dois com Leo.
         settle(&mut main);
-        until([&mut main, &mut other], "passar a vez", |main, _| main.computers.elsewhere);
+        until([&mut main, &mut other], "os dois com Leo", |main, other| {
+            online(main, l) && online(other, l)
+        });
+        // O que se escreve em um aparece no outro, como meu, uma vez só.
+        let write = |app: &mut App, text: &str| {
+            for message in [ChatMessage::Draft(text.into()), ChatMessage::Send] {
+                let _ = app.update(Message::Friend(l, message));
+            }
+        };
+        let mine = |app: &App| -> Vec<String> {
+            let lines = app.circle.talk(l).unwrap().chat.lines.iter();
+            let lines = lines.filter(|line| matches!(line.author, Author::Me(_)));
+            lines.map(|line| line.text.clone()).collect()
+        };
+        write(&mut other, "do outro");
+        until([&mut main, &mut other], "aparecer no principal", |main, _| {
+            mine(main) == ["do outro"]
+        });
+        write(&mut main, "do principal");
+        until([&mut main, &mut other], "aparecer no outro", |_, other| {
+            mine(other) == ["do outro", "do principal"]
+        });
+        until([&mut main, &mut leo], "Leo ler", |main, leo| {
+            mine(main).len() == 2 && leo.circle.talk(a).unwrap().chat.lines.len() == 2
+        });
+        assert!(!main.computers.elsewhere && !other.computers.elsewhere);
         let is_me = |app: &App| app.identity.as_ref().is_some_and(|it| it.key() == a);
         assert!(is_me(&main) && is_me(&other) && !gave_place(&main) && !gave_place(&other));
         until([&mut other, &mut leo], "no outro", |other, leo| online(other, l) && online(leo, a));
@@ -456,7 +482,9 @@ mod tests {
         let has = |app: &App| app.settings.friends.iter().any(|friend| friend.code == bia);
         assert!(!has(&main));
         settle(&mut other);
-        until([&mut main, &mut other], "de volta", |_, other| other.computers.elsewhere);
+        until([&mut main, &mut other], "de volta", |main, other| {
+            online(main, l) && online(other, l)
+        });
         assert!(main.gate.is_none() && other.gate.is_none());
         until([&mut main, &mut leo], "a lista do outro", |main, _| has(main));
         until([&mut main, &mut leo], "com Leo", |main, leo| online(main, l) && online(leo, a));
