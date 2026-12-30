@@ -15,6 +15,9 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlin.concurrent.thread
 
 /**
@@ -24,6 +27,9 @@ import kotlin.concurrent.thread
 class CallService : Service() {
     private lateinit var awake: PowerManager.WakeLock
     private lateinit var focus: AudioFocusRequest
+
+    /** Apaga a tela com o celular no ouvido, como em uma ligação. Nem todo aparelho sabe fazer isso. */
+    private var ear: PowerManager.WakeLock? = null
     private val sound by lazy { getSystemService(AudioManager::class.java) }
 
     @Volatile
@@ -53,10 +59,14 @@ class CallService : Service() {
         } else {
             startForeground(ID, notice)
         }
-        awake = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nekoyobu:chamada")
+        val power = getSystemService(PowerManager::class.java)
+        awake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nekoyobu:chamada")
         // O prazo é só para o caso de algo aqui falhar: a chamada o renova.
         awake.setReferenceCounted(false)
+        if (power.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
+            ear = power.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "nekoyobu:ouvido")
+                .apply { setReferenceCounted(false) }
+        }
         val voice = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -66,13 +76,14 @@ class CallService : Service() {
             .build()
         sound.requestAudioFocus(focus)
         sound.mode = AudioManager.MODE_IN_COMMUNICATION
-        if (!hasHeadset()) loud(this, true)
+        loud(this, !hasHeadset(sound))
         thread(name = "chamada") {
             var last: Shown? = null
             while (isOn) {
                 val now = Native.look()
                 if (now.isHome) break
                 awake.acquire(AWAKE)
+                followSound()
                 // Quem fala muda o tempo todo, e o aviso não mostra isso.
                 val plain = now.copy(people = now.people.map { it.copy(speaking = false, delay = 0) })
                 if (plain != last) show(now)
@@ -87,20 +98,24 @@ class CallService : Service() {
         if (isOn) {
             isOn = false
             if (awake.isHeld) awake.release()
-            loud(this, false)
+            letGoOfEar()
+            quiet(sound)
             sound.mode = AudioManager.MODE_NORMAL
             sound.abandonAudioFocusRequest(focus)
         }
         super.onDestroy()
     }
 
-    private fun hasHeadset() = sound.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
-        it.type in listOf(
-            AudioDeviceInfo.TYPE_WIRED_HEADSET,
-            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-            AudioDeviceInfo.TYPE_USB_HEADSET,
-            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
-        )
+    /** O fone pode entrar ou sair no meio da chamada: o botão e a tela seguem por onde o som sai agora. */
+    private fun followSound() {
+        val out = whereSoundGoes(sound)
+        isLoud = out == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+        if (out == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) ear?.acquire(AWAKE) else letGoOfEar()
+    }
+
+    /** A tela só volta a acender quando o celular sai do ouvido. */
+    private fun letGoOfEar() {
+        ear?.let { if (it.isHeld) it.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY) }
     }
 
     private fun show(shown: Shown) {
@@ -146,21 +161,52 @@ class CallService : Service() {
             context.startForegroundService(Intent(context, CallService::class.java))
         }
 
-        /** Alto-falante, ou o que o sistema escolher: fone, Bluetooth ou o de ouvido. */
+        /** Se o som sai pelo alto-falante. */
+        var isLoud by mutableStateOf(true)
+            private set
+
+        private val HEADSETS = listOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+        )
+
+        private fun hasHeadset(sound: AudioManager) =
+            sound.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in HEADSETS }
+
+        @Suppress("DEPRECATION")
+        private fun whereSoundGoes(sound: AudioManager): Int? = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> sound.communicationDevice?.type
+            sound.isSpeakerphoneOn -> AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+            hasHeadset(sound) -> null
+            else -> AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+        }
+
+        @Suppress("DEPRECATION")
+        private fun quiet(sound: AudioManager) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                sound.clearCommunicationDevice()
+            } else {
+                sound.isSpeakerphoneOn = false
+            }
+        }
+
+        /** Alto-falante, ou o fone; sem fone, o de ouvido. */
         @Suppress("DEPRECATION")
         fun loud(context: Context, on: Boolean) {
             val sound = context.getSystemService(AudioManager::class.java)
+            isLoud = on
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
                 sound.isSpeakerphoneOn = on
                 return
             }
-            val speaker = sound.availableCommunicationDevices
-                .find { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-            if (on && speaker != null) {
-                sound.setCommunicationDevice(speaker)
-            } else {
-                sound.clearCommunicationDevice()
+            // O fone Bluetooth só entra na chamada se for escolhido pelo nome.
+            val out = sound.availableCommunicationDevices.find {
+                if (on) it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER else it.type in HEADSETS
             }
+            if (out != null) sound.setCommunicationDevice(out) else sound.clearCommunicationDevice()
         }
     }
 }

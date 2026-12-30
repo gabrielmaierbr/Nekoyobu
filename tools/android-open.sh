@@ -44,7 +44,7 @@ photo 3-convite-errado
 alive "com um convite errado"
 
 # Uma sala de verdade, aberta por esta máquina.
-target/release/examples/sala 150 > sala.txt 2>&1 &
+target/release/examples/sala 200 > sala.txt 2>&1 &
 for _ in $(seq 30); do grep -q ^convite sala.txt && break; sleep 1; done
 invite=$(sed -n 's/^convite //p' sala.txt)
 [ -n "$invite" ] || { echo "a sala não abriu"; exit 1; }
@@ -68,6 +68,22 @@ sleep 2
 photo 6-aviso-fixo
 "$adb" shell cmd statusbar collapse
 [ "$(service)" = 1 ] || { echo "sem o serviço à vista"; exit 1; }
+# No ouvido, a tela apaga; longe dele, ou com o alto-falante, não.
+screen() { "$adb" shell dumpsys power | grep -q "Display Power: state=$1"; }
+near() { "$adb" emu sensor set proximity 0; sleep 3; }
+far() { "$adb" emu sensor set proximity 1; sleep 3; }
+near
+screen ON || { echo "a tela apagou com o alto-falante ligado"; exit 1; }
+far
+tap "Speaker"
+sleep 1
+photo 6b-no-ouvido
+near
+screen OFF || { echo "a tela não apagou no ouvido"; "$adb" shell dumpsys power | grep -iE "proximity|Display Power"; exit 1; }
+far
+screen ON || { echo "a tela não voltou longe do ouvido"; exit 1; }
+tap "Speaker"
+alive "no ouvido"
 echo "apaga a tela"
 "$adb" shell input keyevent KEYCODE_SLEEP
 before=$(grep -c "ligado=true" sala.txt || true)

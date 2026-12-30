@@ -198,7 +198,6 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun InCall(call: Shown) {
-        var isLoud by rememberSaveable { mutableStateOf(true) }
         // Voltar deixa a chamada seguindo, em vez de derrubá-la.
         BackHandler { moveTaskToBack(true) }
         Column(Modifier.fillMaxSize()) {
@@ -246,11 +245,8 @@ class MainActivity : ComponentActivity() {
                     Icons.sound,
                     stringResource(R.string.speaker),
                     each,
-                    if (isLoud) Kind.Main else Kind.Plain,
-                ) {
-                    isLoud = !isLoud
-                    CallService.loud(this@MainActivity, isLoud)
-                }
+                    if (CallService.isLoud) Kind.Main else Kind.Plain,
+                ) { CallService.loud(this@MainActivity, !CallService.isLoud) }
                 Tool(Icons.exit, stringResource(R.string.leave), each, Kind.Danger) {
                     shown = Shown()
                     thread { Native.leave() }
