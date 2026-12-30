@@ -195,8 +195,11 @@ impl App {
             Ask::Look => {}
             Ask::Open { folder } => {
                 let folder = PathBuf::from(folder);
-                self.account = Account::open(&folder);
-                self.folder = Some(folder);
+                // A tela pode ser refeita no meio de uma chamada: a conta é a mesma.
+                if self.account.is_none() || self.folder.as_ref() != Some(&folder) {
+                    self.account = Account::open(&folder);
+                    self.folder = Some(folder);
+                }
             }
             Ask::Bring { code } => self.bring(&code),
             Ask::Forget => {
@@ -225,7 +228,10 @@ impl App {
             }
             Ask::Leave => {
                 self.trouble = None;
-                self.hang_up();
+                self.hubs.stand();
+                if let Some(call) = self.call.take() {
+                    call.leave();
+                }
             }
         }
         self.look()
@@ -234,7 +240,8 @@ impl App {
     fn hang_up(&mut self) {
         self.hubs.stand();
         if let Some(call) = self.call.take() {
-            call.leave();
+            // A despedida leva um instante, e quem pediu pode ser a tela.
+            std::thread::spawn(move || call.leave());
         }
     }
 

@@ -52,4 +52,23 @@
     <string name="not_for_linking">Este es el código de recuperación. En el ordenador, usa Vincular dispositivo.</string>
     <string name="offline">No se pudo conectar. Revisa tu internet.</string>
     <string name="not_saved">No se pudo guardar en este móvil.</string>
+    <string name="hubs">Servidores</string>
+    <string name="no_hubs">Ningún servidor en esta cuenta.</string>
+    <string name="hub_online">%1$d en línea</string>
+    <string name="hub_waiting">Esperando aprobación</string>
+    <string name="hub_guarded">Pide la segunda verificación</string>
+    <string name="hub_lost">Volviendo…</string>
+    <string name="hub_absent">Quien lo aloja no está</string>
+    <string name="hub_no_path">Las dos redes no se conectan</string>
+    <string name="hub_refused">No puedes entrar</string>
+    <string name="voice">Voz</string>
+    <string name="guard_code">Código de verificación</string>
+    <string name="tab_start">Inicio</string>
+    <string name="tab_me">Tú</string>
+    <string name="wrong_pin">PIN incorrecto.</string>
+    <string name="wrong_code">Código incorrecto.</string>
+    <string name="not_allowed">El servidor no lo permitió.</string>
+    <string name="elsewhere">Tu voz pasó a otro dispositivo.</string>
+    <string name="expelled">Te sacaron del canal.</string>
+    <string name="unlinked">Esta cuenta se desvinculó de este móvil.</string>
 </resources>

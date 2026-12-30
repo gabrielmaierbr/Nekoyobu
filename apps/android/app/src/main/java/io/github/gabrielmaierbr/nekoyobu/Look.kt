@@ -114,6 +114,11 @@ object Icons {
         "M15.54 8.46a5 5 0 0 1 0 7.07M18.5 5.5a9.2 9.2 0 0 1 0 13",
     )
     val exit = drawn("exit", "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9")
+    val lock = drawn("lock", "M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z", "M8 11V7a4 4 0 0 1 8 0v4")
+    val screen = drawn("screen", "M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M8 21h8M12 17v4")
+    val home = drawn("home", "M3.5 11 12 3.5 20.5 11", "M5.5 9.5V20h13V9.5M9.5 20v-6h5v6")
+    val servers = drawn("servers", "M4.5 4h15A1.5 1.5 0 0 1 21 5.5v4a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 9.500v-4A1.5 1.5 0 0 1 4.5 4z", "M4.5 13h15a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.500v-4A1.5 1.5 0 0 1 4.5 13z", "M6.5 7.5h.01M6.5 16.5h.01")
+    val person = drawn("person", "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2", "M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z")
     val back = drawn("back", "M19 12H5M12 19l-7-7 7-7")
     val download = drawn("download", "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3")
     val enter = drawn("enter", "M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3")

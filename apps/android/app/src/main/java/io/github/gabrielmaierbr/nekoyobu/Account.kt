@@ -139,30 +139,10 @@ fun MyFace(me: Me, size: Dp) {
     } ?: Avatar(me.name, 0, size)
 }
 
-/** Quem eu sou, em uma linha. Tocar abre a conta. */
 @Composable
-fun MyCard(me: Me, onPress: () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
-    Row(
-        Modifier.fillMaxWidth().clip(shape).background(Dark.surface)
-            .border(BorderStroke(2.dp, Dark.edge), shape)
-            .clickable(role = Role.Button, onClick = onPress).padding(12.dp),
-        Arrangement.spacedBy(12.dp),
-        Alignment.CenterVertically,
-    ) {
-        MyFace(me, 48.dp)
-        Column(Modifier.weight(1f)) {
-            Words(me.name, weight = FontWeight.Bold, size = 16, lines = 1)
-            Words(me.id, color = Dark.muted, size = 12, lines = 1)
-        }
-    }
-}
-
-@Composable
-fun AccountPage(me: Me, onForget: () -> Unit, onBack: () -> Unit) {
+fun AccountPage(me: Me, onForget: () -> Unit) {
     var asks by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        Top(stringResource(R.string.account), onBack)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
             Arrangement.spacedBy(10.dp),

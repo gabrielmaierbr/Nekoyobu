@@ -85,7 +85,7 @@ jobs:
       - name: Monta o app
         run: gradle -p apps/android --no-daemon assembleRelease
       - name: Uma sala para ele entrar, e um perfil para ele trazer
-        run: cargo build --release --locked -p nekoyobu-network -p nekoyobu-core --example sala --example perfil
+        run: cargo build --release --locked -p nekoyobu-network -p nekoyobu-core -p nekoyobu-server --example sala --example perfil --example casa
       - name: Liga o celular
         run: tools/android-emulator.sh ${{ matrix.phone }}
       - name: Abre

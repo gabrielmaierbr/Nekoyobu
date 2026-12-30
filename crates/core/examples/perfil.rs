@@ -1,10 +1,10 @@
 //! Deixa um perfil inventado à espera de um celular, como o computador faz ao mostrar o QR, e diz o código.
-//! Só para as provas do GitHub. Ele some de lá quando o celular o lê.
+//! Com um endereço, o perfil já está naquele servidor. Só para as provas do GitHub. Ele some de lá quando o celular o lê.
 
 use nekoyobu_core::devices::hex;
 use nekoyobu_core::luggage::Luggage;
 use nekoyobu_network::{MEETING_POINTS, Pair, Roster, Vault, new_code};
-use nekoyobu_storage::{Computer, Links, Settings, Store};
+use nekoyobu_storage::{Computer, Links, SavedServer, Settings, Store};
 
 fn main() {
     let folder = std::env::temp_dir().join(format!("nekoyobu-perfil-{}", std::process::id()));
@@ -13,6 +13,9 @@ fn main() {
     store.adopt(&hex(account.seed())).expect("a pasta de testes");
     let mut settings = Settings::default();
     settings.interface.nickname = "Ana".into();
+    let servers = std::env::args().skip(1);
+    let servers = servers.map(|address| SavedServer { address, ..SavedServer::default() });
+    settings.servers = servers.collect();
     let both = [(&here, "Mesa"), (&phone, "Celular")];
     let roster = both.map(|(pair, _)| pair.public()).to_vec();
     let links = Links {

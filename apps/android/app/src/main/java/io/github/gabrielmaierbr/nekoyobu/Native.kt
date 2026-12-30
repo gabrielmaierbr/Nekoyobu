@@ -3,6 +3,7 @@ package io.github.gabrielmaierbr.nekoyobu
 import android.content.Context
 import android.system.Os
 import java.io.File
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** O resto do programa, em Rust. Um pedido em JSON vai, e volta como tudo está. Ver `crates/mobile`. */
@@ -30,6 +31,16 @@ object Native {
     fun bring(code: String) = ask("bring") { put("code", code) }
 
     fun forget() = ask("forget")
+
+    /** Fora da tela, só fica ligado ao servidor da chamada. */
+    fun away(on: Boolean) = ask("away") { put("on", on) }
+
+    fun sit(hub: Int, channel: Long) = ask("sit") { put("hub", hub).put("channel", channel) }
+
+    fun unlock(hub: Int, channel: Long, pin: String) =
+        ask("unlock") { put("hub", hub).put("channel", channel).put("pin", pin) }
+
+    fun prove(hub: Int, code: String) = ask("prove") { put("hub", hub).put("code", code) }
 
     /** Em base64. */
     fun photo() = ask("photo").photo
@@ -59,6 +70,63 @@ data class Device(val name: String, val isHere: Boolean)
 /** A minha conta neste celular. */
 data class Me(val name: String, val id: String, val devices: List<Device>)
 
+data class Talker(val name: String, val muted: Boolean, val deafened: Boolean, val shares: Boolean)
+
+data class VoiceRoom(
+    val id: Long,
+    val name: String,
+    val people: List<Talker>,
+    val isLocked: Boolean,
+    val isHere: Boolean,
+)
+
+/** Uma categoria, ou os canais soltos. */
+data class Group(val name: String?, val rooms: List<VoiceRoom>)
+
+data class Hub(
+    val name: String,
+    val standing: String,
+    val online: Int,
+    val isDirect: Boolean,
+    val groups: List<Group>,
+    val trouble: String?,
+) {
+    val isOpen get() = standing == "open"
+}
+
+private fun <T> JSONArray.each(read: (JSONObject) -> T) = List(length()) { read(getJSONObject(it)) }
+
+private fun JSONObject.word(name: String) = if (isNull(name)) null else getString(name)
+
+private fun readHub(it: JSONObject) = Hub(
+    name = it.getString("name"),
+    standing = it.getString("standing"),
+    online = it.getInt("online"),
+    isDirect = it.getBoolean("is_direct"),
+    groups = it.getJSONArray("groups").each { group ->
+        Group(
+            name = group.word("name"),
+            rooms = group.getJSONArray("rooms").each { room ->
+                VoiceRoom(
+                    id = room.getLong("id"),
+                    name = room.getString("name"),
+                    people = room.getJSONArray("people").each { one ->
+                        Talker(
+                            name = one.getString("name"),
+                            muted = one.getBoolean("muted"),
+                            deafened = one.getBoolean("deafened"),
+                            shares = one.getBoolean("shares"),
+                        )
+                    },
+                    isLocked = room.getBoolean("is_locked"),
+                    isHere = room.getBoolean("is_here"),
+                )
+            },
+        )
+    },
+    trouble = it.word("trouble"),
+)
+
 data class Shown(
     val stage: String = "home",
     val room: String = "",
@@ -70,6 +138,7 @@ data class Shown(
     val me: Me? = null,
     val isBringing: Boolean = false,
     val photo: String? = null,
+    val hubs: List<Hub> = emptyList(),
 ) {
     val isHome get() = stage == "home"
 
@@ -108,7 +177,8 @@ data class Shown(
                     )
                 },
                 isBringing = it.getBoolean("is_bringing"),
-                photo = if (it.isNull("photo")) null else it.getString("photo"),
+                photo = it.word("photo"),
+                hubs = it.getJSONArray("hubs").each(::readHub),
             )
         }
     }

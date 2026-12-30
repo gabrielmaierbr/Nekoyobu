@@ -144,7 +144,9 @@ alive "ao sair"
 [ "$(service)" = 0 ] || { echo "o serviço ficou depois de sair"; exit 1; }
 # A conta, com o código que um computador mostraria. Fechado e aberto, o celular continua com ela.
 "$adb" shell pm grant $id android.permission.CAMERA
-code=$(target/release/examples/perfil)
+target/release/examples/casa 47811 170 > casa.txt 2>&1 &
+# O simulado alcança esta máquina por este endereço.
+code=$(target/release/examples/perfil 10.0.2.2:47811)
 "$adb" shell am force-stop $id
 "$adb" shell am start -W -n $id/.MainActivity
 sleep 3
@@ -162,7 +164,21 @@ alive "ao trazer a conta"
 "$adb" shell am start -W -n $id/.MainActivity
 sleep 3
 photo 9-com-conta
-tap "Ana"
+tap "Servers"
+sleep 5
+photo 10a-servidores
+tap "Toca"
+sleep 1
+photo 10b-canais
+tap "voz"
+tap "Join anyway"
+sleep 8
+photo 10c-na-voz
+alive "no canal de voz"
+[ "$(service)" = 1 ] || { echo "o canal de voz não abriu"; cat casa.txt; exit 1; }
+tap "Leave"
+sleep 3
+tap "You"
 photo 10-conta
 tap "This device"
 tap "Remove from this phone"

@@ -58,7 +58,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlin.concurrent.thread
 import kotlinx.coroutines.delay
 
-private enum class Page { Start, Bring, Invite, Account }
+private enum class Page { Start, Bring, Invite }
 
 private val BRINGING = listOf("bad_code", "not_for_linking", "offline", "not_saved")
 
@@ -67,7 +67,8 @@ class MainActivity : ComponentActivity() {
 
     /** Sem o microfone, a chamada não ganha o aviso fixo, e cairia com a tela apagada. */
     private var lacksMicrophone by mutableStateOf(false)
-    private var waiting: Pair<String, String>? = null
+    /** O que fazer com o microfone na mão. */
+    private var waiting: (() -> Shown)? = null
 
     private val permissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -105,12 +106,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        thread { Native.away(false) }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        thread { Native.away(true) }
+    }
+
     private fun hasMicrophone() =
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun join(invite: String, name: String) {
         saved.edit().putString("nome", name).apply()
-        waiting = invite to name
+        call { Native.join(invite, name) }
+    }
+
+    private fun call(start: () -> Shown) {
+        waiting = start
         lacksMicrophone = false
         val wanted = buildList {
             add(Manifest.permission.RECORD_AUDIO)
@@ -122,9 +137,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun enter() {
-        val (invite, name) = waiting ?: return
+        val start = waiting ?: return
         waiting = null
-        shown = Native.join(invite, name)
+        shown = start()
         if (!shown.isHome) CallService.start(this)
     }
 
@@ -133,32 +148,77 @@ class MainActivity : ComponentActivity() {
     private fun Outside() {
         var page by rememberSaveable { mutableStateOf(Page.Start) }
         val me = shown.me
-        BackHandler(page != Page.Start) { page = Page.Start }
+        BackHandler(page != Page.Start && me == null) { page = Page.Start }
         when {
-            page == Page.Bring && me == null -> {
+            me != null -> Inside(me)
+            page == Page.Bring -> {
                 // O de uma chamada de antes não é daqui.
                 val words = shown.trouble?.takeIf { it in BRINGING }?.let(::trouble)?.let { stringResource(it) }
                 Bring(shown.isBringing, sees, words, { shown = Native.bring(it) }) { page = Page.Start }
             }
-            page == Page.Account && me != null -> AccountPage(
-                me,
-                onForget = {
-                    shown = Native.forget()
-                    page = Page.Start
-                },
-            ) { page = Page.Start }
-            me == null && page != Page.Invite -> Welcome(
-                onBring = {
-                    camera.launch(Manifest.permission.CAMERA)
-                    page = Page.Bring
-                },
-            ) { page = Page.Invite }
-            else -> Home(me) { page = Page.Account }
+            page == Page.Invite -> Home(null)
+            else -> Column {
+                // A conta saiu daqui sem ninguém pedir.
+                if (shown.trouble == "unlinked") {
+                    Words(stringResource(R.string.unlinked), Modifier.padding(20.dp), color = Dark.danger)
+                }
+                Welcome(
+                    onBring = {
+                        camera.launch(Manifest.permission.CAMERA)
+                        page = Page.Bring
+                    },
+                ) { page = Page.Invite }
+            }
+        }
+    }
+
+    /** Com uma conta: as três abas. */
+    @Composable
+    private fun Inside(me: Me) {
+        var tab by rememberSaveable { mutableStateOf(Tab.Start) }
+        var open by rememberSaveable { mutableStateOf<Int?>(null) }
+        var direct by remember { mutableStateOf<(() -> Unit)?>(null) }
+        val hub = open?.let(shown.hubs::getOrNull)
+        BackHandler(tab != Tab.Start || hub != null) { if (hub != null) open = null else tab = Tab.Start }
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f)) {
+                when (tab) {
+                    Tab.Start -> Home(me)
+                    Tab.Me -> AccountPage(me) { shown = Native.forget() }
+                    Tab.Hubs -> if (hub == null) {
+                        HubList(shown.hubs) { open = it }
+                    } else {
+                        val at = open ?: 0
+                        val wrong = (if (lacksMicrophone) R.string.needs_microphone else trouble(hub.trouble ?: shown.trouble))
+                            ?.let { stringResource(it) }
+                        HubPage(
+                            hub,
+                            wrong,
+                            onSit = { room ->
+                                val sit = { call { Native.sit(at, room.id) } }
+                                if (hub.isDirect) direct = sit else sit()
+                            },
+                            onUnlock = { room, pin -> shown = Native.unlock(at, room.id, pin) },
+                            onProve = { shown = Native.prove(at, it) },
+                        ) { open = null }
+                    }
+                }
+            }
+            Tabs(tab) {
+                if (it == tab) open = null
+                tab = it
+            }
+        }
+        direct?.let { go ->
+            Caution(onNo = { direct = null }) {
+                direct = null
+                go()
+            }
         }
     }
 
     @Composable
-    private fun Home(me: Me?, onAccount: () -> Unit) {
+    private fun Home(me: Me?) {
         var name by rememberSaveable { mutableStateOf(saved.getString("nome", "").orEmpty()) }
         var invite by rememberSaveable { mutableStateOf("") }
         var asks by rememberSaveable { mutableStateOf(false) }
@@ -167,10 +227,6 @@ class MainActivity : ComponentActivity() {
             Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
             Alignment.CenterHorizontally,
         ) {
-            if (me != null) {
-                MyCard(me, onAccount)
-                Spacer(Modifier.height(10.dp))
-            }
             Image(painterResource(R.drawable.symbol), null, Modifier.size(104.dp))
             Words("Nekoyobu", size = 24, weight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
@@ -363,6 +419,12 @@ class MainActivity : ComponentActivity() {
         "not_for_linking" -> R.string.not_for_linking
         "offline" -> R.string.offline
         "not_saved" -> R.string.not_saved
+        "wrong_pin" -> R.string.wrong_pin
+        "wrong_code" -> R.string.wrong_code
+        "not_allowed" -> R.string.not_allowed
+        "elsewhere" -> R.string.elsewhere
+        "expelled" -> R.string.expelled
+        "unlinked" -> R.string.unlinked
         else -> R.string.lost
     }
 }

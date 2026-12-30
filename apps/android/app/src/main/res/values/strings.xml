@@ -52,4 +52,23 @@
     <string name="not_for_linking">This is your recovery code. On your computer, use Link device.</string>
     <string name="offline">Could not connect. Check your internet.</string>
     <string name="not_saved">Could not save on this phone.</string>
+    <string name="hubs">Servers</string>
+    <string name="no_hubs">No servers on this account.</string>
+    <string name="hub_online">%1$d online</string>
+    <string name="hub_waiting">Waiting for approval</string>
+    <string name="hub_guarded">Needs your second verification</string>
+    <string name="hub_lost">Reconnecting…</string>
+    <string name="hub_absent">The host is off</string>
+    <string name="hub_no_path">No direct path between the networks</string>
+    <string name="hub_refused">You cannot enter</string>
+    <string name="voice">Voice</string>
+    <string name="guard_code">Verification code</string>
+    <string name="tab_start">Home</string>
+    <string name="tab_me">You</string>
+    <string name="wrong_pin">Wrong PIN.</string>
+    <string name="wrong_code">Wrong code.</string>
+    <string name="not_allowed">The server did not allow it.</string>
+    <string name="elsewhere">Your voice moved to another device.</string>
+    <string name="expelled">You were removed from the channel.</string>
+    <string name="unlinked">This account was unlinked from this phone.</string>
 </resources>

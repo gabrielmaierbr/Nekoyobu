@@ -52,4 +52,23 @@
     <string name="not_for_linking">Este é o código de recuperação. No computador, use Vincular dispositivo.</string>
     <string name="offline">Não deu para conectar. Confira a internet.</string>
     <string name="not_saved">Não deu para salvar neste celular.</string>
+    <string name="hubs">Servidores</string>
+    <string name="no_hubs">Nenhum servidor nesta conta.</string>
+    <string name="hub_online">%1$d online</string>
+    <string name="hub_waiting">Esperando aprovação</string>
+    <string name="hub_guarded">Pede a segunda verificação</string>
+    <string name="hub_lost">Voltando…</string>
+    <string name="hub_absent">Quem hospeda está fora</string>
+    <string name="hub_no_path">As duas redes não se ligam</string>
+    <string name="hub_refused">Você não pode entrar</string>
+    <string name="voice">Voz</string>
+    <string name="guard_code">Código de verificação</string>
+    <string name="tab_start">Início</string>
+    <string name="tab_me">Você</string>
+    <string name="wrong_pin">PIN errado.</string>
+    <string name="wrong_code">Código errado.</string>
+    <string name="not_allowed">O servidor não deixou.</string>
+    <string name="elsewhere">Sua voz passou para outro dispositivo.</string>
+    <string name="expelled">Você foi tirado do canal.</string>
+    <string name="unlinked">Esta conta foi desvinculada deste celular.</string>
 </resources>
