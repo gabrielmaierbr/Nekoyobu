@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use nekoyobu_core::journal::{Journal, What, Who, seconds};
+use nekoyobu_core::marks;
 use nekoyobu_core::past::{entries, partner};
 use nekoyobu_i18n::Language;
 use nekoyobu_network::{
@@ -15,6 +16,7 @@ use serde::Serialize;
 
 use crate::Trouble;
 use crate::account::Account;
+use crate::alerts::{About, Alert, lasts};
 use crate::hubs::Hubs;
 use crate::pictures::Pictures;
 
@@ -192,13 +194,13 @@ impl Circle {
         network: &Network,
         hubs: &mut Hubs,
         pictures: &mut Pictures,
-        (room, is_away): (Option<String>, bool),
+        (room, is_away, is_deaf): (Option<String>, bool, bool),
     ) {
         if self.lives.is_empty() && !account.settings.friends.is_empty() {
             self.sync(account);
         }
-        // Fora da tela e sem chamada, nada fica ligado: é a bateria da pessoa.
-        if is_away && room.is_none() {
+        // Sem avisos e sem chamada, nada fica ligado: é a bateria da pessoa.
+        if is_deaf && room.is_none() {
             if self.desk.is_some() {
                 self.close();
             }
@@ -225,7 +227,7 @@ impl Circle {
         }
         let keys: Vec<_> = self.lives.keys().copied().collect();
         for key in keys {
-            self.follow_friend(key, account);
+            self.follow_friend(key, account, is_away);
             if let Some(live) = self.lives.get_mut(&key) {
                 let photo = live.snapshot.people.first().and_then(|it| it.photo.clone());
                 live.face = photo.and_then(|it| pictures.keep(&it)).or(live.face.take());
@@ -296,9 +298,13 @@ impl Circle {
         self.has_changed = true;
     }
 
-    fn follow_friend(&mut self, key: PublicKey, account: &mut Account) {
-        let is_open = self.open == Some(key);
+    fn follow_friend(&mut self, key: PublicKey, account: &mut Account, is_away: bool) {
+        let is_open = self.open == Some(key) && !is_away;
         let Some(live) = self.lives.get_mut(&key) else { return };
+        // De volta à tela, a conversa aberta está lida.
+        if is_open {
+            live.unread = 0;
+        }
         let Some((link, room)) = &live.link else { return };
         let link = *link;
         // Nesta ordem, o retrato nunca é mais velho que o que aconteceu.
@@ -345,6 +351,8 @@ impl Circle {
                 // Escrita em outro dispositivo meu.
                 Event::Echoed { text, .. } => {
                     let (is_mine, at) = (true, seconds());
+                    // Quem responde já leu.
+                    live.unread = 0;
                     live.add(Line { is_mine, text, at, is_waiting: false, number: 0 });
                 }
                 Event::Spoke { to: Some(to), proof } if Some(to) == peer => {
@@ -433,6 +441,43 @@ impl Circle {
     pub fn lines(&self) -> Vec<Line> {
         let live = self.open.and_then(|key| self.lives.get(&key));
         live.map(|live| live.lines.clone()).unwrap_or_default()
+    }
+
+    /// Quem escreveu e ainda não li, e quem quer ser meu amigo.
+    pub fn alerts(&self, account: &Account) -> Vec<Alert> {
+        let alert = |friend: &Friend| {
+            let live = self.lives.get(&key_of(friend)?);
+            let (about, place, text, count, stamp) = match friend.bond {
+                Bond::Wants => (About::Wants, "wants", String::new(), 1, 0),
+                Bond::Friends if !lasts(friend.quiet_until.as_ref()) => {
+                    let live = live.filter(|live| live.unread > 0)?;
+                    let last = live.lines.iter().rev().find(|line| !line.is_mine)?;
+                    let text = marks::plain(&last.text);
+                    // No mesmo segundo, a conta também muda.
+                    let stamp = last.at * 1000 + u64::from(live.unread % 1000);
+                    (About::Friend, "friend", text, live.unread, stamp)
+                }
+                _ => return None,
+            };
+            let name = &friend.name;
+            Some(Alert {
+                place: format!("{place}:{}", friend.code),
+                about,
+                title: if name.is_empty() {
+                    shown_code(&friend.code).to_owned()
+                } else {
+                    name.clone()
+                },
+                text,
+                face: live.and_then(|live| live.face.clone()),
+                count,
+                stamp,
+                code: friend.code.clone(),
+                hub: None,
+                channel: None,
+            })
+        };
+        account.settings.friends.iter().filter_map(alert).collect()
     }
 
     pub fn rings(&self, account: &Account) -> Vec<Ring> {

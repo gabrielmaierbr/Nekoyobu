@@ -2470,9 +2470,9 @@ mod tests {
         press(&mut ana, HubMessage::Admit(his, true));
         until([&mut ana, &mut leo], "aceito", |ana, _| ana.hubs.lives[0].state.members.len() == 2);
         // Aceito, entraria sozinho na próxima pergunta. Sair da tela e voltar pergunta já.
-        tap(Tap::Away { on: true });
+        tap(Tap::Away { on: true, listens: false });
         assert!(tap(Tap::Look).hubs[0].standing != Standing::Open);
-        tap(Tap::Away { on: false });
+        tap(Tap::Away { on: false, listens: false });
         until([&mut ana, &mut leo], "entrar", |_, _| {
             sees(&|it| it.hubs[0].standing == Standing::Open && !it.hubs[0].groups.is_empty())
         });
@@ -2505,13 +2505,13 @@ mod tests {
             ana.hubs.lives[0].state.voices[0].doing(his).muted
         });
         // Fora da tela, a chamada continua.
-        tap(Tap::Away { on: true });
+        tap(Tap::Away { on: true, listens: false });
         let start = Instant::now();
         until([&mut ana, &mut leo], "seguir", |_, _| {
             assert!(sees(&|it| it.stage == Place::InCall));
             start.elapsed() > std::time::Duration::from_secs(2)
         });
-        tap(Tap::Away { on: false });
+        tap(Tap::Away { on: false, listens: false });
 
         // Leo entra pelo computador: a voz passa para lá, e o celular sai dizendo por quê.
         press(&mut leo, HubMessage::Address(code));
@@ -2545,6 +2545,21 @@ mod tests {
         tap(Tap::Page { hub: None, text: None });
         say(&mut ana, "mais uma");
         until([&mut ana, &mut leo], "por ler", |_, _| sees(&|it| it.hubs[0].unread == 1));
+        // Com o app fechado, os avisos continuam a chegar. Lida, a mensagem sai deles.
+        tap(Tap::Away { on: true, listens: true });
+        say(&mut ana, "@Leo vem");
+        until([&mut ana, &mut leo], "a menção", |_, _| {
+            sees(&|it| it.alerts.iter().any(|it| it.count == 2))
+        });
+        let alert = tap(Tap::Look).alerts.remove(0);
+        assert_eq!((alert.about, alert.hub), (nekoyobu_mobile::About::Mention, Some(0)));
+        assert_eq!((&*alert.text, alert.channel), ("Ana: @Leo vem", Some(text)));
+        // Voltar à lista não lê nada. Abrir o canal, sim.
+        tap(Tap::Away { on: false, listens: false });
+        assert_eq!(tap(Tap::Look).alerts.len(), 1);
+        tap(Tap::Page { hub: Some(0), text: Some(text) });
+        until([&mut ana, &mut leo], "lido", |_, _| sees(&|it| it.alerts.is_empty()));
+        tap(Tap::Page { hub: None, text: None });
 
         leo.enter_voice(0, voice);
         assert!(matches!(leo.stage, crate::app::Stage::Call(_)));

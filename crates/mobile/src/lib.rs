@@ -2,6 +2,7 @@
 //! recebe como tudo está. Assim a mesma parte roda nas provas, em qualquer computador.
 
 mod account;
+mod alerts;
 #[cfg(target_os = "android")]
 mod bridge;
 mod call;
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use account::Bringing;
 pub use account::{Account, Device, Me};
+pub use alerts::{About, Alert};
 use call::Call;
 use circle::Circle;
 pub use circle::{Line, Ring, Shown as FriendShown, Standing as Bond};
@@ -46,6 +48,9 @@ pub enum Ask {
     /// O app saiu da tela, ou voltou.
     Away {
         on: bool,
+        /// Continua ligado, para avisar do que chegar.
+        #[serde(default)]
+        listens: bool,
     },
     /// Entra em um canal de voz. `hub` é o lugar do servidor na lista.
     Sit {
@@ -137,6 +142,8 @@ pub struct Shown {
     pub lines: Vec<Line>,
     /// Amigos me chamando.
     pub rings: Vec<Ring>,
+    /// O que há por ler.
+    pub alerts: Vec<Alert>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -210,6 +217,8 @@ pub struct App {
     pictures: Pictures,
     /// Fora da tela.
     is_away: bool,
+    /// Fora da tela, e sem avisar de nada: só a chamada fica ligada.
+    is_deaf: bool,
 }
 
 const fn why(end: &End) -> Option<Trouble> {
@@ -264,9 +273,10 @@ impl App {
                     self.forget();
                 }
             }
-            Ask::Away { on } => {
+            Ask::Away { on, listens } => {
                 self.is_away = on;
-                self.hubs.set_away(on);
+                self.is_deaf = on && !listens;
+                self.hubs.set_away(on, self.is_deaf);
             }
             Ask::Talk { code } => {
                 if let Some(account) = &self.account {
@@ -401,7 +411,7 @@ impl App {
         let Some(account) = &mut self.account else { return };
         // Só conta aos outros depois de entrar: antes, a chamada pode nem se formar.
         let room = self.call.as_ref().map(|call| call.snapshot().room);
-        let state = (room, self.is_away);
+        let state = (room, self.is_away, self.is_deaf);
         self.circle.follow(account, network, &mut self.hubs, &mut self.pictures, state);
         if self.circle.speaks.take().is_some() && self.call.is_some() {
             self.hang_up();
@@ -471,6 +481,13 @@ impl App {
             me,
             is_bringing: self.bringing.is_some(),
             hubs,
+            alerts: account
+                .map(|it| {
+                    let mut all = self.circle.alerts(it);
+                    all.extend(self.hubs.alerts(it, &self.pictures));
+                    all
+                })
+                .unwrap_or_default(),
             talk: account.and_then(|it| self.hubs.talk(it, &self.pictures)),
             friends: account
                 .map(|it| self.circle.shown(it, &self.hubs, &self.pictures))
@@ -605,7 +622,7 @@ mod tests {
         let shown = call(r#"{"do":"join","invite":"x","name":"Lia"}"#);
         assert_eq!(
             shown,
-            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"hubs":[],"talk":null,"friends":[],"lines":[],"rings":[]}"#
+            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"hubs":[],"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[]}"#
         );
         assert_eq!(call(r#"{"do":"algo novo"}"#), shown);
     }

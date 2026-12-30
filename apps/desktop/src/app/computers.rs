@@ -518,11 +518,22 @@ mod tests {
         };
         write(&mut leo, a, "oi Ana");
         until([&mut ana, &mut leo], "a resposta", |_, _| sees(&|it| it.lines.len() == 2));
+        // Aberta na tela, não avisa. Com o app fechado, sim, até alguém responder por ela.
+        assert!(tap(Tap::Look).alerts.is_empty());
+        tap(Tap::Away { on: true, listens: true });
+        write(&mut leo, a, "está aí?");
+        until([&mut ana, &mut leo], "o aviso", |_, _| sees(&|it| it.alerts.len() == 1));
+        let alert = tap(Tap::Look).alerts.remove(0);
+        assert_eq!((&*alert.title, &*alert.text, alert.count), ("Leo", "está aí?", 1));
         write(&mut ana, l, "da mesa");
-        until([&mut ana, &mut leo], "a da mesa", |_, _| sees(&|it| it.lines.len() == 3));
+        until([&mut ana, &mut leo], "a da mesa", |_, _| sees(&|it| it.lines.len() == 4));
+        assert!(tap(Tap::Look).alerts.is_empty(), "respondida no computador");
+        tap(Tap::Away { on: false, listens: false });
         let lines = tap(Tap::Look).lines;
         let all: Vec<_> = lines.iter().map(|it| (it.is_mine, it.text.as_str())).collect();
-        assert_eq!(all, [(true, "do celular"), (false, "oi Ana"), (true, "da mesa")]);
+        let said =
+            [(true, "do celular"), (false, "oi Ana"), (false, "está aí?"), (true, "da mesa")];
+        assert_eq!(all, said);
         assert!(lines.iter().all(|line| !line.is_waiting));
 
         // Leo chama, e Ana atende pelo celular.
@@ -560,7 +571,7 @@ mod tests {
         phone.replace(Phone::at(ana.servers[0].clone()));
         open();
         tap(Tap::Talk { code: him });
-        assert_eq!(tap(Tap::Look).lines.len(), 4, "a conversa de antes");
+        assert_eq!(tap(Tap::Look).lines.len(), 5, "a conversa de antes");
         let mut leo = again(&folders[2]);
         until([&mut ana, &mut leo], "chegar a Leo", |_, leo| {
             let shown = tap(Tap::Look);

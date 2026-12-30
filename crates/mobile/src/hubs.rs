@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use nekoyobu_core::journal::now;
-use nekoyobu_core::{looks, marks};
+use nekoyobu_core::{looks, marks, mention};
 use nekoyobu_hub::{
     Address, Ask, Channel, Client, Doing, Event, Face, Key, Mode, Phase, Post, Power, Said, Sign,
     Smalls, State, VoiceChannel, is_pin,
@@ -18,6 +18,7 @@ use serde::Serialize;
 
 use crate::Trouble;
 use crate::account::Account;
+use crate::alerts::{About as Matter, Alert, is_hushed, is_quiet};
 use crate::pictures::{Pictures, Source};
 
 /// Ligar e desligar o microfone várias vezes seguidas não vira uma mensagem a cada vez.
@@ -255,9 +256,7 @@ impl Hub {
     fn unread(&self, channel: &Channel, view: &View<'_>) -> u32 {
         let id = channel.id.to_string();
         let seen = view.saved.seen.get(&id).copied().unwrap_or(0);
-        let is_quiet =
-            view.saved.quiet.contains_key(&id) || view.saved.quiet.contains_key(SavedServer::WHOLE);
-        if channel.last <= seen || is_quiet {
+        if channel.last <= seen || is_hushed(view.saved, &id) {
             return 0;
         }
         let Some(pages) = self.state.pages.get(&channel.id).filter(|it| it.ready) else { return 1 };
@@ -366,7 +365,7 @@ impl Hub {
 
     /// Pede a conversa do canal aberto e as que têm algo por ler, e marca a aberta como lida. Devolve se
     /// algo mudou no que está salvo.
-    fn read(&mut self, saved: &mut SavedServer, open: Option<i64>) -> bool {
+    fn read(&mut self, me: PublicKey, saved: &mut SavedServer, open: Option<i64>) -> bool {
         if self.state.phase != Phase::Open {
             self.opened.clear();
             return false;
@@ -381,13 +380,22 @@ impl Hub {
             self.ask(Ask::History { channel, before: None });
             self.opened.push(channel);
         }
-        let Some(open) = open else { return false };
+        // Quem escreve em um canal, de qualquer dispositivo, leu o que havia antes.
+        let mut has_changed = false;
+        for (id, pages) in &self.state.pages {
+            let mine = pages.all.iter().rev().find(|said| said.author == me);
+            if let Some(mine) = mine.filter(|said| said.id > seen(saved, *id)) {
+                saved.seen.insert(id.to_string(), mine.id);
+                has_changed = true;
+            }
+        }
+        let Some(open) = open else { return has_changed };
         let last = self.state.channel(open).map_or(0, |it| it.last);
         let is_new = seen(saved, open) < last;
         if is_new {
             saved.seen.insert(open.to_string(), last);
         }
-        is_new
+        is_new || has_changed
     }
 
     /// Traz as imagens que esta tela mostra. Fechado, só a que o representa.
@@ -482,8 +490,9 @@ pub struct Hubs {
     order: Option<Change>,
     /// De que servidor era a chamada que acabou de cair.
     fell: Option<(String, Instant)>,
-    /// Com o app fora da tela, só fica o servidor da chamada.
     is_away: bool,
+    /// Só fica o servidor da chamada.
+    is_deaf: bool,
     /// O servidor que está na tela, e o canal de texto aberto nele.
     page: Option<String>,
     text: Option<i64>,
@@ -499,8 +508,8 @@ fn relay_address(Address { host, port }: &Address) -> String {
 }
 
 impl Hubs {
-    pub const fn set_away(&mut self, on: bool) {
-        self.is_away = on;
+    pub const fn set_away(&mut self, on: bool, is_deaf: bool) {
+        (self.is_away, self.is_deaf) = (on, is_deaf);
     }
 
     pub const fn is_seated(&self) -> bool {
@@ -543,7 +552,7 @@ impl Hubs {
         let mut has_changed = false;
         for (index, saved) in saved.iter().enumerate() {
             let hub = &mut self.all[index];
-            if self.is_away && seat.as_ref() != Some(&hub.address) {
+            if self.is_deaf && seat.as_ref() != Some(&hub.address) {
                 // O que já se sabia continua na tela.
                 (hub.client, hub.tunnel) = (None, None);
                 continue;
@@ -575,12 +584,12 @@ impl Hubs {
         account: &mut Account,
         pictures: &mut Pictures,
     ) -> bool {
-        let me = account.hub_key();
+        let (key, me) = (account.key(), account.hub_key());
         let hub = &mut self.all[index];
         let is_shown = !self.is_away && self.page.as_ref() == Some(&hub.address);
         let open = self.text.filter(|_| is_shown);
         let saved = account.settings.servers.iter_mut().filter(|it| !it.here).nth(index);
-        let has_changed = saved.is_some_and(|saved| hub.read(saved, open));
+        let has_changed = saved.is_some_and(|saved| hub.read(key, saved, open));
         if let (Some(address), Some(me), Some(server), Phase::Open) =
             (hub.place(), me, hub.state.key, hub.state.phase)
         {
@@ -686,6 +695,51 @@ impl Hubs {
         };
         let saved = account.settings.servers.iter().filter(|it| !it.here);
         self.all.iter().zip(saved).map(shown).collect()
+    }
+
+    /// Os canais com algo por ler. O de um canal silenciado, ou de quem silenciei, não conta.
+    pub fn alerts(&self, account: &Account, pictures: &Pictures) -> Vec<Alert> {
+        let me = account.key();
+        let saved = account.settings.servers.iter().filter(|it| !it.here);
+        let mut all = Vec::new();
+        for (index, (hub, saved)) in self.all.iter().zip(saved).enumerate() {
+            let Some(server) = hub.state.key else { continue };
+            for channel in &hub.state.channels {
+                let id = channel.id.to_string();
+                let seen = saved.seen.get(&id).copied().unwrap_or(0);
+                let pages = hub.state.pages.get(&channel.id).filter(|it| it.ready);
+                let Some(pages) = pages.filter(|_| !is_hushed(saved, &id)) else { continue };
+                let is_new = |said: &&Said| {
+                    said.id > seen
+                        && said.author != me
+                        && !is_quiet(&account.settings.quiet, &said.author.to_string())
+                };
+                let new: Vec<_> = pages.all.iter().filter(is_new).collect();
+                let calls = |said: &&&Said| mention::is_for(said, &hub.state.members, me);
+                let call = new.iter().rev().find(calls);
+                let Some(last) = new.last() else { continue };
+                let said = call.unwrap_or(last);
+                let member = hub.state.members.iter().find(|it| it.key == said.author);
+                let name = member.map_or(&said.name, |member| &member.name);
+                let words = marks::plain(said.text());
+                let files = said.post.files.iter().map(|file| file.name.as_str());
+                let words =
+                    if words.is_empty() { files.collect::<Vec<_>>().join(", ") } else { words };
+                all.push(Alert {
+                    place: format!("hub:{server}:{id}"),
+                    about: if call.is_some() { Matter::Mention } else { Matter::Hub },
+                    title: format!("# {} · {}", channel.name, saved.name),
+                    text: format!("{name}: {words}"),
+                    face: hub.face(said.author, pictures),
+                    count: u32::try_from(new.len()).unwrap_or(u32::MAX),
+                    stamp: last.id.unsigned_abs(),
+                    code: String::new(),
+                    hub: Some(index),
+                    channel: Some(channel.id),
+                });
+            }
+        }
+        all
     }
 
     /// O canal de texto aberto.
