@@ -184,6 +184,7 @@ sleep 2
 photo 10b2-conversa
 tap "Message"
 "$adb" shell input text "do-celular"
+photo 10b2b-teclado
 tap "Send"
 "$adb" shell input keyevent KEYCODE_BACK
 sleep 2
@@ -191,7 +192,7 @@ photo 10b3-escrita
 "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
 "$adb" shell cat /sdcard/tela.xml | grep -q "do-celular" || { echo "a mensagem não apareceu"; exit 1; }
 # Fora da tela e com o celular dormindo, quem escreve continua a chegar.
-notices() { "$adb" shell dumpsys notification --noredact | grep -c "tag=hub:" || true; }
+notices() { "$adb" shell dumpsys notification --noredact | sed "/Notification[ _]*Archive\|mArchive/,\$d" | grep -c "tag=hub:" || true; }
 "$adb" shell input keyevent KEYCODE_HOME
 sleep 14
 [ "$(notices)" -gt 0 ] || { echo "nenhum aviso com o app fechado"; "$adb" shell dumpsys notification | grep -A3 "$id" | head -40; exit 1; }

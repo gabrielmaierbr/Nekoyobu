@@ -28,9 +28,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -54,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -307,7 +310,9 @@ class MainActivity : ComponentActivity() {
                 else -> tab = Tab.Start
             }
         }
-        Column(Modifier.fillMaxSize()) {
+        // Com o teclado aberto, as abas dão o lugar delas à conversa.
+        val isTyping = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        Column(Modifier.fillMaxSize().imePadding()) {
             Box(Modifier.weight(1f)) {
                 when (tab) {
                     Tab.Start -> Home(me)
@@ -391,7 +396,7 @@ class MainActivity : ComponentActivity() {
                 Tab.Friends to shown.friends.sumOf { it.unread + if (it.bond == "wants") 1 else 0 },
                 Tab.Hubs to shown.hubs.sumOf { it.unread },
             )
-            Tabs(tab, unread) {
+            if (!isTyping) Tabs(tab, unread) {
                 if (it == tab) {
                     open = null
                     text = null
