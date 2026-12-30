@@ -409,8 +409,14 @@ impl App {
 
     fn follow_circle(&mut self, network: &Network) {
         let Some(account) = &mut self.account else { return };
-        // Só conta aos outros depois de entrar: antes, a chamada pode nem se formar.
-        let room = self.call.as_ref().map(|call| call.snapshot().room);
+        // Já com o nome: contar de novo por causa dele tiraria a voz de quem a tomasse nesse instante. O de
+        // um canal se sabe antes de entrar, e aí o outro dispositivo precisa sair para dar o lugar. Por um
+        // convite, só depois de entrar: a chamada pode nem se formar.
+        let room = self.call.as_ref().and_then(|call| {
+            let snapshot = call.snapshot();
+            let is_in = snapshot.phase == Phase::InRoom || self.circle.speaks_here();
+            self.hubs.seat_name().or_else(|| is_in.then_some(snapshot.room))
+        });
         let state = (room, self.is_away, self.is_deaf);
         self.circle.follow(account, network, &mut self.hubs, &mut self.pictures, state);
         if self.circle.speaks.take().is_some() && self.call.is_some() {

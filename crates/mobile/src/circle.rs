@@ -148,6 +148,11 @@ impl Circle {
         }
     }
 
+    /// Os meus outros dispositivos já sabem que a voz está aqui.
+    pub const fn speaks_here(&self) -> bool {
+        self.told.is_some()
+    }
+
     /// A ligação acabou: o que não chegou espera pela próxima.
     fn unlink(live: &mut Live) {
         let late = std::mem::take(&mut live.snapshot).undelivered;

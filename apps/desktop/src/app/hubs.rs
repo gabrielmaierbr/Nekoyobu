@@ -772,7 +772,9 @@ impl App {
             let phrase = clean_phrase(&self.settings.interface.phrase);
             let look = self.settings.interface.look_at;
             let me = me.map(|me| me.in_mood(mood).with_phrase(&phrase).looking(look));
-            let me = me.map(|me| me.in_session(&self.session));
+            // Entre dispositivos vinculados, um servidor de antes da 0.33 tiraria um para pôr o outro.
+            let session = if self.computers.has_others() { "" } else { self.session.as_str() };
+            let me = me.map(|me| me.in_session(session));
             if let Some(me) = me.filter(|_| !name.is_empty()) {
                 let code = Some(std::mem::take(&mut self.hubs.code)).filter(|it| !it.is_empty());
                 let known = saved.key.parse().ok();

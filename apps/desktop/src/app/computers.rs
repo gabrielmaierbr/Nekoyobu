@@ -672,6 +672,78 @@ mod tests {
         }
     }
 
+    /// Computador e celular no mesmo servidor, aberto fora daqui: `NEKO_SERVIDOR` diz onde. Serve para
+    /// provar com um de uma versão antiga, que só conhecia um dispositivo por conta.
+    #[test]
+    #[ignore = "precisa de um servidor aberto: o exemplo casa"]
+    fn the_phone_and_the_computer_share_a_server_from_outside() {
+        use nekoyobu_mobile::{App as Phone, Ask as Tap, Kind, Shown, Stage as Place, Standing};
+        nekoyobu_audio::silence();
+        let address = std::env::var("NEKO_SERVIDOR").expect("NEKO_SERVIDOR");
+        let folders = ["mesa", "app"].map(|it| place(&format!("fora-{it}")));
+        let (mut ana, mut leo) = (someone("Ana", &folders[0]), app("Leo"));
+        let _ = ana.update(Message::Hub(HubMessage::Address(address)));
+        let _ = ana.update(Message::Hub(HubMessage::Enter));
+        let is_open = |app: &App| {
+            app.hubs.lives.first().is_some_and(|it| {
+                it.state.phase == nekoyobu_hub::Phase::Open && !it.state.voices.is_empty()
+            })
+        };
+        until([&mut ana, &mut leo], "entrar", |ana, _| is_open(ana));
+        let (file, code) = link(&mut ana, "Celular");
+        assert!(Luggage::open(&file, &code).unwrap().settle(&Store::at(&folders[1])).is_some());
+        let phone = std::cell::RefCell::new(Phone::at(ana.servers[0].clone()));
+        let tap = |tap: Tap| phone.borrow_mut().answer(tap);
+        let sees = |done: &dyn Fn(&Shown) -> bool| done(&tap(Tap::Look));
+        tap(Tap::Open { folder: folders[1].to_str().unwrap().to_owned() });
+        let here = |it: &Shown| it.hubs.first().is_some_and(|it| it.standing == Standing::Open);
+        until([&mut ana, &mut leo], "o celular entrar", |_, _| sees(&here));
+        // O computador fecha e abre de novo, com o celular já lá.
+        ana.circle.close();
+        drop(ana);
+        let mut ana = again(&folders[0]);
+        until([&mut ana, &mut leo], "o computador de volta", |ana, _| {
+            tap(Tap::Look);
+            is_open(ana)
+        });
+        let start = std::time::Instant::now();
+        until([&mut ana, &mut leo], "um tempo juntos", |ana, _| {
+            let shown = tap(Tap::Look);
+            assert!(here(&shown), "o celular ficou {:?}", shown.hubs[0].standing);
+            assert!(is_open(ana), "o computador ficou {:?}", ana.hubs.lives[0].state.phase);
+            start.elapsed().as_secs() >= 5
+        });
+
+        // A voz: o último a entrar fica com ela, nos dois sentidos.
+        let voice = ana.hubs.lives[0].state.voices[0].id;
+        let is_calling = |app: &App| matches!(app.stage, Stage::Call(_));
+        ana.enter_voice(0, voice);
+        assert!(is_calling(&ana));
+        until([&mut ana, &mut leo], "me ver no computador", |_, _| {
+            sees(&|it| {
+                let mut rooms = it.hubs[0].groups.iter().flat_map(|group| &group.rooms);
+                let room = rooms.find(|room| room.kind == Kind::Voice).unwrap();
+                !room.is_here && room.people.iter().any(|it| it.is_me)
+            })
+        });
+        tap(Tap::Sit { hub: 0, channel: voice });
+        until([&mut ana, &mut leo], "a voz no celular", |ana, _| {
+            sees(&|it| it.stage == Place::InCall) && !is_calling(ana)
+        });
+        // Sem saber da chamada no celular, entrar aqui perguntaria antes.
+        ana.computers.speaks = None;
+        ana.enter_voice(0, voice);
+        assert!(is_calling(&ana));
+        until([&mut ana, &mut leo], "a voz no computador", |ana, _| {
+            sees(&|it| it.stage == Place::Home) && is_calling(ana)
+        });
+        let _ = ana.update(Message::Leave);
+        drop((phone, ana, leo));
+        for folder in folders {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+
     /// Entrar em um servidor em um dispositivo o mostra nos outros, e sair dele o tira de todos.
     #[test]
     fn servers_are_the_same_on_every_device() {

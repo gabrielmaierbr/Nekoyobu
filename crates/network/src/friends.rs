@@ -339,6 +339,7 @@ impl Friends {
             front: None,
             last_kin: 0,
             misses: 0,
+            found_empty: false,
             is_beside: false,
             speaker: None,
             porter: Porter::default(),
@@ -490,6 +491,8 @@ struct Desk {
     last_kin: u64,
     /// Quantas vezes procurei em vão quem atende.
     misses: usize,
+    /// Já procurei quem atende e não havia ninguém, desde a última vez que me liguei a um.
+    found_empty: bool,
     /// Um computador da conta está aberto, ligado a este dispositivo.
     is_beside: bool,
     /// O dispositivo da conta que está em uma chamada, e a sala.
@@ -1006,14 +1009,19 @@ impl Desk {
     fn heard_kin(&mut self, number: u64, event: Event) {
         let is_front = self.front.as_ref().is_some_and(|kin| kin.number == number);
         match event {
-            Event::Over(_) if is_front => {
+            Event::Over(end) if is_front => {
                 let was_ready = self.front.as_ref().is_some_and(Kin::is_ready);
                 self.leave_front(End::Lost);
                 if was_ready {
                     // Ele pode só ter caído, ou outro já ter assumido.
                     self.attend();
                 } else {
-                    self.misses += 1;
+                    // Ninguém atendia. Se outro chegar junto comigo, ainda vale me ligar a ele na hora.
+                    // Uma vez só: dois que não se entendem não podem disputar a porta sem parar.
+                    let is_empty = matches!(end, End::Refused(Refusal::WrongInvite));
+                    if !is_empty || std::mem::replace(&mut self.found_empty, true) {
+                        self.misses += 1;
+                    }
                     self.open_doors();
                 }
             }
@@ -1025,7 +1033,7 @@ impl Desk {
                 self.kin.retain(|kin| kin.number != number);
             }
             Event::Own(device, None) if is_front => {
-                self.misses = 0;
+                (self.misses, self.found_empty) = (0, false);
                 self.front.iter_mut().for_each(|kin| kin.device = Some(device));
                 let me = self.my_device();
                 if self.speaker.as_ref().is_some_and(|(it, _)| Some(*it) == me) {

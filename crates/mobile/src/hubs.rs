@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use nekoyobu_core::journal::now;
 use nekoyobu_core::{looks, marks, mention};
 use nekoyobu_hub::{
-    Address, Ask, Channel, Client, Doing, Event, Face, Key, Mode, Phase, Post, Power, Said, Sign,
+    Address, Ask, Channel, Client, Doing, Event, Face, Mode, Phase, Post, Power, Said, Sign,
     Smalls, State, VoiceChannel, is_pin,
 };
 use nekoyobu_network::{
@@ -483,8 +483,6 @@ pub enum Change {
 #[derive(Default)]
 pub struct Hubs {
     all: Vec<Hub>,
-    /// A mesma enquanto o app viver: o servidor sabe que é a mesma ligação que voltou.
-    session: String,
     seat: Option<Seat>,
     /// O que o servidor mandou, para a chamada saber.
     order: Option<Change>,
@@ -512,6 +510,12 @@ impl Hubs {
         (self.is_away, self.is_deaf) = (on, is_deaf);
     }
 
+    /// O nome do canal em que estou.
+    pub fn seat_name(&self) -> Option<String> {
+        let (hub, seat) = self.seated()?;
+        Some(hub.voice(seat.channel)?.name.clone())
+    }
+
     pub const fn is_seated(&self) -> bool {
         self.seat.is_some()
     }
@@ -525,17 +529,13 @@ impl Hubs {
         let it = &account.settings.interface;
         let me = account.hub_key()?.in_mood(Mood::from_code(&it.mood));
         let me = me.with_phrase(&clean_phrase(&it.phrase)).looking(it.look_at);
-        let me: Key = me.in_session(&self.session);
+        // Sem dizer a sessão: um servidor de antes da 0.33 só aceita uma por conta, e o celular e o
+        // computador se tirariam de lá. A lista de dispositivos já diz quem pode entrar.
         Some(Client::open(address, me, clean_name(&it.nickname), saved.parse().ok(), None))
     }
 
     /// Liga-se aos servidores da conta, e ouve o que eles contam.
     pub fn follow(&mut self, account: &mut Account, network: &Network, pictures: &mut Pictures) {
-        if self.session.is_empty()
-            && let Ok(seed) = Key::random_seed()
-        {
-            self.session = PublicKey(seed).to_string();
-        }
         // Os que estão no computador de quem os hospeda têm outro endereço lá.
         let saved: Vec<_> =
             account.settings.servers.iter().filter(|it| !it.here).cloned().collect();
