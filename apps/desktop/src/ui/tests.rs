@@ -3127,7 +3127,7 @@ fn anyone_can_be_written_to_from_the_profile() {
     }
 }
 
-/// No cartão aberto com um clique, a foto e o botão de expandir levam ao perfil inteiro. O que só
+/// No cartão aberto com um clique, o botão leva ao perfil inteiro, e a foto não o repete. O que só
 /// apareceu com o mouse não tem botões.
 #[test]
 fn the_card_leads_to_the_whole_profile() {
@@ -3147,9 +3147,9 @@ fn the_card_leads_to_the_whole_profile() {
             screen.into_messages().collect::<Vec<_>>()
         };
         let opens = |sent: &[Message]| matches!(sent, [Message::Profile(ProfileMessage::Open(it))] if *it == key);
-        assert!(opens(&press(true, 50.0, 60.0)), "a foto");
         assert!(opens(&press(true, 266.0, 76.0)), "o botão");
-        assert!(press(false, 50.0, 60.0).is_empty());
+        assert!(press(true, 50.0, 60.0).is_empty(), "a foto não repete o botão");
+        assert!(press(false, 266.0, 76.0).is_empty());
         let card = || stranger(t, false).kept();
         let sent = click(card(), USUAL, t.hub.open_chat);
         assert!(matches!(sent[..], [Message::Profile(ProfileMessage::Talk)]), "{sent:?}");

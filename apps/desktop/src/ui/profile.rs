@@ -236,7 +236,7 @@ impl<'a> Profile<'a> {
         &self,
         (width, size): (f32, f32),
         (letters, dot): (f32, f32),
-        (press, corner): (Option<Message>, Option<Element<'a, Message>>),
+        corner: Option<Element<'a, Message>>,
     ) -> Element<'a, Message> {
         let top = border::Radius::default().top(theme::RADIUS - 1.0);
         // Sem uma imagem, a cor não precisa da altura toda no cartão pequeno.
@@ -256,14 +256,7 @@ impl<'a> Profile<'a> {
         let mark = container(space()).width(dot).height(dot).style(theme::dot(self.mood));
         let mark = container(mark).align_right(Fill).align_bottom(Fill);
         let face = container(stack![face, mark]).width(size).height(size);
-        let face: Element<'a, Message> = container(face).padding(RING).style(theme::ring).into();
-        let face = match press {
-            Some(press) => {
-                let face = iced::widget::mouse_area(face).on_press(press);
-                face.interaction(iced::mouse::Interaction::Pointer).into()
-            }
-            None => face,
-        };
+        let face = container(face).padding(RING).style(theme::ring);
         // Metade dela por cima da imagem, e o resto na altura do nome.
         let raised = (size + 2.0 * RING) / 2.0;
         // Com um efeito, mais longe da beira: ele também não é cortado de lado.
@@ -322,13 +315,12 @@ impl<'a> Profile<'a> {
 
     /// `is_kept`: ficou aberto, e o que há nele responde.
     fn card(self, is_kept: bool) -> Element<'a, Message> {
-        let open = || send(ProfileMessage::Open(self.key));
         let corner = is_kept.then(|| {
-            let open = super::hubs::tool(Icon::Expand, Kind::Secondary).on_press(open());
+            let open = super::hubs::tool(Icon::Badge, Kind::Secondary);
+            let open = open.on_press(send(ProfileMessage::Open(self.key)));
             super::call::hinted(open, self.t.friends.expand)
         });
-        let press = is_kept.then(open);
-        let head = self.head((SMALL, SMALL_FACE), (17.0, 16.0), (press, corner));
+        let head = self.head((SMALL, SMALL_FACE), (17.0, 16.0), corner);
         let phrase = self.phrase.map(|phrase| text(phrase).size(12).line_height(1.2));
         let medal = super::medal::chips(self.t, &self.medals);
         let acts = is_kept.then(|| self.reach_out(!self.is_showing())).flatten();
@@ -449,7 +441,7 @@ impl<'a> Profile<'a> {
         // No canto de cima, e só com o mouse no cartão. Esc e clicar fora também o fecham.
         let close = super::call::hinted(close, self.t.actions.close);
         let close = container(close).padding(10).align_right(Fill);
-        let head = self.head((WIDTH, FACE), (20.0, 18.0), (None, corner));
+        let head = self.head((WIDTH, FACE), (20.0, 18.0), corner);
         let body = container(self.body()).padding(Padding::new(PADDING).top(10));
         let content = rolling(column![head, super::halo::front(body)]).height(Shrink);
         let card = container(content).width(WIDTH).padding(1).style(theme::panel);
