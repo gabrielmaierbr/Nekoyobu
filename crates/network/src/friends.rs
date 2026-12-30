@@ -75,6 +75,8 @@ pub enum FriendEvent {
     Unlinked(Box<Roster>),
     /// Ou que pediram uma guardiã nova, ou desistiram.
     Changing(Box<nekoyobu_protocol::Change>),
+    /// Outro dispositivo meu entrou em uma chamada, nesta sala, ou não há mais nenhum em uma.
+    Speaks(Option<String>),
     /// Uma insígnia que pedi, ou outra notícia delas.
     Medals(nekoyobu_protocol::Tidings),
     /// A cota do dia dos pontos de encontro acabou, ou voltou.
@@ -101,6 +103,8 @@ enum Ask {
     Link(Option<Arc<Linked>>, Rosters),
     /// Passo a atender aqui, no lugar do outro computador.
     Claim,
+    /// Entrei em uma chamada, nesta sala, ou saí.
+    Speak(Option<String>),
     /// Quem está em um servidor comigo, e se há algum em que se espera entrar.
     Reach(HashSet<PublicKey>, bool),
     /// O servidor trouxe um recado desta pessoa.
@@ -326,6 +330,7 @@ impl Friends {
             front: None,
             last_kin: 0,
             misses: 0,
+            speaker: None,
         };
         let closed = Arc::new(AtomicBool::new(false));
         let is_closed = closed.clone();
@@ -370,6 +375,11 @@ impl Friends {
     /// Outro computador atende pela minha conta. Passa a ser este.
     pub fn claim(&self) {
         let _ = self.asks.send(Ask::Claim);
+    }
+
+    /// Entrei em uma chamada, nesta sala, ou saí: a voz é de um dispositivo por vez.
+    pub fn speak(&self, room: Option<String>) {
+        let _ = self.asks.send(Ask::Speak(room));
     }
 
     /// As insígnias, para as próximas ligações.
@@ -464,6 +474,8 @@ struct Desk {
     last_kin: u64,
     /// Quantas vezes procurei em vão quem atende.
     misses: usize,
+    /// O dispositivo da conta que está em uma chamada, e a sala.
+    speaker: Option<(PublicKey, String)>,
 }
 
 impl Desk {
@@ -551,6 +563,14 @@ impl Desk {
                 }
             }
             Ask::Claim => self.take_over(),
+            Ask::Speak(room) => {
+                let Some(me) = self.my_device() else { return };
+                let mine = room.map(|room| (me, room));
+                if self.front.is_some() {
+                    self.send_kin(self.front.iter(), &Own::Speaks(mine.clone()));
+                }
+                self.heard_speaker(me, mine);
+            }
             Ask::Ended { key, link, connected, farewell } => {
                 if self.links.get(&key).is_none_or(|known| known.number != link) {
                     return;
@@ -827,6 +847,33 @@ impl Desk {
         let _ = self.events.send(FriendEvent::Linked { key, link: number, room });
     }
 
+    fn my_device(&self) -> Option<PublicKey> {
+        self.network.linked.as_ref().map(|linked| linked.device.public())
+    }
+
+    /// `device` entrou em uma chamada, e a voz passa a ser dele, ou saiu da que estava.
+    fn heard_speaker(&mut self, device: PublicKey, now: Option<(PublicKey, String)>) {
+        let is_his = self.speaker.as_ref().is_some_and(|(it, _)| *it == device);
+        let now = now.filter(|(it, _)| *it == device);
+        if now.is_none() && !is_his {
+            return;
+        }
+        self.set_speaker(now);
+        if self.front.is_none() {
+            self.send_kin(self.kin.iter(), &Own::Speaks(self.speaker.clone()));
+        }
+    }
+
+    fn set_speaker(&mut self, now: Option<(PublicKey, String)>) {
+        if self.speaker == now {
+            return;
+        }
+        let me = self.my_device();
+        self.speaker = now;
+        let other = self.speaker.clone().filter(|(device, _)| Some(*device) != me);
+        let _ = self.events.send(FriendEvent::Speaks(other.map(|(_, room)| room)));
+    }
+
     fn has_kin(&self) -> bool {
         self.network.linked.as_ref().is_some_and(|linked| linked.roster.devices.len() > 1)
     }
@@ -898,7 +945,11 @@ impl Desk {
 
     /// O que atendia por mim se foi, ou assumo o lugar dele: os espelhos acabam.
     fn leave_front(&mut self, end: End) {
-        self.front = None;
+        if let Some(device) = self.front.take().and_then(|kin| kin.device)
+            && self.speaker.as_ref().is_some_and(|(it, _)| *it == device)
+        {
+            self.set_speaker(None);
+        }
         self.swept = None;
         for (_, link) in self.links.extract_if(|_, link| link.mirror.is_some()) {
             if let Some(mirror) = link.mirror {
@@ -926,10 +977,20 @@ impl Desk {
                     self.open_doors();
                 }
             }
-            Event::Over(_) => self.kin.retain(|kin| kin.number != number),
+            Event::Over(_) => {
+                let gone = self.kin.iter().find(|kin| kin.number == number);
+                if let Some(device) = gone.and_then(|kin| kin.device) {
+                    self.heard_speaker(device, None);
+                }
+                self.kin.retain(|kin| kin.number != number);
+            }
             Event::Own(device, None) if is_front => {
                 self.misses = 0;
                 self.front.iter_mut().for_each(|kin| kin.device = Some(device));
+                let me = self.my_device();
+                if self.speaker.as_ref().is_some_and(|(it, _)| Some(*it) == me) {
+                    self.send_kin(self.front.iter(), &Own::Speaks(self.speaker.clone()));
+                }
                 if std::mem::take(&mut self.is_elsewhere) {
                     let _ = self.events.send(FriendEvent::Elsewhere(false));
                 }
@@ -942,9 +1003,11 @@ impl Desk {
                     (link.shown, link.face) = (None, None);
                 }
                 self.show_friends();
+                self.send_kin(self.kin.iter(), &Own::Speaks(self.speaker.clone()));
             }
             Event::Own(device, Some(words)) => match serde_json::from_str(&words) {
                 Ok(Own::Do(key, act)) if !is_front => self.act_for(device, key, act),
+                Ok(Own::Speaks(now)) if !is_front => self.heard_speaker(device, now),
                 Ok(own) if is_front => self.mirror(own),
                 // De uma versão mais nova.
                 _ => {}
@@ -1059,6 +1122,7 @@ impl Desk {
                     mirror.hear(told, me);
                 }
             }
+            Own::Speaks(now) => self.set_speaker(now),
             Own::Do(..) => {}
         }
     }

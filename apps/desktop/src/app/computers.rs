@@ -6,8 +6,9 @@ use iced::Task;
 use nekoyobu_network::{Linked, Pair, PublicKey, Roster, Rosters, clean_name};
 use nekoyobu_storage::{Computer, KnownRoster, Links, Store};
 
+use super::alerts::Topic;
 use super::recovery::unlock;
-use super::{App, Message, now};
+use super::{App, Message, Stage, now};
 
 /// Contas de que se guarda a lista. As mais antigas saem.
 const MOST: usize = 300;
@@ -22,6 +23,10 @@ pub struct Computers {
     known: Vec<(PublicKey, Roster)>,
     /// Outro computador meu atende os amigos agora.
     pub elsewhere: bool,
+    /// A sala em que outro dispositivo meu fala agora.
+    pub speaks: Option<String>,
+    /// O que já contei aos outros sobre a minha voz.
+    told: Option<String>,
     /// Esta conta não vale mais aqui.
     is_out: bool,
     pub list: super::same_list::SameList,
@@ -260,6 +265,35 @@ impl Computers {
 }
 
 impl App {
+    /// Conta aos meus outros dispositivos se estou em uma chamada.
+    pub(super) fn follow_own_voice(&mut self) {
+        let now = match &self.stage {
+            Stage::Call(call) => Some(call.snapshot.room.clone()),
+            _ => None,
+        };
+        if self.computers.told != now
+            && let Some(desk) = &self.circle.desk
+        {
+            desk.speak(now.clone());
+            self.computers.told = now;
+        }
+    }
+
+    /// Quem conta aos outros é novo, e não sabe de nada.
+    pub(super) fn forget_voices(&mut self) {
+        (self.computers.speaks, self.computers.told) = (None, None);
+    }
+
+    /// Outro dispositivo meu entrou em uma chamada: a daqui acaba.
+    pub(super) fn heard_speaks(&mut self, room: Option<String>) {
+        let ends = room.is_some() && matches!(self.stage, Stage::Call(_));
+        self.computers.speaks = room;
+        if ends {
+            self.close_call(false);
+            self.news = Topic::Call.tell(self.t().hub.speaks_elsewhere);
+        }
+    }
+
     /// Passa a valer esta lista, e quem está ligado fica sabendo.
     pub(super) fn set_links(&mut self, links: Option<Links>) -> bool {
         let is_saved =
@@ -337,6 +371,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use super::super::HubMessage;
     use crate::chat::{Author, ChatMessage};
     use nekoyobu_network::Identity;
     use nekoyobu_storage::{Bond, Friend};
@@ -488,6 +523,20 @@ mod tests {
         assert!(main.gate.is_none() && other.gate.is_none());
         until([&mut main, &mut leo], "a lista do outro", |main, _| has(main));
         until([&mut main, &mut leo], "com Leo", |main, leo| online(main, l) && online(leo, a));
+
+        // Em uma sala privada em um, entrar em outra no outro pergunta antes. Aceitando, a voz passa.
+        let _ = other.update(Message::PrepareRoom);
+        let _ = other.update(Message::Enter);
+        until([&mut main, &mut other], "saber da sala", |main, _| main.speaks_elsewhere());
+        let _ = main.update(Message::PrepareRoom);
+        assert!(matches!(main.stage, Stage::Home), "entrou sem perguntar");
+        let _ = main.update(Message::Hub(HubMessage::Switch));
+        let _ = main.update(Message::Enter);
+        until([&mut main, &mut other], "a voz passar", |main, other| {
+            matches!(main.stage, Stage::Call(_)) && matches!(other.stage, Stage::Home)
+        });
+        let _ = main.handle(Message::Leave);
+        until([&mut main, &mut other], "ninguém em chamada", |_, other| !other.speaks_elsewhere());
 
         // O código de recuperação foi oferecido, e fica para depois.
         let _ = main.recovery(RecoveryMessage::Later);

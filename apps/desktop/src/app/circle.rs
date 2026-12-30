@@ -317,6 +317,7 @@ impl App {
             let network = Network { presence, ..self.network() };
             self.circle.desk = Friends::open(&name, network, Book::default());
             self.circle.name.clone_from(&name);
+            self.forget_voices();
             self.sync_friends();
         } else if self.circle.name != name {
             self.circle.set_me(&name, &self.portraits);
@@ -330,6 +331,7 @@ impl App {
                 FriendEvent::Elsewhere(on) => self.computers.elsewhere = on,
                 FriendEvent::Carry { to, data } => self.whisper(to, &data),
                 FriendEvent::Medals(news) => self.hear_news(news),
+                FriendEvent::Speaks(room) => self.heard_speaks(room),
                 FriendEvent::Unlinked(roster) => self.heard_unlinked(&roster),
                 FriendEvent::Changing(change) => self.heard_change(&change),
                 FriendEvent::Full(on) => self.meeting_is_full(on),
@@ -885,7 +887,9 @@ impl App {
                 // Já em uma sala, ela só chama a pessoa para lá.
                 let is_new = !matches!(self.stage, Stage::Call(_)) || self.voice.is_some();
                 let again = Message::Friends(FriendsMessage::Call(key));
-                if !self.cautions(is_new, again) {
+                if self.speaks_elsewhere() {
+                    self.ask_switch(Some(self.name_of(key)), super::hubs::Place::Friend(key));
+                } else if !self.cautions(is_new, again) {
                     self.ring_friend(key);
                 }
             }

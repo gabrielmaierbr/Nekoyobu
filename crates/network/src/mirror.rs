@@ -31,6 +31,8 @@ pub enum Own {
     Face(PublicKey, String),
     Gone(PublicKey),
     Told(PublicKey, Told),
+    /// Que dispositivo está em uma chamada, e em que sala. A quem atende, cada um só fala de si.
+    Speaks(Option<(PublicKey, String)>),
     /// A quem atende: faça isto na conversa com este amigo.
     Do(PublicKey, Act),
 }

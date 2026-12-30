@@ -95,9 +95,13 @@ impl App {
         const LAG: std::time::Duration = std::time::Duration::from_secs(5);
         let me = self.identity.as_ref().map(|it| it.key());
         let has_just_left = self.hubs.left.is_some_and(|at| at.elapsed() < LAG);
-        self.computers.has_others()
-            && !has_just_left
-            && !matches!(self.stage, Stage::Call(_))
+        if matches!(self.stage, Stage::Call(_)) || !self.computers.has_others() {
+            return false;
+        }
+        if self.computers.speaks.is_some() {
+            return true;
+        }
+        !has_just_left
             && self
                 .hubs
                 .lives

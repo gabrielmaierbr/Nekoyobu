@@ -334,6 +334,8 @@ pub(super) enum Place {
     /// O servidor da lista e o canal.
     Voice(usize, i64),
     Room(Box<Goal>),
+    /// Chamar este amigo.
+    Friend(PublicKey),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1685,6 +1687,7 @@ impl App {
                     }
                     Some(Place::Voice(index, id)) => self.enter_voice(index, id),
                     Some(Place::Room(goal)) => self.go_to(*goal),
+                    Some(Place::Friend(key)) => self.ring_friend(key),
                     None => {}
                 }
             }

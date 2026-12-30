@@ -18,6 +18,8 @@ struct Friend {
     /// O que escrevi por outro dispositivo.
     echoed: Vec<String>,
     answered: bool,
+    /// Onde outro dispositivo meu fala.
+    speaks: Option<String>,
     elsewhere: bool,
     name: &'static str,
     servers: Vec<String>,
@@ -46,6 +48,7 @@ impl Friend {
             unlinked: None,
             echoed: Vec::new(),
             answered: false,
+            speaks: None,
             elsewhere: false,
             name,
             servers: match std::env::var("NEKO_MEETING") {
@@ -114,6 +117,7 @@ impl Friend {
                 FriendEvent::Carry { to, data } => self.mail.push((to, data)),
                 FriendEvent::Full(on) => self.is_full = on,
                 FriendEvent::Medals(_) | FriendEvent::Changing(_) => {}
+                FriendEvent::Speaks(room) => self.speaks = room,
                 FriendEvent::Unlinked(roster) => self.unlinked = Some(*roster),
                 FriendEvent::Linked { key, link, room } => {
                     self.links += 1;
@@ -354,6 +358,21 @@ fn two_devices_share_the_friends() {
     assert_eq!(phone.called, Some((invite, "Jogo".to_owned())));
     phone.room.as_ref().unwrap().2.answered();
     until(&mut [&mut phone, &mut leo, &mut desk], "parar no outro", |it| it[2].answered);
+
+    // Um entra em uma chamada, e o outro sabe. O segundo que entra fica com a voz.
+    let speak = |of: &Friend, room: Option<&str>| {
+        of.desk.as_ref().unwrap().speak(room.map(str::to_owned));
+    };
+    speak(&desk, Some("Jogo"));
+    until(&mut [&mut phone, &mut desk], "saber da mesa", |it| it[0].speaks.is_some());
+    speak(&phone, Some("Filme"));
+    until(&mut [&mut phone, &mut desk], "passar ao celular", |it| {
+        it[0].speaks.is_none() && it[1].speaks.as_deref() == Some("Filme")
+    });
+    speak(&desk, None);
+    thread::sleep(Duration::from_millis(100));
+    speak(&phone, None);
+    until(&mut [&mut phone, &mut desk], "ninguém", |it| it[1].speaks.is_none());
 
     // O que atendia fecha: o outro assume, e Leo continua com Ana.
     desk.quit(false);

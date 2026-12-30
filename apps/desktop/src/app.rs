@@ -4221,7 +4221,7 @@ impl App {
     /// Vai à tela que confere o som e a câmera ou, para quem a dispensou, direto à sala.
     /// Estando em uma chamada, pergunta antes de trocar.
     fn begin(&mut self, goal: Goal) {
-        if matches!(self.stage, Stage::Call(_)) {
+        if matches!(self.stage, Stage::Call(_)) || self.speaks_elsewhere() {
             let name = match &goal {
                 Goal::Reopen(_, about) => Some(about.name.clone()),
                 Goal::Create | Goal::Join(_) => None,
@@ -4528,6 +4528,7 @@ impl App {
         self.follow_list();
         self.follow_keeper();
         self.follow_voice();
+        self.follow_own_voice();
         self.follow_radio();
         self.follow_room_radio();
         self.follow_microphone();
