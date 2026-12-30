@@ -11,6 +11,7 @@ signer=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
     apps/android/app/build/outputs/apk/release/app-x86_64-release-unsigned.apk
 "$adb" install -r prova.apk
 "$adb" shell pm grant $id android.permission.RECORD_AUDIO
+"$adb" shell pm grant $id android.permission.POST_NOTIFICATIONS 2> /dev/null || true
 "$adb" logcat -c
 photo() { "$adb" exec-out screencap -p > "fotos/$1.png"; }
 alive() {
@@ -44,7 +45,7 @@ photo 3-convite-errado
 alive "com um convite errado"
 
 # Uma sala de verdade, aberta por esta máquina.
-target/release/examples/sala 200 > sala.txt 2>&1 &
+target/release/examples/sala 280 > sala.txt 2>&1 &
 for _ in $(seq 30); do grep -q ^convite sala.txt && break; sleep 1; done
 invite=$(sed -n 's/^convite //p' sala.txt)
 [ -n "$invite" ] || { echo "a sala não abriu"; exit 1; }
@@ -78,10 +79,21 @@ far
 tap "Speaker"
 sleep 1
 photo 6b-no-ouvido
-near
-screen OFF || { echo "a tela não apagou no ouvido"; "$adb" shell dumpsys power | grep -iE "proximity|Display Power"; exit 1; }
-far
-screen ON || { echo "a tela não voltou longe do ouvido"; exit 1; }
+# Mais de uma vez, e com folga: o Android esquece de quem é a chamada depois de alguns segundos.
+sound() {
+    "$adb" shell dumpsys power | grep -iE "proximity|Display Power" || true
+    "$adb" shell dumpsys audio | grep -iE "mode owner|mMode|requested mode|actual mode|communication (device|route)|mActiveComm|setMode|setCommunication|speakerphone" | tail -30 || true
+}
+ear=0
+for turn in 1 2 3; do
+    near
+    screen OFF || { echo "a tela não apagou no ouvido, na vez $turn"; ear=1; sound; }
+    far
+    screen ON || { echo "a tela não voltou longe do ouvido, na vez $turn"; ear=1; sound; }
+    sleep 6
+done
+sound
+[ $ear = 0 ] || exit 1
 tap "Speaker"
 alive "no ouvido"
 echo "apaga a tela"

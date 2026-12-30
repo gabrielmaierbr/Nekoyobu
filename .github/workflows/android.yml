@@ -61,9 +61,14 @@ jobs:
           --config "target.x86_64-linux-android.runner='$GITHUB_WORKSPACE/tools/android-run.sh'"
           $BASE -- --test-threads 1
 
+  # No mais antigo que aceitamos e em um de agora: a chamada e o som mudam muito de um para o outro.
   app:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        phone: [29, 36]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: rustup toolchain install stable --profile minimal -c clippy -t aarch64-linux-android -t x86_64-linux-android && rustup default stable
@@ -82,7 +87,7 @@ jobs:
       - name: Uma sala para ele entrar
         run: cargo build --release --locked -p nekoyobu-network --example sala
       - name: Liga o celular
-        run: tools/android-emulator.sh $LEVEL
+        run: tools/android-emulator.sh ${{ matrix.phone }}
       - name: Abre
         run: tools/android-open.sh
       # Quem assina é o dono do projeto, no computador dele, com a ferramenta que o Google fez para isso.
@@ -91,7 +96,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: android-${{ github.sha }}
+          name: android-${{ matrix.phone }}-${{ github.sha }}
           path: |
             apps/android/app/build/outputs/apk/release/*arm64*.apk
             sala.txt
