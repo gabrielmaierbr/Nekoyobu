@@ -321,6 +321,7 @@ fun Viewer(file: Attachment, onTake: (String) -> Unit, onClose: () -> Unit) = Di
     onClose,
     DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
 ) {
+    Softly()
     val context = LocalContext.current
     // A inteira vem quando alguém a abre.
     LaunchedEffect(file.key) { if (file.path == null && file.percent == null && !file.isGone) onTake(file.key) }

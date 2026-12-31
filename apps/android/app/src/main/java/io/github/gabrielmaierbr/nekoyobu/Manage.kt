@@ -20,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -97,26 +96,51 @@ fun ManagePage(desk: Desk, trouble: String?, onDo: (Deed) -> Unit, onBack: () ->
         Part.Shout -> stringResource(R.string.megaphone)
         Part.Reports -> stringResource(R.string.reports)
     }
+    val depth = when (shown) {
+        Part.Menu -> 0
+        Part.One, Part.Grade -> 2
+        else -> 1
+    }
+    // O que sai mostra a página como estava.
+    Stage(Scene("$shown $id".takeIf { depth == 2 } ?: "$shown", depth, Sight(desk, title, one, grade))) { scene ->
+        val (seen, name, person, role) = scene.now
+        Parts(scene.key.substringBefore(' ').let(Part::valueOf), scene.key, seen, name, trouble, person, role, onDo, back) { to, which ->
+            if (which != null) id = which
+            part = to
+        }
+    }
+}
+
+/** O que uma parte mostra. */
+private data class Sight(val desk: Desk, val title: String, val one: Human?, val grade: Badge?)
+
+@Composable
+private fun Parts(
+    shown: Part,
+    key: String,
+    desk: Desk,
+    title: String,
+    trouble: String?,
+    one: Human?,
+    grade: Badge?,
+    onDo: (Deed) -> Unit,
+    back: () -> Unit,
+    onGo: (Part, String?) -> Unit,
+) {
     Column(Modifier.fillMaxSize().imePadding()) {
         Top(title, back)
         // Cada parte começa do alto.
-        val scroll = remember(shown, id) { androidx.compose.foundation.ScrollState(0) }
+        val scroll = remember(key) { androidx.compose.foundation.ScrollState(0) }
         Column(
             Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp),
             Arrangement.spacedBy(9.dp),
         ) {
             if (trouble != null) Words(trouble, color = Dark.danger, size = 14)
             when (shown) {
-                Part.Menu -> Menu(desk, onDo) { part = it }
-                Part.Members -> People(desk) {
-                    id = it
-                    part = Part.One
-                }
+                Part.Menu -> Menu(desk, onDo) { onGo(it, null) }
+                Part.Members -> People(desk) { onGo(Part.One, it) }
                 Part.One -> one?.let { Person(desk, it, onDo) }
-                Part.Grades -> Grades(desk, onDo) {
-                    id = it
-                    part = Part.Grade
-                }
+                Part.Grades -> Grades(desk, onDo) { onGo(Part.Grade, it) }
                 Part.Grade -> grade?.let { GradeForm(it, onDo) }
                 Part.Banned -> Banned(desk, onDo)
                 Part.Entry -> Entry(desk, onDo)

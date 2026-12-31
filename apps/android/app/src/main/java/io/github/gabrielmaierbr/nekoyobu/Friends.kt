@@ -18,11 +18,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -191,13 +191,18 @@ fun Talk(
             if (friend.mood != null) Mark(Icons.phone, stringResource(R.string.call), Dark.success, onCall)
             Mark(Icons.more, stringResource(R.string.more)) { more = true }
         }
+        val list = rememberLazyListState()
+        val all = remember(lines) { lines.asReversed() }
+        val keys = remember(lines) { keysOf(lines).asReversed() }
+        Follows(list, keys.firstOrNull())
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
+            list,
             contentPadding = PaddingValues(14.dp),
             reverseLayout = true,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            items(lines.asReversed()) { line -> Bubble(line, onTake) { seen = it.key } }
+            itemsIndexed(all, key = { at, _ -> keys[at] }) { _, line -> Box(moves().fillMaxWidth()) { Bubble(line, onTake) { seen = it.key } } }
         }
         Line()
         if (trouble != null) Words(trouble, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Dark.danger, size = 14)

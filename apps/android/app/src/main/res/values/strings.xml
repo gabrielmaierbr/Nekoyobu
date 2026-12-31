@@ -328,4 +328,25 @@
     <string name="wrong_recovery">This is not the code.</string>
     <string name="bad_file">Wrong code or damaged file.</string>
     <string name="too_many_devices">This account already has too many devices. Unlink one first.</string>
+    <string name="mood">Status</string>
+    <string name="mood_invisible">Invisible</string>
+    <string name="phrase">Status message</string>
+    <string name="edit_profile">Edit profile</string>
+    <string name="change_photo">Change photo</string>
+    <string name="remove_photo">Remove photo</string>
+    <string name="photo">Photo</string>
+    <string name="no_photo">Could not open this picture.</string>
+    <string name="medal_creator">Nekoyobu creator</string>
+    <string name="medal_first_50">First 50</string>
+    <string name="medal_first_100">First 100</string>
+    <string name="medal_first_500">First 500</string>
+    <string name="medal_beta">Beta Tester</string>
+    <string name="medal_bugs">Bug Hunter</string>
+    <string name="medal_ideas">Idea Contributor</string>
+    <string name="medal_shinobi">Shinobi</string>
+    <string name="medal_kunoichi">Kunoichi</string>
+    <string name="medal_youtuber">YouTuber</string>
+    <string name="medal_streamer">Streamer</string>
+    <string name="medal_numbered">%1$s · No. %2$d</string>
+    <string name="manages_from">You can link and unlink devices here from %s.</string>
 </resources>

@@ -551,6 +551,39 @@ alive "ao criar a conta"
 tap "You"
 seen 'text="Nina"' || { echo "a conta não nasceu"; photo nao-achei; exit 1; }
 photo 13-conta-nova
+# O nome, a frase, o status e a foto, mudados aqui.
+tap "Edit profile"
+tap "Nina"
+"$adb" shell input keyevent KEYCODE_MOVE_END
+"$adb" shell input text "Rosa"
+tap "Status message"
+"$adb" shell input text "no-celular"
+fold
+tap "Save"
+tap "Busy"
+sleep 1
+tap "Change photo"
+sleep 5
+photo 13a1-escolher-foto
+# O Android 16 mostra a galeria. O 10, as pastas.
+if seen 'content-desc="Photo taken'; then
+    tap "Photo taken[^\"]*" first
+else
+    seen 'text="faixa.jpg"' || { tap "Show roots"; tap "Downloads"; sleep 3; }
+    tap "faixa.jpg"
+fi
+sleep 4
+photo 13a2-recortar
+"$adb" shell input swipe 700 1000 400 1000 300
+sleep 1
+tap "Save"
+sleep 3
+photo 13a3-perfil
+seen 'text="Remove photo"' || { echo "a foto não foi salva"; photo nao-achei; exit 1; }
+tap "Back"
+seen 'text="NinaRosa"' && seen 'text="no-celular"' || { echo "o perfil não mudou"; photo nao-achei; exit 1; }
+photo 13a4-voce
+alive "ao mudar o perfil"
 # Vincular outro dispositivo.
 tap "Link a device"
 tap "Device name"
@@ -630,7 +663,7 @@ photo 15d-recuperar
 tap "Recover"
 sleep 3
 tap "You"
-seen 'text="Nina"' || { echo "a conta não voltou do arquivo"; photo nao-achei; exit 1; }
+seen 'text="NinaRosa"' || { echo "a conta não voltou do arquivo"; photo nao-achei; exit 1; }
 photo 16-de-volta
 alive "ao recuperar a conta"
 if "$adb" logcat -d | grep "o cofre do Android falhou"; then exit 1; fi

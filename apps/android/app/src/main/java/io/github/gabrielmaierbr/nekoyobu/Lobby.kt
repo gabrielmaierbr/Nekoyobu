@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,14 +37,25 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
 
 /** Uma folha que sobe de baixo. Tocar fora, ou voltar, fecha. */
 @Composable
-fun Sheet(onClose: () -> Unit, content: @Composable () -> Unit) = Box(Modifier.fillMaxSize()) {
-    BackHandler(onBack = onClose)
+fun Sheet(onClose: () -> Unit, content: @Composable () -> Unit) = Dialog(
+    onClose,
+    DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+) {
+    Softly(R.style.Rise)
+    Rising(onClose, content)
+}
+
+@Composable
+private fun Rising(onClose: () -> Unit, content: @Composable () -> Unit) = Box(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
     val silent = remember { MutableInteractionSource() }
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .6f)).clickable(silent, null, onClick = onClose))
+    // O que há atrás escurece aos poucos: é a janela que faz isso.
+    Box(Modifier.fillMaxSize().clickable(silent, null, onClick = onClose))
     val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
     Box(
         Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Dark.surface, shape)

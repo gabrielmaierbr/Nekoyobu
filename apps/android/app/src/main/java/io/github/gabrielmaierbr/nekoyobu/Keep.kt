@@ -1,6 +1,7 @@
 package io.github.gabrielmaierbr.nekoyobu
 
 import android.graphics.Bitmap
+import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
+import java.util.Date
 import com.google.zxing.qrcode.QRCodeWriter
 
 /** Uma conta nova: só falta o nome. */
@@ -303,7 +304,11 @@ fun Protection(me: Me, care: Care) {
 /** Vincular outro dispositivo, embaixo da lista deles. */
 @Composable
 fun Linking(me: Me, care: Care) {
-    if (!me.isMain) return
+    if (!me.canManage) {
+        val day = me.managesFrom?.let { DateFormat.getDateFormat(LocalContext.current).format(Date(it * 1000)) }
+        if (day != null) Words(stringResource(R.string.manages_from, day), color = Dark.muted, size = 13)
+        return
+    }
     var asks by remember { mutableStateOf(false) }
     val label = if (care.isLending) R.string.link_making else R.string.link
     Press(stringResource(label), Modifier.fillMaxWidth(), Icons.devices, enabled = care.canChange && !care.isLending) { asks = true }

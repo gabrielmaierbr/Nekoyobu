@@ -87,6 +87,14 @@ object Native {
 
     fun forget() = ask("forget")
 
+    /** Muda o que não for nulo no meu perfil, em todos os dispositivos da conta. */
+    fun wear(name: String? = null, phrase: String? = null, mood: String? = null) = ask("wear") {
+        put("name", name ?: JSONObject.NULL).put("phrase", phrase ?: JSONObject.NULL).put("mood", mood ?: JSONObject.NULL)
+    }
+
+    /** A minha foto, já recortada. Vazio, tira a que há. */
+    fun photo(path: String) = ask("photo") { put("path", path) }
+
     /** Fora da tela. Sem `listens`, só fica ligado ao servidor da chamada. */
     fun away(on: Boolean, listens: Boolean) = ask("away") { put("on", on).put("listens", listens) }
 
@@ -265,12 +273,21 @@ data class Me(
     val face: String?,
     val motion: String?,
     val devices: List<Device>,
-    /** A conta começou neste celular: é por ele que se vinculam os outros. */
-    val isMain: Boolean,
+    /** Este celular vincula e tira os outros. */
+    val canManage: Boolean,
+    /** Ou quando vai poder, em segundos desde 1970. */
+    val managesFrom: Long?,
     /** Ainda sem o código de recuperação. */
     val needsCode: Boolean,
     val hasPin: Boolean,
+    val phrase: String,
+    /** O status que escolhi, como o Rust o chama. */
+    val mood: String,
+    val medals: List<Medal>,
 )
+
+/** Uma insígnia, pelo tipo e o número dela. */
+data class Medal(val kind: Int, val number: Int)
 
 /** Alguém em um canal de voz. `face` é o resumo da foto, como em todo lugar. */
 data class Talker(
@@ -379,6 +396,8 @@ data class TextTalk(
 data class Shout(val id: Long, val text: String, val by: String)
 
 data class Hub(
+    /** Continua o mesmo quando a ordem muda. */
+    val id: String,
     val name: String,
     val standing: String,
     val online: Int,
@@ -526,6 +545,7 @@ private fun JSONObject.word(name: String) = if (isNull(name)) null else getStrin
 private fun JSONObject.number(name: String) = if (isNull(name)) null else getLong(name)
 
 private fun readHub(it: JSONObject) = Hub(
+    id = it.getString("id"),
     name = it.getString("name"),
     standing = it.getString("standing"),
     online = it.getInt("online"),
@@ -792,9 +812,15 @@ data class Shown(
                             val one = devices.getJSONObject(at)
                             Device(one.getString("name"), one.getBoolean("is_here"), one.getString("key"))
                         },
-                        isMain = me.getBoolean("is_main"),
+                        canManage = me.getBoolean("can_manage"),
+                        managesFrom = me.number("manages_from"),
                         needsCode = me.getBoolean("needs_code"),
                         hasPin = me.getBoolean("has_pin"),
+                        phrase = me.getString("phrase"),
+                        mood = me.getString("mood"),
+                        medals = me.getJSONArray("medals").let { all ->
+                            List(all.length()) { at -> all.getJSONObject(at).let { Medal(it.getInt("kind"), it.getInt("number")) } }
+                        },
                     )
                 },
                 isBringing = it.getBoolean("is_bringing"),

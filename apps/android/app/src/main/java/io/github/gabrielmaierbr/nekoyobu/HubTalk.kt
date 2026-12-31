@@ -71,7 +71,7 @@ fun HubTalk(
     val messages = remember(talk.messages) { talk.messages.asReversed() }
     Column(Modifier.fillMaxSize().imePadding()) {
         Top("# ${talk.name}", onBack)
-        shout?.let { Band(it) { onHeard(it.id) } }
+        Unfold(shout) { Band(it) { onHeard(it.id) } }
         if (talk.asksAge) return@Column Box(Modifier.fillMaxSize().padding(22.dp), Alignment.Center) { Grown(onGrow) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
@@ -85,7 +85,7 @@ fun HubTalk(
                     val follows = before != null && message.quote == null && before.isMine == message.isMine &&
                         (before.name == message.name || message.isWaiting) && message.at - before.at < TOGETHER
                     val onHold = { if (!message.isWaiting) chosen = message.id }
-                    Message(message, follows, onTake, onHold) { seen = it.key }
+                    Box(moves().fillMaxWidth()) { Message(message, follows, onTake, onHold) { seen = it.key } }
                 }
             }
             if (messages.isEmpty()) {
@@ -100,7 +100,7 @@ fun HubTalk(
         LaunchedEffect(isNearEnd, messages.size) { if (isNearEnd && talk.hasMore && messages.isNotEmpty()) onOlder() }
         LaunchedEffect(messages.firstOrNull()?.id) {
             val isMine = messages.firstOrNull()?.isMine == true
-            if (isMine || list.firstVisibleItemIndex <= 2) list.scrollToItem(0)
+            if (isMine || list.firstVisibleItemIndex <= 2) list.animateScrollToItem(0)
         }
         Line()
         if (trouble != null) Words(trouble, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Dark.danger, size = 14)

@@ -1,5 +1,7 @@
 package io.github.gabrielmaierbr.nekoyobu
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,7 +24,6 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -326,7 +327,7 @@ fun Tabs(now: Tab, unread: Map<Tab, Int>, onPick: (Tab) -> Unit) = Column {
             Triple(Tab.Me, Icons.person, R.string.tab_me),
         )
         for ((tab, icon, label) in all) {
-            val color = if (tab == now) Dark.accent else Dark.muted
+            val color by animateColorAsState(if (tab == now) Dark.accent else Dark.muted, tween(PACE), label = "aba")
             Column(
                 Modifier.weight(1f).height(60.dp).clickable(role = Role.Tab) { onPick(tab) },
                 Arrangement.spacedBy(3.dp, Alignment.CenterVertically),

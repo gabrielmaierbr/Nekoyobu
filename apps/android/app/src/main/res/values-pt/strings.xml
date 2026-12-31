@@ -328,4 +328,25 @@
     <string name="wrong_recovery">O código não é este.</string>
     <string name="bad_file">Código errado ou arquivo estragado.</string>
     <string name="too_many_devices">Esta conta já tem dispositivos demais. Desvincule um antes.</string>
+    <string name="mood">Status</string>
+    <string name="mood_invisible">Invisível</string>
+    <string name="phrase">Frase</string>
+    <string name="edit_profile">Editar perfil</string>
+    <string name="change_photo">Trocar foto</string>
+    <string name="remove_photo">Tirar foto</string>
+    <string name="photo">Foto</string>
+    <string name="no_photo">Não deu para abrir esta imagem.</string>
+    <string name="medal_creator">Criador do Nekoyobu</string>
+    <string name="medal_first_50">Primeiros 50</string>
+    <string name="medal_first_100">Primeiros 100</string>
+    <string name="medal_first_500">Primeiros 500</string>
+    <string name="medal_beta">Beta Tester</string>
+    <string name="medal_bugs">Caçador de bugs</string>
+    <string name="medal_ideas">Idealizador</string>
+    <string name="medal_shinobi">Shinobi</string>
+    <string name="medal_kunoichi">Kunoichi</string>
+    <string name="medal_youtuber">YouTuber</string>
+    <string name="medal_streamer">Streamer</string>
+    <string name="medal_numbered">%1$s · nº %2$d</string>
+    <string name="manages_from">Você vincula e desvincula por aqui a partir de %s.</string>
 </resources>

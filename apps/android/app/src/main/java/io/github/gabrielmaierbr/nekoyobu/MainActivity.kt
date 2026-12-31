@@ -49,7 +49,6 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -59,6 +58,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -256,15 +256,16 @@ class MainActivity : ComponentActivity() {
                         }
                         return@Box
                     }
-                    if (isOut && shown.isLocked) {
-                        Column {
-                            Box(Modifier.weight(1f)) { Locked() }
-                            SmallCall()
+                    val place = if (!isOut) "chamada" else if (shown.isLocked) "fechada" else "fora"
+                    Stage(Scene(place, if (isOut) 0 else 1, shown), Modifier.fillMaxSize(), isTall = true) { scene ->
+                        when (scene.key) {
+                            "chamada" -> InCall(scene.now)
+                            "fechada" -> Column {
+                                Box(Modifier.weight(1f)) { Locked() }
+                                SmallCall()
+                            }
+                            else -> places.SaveableStateProvider("fora") { Outside() }
                         }
-                    } else if (isOut) {
-                        places.SaveableStateProvider("fora") { Outside() }
-                    } else {
-                        InCall(shown)
                     }
                     // O Android só pergunta dos avisos depois de o código de recuperação sair da tela.
                     val isReady = shown.me != null && shown.paper == null
@@ -275,7 +276,7 @@ class MainActivity : ComponentActivity() {
                             setRecentsScreenshotEnabled(!shown.isLocked && shown.me?.hasPin != true)
                         }
                     }
-                    shown.rings.firstOrNull()?.let { ring ->
+                    Unfold(shown.rings.firstOrNull()) { ring ->
                         Ringing(ring) { yes ->
                             if (yes) switchTo { Native.pickUp(ring.code, true) } else shown = Native.pickUp(ring.code, false)
                         }
@@ -453,6 +454,29 @@ class MainActivity : ComponentActivity() {
         val inside = rememberSaveableStateHolder()
         val paper = shown.paper
         val wrong = shown.trouble?.takeIf { it in BRINGING || it in KEEPING }?.let(::trouble)?.let { stringResource(it) }
+        val door = when {
+            me != null && paper != null -> Scene("código", 1, me to paper)
+            me != null -> Scene("dentro ${me.id}", 0, me to null, 1)
+            page == Page.Start -> Scene("Start", 0, null)
+            else -> Scene(page.name, 1, null)
+        }
+        Stage(door, Modifier.fillMaxSize()) { scene ->
+            val (who, code) = scene.now ?: (null to null)
+            Doors(scene.key, who, code, wrong, leave, inside) { page = it }
+        }
+    }
+
+    /** Uma das telas de fora de uma chamada. */
+    @Composable
+    private fun Doors(
+        key: String,
+        me: Me?,
+        paper: Paper?,
+        wrong: String?,
+        leave: () -> Unit,
+        inside: SaveableStateHolder,
+        onGo: (Page) -> Unit,
+    ) {
         when {
             me != null && paper != null -> PaperPage(
                 paper,
@@ -465,8 +489,8 @@ class MainActivity : ComponentActivity() {
                 onConfirm = { shown = Native.protect(it) },
             ) { shown = Native.fold() }
             me != null -> inside.SaveableStateProvider(me.id) { Inside(me) }
-            page == Page.Create -> Create(wrong, { shown = Native.create(it, Build.MODEL) }, leave)
-            page == Page.Recover -> Recover(
+            key == Page.Create.name -> Create(wrong, { shown = Native.create(it, Build.MODEL) }, leave)
+            key == Page.Recover.name -> Recover(
                 shown.isBringing,
                 packed?.name,
                 wrong,
@@ -478,12 +502,12 @@ class MainActivity : ComponentActivity() {
                 onCode = { code -> shown = packed?.let { Native.unpack(it.path, code) } ?: Native.bring(code, true) },
                 onBack = leave,
             )
-            page == Page.Bring -> {
+            key == Page.Bring.name -> {
                 // O de uma chamada de antes não é daqui.
                 val words = shown.trouble?.takeIf { it in BRINGING }?.let(::trouble)?.let { stringResource(it) }
-                Bring(shown.isBringing, sees, words, { shown = Native.bring(it, false) }) { page = Page.Start }
+                Bring(shown.isBringing, sees, words, { shown = Native.bring(it, false) }) { onGo(Page.Start) }
             }
-            page == Page.Invite -> Column {
+            key == Page.Invite.name -> Column {
                 Box(Modifier.weight(1f)) { Invited() }
                 SmallCall()
             }
@@ -495,11 +519,11 @@ class MainActivity : ComponentActivity() {
                 Welcome(
                     onBring = {
                         camera.launch(Manifest.permission.CAMERA)
-                        page = Page.Bring
+                        onGo(Page.Bring)
                     },
-                    onCreate = { page = Page.Create },
-                    onRecover = { page = Page.Recover },
-                ) { page = Page.Invite }
+                    onCreate = { onGo(Page.Create) },
+                    onRecover = { onGo(Page.Recover) },
+                ) { onGo(Page.Invite) }
             }
         }
     }
@@ -526,6 +550,9 @@ class MainActivity : ComponentActivity() {
         return if (wait != null) getString(R.string.pin_wait, wait) else trouble(now.trouble)?.let(::getString)
     }
 
+    /** O que uma das telas de dentro mostra: se troca só por inteiro. */
+    private data class Sight(val shown: Shown, val me: Me, val tab: Tab, val open: Int?, val talk: String?, val text: Long?)
+
     /** Com uma conta: as três abas. */
     @Composable
     private fun Inside(me: Me) {
@@ -545,6 +572,13 @@ class MainActivity : ComponentActivity() {
             if (shown.desk == null && hadDesk) manages = false
             hadDesk = shown.desk != null
         }
+        // A ordem pode mudar em outro dispositivo: o que está na tela continua o mesmo.
+        var openId by rememberSaveable { mutableStateOf<String?>(null) }
+        val ids = shown.hubs.map { it.id }
+        LaunchedEffect(open) { openId = open?.let(ids::getOrNull) }
+        LaunchedEffect(ids) { if (open != null && openId != null) open = ids.indexOf(openId).takeIf { it >= 0 } }
+        // O meu perfil, aberto para mudar.
+        var edits by rememberSaveable { mutableStateOf(false) }
         val hub = open?.let(shown.hubs::getOrNull)
         LaunchedEffect(goes) {
             val goal = goes ?: return@LaunchedEffect
@@ -588,11 +622,26 @@ class MainActivity : ComponentActivity() {
         // Com o teclado aberto, as abas dão o lugar delas à conversa.
         val isTyping = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         Column(Modifier.fillMaxSize().imePadding()) {
-            Box(Modifier.weight(1f)) {
+            val onTalk = { code: String -> talk = code }
+            val onOpen = { at: Int? -> open = at }
+            val (key, depth) = when {
+                tab == Tab.Friends && friend != null -> "amigo ${friend.code}" to 1
+                tab == Tab.Me && edits -> "perfil" to 1
+                tab != Tab.Start || hub == null -> tab.name to 0
+                manages && shown.desk != null -> "gerenciar" to 2
+                text != null && shown.talk != null -> "canal $text" to 2
+                else -> "servidor ${hub?.id}" to 1
+            }
+            // O que sai da tela mostra tudo como estava, até acabar de sair.
+            val sight = Sight(shown, me, tab, open, talk, text)
+            Stage(Scene(key, depth, sight, tab.ordinal), Modifier.weight(1f)) { scene ->
+                val (seen, me, tab, open, talk, channel) = scene.now
+                val hub = open?.let(seen.hubs::getOrNull)
+                val friend = seen.friends.find { it.code == talk }
                 when (tab) {
                     Tab.Rooms -> Rooms(
-                        shown.rooms,
-                        (if (lacksMicrophone) R.string.needs_microphone else trouble(shown.trouble?.takeIf { it !in ELSEWHERE }))?.let { stringResource(it) },
+                        seen.rooms,
+                        (if (lacksMicrophone) R.string.needs_microphone else trouble(seen.trouble?.takeIf { it !in ELSEWHERE }))?.let { stringResource(it) },
                         onPaste = ::pasted,
                         onJoin = { join(it, me.name) },
                         onOpen = { place -> attempt { pin -> Native.reopen(place, pin) } },
@@ -600,12 +649,12 @@ class MainActivity : ComponentActivity() {
                         onDrop = { shown = Native.drop(it) },
                     )
                     Tab.Friends -> if (friend == null) {
-                        val wrong = shown.trouble?.takeIf { it in ADDING }?.let(::trouble)?.let { stringResource(it) }
+                        val wrong = seen.trouble?.takeIf { it in ADDING }?.let(::trouble)?.let { stringResource(it) }
                         FriendList(
-                            shown.friends,
+                            seen.friends,
                             wrong,
                             onTalk = {
-                                talk = it.code
+                                onTalk(it.code)
                                 shown = Native.talk(it.code)
                             },
                             onAdd = { shown = Native.befriend(it) },
@@ -616,9 +665,9 @@ class MainActivity : ComponentActivity() {
                         LaunchedEffect(friend.code) { shown = Native.talk(friend.code) }
                         Talk(
                             friend,
-                            shown.friends.indexOf(friend),
-                            shown.lines,
-                            (if (lacksMicrophone) R.string.needs_microphone else trouble(shown.trouble?.takeIf { it in TALKING }))
+                            seen.friends.indexOf(friend),
+                            seen.lines,
+                            (if (lacksMicrophone) R.string.needs_microphone else trouble(seen.trouble?.takeIf { it in TALKING }))
                                 ?.let { stringResource(it) },
                             onSay = { words, files -> shown = Native.say(words, files) },
                             onTake = { shown = Native.take(it) },
@@ -647,9 +696,9 @@ class MainActivity : ComponentActivity() {
                             onAllow = ::allow,
                         )
                         val care = Care(
-                            canChange = shown.isHome,
-                            isLending = shown.isLending,
-                            trouble = shown.trouble?.takeIf { it == "offline" || it == "not_saved" }?.let(::trouble)?.let { stringResource(it) },
+                            canChange = seen.isHome,
+                            isLending = seen.isLending,
+                            trouble = seen.trouble?.takeIf { it == "offline" || it == "not_saved" }?.let(::trouble)?.let { stringResource(it) },
                             onLink = { name, code -> tried(Native.lend(name, code)) },
                             onUnlink = { key, code -> tried(Native.unlink(key, code)) },
                             onPin = { old, new ->
@@ -662,25 +711,40 @@ class MainActivity : ComponentActivity() {
                                 saveProfile.launch("perfil.nekoyobu")
                             },
                         )
-                        AccountPage(me, care, watch, shown.blocked, onUnblock = { shown = Native.block(it.key, it.name, false) }) {
-                            shown = Native.forget()
+                        if (scene.key == "perfil") {
+                            ProfilePage(
+                                me,
+                                if (seen.trouble == "not_saved") stringResource(R.string.not_saved) else null,
+                                onSave = { name, phrase -> shown = Native.wear(name, phrase) },
+                                onMood = { shown = Native.wear(mood = it) },
+                                onPhoto = { shown = Native.photo(it) },
+                            ) { edits = false }
+                        } else {
+                            AccountPage(
+                                me,
+                                care,
+                                watch,
+                                seen.blocked,
+                                onUnblock = { shown = Native.block(it.key, it.name, false) },
+                                onEdit = { edits = true },
+                            ) { shown = Native.forget() }
                         }
                     }
                     Tab.Start -> if (hub == null) {
-                        val wrong = if (shown.trouble == "bad_server") stringResource(R.string.bad_server) else null
-                        HubList(shown.hubs, wrong, ::pasted, onEnter = { shown = Native.enter(it) }) {
+                        val wrong = if (seen.trouble == "bad_server") stringResource(R.string.bad_server) else null
+                        HubList(seen.hubs, wrong, ::pasted, onEnter = { shown = Native.enter(it) }) {
                             text = null
-                            open = it
+                            onOpen(it)
                         }
                     } else {
                         val at = open ?: 0
-                        val wrong = (if (lacksMicrophone) R.string.needs_microphone else trouble(hub.trouble ?: shown.trouble?.takeIf { it !in ELSEWHERE }))
+                        val wrong = (if (lacksMicrophone) R.string.needs_microphone else trouble(hub.trouble ?: seen.trouble?.takeIf { it !in ELSEWHERE }))
                             ?.let { stringResource(it) }
-                        val written = shown.talk
-                        val desk = shown.desk
-                        if (manages && desk != null) {
+                        val written = seen.talk
+                        val desk = seen.desk
+                        if (scene.key == "gerenciar" && desk != null) {
                             ManagePage(desk, wrong, onDo = { shown = Native.deed(at, it) }) { manages = false }
-                        } else if (text != null && written != null) {
+                        } else if (scene.key.startsWith("canal") && written != null) {
                             HubTalk(
                                 written,
                                 hub.shout,
@@ -693,7 +757,7 @@ class MainActivity : ComponentActivity() {
                                 onOlder = { shown = Native.older() },
                                 onTake = { shown = Native.take(it) },
                                 onRetry = { shown = Native.retry(it) },
-                                onGrow = { shown = Native.grow(at, text ?: 0, true) },
+                                onGrow = { shown = Native.grow(at, channel ?: 0, true) },
                             ) { text = null }
                         } else {
                             HubPage(
@@ -714,11 +778,11 @@ class MainActivity : ComponentActivity() {
                                 onProve = { shown = Native.prove(at, it) },
                                 onAgree = { shown = Native.agree(at) },
                                 onQuit = {
-                                    open = null
+                                    onOpen(null)
                                     shown = Native.quit(at)
                                 },
                                 onManage = { manages = true },
-                            ) { open = null }
+                            ) { onOpen(null) }
                         }
                     }
                 }
@@ -727,11 +791,12 @@ class MainActivity : ComponentActivity() {
                 Tab.Friends to shown.friends.sumOf { it.unread + if (it.bond == "wants") 1 else 0 },
                 Tab.Start to shown.hubs.sumOf { it.unread },
             )
-            if (!isTyping) SmallCall()
+            Unfold(shown.takeIf { !isTyping && !it.isHome }) { SmallBar(it) }
             if (!isTyping) Tabs(tab, unread) {
                 if (it == tab) {
                     open = null
                     text = null
+                    edits = false
                 }
                 if (talk != null) leaveTalk()
                 tab = it
@@ -813,7 +878,6 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun InCall(call: Shown) {
-        var picksOut by rememberSaveable { mutableStateOf(false) }
         LaunchedEffect(call.camera) { Lens.wish = call.camera ?: Wish(false, 0, 0) }
         // A conversa do canal de voz, por cima da chamada.
         var chats by rememberSaveable { mutableStateOf(false) }
@@ -824,7 +888,19 @@ class MainActivity : ComponentActivity() {
         // Voltar deixa a chamada seguindo, embaixo das outras telas.
         BackHandler { if (chats) chats = false else isLarge = false }
         val talk = call.talk
-        if (chats && here?.talk != null && talk != null) {
+        val key = if (chats && here?.talk != null && talk != null) "conversa" else if (chats && call.chat != null) "sala" else "chamada"
+        val roomTalk = call.chat
+        LaunchedEffect(chats, roomTalk != null) { shown = Native.chat(chats && roomTalk != null) }
+        Stage(Scene(key, if (key == "chamada") 0 else 1, call)) { scene -> CallPart(scene.key, scene.now) { chats = it } }
+    }
+
+    /** A chamada, ou a conversa dela. */
+    @Composable
+    private fun CallPart(key: String, call: Shown, onChat: (Boolean) -> Unit) {
+        var picksOut by rememberSaveable { mutableStateOf(false) }
+        val here = call.here
+        val talk = call.talk
+        if (key == "conversa" && here?.talk != null && talk != null) {
             HubTalk(
                 talk,
                 call.hubs.getOrNull(here.hub)?.shout,
@@ -838,13 +914,12 @@ class MainActivity : ComponentActivity() {
                 onTake = { shown = Native.take(it) },
                 onRetry = { shown = Native.retry(it) },
                 onGrow = { shown = Native.grow(here.hub, here.talk, true) },
-            ) { chats = false }
+            ) { onChat(false) }
             return
         }
         // A de uma sala por convite não passa por servidor nenhum.
         val roomTalk = call.chat
-        LaunchedEffect(chats, roomTalk != null) { shown = Native.chat(chats && roomTalk != null) }
-        if (chats && roomTalk != null) {
+        if (key == "sala" && roomTalk != null) {
             RoomChat(
                 call.room,
                 roomTalk.lines,
@@ -854,7 +929,7 @@ class MainActivity : ComponentActivity() {
                 onSay = { words, files -> shown = Native.tell(words, files) },
                 onTake = { shown = Native.take(it) },
                 onBlock = { key, name -> shown = Native.block(key, name, true) },
-            ) { chats = false }
+            ) { onChat(false) }
             return
         }
         var person by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -870,6 +945,7 @@ class MainActivity : ComponentActivity() {
         val screen = watched?.screen
         if (watched != null && screen != null && hears) {
             Dialog({ hears = false }) {
+                Softly()
                 Box(Modifier.background(Dark.surface, RoundedCornerShape(16.dp)).padding(18.dp)) {
                     Column(Modifier, Arrangement.spacedBy(14.dp)) {
                         Loudness(stringResource(R.string.screen_volume), watched.screenVolume, 200) {
@@ -910,11 +986,11 @@ class MainActivity : ComponentActivity() {
                 val waiting = here?.unread ?: roomTalk?.unread
                 if (here?.talk != null || roomTalk != null) {
                     if (waiting != null && waiting > 0) Unread(waiting)
-                    Mark(Icons.chat, stringResource(R.string.chat)) { chats = true }
+                    Mark(Icons.chat, stringResource(R.string.chat)) { onChat(true) }
                 }
             }
             Line()
-            here?.let { at -> call.hubs.getOrNull(at.hub)?.shout?.let { Band(it) { shown = Native.heard(at.hub, it.id) } } }
+            Unfold(here?.let { at -> call.hubs.getOrNull(at.hub)?.shout }) { Band(it) { shown = Native.heard(here?.hub ?: 0, it.id) } }
             if (watched != null && screen != null) {
                 Watched(watched, screen, { isWide = true }) { shown = Native.watch(watched.id, false) }
             }
@@ -925,15 +1001,17 @@ class MainActivity : ComponentActivity() {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                itemsIndexed(call.people) { index, face ->
-                    Tile(face, index) { if (call.me != null || face.screen != null || face.camera != null) person = face.id }
+                itemsIndexed(call.people, key = { at, it -> if (call.people.indexOfFirst { other -> other.id == it.id } == at) it.id else "outra $at" }) { index, face ->
+                    Tile(face, index, Modifier.animateItem()) { if (call.me != null || face.screen != null || face.camera != null) person = face.id }
                 }
                 call.calling?.let { item { Awaited(it) } }
             }
             Line()
-            call.tune?.let {
-                TuneBar(it) { tunes = call.me != null }
-                Line()
+            Unfold(call.tune) {
+                Column {
+                    TuneBar(it) { tunes = call.me != null }
+                    Line()
+                }
             }
             Row(
                 Modifier.fillMaxWidth().background(Dark.subtle).padding(14.dp),
@@ -987,10 +1065,12 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun SmallCall() {
-        if (shown.isHome) return
+    private fun SmallCall() = Unfold(shown.takeIf { !it.isHome }) { SmallBar(it) }
+
+    @Composable
+    private fun SmallBar(call: Shown) {
         CallBar(
-            shown,
+            call,
             onOpen = { isLarge = true },
             onMute = { shown = Native.mute(!shown.muted) },
             onDeafen = { shown = Native.deafen(!shown.deafened) },
@@ -1065,7 +1145,7 @@ class MainActivity : ComponentActivity() {
     )
 
     @Composable
-    private fun Tile(face: Face, index: Int, onPress: () -> Unit) {
+    private fun Tile(face: Face, index: Int, modifier: Modifier, onPress: () -> Unit) {
         val shape = RoundedCornerShape(14.dp)
         val edge = when {
             face.deafened -> Dark.danger
@@ -1074,7 +1154,7 @@ class MainActivity : ComponentActivity() {
             else -> Dark.edge
         }
         Box(
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .height(172.dp)
                 .clip(shape)

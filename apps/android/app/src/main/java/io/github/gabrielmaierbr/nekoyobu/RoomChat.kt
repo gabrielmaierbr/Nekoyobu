@@ -44,15 +44,18 @@ fun RoomChat(
     var blocks by remember { mutableStateOf<Said?>(null) }
     val list = rememberLazyListState()
     val all = remember(lines) { lines.asReversed() }
+    val keys = remember(lines) { keysOf(lines).asReversed() }
     Column(Modifier.fillMaxSize().imePadding()) {
         Top(room.ifEmpty { "Nekoyobu" }, onBack)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(14.dp), reverseLayout = true) {
-                itemsIndexed(all) { at, line ->
+                itemsIndexed(all, key = { at, _ -> keys[at] }) { at, line ->
                     val before = all.getOrNull(at + 1)
                     val follows = before != null && before.isMine == line.isMine && before.by == line.by &&
                         before.name == line.name && before.isPrivate == line.isPrivate && line.at - before.at < 420
-                    RoomLine(line, follows, onTake, onHold = { if (canBlock && line.by != null) blocks = line }) { seen = it.key }
+                    Box(moves().fillMaxWidth()) {
+                        RoomLine(line, follows, onTake, onHold = { if (canBlock && line.by != null) blocks = line }) { seen = it.key }
+                    }
                 }
             }
             if (all.isEmpty()) {
@@ -60,7 +63,7 @@ fun RoomChat(
             }
         }
         LaunchedEffect(lines.size) {
-            if (lines.lastOrNull()?.isMine == true || list.firstVisibleItemIndex <= 2) list.scrollToItem(0)
+            if (lines.lastOrNull()?.isMine == true || list.firstVisibleItemIndex <= 2) list.animateScrollToItem(0)
         }
         Line()
         if (trouble != null) Words(trouble, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Dark.danger, size = 14)

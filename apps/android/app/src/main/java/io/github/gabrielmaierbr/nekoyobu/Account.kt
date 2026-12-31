@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -146,7 +145,15 @@ fun Bring(isBusy: Boolean, sees: Boolean, trouble: String?, onCode: (String) -> 
 class Watch(val isOn: Boolean, val lacks: Int?, val onTurn: (Boolean) -> Unit, val onAllow: () -> Unit)
 
 @Composable
-fun AccountPage(me: Me, care: Care, watch: Watch, blocked: List<Blocked>, onUnblock: (Blocked) -> Unit, onForget: () -> Unit) {
+fun AccountPage(
+    me: Me,
+    care: Care,
+    watch: Watch,
+    blocked: List<Blocked>,
+    onUnblock: (Blocked) -> Unit,
+    onEdit: () -> Unit,
+    onForget: () -> Unit,
+) {
     var asks by remember { mutableStateOf(false) }
     var unlinks by remember { mutableStateOf<Device?>(null) }
     Column(Modifier.fillMaxSize()) {
@@ -154,14 +161,7 @@ fun AccountPage(me: Me, care: Care, watch: Watch, blocked: List<Blocked>, onUnbl
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
             Arrangement.spacedBy(10.dp),
         ) {
-            Row(Modifier, Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-                // É a minha: aqui ela se mexe sempre, mesmo a que só se mexe enquanto falo.
-                Moving(me.motion, true, 64.dp) { Portrait(me.name, 0, 64.dp, me.face) }
-                Column {
-                    Words(me.name, weight = FontWeight.Bold, size = 19, lines = 1)
-                    Words(me.id, color = Dark.muted, size = 13, lines = 1)
-                }
-            }
+            MyFace(me, onEdit)
             Spacer(Modifier.height(8.dp))
             Words(stringResource(R.string.devices), color = Dark.muted, size = 13, weight = FontWeight.SemiBold)
             val shape = RoundedCornerShape(14.dp)
@@ -179,7 +179,7 @@ fun AccountPage(me: Me, care: Care, watch: Watch, blocked: List<Blocked>, onUnbl
                         Words(device.name, Modifier.weight(1f), weight = FontWeight.SemiBold, lines = 1)
                         if (device.isHere) {
                             Words(stringResource(R.string.this_device), color = Dark.success, size = 13)
-                        } else if (me.isMain && care.canChange) {
+                        } else if (me.canManage && care.canChange) {
                             Press(stringResource(R.string.unlink)) { unlinks = device }
                         }
                     }

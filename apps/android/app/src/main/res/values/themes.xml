@@ -4,4 +4,13 @@
     <style name="Theme.Nekoyobu" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/fundo</item>
     </style>
+    <!-- Como as perguntas e as folhas entram e saem. -->
+    <style name="Soft">
+        <item name="android:windowEnterAnimation">@anim/soft_in</item>
+        <item name="android:windowExitAnimation">@anim/soft_out</item>
+    </style>
+    <style name="Rise">
+        <item name="android:windowEnterAnimation">@anim/rise_in</item>
+        <item name="android:windowExitAnimation">@anim/rise_out</item>
+    </style>
 </resources>
