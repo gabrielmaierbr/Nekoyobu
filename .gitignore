@@ -40,6 +40,7 @@ __pycache__/
 !/tools/pipewire-headers.sh
 !/tools/release-server.py
 !/tools/ensaios/
+!/tools/film/
 
 # Anotações e ferramentas de cada um
 /plano.md
