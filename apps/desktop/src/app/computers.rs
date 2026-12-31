@@ -6,7 +6,9 @@ use iced::Task;
 use nekoyobu_core::devices::{self, linked as read, unlock};
 use nekoyobu_core::same_list::{Account, News, SameList};
 use nekoyobu_core::same_servers;
-use nekoyobu_network::{Linked, Pair, PublicKey, Roster, Rosters, clean_name};
+#[cfg(test)]
+use nekoyobu_network::Pair;
+use nekoyobu_network::{Linked, PublicKey, Roster, Rosters, clean_name};
 use nekoyobu_storage::{Computer, KnownRoster, Links, SavedServer, Store};
 
 use super::alerts::Topic;
