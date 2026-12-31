@@ -163,60 +163,64 @@ fun ProfilePage(
         }
     }
     BackHandler(onBack = onBack)
-    Column(Modifier.fillMaxSize()) {
-        Top(stringResource(R.string.edit_profile), onBack)
-        Column(
-            Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(18.dp),
-            Arrangement.spacedBy(12.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-                Moving(me.motion, true, 96.dp) { Portrait(me.name, 0, 96.dp, me.face) }
-                Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
-                    Press(stringResource(R.string.change_photo), Modifier.fillMaxWidth(), Icons.picture) {
-                        Outbox.isPicking = true
-                        pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }
-                    if (me.face != null) {
-                        Press(stringResource(R.string.remove_photo), Modifier.fillMaxWidth(), Icons.trash) { onPhoto("") }
-                    }
+    Stage(Scene(if (cuts == null) "perfil" else "recorte", if (cuts == null) 0 else 1, cuts), Modifier.fillMaxSize()) { scene ->
+        val whole = scene.now
+        if (whole != null) {
+            Cutting(whole, onClose = { cuts = null }) { near, at ->
+                cuts = null
+                scope.launch {
+                    val made = withContext(Dispatchers.IO) { runCatching { Cut.make(context, whole, near, at) }.getOrNull() }
+                    isWrong = made == null
+                    if (made != null) onPhoto(made.path)
                 }
             }
-            val wrong = if (isWrong) stringResource(R.string.no_photo) else trouble
-            if (wrong != null) Words(wrong, color = Dark.danger, size = 14)
-            Field(stringResource(R.string.name), name) { name = it.take(32) }
-            Field(stringResource(R.string.phrase), phrase) { phrase = it.take(MOST_PHRASE) }
-            val hasNews = name.trim() != me.name || phrase.trim() != me.phrase
-            Row(Modifier.fillMaxWidth(), Arrangement.End) {
-                Press(stringResource(R.string.save), icon = Icons.check, kind = Kind.Main, enabled = hasNews && name.isNotBlank()) {
-                    onSave(name.trim(), phrase.trim())
-                }
-            }
-            Words(stringResource(R.string.mood), color = Dark.muted, size = 13, weight = FontWeight.SemiBold)
-            val shape = RoundedCornerShape(14.dp)
-            Column(Modifier.fillMaxWidth().clip(shape).background(Dark.surface).border(BorderStroke(2.dp, Dark.edge), shape)) {
-                MOODS.forEachIndexed { at, (mood, label) ->
-                    if (at > 0) Line()
-                    Row(
-                        Modifier.fillMaxWidth().clickable(role = Role.RadioButton) { onMood(mood) }
-                            .padding(horizontal = 14.dp, vertical = 13.dp),
-                        Arrangement.spacedBy(12.dp),
-                        Alignment.CenterVertically,
-                    ) {
-                        MoodMark(mood, false)
-                        Words(stringResource(label), Modifier.weight(1f), weight = FontWeight.SemiBold, lines = 1)
-                        if (mood == me.mood) Icon(Icons.check, stringResource(R.string.chosen), Modifier.size(19.dp), Dark.accent)
-                    }
-                }
-            }
+            return@Stage
         }
-    }
-    cuts?.let { whole ->
-        Cutting(whole, onClose = { cuts = null }) { near, at ->
-            cuts = null
-            scope.launch {
-                val made = withContext(Dispatchers.IO) { runCatching { Cut.make(context, whole, near, at) }.getOrNull() }
-                isWrong = made == null
-                if (made != null) onPhoto(made.path)
+        Column(Modifier.fillMaxSize()) {
+            Top(stringResource(R.string.edit_profile), onBack)
+            Column(
+                Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(18.dp),
+                Arrangement.spacedBy(12.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+                    Moving(me.motion, true, 96.dp) { Portrait(me.name, 0, 96.dp, me.face) }
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
+                        Press(stringResource(R.string.change_photo), Modifier.fillMaxWidth(), Icons.picture) {
+                            Outbox.isPicking = true
+                            pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }
+                        if (me.face != null) {
+                            Press(stringResource(R.string.remove_photo), Modifier.fillMaxWidth(), Icons.trash) { onPhoto("") }
+                        }
+                    }
+                }
+                val wrong = if (isWrong) stringResource(R.string.no_photo) else trouble
+                if (wrong != null) Words(wrong, color = Dark.danger, size = 14)
+                Field(stringResource(R.string.name), name) { name = it.take(32) }
+                Field(stringResource(R.string.phrase), phrase) { phrase = it.take(MOST_PHRASE) }
+                val hasNews = name.trim() != me.name || phrase.trim() != me.phrase
+                Row(Modifier.fillMaxWidth(), Arrangement.End) {
+                    Press(stringResource(R.string.save), icon = Icons.check, kind = Kind.Main, enabled = hasNews && name.isNotBlank()) {
+                        onSave(name.trim(), phrase.trim())
+                    }
+                }
+                Words(stringResource(R.string.mood), color = Dark.muted, size = 13, weight = FontWeight.SemiBold)
+                val shape = RoundedCornerShape(14.dp)
+                Column(Modifier.fillMaxWidth().clip(shape).background(Dark.surface).border(BorderStroke(2.dp, Dark.edge), shape)) {
+                    MOODS.forEachIndexed { at, (mood, label) ->
+                        if (at > 0) Line()
+                        Row(
+                            Modifier.fillMaxWidth().clickable(role = Role.RadioButton) { onMood(mood) }
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                            Arrangement.spacedBy(12.dp),
+                            Alignment.CenterVertically,
+                        ) {
+                            MoodMark(mood, false)
+                            Words(stringResource(label), Modifier.weight(1f), weight = FontWeight.SemiBold, lines = 1)
+                            if (mood == me.mood) Icon(Icons.check, stringResource(R.string.chosen), Modifier.size(19.dp), Dark.accent)
+                        }
+                    }
+                }
             }
         }
     }

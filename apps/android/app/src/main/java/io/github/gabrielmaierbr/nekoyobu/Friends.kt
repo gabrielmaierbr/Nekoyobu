@@ -47,7 +47,7 @@ private val shape = RoundedCornerShape(14.dp)
 private val amber = Color(0xFFFFD60A)
 
 fun moodColor(mood: String?) = when (mood) {
-    null -> Dark.muted
+    null, "invisivel" -> Dark.muted
     "ausente" -> Color(0xFFF5A623)
     "ocupado" -> Dark.danger
     else -> Dark.success
