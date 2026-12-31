@@ -23,13 +23,13 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use nekoyobu_core::journal::seconds;
 use nekoyobu_core::people::{blocked, meet, set_blocked, set_volume_of};
 use nekoyobu_network::{
-    About as RoomAbout, Codec, End, Event, Invite, Keeping, MEETING_POINTS, Network, PeerId, Phase,
-    PublicKey, STUN, STUN_TOO, Stream, Taste,
+    About as RoomAbout, Codec, End, Event, Invite, Keeping, Look, MEETING_POINTS, Network, PeerId,
+    Phase, PublicKey, STUN, STUN_TOO, Stream, Taste,
 };
 use serde::{Deserialize, Serialize};
 
 use account::Bringing;
-pub use account::{Account, Device, Me};
+pub use account::{Account, Device, Me, Words};
 pub use alerts::{About, Alert};
 pub use call::Wish;
 use call::{Call, Eyes};
@@ -139,6 +139,15 @@ pub enum Ask {
         #[serde(default)]
         old: String,
         new: String,
+    },
+    /// Muda o nome, a frase ou o status.
+    Wear {
+        #[serde(flatten)]
+        words: Words,
+    },
+    /// A minha foto, já recortada, em JPEG. Vazio, tira a que há.
+    Photo {
+        path: String,
     },
     /// Tira a conta daqui.
     Forget,
@@ -518,6 +527,8 @@ pub struct App {
     is_away: bool,
     /// Fora da tela, e sem avisar de nada: só a chamada fica ligada.
     is_deaf: bool,
+    /// Como já contei que apareço: o nome, a frase, o status e a foto.
+    told: Option<(Me, Look)>,
 }
 
 const fn why(end: &End) -> Option<Trouble> {
@@ -589,6 +600,17 @@ impl App {
             Ask::Unlink { key, code } => self.trouble = self.unlink(&key, &code).err(),
             Ask::Unseal { pin } => self.trouble = self.unseal(&pin).err(),
             Ask::Pin { old, new } => self.trouble = self.set_pin(&old, &new).err(),
+            Ask::Wear { words } => {
+                if let Some(account) = &mut self.account {
+                    account.write(words);
+                }
+            }
+            Ask::Photo { path } => {
+                if let Some(account) = &mut self.account {
+                    let path = Some(path).filter(|it| !it.is_empty()).map(PathBuf::from);
+                    self.trouble = account.choose_photo(path.as_deref(), &mut self.pictures).err();
+                }
+            }
             Ask::Forget => {
                 if self.call.is_none() {
                     self.forget();
@@ -956,8 +978,14 @@ impl App {
             self.hubs.follow(account, &network, &mut self.pictures);
         }
         self.follow_circle(&network);
+        if let Some(account) = &self.account {
+            // A lista pode ter mudado agora: a tela os conta pelo lugar.
+            self.hubs.arrange(account);
+        }
+        self.follow_profile();
         self.follow_ring();
-        if self.hubs.is_unlinked || self.circle.is_unlinked {
+        let is_out = self.account.as_ref().is_some_and(|it| it.is_unlinked);
+        if self.hubs.is_unlinked || self.circle.is_unlinked || is_out {
             self.hang_up();
             self.forget();
             self.trouble = Some(Trouble::Unlinked);
@@ -1068,10 +1096,7 @@ impl App {
         });
         let is_in_room = self.call.is_some() && !self.hubs.is_seated();
         let people = account_people(self.account.as_ref());
-        let me = self.account.as_ref().map(|it| Me {
-            motion: self.hubs.my_motion(it.key(), &self.pictures),
-            ..it.me.clone()
-        });
+        let me = self.account.as_ref().map(|it| Me { motion: self.my_motion(it), ..it.me.clone() });
         let hubs =
             self.account.as_ref().map(|it| self.hubs.shown(it, &self.pictures)).unwrap_or_default();
         let account = self.account.as_ref();
@@ -1112,6 +1137,39 @@ impl App {
         }
     }
 
+    /// A daqui ou, enquanto ela não veio, a de um servidor.
+    fn my_motion(&self, account: &Account) -> Option<String> {
+        if account.photo_at().is_some() {
+            return account.me.motion.clone();
+        }
+        self.hubs.my_motion(account.key(), &self.pictures)
+    }
+
+    /// Conta aos amigos e à chamada quando o meu perfil muda, aqui ou em outro dispositivo.
+    fn follow_profile(&mut self) {
+        let Some(account) = &mut self.account else { return self.told = None };
+        account.end_mood();
+        if std::mem::take(&mut account.has_news) {
+            self.circle.tell_links(account);
+            self.hubs.tell_links(account);
+            if let Some(call) = &self.call {
+                call.room().set_links(account.linked(), account.rosters());
+            }
+        }
+        let now = (account.me.clone(), account.photo.clone());
+        // A primeira vez, as ligações já nascem com ele.
+        if self.told.as_ref().is_some_and(|told| *told != now) {
+            self.circle.tell_me(account);
+            if let Some(call) = &self.call {
+                let photo = &account.photo;
+                call.room().set_photo(photo.still.clone(), photo.motion.clone());
+                call.room().set_phrase(&account.settings.interface.phrase);
+                call.room().set_presence(account.standing());
+            }
+        }
+        self.told = Some(now);
+    }
+
     fn look_at_call(&mut self) -> Shown {
         if let Some(call) = &mut self.call {
             call.set_taste(self.taste);
@@ -1136,7 +1194,7 @@ impl App {
             people: call.faces(
                 &snapshot,
                 match &self.account {
-                    Some(it) => (it.me.face.clone(), self.hubs.my_motion(it.key(), &self.pictures)),
+                    Some(it) => (it.me.face.clone(), self.my_motion(it)),
                     None => (None, None),
                 },
                 &mut self.pictures,

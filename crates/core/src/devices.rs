@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use nekoyobu_network::{Change, Linked, Pair, PublicKey, Roster, Vault, pack, unpack};
+use nekoyobu_network::{Change, Linked, Pair, PublicKey, Roster, Vault, clean_name, pack, unpack};
 use nekoyobu_storage::{Computer, Links};
+use serde::{Deserialize, Serialize};
 
 use crate::journal::seconds as now;
 
@@ -116,4 +117,161 @@ pub fn protect(links: Links, locked: String, code: &str) -> Links {
 /// Deste código em diante, a cópia do perfil na internet é feita sozinha.
 pub fn vaulted(links: Links, code: &str) -> Links {
     Links { vault: Vault::of(code).map(|it| it.saved()), ..links }
+}
+
+/// Quanto um dispositivo vinculado espera até poder vincular e tirar outros. Um roubado, ou vinculado por
+/// engano, é notado antes disso.
+pub const TRUST: u64 = 14 * 24 * 60 * 60;
+
+/// Desde quando este dispositivo pode mudar a lista, em segundos desde 1970: o que a começou, desde sempre; os
+/// outros, depois de [`TRUST`]. `None` se a chave que a assina não está aqui.
+pub fn manages_from(links: &Links) -> Option<u64> {
+    if links.keeper.is_some() {
+        return Some(0);
+    }
+    links.locked.as_ref()?;
+    let here = pair(&links.device)?.public().to_string();
+    let at = links.computers.iter().position(|it| it.key == here)?;
+    Some(if at == 0 { 0 } else { links.computers[at].since.saturating_add(TRUST) })
+}
+
+pub fn manages(links: &Links, now: u64) -> bool {
+    manages_from(links).is_some_and(|from| from <= now)
+}
+
+/// A lista, como os dispositivos da conta a contam um ao outro. Vai fechada, só para eles.
+#[derive(Serialize, Deserialize)]
+struct Told {
+    roster: Roster,
+    /// Na ordem dela.
+    names: Vec<(String, u64)>,
+    /// A chave que a assina, trancada pelo código de recuperação.
+    locked: Option<String>,
+}
+
+/// A versão dela, e o texto que a leva.
+pub fn tell(links: &Links) -> Option<(u64, String)> {
+    let roster: Roster = serde_json::from_str(&links.roster).ok()?;
+    let version = roster.version.into();
+    let names = links.computers.iter().map(|it| (it.name.clone(), it.since)).collect();
+    let told = Told { roster, names, locked: links.locked.clone() };
+    Some((version, serde_json::to_string(&told).ok()?))
+}
+
+/// O que outro dispositivo contou da lista.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Heard {
+    /// Ela mudou, ou agora tenho a chave dela.
+    New(Box<Links>),
+    /// Este dispositivo saiu dela.
+    Out(Box<Roster>),
+}
+
+/// `None` se não há novidade, ou se não foi a conta que a assinou.
+pub fn hear(links: &Links, account: PublicKey, words: &str) -> Option<Heard> {
+    let Told { roster, names, locked } = serde_json::from_str(words).ok()?;
+    let old: Roster = serde_json::from_str(&links.roster).ok()?;
+    if !roster.is_from(account) || names.len() != roster.devices.len() {
+        return None;
+    }
+    let mut new = links.clone();
+    let has_changed = roster.replaces(&old) || (roster != old && roster.follows(&old, now()));
+    if has_changed {
+        if !roster.devices.contains(&pair(&links.device)?.public()) {
+            return Some(Heard::Out(Box::new(roster)));
+        }
+        let one = |(key, (name, since)): (&PublicKey, (String, u64))| Computer {
+            key: key.to_string(),
+            name: clean_name(&name),
+            since,
+        };
+        new.computers = roster.devices.iter().zip(names).map(one).collect();
+        new.roster = serde_json::to_string(&roster).ok()?;
+        if roster.keeper != old.keeper {
+            // A que havia aqui não assina mais nada.
+            (new.keeper, new.locked) = (None, None);
+        }
+    }
+    let is_same_keeper = has_changed || roster.keeper == old.keeper;
+    // Uma que já está aqui não é trocada: quem saiu da lista ainda poderia mandar uma falsa.
+    if new.keeper.is_none() && new.locked.is_none() && is_same_keeper {
+        new.locked = locked;
+    }
+    (new != *links).then(|| Heard::New(Box::new(new)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ACCOUNT: [u8; 32] = [3; 32];
+
+    fn me() -> PublicKey {
+        Pair::from_seed(ACCOUNT).unwrap().public()
+    }
+
+    /// O primeiro, com o código já salvo.
+    fn start() -> (Links, String) {
+        let links = first(ACCOUNT, "Computador").unwrap();
+        let (locked, code) = lock(links.keeper.as_ref().unwrap()).unwrap();
+        (protect(links, locked, &code), code)
+    }
+
+    fn told(from: &Links, to: &Links) -> Option<Heard> {
+        hear(to, me(), &tell(from).unwrap().1)
+    }
+
+    fn renewed(from: &Links, to: &Links) -> Links {
+        match told(from, to) {
+            Some(Heard::New(links)) => *links,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_device_may_manage_after_two_weeks() {
+        let (desk, code) = start();
+        let (desk, phone) = with(&desk, ACCOUNT, "Celular", &code).unwrap();
+        let now = now();
+        assert!(manages(&desk, now) && !manages(&phone, now + TRUST - 60));
+        assert!(manages(&phone, now + TRUST + 60));
+        // Sem código de recuperação, a chave só está no primeiro.
+        let bare = first(ACCOUNT, "Computador").unwrap();
+        let (_, other) = with(&bare, ACCOUNT, "Celular", "").unwrap();
+        assert!(manages(&bare, 0) && manages_from(&other).is_none());
+    }
+
+    #[test]
+    fn what_one_changes_is_known_by_the_others() {
+        let (desk, code) = start();
+        let (desk, phone) = with(&desk, ACCOUNT, "Celular", &code).unwrap();
+        assert!(told(&desk, &phone).is_none());
+        // Pelo celular, entra um terceiro. O computador fica sabendo, e continua dali.
+        let (phone, tablet) = with(&phone, ACCOUNT, "Tablet", &code).unwrap();
+        let desk = renewed(&phone, &desk);
+        assert_eq!(desk.computers, phone.computers);
+        assert!(told(&desk, &phone).is_none() && told(&phone, &desk).is_none());
+        let gone = pair(&tablet.device).unwrap().public();
+        let desk = without(&desk, ACCOUNT, gone, &code).unwrap();
+        assert!(matches!(told(&desk, &tablet), Some(Heard::Out(_))));
+        assert_eq!(renewed(&desk, &phone).computers.len(), 2);
+        // O que saiu não traz de volta a lista antiga.
+        assert!(told(&tablet, &desk).is_none());
+        // Nem uma de outra conta.
+        let other = first([4; 32], "Outro").unwrap();
+        assert!(told(&other, &desk).is_none());
+    }
+
+    #[test]
+    fn the_key_comes_when_the_code_is_made() {
+        let bare = first(ACCOUNT, "Computador").unwrap();
+        let (desk, phone) = with(&bare, ACCOUNT, "Celular", "").unwrap();
+        let (locked, code) = lock(desk.keeper.as_ref().unwrap()).unwrap();
+        let desk = protect(desk, locked, &code);
+        let phone = renewed(&desk, &phone);
+        assert!(unlock(&phone, &code).is_some() && unlock(&phone, "AAAA").is_none());
+        // A que já está aqui não é trocada por outra.
+        let fake = Links { locked: Some("falsa".into()), ..desk };
+        assert!(told(&fake, &phone).is_none());
+    }
 }

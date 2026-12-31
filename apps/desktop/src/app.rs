@@ -997,6 +997,7 @@ impl App {
             Some(nekoyobu_hub::sha256(&seed))
         });
         let device = device.unwrap_or_default();
+        nekoyobu_core::same_more::claim(&mut settings);
         let people_blocked = blocked(&settings.people);
         let mut portraits = Portraits::default();
         portraits.medals = medals::saved(&settings.medals);
@@ -4223,7 +4224,7 @@ impl App {
         Task::none()
     }
 
-    fn change_photo(&mut self, made: Option<Made>) {
+    pub(super) fn change_photo(&mut self, made: Option<Made>) {
         self.bad_photo = false;
         let (photo, motion) = made.map_or((None, None), |made| (Some(made.photo), made.motion));
         let save = |store: &Store| store.save_photo(photo.as_deref(), motion.as_deref());

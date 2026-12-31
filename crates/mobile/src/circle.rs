@@ -9,7 +9,7 @@ use nekoyobu_core::marks;
 use nekoyobu_core::past::{entries, partner};
 use nekoyobu_i18n::Language;
 use nekoyobu_network::{
-    Book, Contact, Content, End, Event, FileId, FriendEvent, Friends, Invite, Mood, Network,
+    Book, Contact, Content, End, Event, FileId, FriendEvent, Friends, Invite, Look, Mood, Network,
     PeerId, PublicKey, Room, Snapshot, Transfer, TransferState, clean_name, clean_text, code,
     read_code, shown_code,
 };
@@ -208,6 +208,8 @@ struct Called {
 
 #[derive(Default)]
 pub struct Circle {
+    /// Outro dispositivo da conta está aberto, em um computador.
+    is_beside: bool,
     desk: Option<Friends>,
     lives: HashMap<PublicKey, Live>,
     /// A conversa à vista.
@@ -366,9 +368,15 @@ impl Circle {
             FriendEvent::Carry { to, data } => hubs.whisper(to, &data),
             // Quem já está ligado comigo também fica sabendo.
             FriendEvent::Beside(on) => {
-                let presence = nekoyobu_network::Standing { on_phone: !on, ..account.standing() };
-                let rooms = self.lives.values().filter_map(|live| live.link.as_ref());
-                rooms.for_each(|(_, room)| room.set_presence(presence.clone()));
+                self.is_beside = on;
+                self.tell_presence(account);
+            }
+            FriendEvent::Medals(news) => {
+                if account.learn([news])
+                    && let Some(desk) = &self.desk
+                {
+                    desk.set_medals(&account.medals);
+                }
             }
             FriendEvent::Speaks(room) => {
                 self.elsewhere.clone_from(&room);
@@ -387,9 +395,39 @@ impl Circle {
             FriendEvent::Delivered(_)
             | FriendEvent::Elsewhere(_)
             | FriendEvent::Changing(_)
-            | FriendEvent::Medals(_)
             | FriendEvent::Full(_) => {}
         }
+    }
+
+    fn tell_presence(&self, account: &Account) {
+        let presence =
+            nekoyobu_network::Standing { on_phone: !self.is_beside, ..account.standing() };
+        let rooms = self.lives.values().filter_map(|live| live.link.as_ref());
+        rooms.for_each(|(_, room)| room.set_presence(presence.clone()));
+    }
+
+    /// Quem está ligado fica sabendo da lista nova de dispositivos.
+    pub fn tell_links(&self, account: &Account) {
+        let (linked, rosters) = (account.linked(), account.rosters());
+        if let Some(desk) = &self.desk {
+            desk.set_links(linked.clone(), rosters.clone());
+        }
+        let rooms = self.lives.values().filter_map(|live| live.link.as_ref());
+        rooms.for_each(|(_, room)| room.set_links(linked.clone(), rosters.clone()));
+    }
+
+    /// Conta aos amigos como apareço agora.
+    pub fn tell_me(&self, account: &Account) {
+        let Some(desk) = &self.desk else { return };
+        let (photo, phrase) = (&account.photo, &account.settings.interface.phrase);
+        desk.set_me(&account.me.name, photo.clone(), Look::default(), Look::default());
+        desk.set_phrase(phrase);
+        desk.set_presence(account.standing());
+        for (_, room) in self.lives.values().filter_map(|live| live.link.as_ref()) {
+            room.set_photo(photo.still.clone(), photo.motion.clone());
+            room.set_phrase(phrase);
+        }
+        self.tell_presence(account);
     }
 
     /// Quem recusei não volta a aparecer, e quem já está na lista a rede resolve.

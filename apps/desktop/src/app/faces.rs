@@ -15,6 +15,8 @@ use crate::ui::hubs::{EFFECTS, has_banners, has_faces, has_signs, version};
 
 /// Espera para tentar de novo o que não deu certo.
 const AGAIN: Duration = Duration::from_secs(60);
+/// Quanto se espera por quem trocou a minha imagem em um servidor.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 /// Imagens pedidas ao mesmo tempo a cada servidor.
 const AT_ONCE: usize = 4;
@@ -43,6 +45,8 @@ pub struct Faces {
     asked: HashMap<Of, (Face, Instant)>,
     /// Para cada servidor, quando mandei a minha.
     sent: HashMap<Of, Instant>,
+    /// E desde quando a de lá não é a minha.
+    apart: HashMap<Of, Instant>,
     arrived: Arc<Mutex<Vec<Arrived>>>,
     /// As paradas cuja animação ainda está vindo.
     early: Arc<Mutex<Vec<(Of, Look)>>>,
@@ -209,7 +213,23 @@ impl App {
                         let sent = self.hub_faces.sent.get(&of);
                         let is_due = sent.is_none_or(|at| at.elapsed() > AGAIN);
                         let can_know = is_open && kind.is_known_by(&state.running);
-                        if !can_know || kind.of(member) == face.as_ref() || !is_due {
+                        if kind.of(member) == face.as_ref() {
+                            self.hub_faces.apart.remove(&of);
+                            continue;
+                        }
+                        if !can_know || !is_due {
+                            continue;
+                        }
+                        // Outro dispositivo meu pode ter acabado de trocar a de lá, e ainda não ter dito
+                        // de quando ela é: só a daqui sendo mais nova, ou se ninguém disser nada.
+                        let is_newer = !state.keeps
+                            || match self.looks.told_to(server, kind.part()) {
+                                Some(Some(at)) => self.look_at(kind.part()) > at,
+                                Some(None) => face.is_some(),
+                                None => false,
+                            };
+                        let since = self.hub_faces.apart.entry(of).or_insert_with(Instant::now);
+                        if !is_newer && since.elapsed() < PATIENCE {
                             continue;
                         }
                         self.hub_faces.sent.insert(of, Instant::now());

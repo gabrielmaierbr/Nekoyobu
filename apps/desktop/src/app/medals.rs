@@ -97,6 +97,9 @@ impl App {
             let t = self.t();
             self.news = Topic::Done.tell((t.medals.won)(&badge.words(t, new.number)));
         }
+        if mine(self) != before {
+            self.computers.list.touch();
+        }
         self.spread_medals();
     }
 
@@ -237,6 +240,7 @@ impl App {
             hides.push(kind);
         }
         if me.hide_medals(medals, hides, now()) {
+            self.computers.list.touch();
             self.spread_medals();
         }
     }
@@ -250,6 +254,7 @@ impl App {
             MedalMessage::Take(id, award) => {
                 let Some(mint) = &self.mint else { return };
                 if self.portraits.medals.take(mint, &id, award, now()) {
+                    self.computers.list.touch();
                     self.spread_medals();
                 }
                 return;
@@ -270,6 +275,8 @@ impl App {
         if !self.settings.decorated.contains(&id) {
             self.settings.decorated.push(id);
         }
+        // Pode ser para mim.
+        self.computers.list.touch();
         self.spread_medals();
     }
 }

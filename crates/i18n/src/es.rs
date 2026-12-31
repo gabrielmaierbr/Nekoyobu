@@ -319,6 +319,7 @@ pub(crate) static TEXTS: Texts = Texts {
         link_here: "Este equipo",
         link_since: |a0| format!("Vinculado el {a0}"),
         link_guest: "Vinculado por el dispositivo principal",
+        link_from: |a0| format!("Vincula y desvincula a partir del {a0}"),
         link_hint: "En el otro dispositivo, usa Importar perfil.",
         link_done: "Dispositivo vinculado.",
         link_full: |a0| format!("Ya hay {a0} dispositivos. Desvincula uno antes."),

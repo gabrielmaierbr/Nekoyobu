@@ -1329,7 +1329,10 @@ impl<'a> Preferences<'a> {
         let t = &self.t.settings;
         let detail = match (is_here, self.computers.is_main) {
             (true, true) => t.link_here.to_owned(),
-            (true, false) => t.link_guest.to_owned(),
+            (true, false) => self
+                .computers
+                .from
+                .map_or_else(|| t.link_guest.to_owned(), |from| (t.link_from)(&day(from))),
             _ => (t.link_since)(&day(it.since)),
         };
         let icon = super::icons::icon(Icon::Screen, 18.0, |c| c.secondary);

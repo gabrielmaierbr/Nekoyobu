@@ -1,6 +1,7 @@
 //! Os servidores da conta no celular: a ligação com cada um, os canais, e a voz de um deles.
 
 mod manage;
+mod profile;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -12,11 +13,11 @@ use std::time::{Duration, Instant};
 use nekoyobu_core::journal::now;
 use nekoyobu_core::people::is_silenced;
 use nekoyobu_core::same_servers::read_place;
-use nekoyobu_core::{adult, looks, marks, mention};
+use nekoyobu_core::{adult, marks, mention};
 use nekoyobu_hub::{
     Address, Ask, Attached, Channel, Client, Doing, Edit, Event, Face, Invitation, Mode, Phase,
     Post, Power, Role, Said, Shout, Sign, Smalls, Sound, State, Stream, VoiceChannel, is_pin,
-    upload, upload_bytes, version,
+    sha256, upload, upload_bytes, version,
 };
 use nekoyobu_network::{
     About, Friends, Invite, Keeping, Key as RoomKey, Mood, Network, PublicKey, RelayPass, Roster,
@@ -195,6 +196,8 @@ pub struct Group {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Shown {
+    /// Continua o mesmo quando a ordem muda.
+    pub id: String,
     pub name: String,
     pub standing: Standing,
     pub online: usize,
@@ -224,8 +227,7 @@ struct Hub {
     tunnel: Option<Tunnel>,
     client: Option<Client>,
     state: State,
-    /// O meu perfil de lá já foi visto, até esta hora.
-    looked: u64,
+    mirror: profile::Mirror,
     /// Canais cuja conversa já pedi nesta ligação.
     opened: Vec<i64>,
     reads: nekoyobu_core::reads::Reads,
@@ -842,18 +844,9 @@ impl Hubs {
 
     /// Liga-se aos servidores da conta, e ouve o que eles contam.
     pub fn follow(&mut self, account: &mut Account, network: &Network, pictures: &mut Pictures) {
-        // Os que estão no computador de quem os hospeda têm outro endereço lá.
+        self.arrange(account);
         let saved: Vec<_> =
             account.settings.servers.iter().filter(|it| !it.here).cloned().collect();
-        let mut old = std::mem::take(&mut self.all);
-        for saved in &saved {
-            let found = old.iter().position(|hub| hub.address == saved.address);
-            self.all.push(found.map_or_else(
-                || Hub { address: saved.address.clone(), ..Hub::default() },
-                |at| old.swap_remove(at),
-            ));
-        }
-        drop(old);
         let seat = self.seat.as_ref().map(|seat| seat.address.clone());
         let mut has_changed = false;
         for (index, saved) in saved.iter().enumerate() {
@@ -878,6 +871,7 @@ impl Hubs {
                 self.all[index].client = client;
             }
             has_changed |= self.listen(index, account);
+            has_changed |= self.all[index].follow_profile(account, pictures);
             self.all[index].follow_sending(account);
             has_changed |= self.follow_page(index, account, pictures);
         }
@@ -967,25 +961,6 @@ impl Hubs {
                 has_changed = true;
             }
         }
-        // O perfil pode ter mudado em outro dispositivo: sem isto, o servidor não me mostra a ninguém.
-        let kept = hub.state.kept.as_ref();
-        let at = kept.map_or(0, |kept| kept.at);
-        if hub.state.keeps && (at > hub.looked || hub.state.is_behind) {
-            hub.looked = at;
-            let known = kept.and_then(|kept| looks::read(&account.seed, kept));
-            let me = &mut account.settings.interface;
-            has_changed |= known.is_some_and(|known| looks::catch_up(me, &known));
-            if at > me.look_at {
-                me.look_at = at;
-                has_changed = true;
-            }
-            if let Some(client) = &hub.client {
-                client.set_name(&clean_name(&me.nickname));
-                client.set_phrase(&clean_phrase(&me.phrase));
-                client.set_mood(Mood::from_code(&me.mood));
-                client.catch_up(at);
-            }
-        }
         has_changed
     }
 
@@ -999,6 +974,7 @@ impl Hubs {
             let is_open = hub.state.phase == Phase::Open;
             let order = hub.state.order.as_ref().filter(|it| is_open && !it.agreed);
             Shown {
+                id: sha256(hub.address.as_bytes())[..16].to_owned(),
                 order: order.map(|it| it.text.clone()).filter(|text| !text.is_empty()),
                 shout: hub.state.shouted(&saved.seen).map(|it| Shouted {
                     id: it.id,

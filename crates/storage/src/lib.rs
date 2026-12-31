@@ -936,6 +936,8 @@ pub struct Settings {
     pub gives_by_hand: bool,
     /// Quantas vezes já pedi a minha.
     pub medal_asks: u8,
+    /// Quando mudou, em outro dispositivo da conta ou aqui, o que não tem onde levar a própria hora.
+    pub stamps: BTreeMap<String, u64>,
 }
 
 impl Settings {
@@ -1030,6 +1032,7 @@ impl Store {
             decorated,
             gives_by_hand,
             medal_asks,
+            stamps: self.read("same"),
         };
         settings.sounds.volume = settings.sounds.volume.min(100);
         settings
@@ -1056,6 +1059,9 @@ impl Store {
         }
         self.write_servers(&settings.servers, &settings.left)?;
         self.write_reminders(&settings.reminders)?;
+        if !settings.stamps.is_empty() || self.path("same", "toml").exists() {
+            self.write("same", &settings.stamps)?;
+        }
         if !settings.medals.is_empty() || settings.medal_asks > 0 || settings.gives_by_hand {
             let (all, to) = (settings.medals.clone(), settings.decorated.clone());
             let (by_hand, asks) = (settings.gives_by_hand, settings.medal_asks);
@@ -1450,6 +1456,7 @@ mod tests {
         let store = Store::at(&data);
         assert_eq!(store.load(), Settings::default());
         let settings = Settings {
+            stamps: BTreeMap::from([("s".to_owned(), 7)]),
             interface: Interface {
                 look_at: 7,
                 vault_at: 1_800_000_000,

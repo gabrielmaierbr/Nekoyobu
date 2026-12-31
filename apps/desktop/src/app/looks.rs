@@ -39,6 +39,12 @@ pub struct Looks {
 }
 
 impl Looks {
+    /// De quando é esta parte no que este servidor tem do meu perfil. `None` enquanto não o li.
+    pub fn told_to(&self, server: PublicKey, part: &str) -> Option<Option<u64>> {
+        let (_, known) = self.theirs.get(&server)?;
+        Some(known.get(part).map(|(at, _)| *at))
+    }
+
     /// Falta trazer a minha imagem: a daqui é velha, e não deve ser mandada a ninguém.
     pub fn is_waiting(&self, part: &str) -> bool {
         self.wanted.contains_key(part)
@@ -87,7 +93,7 @@ impl App {
     }
 
     /// De quando é esta parte aqui, contando a imagem que ainda está para chegar.
-    fn look_at(&self, part: &str) -> u64 {
+    pub(super) fn look_at(&self, part: &str) -> u64 {
         let stamp = self.settings.interface.looks.get(part).map_or(0, |stamp| stamp.at);
         stamp.max(self.looks.wanted.get(part).map_or(0, |(at, _)| *at))
     }

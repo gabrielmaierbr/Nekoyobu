@@ -352,6 +352,7 @@ pub struct SettingsTexts {
     pub link_here: &'static str,
     pub link_since: fn(&str) -> String,
     pub link_guest: &'static str,
+    pub link_from: fn(&str) -> String,
     pub link_hint: &'static str,
     pub link_done: &'static str,
     pub link_full: fn(&str) -> String,

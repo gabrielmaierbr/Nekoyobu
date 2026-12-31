@@ -365,6 +365,16 @@ impl Medals {
         Some(Tidings { licenses, medals, ..Tidings::default() })
     }
 
+    /// Todas as desta pessoa, uma por aviso, e o que ela escolheu não mostrar.
+    pub fn told_of(&self, key: PublicKey) -> Vec<Tidings> {
+        let id = code(key);
+        let mut all: Vec<_> =
+            self.of_id(&id).iter().filter_map(|it| self.told_to(&id, it.kind)).collect();
+        let choice = self.choices.get(&holder(&id)).filter(|it| it.is_from(key));
+        all.extend(choice.map(|it| Tidings { choices: vec![it.clone()], ..Tidings::default() }));
+        all
+    }
+
     /// Quantas deste tipo têm dono.
     pub fn given(&self, kind: u8) -> usize {
         let all = self.all.values().filter(|medal| medal.award.kind == kind);

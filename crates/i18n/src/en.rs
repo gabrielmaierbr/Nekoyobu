@@ -317,6 +317,7 @@ pub(crate) static TEXTS: Texts = Texts {
         link_here: "This computer",
         link_since: |a0| format!("Linked on {a0}"),
         link_guest: "Linked by the main device",
+        link_from: |a0| format!("Can link and unlink from {a0}"),
         link_hint: "On the other device, use Import profile.",
         link_done: "Device linked.",
         link_full: |a0| format!("There are already {a0} devices. Unlink one first."),

@@ -71,6 +71,11 @@ pub struct Likeness {
 }
 
 impl Likeness {
+    /// O servidor o aceita.
+    pub fn fits(&self) -> bool {
+        self.sealed.len() <= Self::MOST
+    }
+
     pub const MOST: usize = 8 * 1024;
 }
 

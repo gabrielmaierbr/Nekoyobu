@@ -61,6 +61,11 @@ impl Pictures {
         self.ready.contains(hash).then(|| hash.to_owned())
     }
 
+    /// O conteúdo de uma que já está aqui.
+    pub fn whole(&self, hash: &str, most: u64) -> Option<Vec<u8>> {
+        self.shelf.as_ref().filter(|_| self.ready.contains(hash))?.get(hash, most)
+    }
+
     /// Uma que chegou inteira por uma ligação.
     pub fn keep(&mut self, data: &Arc<[u8]>) -> Option<String> {
         if let Some((_, hash)) = self.known.iter().find(|(known, _)| Arc::ptr_eq(known, data)) {

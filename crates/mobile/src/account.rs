@@ -4,18 +4,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use nekoyobu_core::devices::linked;
+use nekoyobu_core::devices::{self, Heard, linked};
 use nekoyobu_core::journal::{Who, seconds};
 use nekoyobu_core::luggage::Luggage;
 use nekoyobu_core::people::{blocked, known};
 use nekoyobu_core::same_list::{Account as State, News, SameList};
-use nekoyobu_core::same_servers;
-use nekoyobu_hub::Key;
+use nekoyobu_core::{looks, same_more, same_servers};
+use nekoyobu_hub::{Face, Key, sha256};
 use nekoyobu_network::{
-    Found, Identity, Linked, Mood, Network, PublicKey, Roster, Standing, Vault, shown_id,
+    Award, Found, Identity, Linked, Look, Medals, Mood, Network, PublicKey, Roster, Rosters,
+    Standing, Tidings, Vault, clean_name, clean_phrase, shown_id,
 };
-use nekoyobu_storage::{Bond, KnownRoster, Links, Record, Settings, Store, pin};
-use serde::Serialize;
+use nekoyobu_storage::{Bond, KnownRoster, Links, Record, Settings, Stamp, Store, pin};
+use serde::{Deserialize, Serialize};
 
 use crate::Trouble;
 use crate::pictures::Pictures;
@@ -40,11 +41,29 @@ pub struct Me {
     /// A animada, quando um servidor já a trouxe.
     pub motion: Option<String>,
     pub devices: Vec<Device>,
-    /// A conta começou neste: é por ele que se vinculam e se tiram os outros.
+    /// A conta começou neste.
     pub is_main: bool,
+    /// Este vincula e tira os outros.
+    pub can_manage: bool,
+    /// Ou quando vai poder, em segundos desde 1970.
+    pub manages_from: Option<u64>,
     /// Ainda não tem o código de recuperação.
     pub needs_code: bool,
     pub has_pin: bool,
+    pub phrase: String,
+    /// O status que escolhi.
+    pub mood: &'static str,
+    /// As minhas insígnias.
+    pub medals: Vec<Award>,
+}
+
+/// O que se muda do meu perfil. O que não vem fica como está.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Words {
+    pub name: Option<String>,
+    pub phrase: Option<String>,
+    pub mood: Option<String>,
 }
 
 pub struct Account {
@@ -56,8 +75,16 @@ pub struct Account {
     /// Por onde um servidor reconhece este celular.
     device: String,
     linked: Option<Arc<Linked>>,
+    links: Option<Links>,
+    /// A lista de dispositivos mudou em outro, e as ligações abertas ainda mostram a de antes.
+    pub has_news: bool,
+    /// Outro me tirou dela.
+    pub is_unlinked: bool,
     /// A lista de amigos, igual em todos os dispositivos.
     list: SameList,
+    pub medals: Medals,
+    /// A minha foto, e a animada.
+    pub photo: Look,
     pub me: Me,
 }
 
@@ -67,29 +94,34 @@ impl Account {
         let store = Store::at(folder);
         let seed = store.secret()?.parse::<PublicKey>().ok()?.0;
         let identity = Arc::new(Identity::from_seed(&seed)?);
-        let settings = store.load();
+        let mut settings = store.load();
+        looks::settle(&mut settings.interface);
         let links = store.links();
         let linked = links.as_ref().and_then(|links| linked(links, identity.key()));
-        let here = linked.as_ref().map(|it| it.device.public().to_string());
-        let devices = links.iter().flat_map(|links| &links.computers).map(|it| Device {
-            name: it.name.clone(),
-            is_here: Some(&it.key) == here.as_ref(),
-            key: it.key.clone(),
-        });
-        let devices: Vec<_> = devices.collect();
         let me = Me {
             name: settings.interface.nickname.trim().to_owned(),
             id: shown_id(identity.key()),
             face: None,
             motion: None,
-            is_main: devices.first().is_some_and(|it| it.is_here),
-            needs_code: links.as_ref().is_some_and(|it| it.keeper.is_some()),
+            is_main: false,
+            can_manage: false,
+            manages_from: None,
+            needs_code: false,
             has_pin: pin::is_set(folder),
-            devices,
+            devices: Vec::new(),
+            phrase: String::new(),
+            mood: "",
+            medals: Vec::new(),
         };
+        let mut medals = Medals::default();
+        for news in settings.medals.iter().filter_map(|text| serde_json::from_str(text).ok()) {
+            medals.learn(news);
+        }
+        let photo =
+            Look { still: store.photo().map(Into::into), motion: store.motion().map(Into::into) };
         let device = store.device()?;
         let folder = folder.to_owned();
-        Some(Self {
+        let mut account = Self {
             folder,
             store,
             settings,
@@ -97,9 +129,17 @@ impl Account {
             identity,
             device,
             linked,
+            links,
+            has_news: false,
+            is_unlinked: false,
             list: SameList::default(),
+            medals,
+            photo,
             me,
-        })
+        };
+        account.show_devices();
+        account.show();
+        Some(account)
     }
 
     /// Tira a conta deste celular. Na lista dela, ele continua até alguém o desvincular.
@@ -108,14 +148,52 @@ impl Account {
     }
 
     pub fn links(&self) -> Option<Links> {
-        self.store.links()
+        self.links.clone()
+    }
+
+    pub fn linked(&self) -> Option<Arc<Linked>> {
+        self.linked.clone()
+    }
+
+    /// Os que podem usar a conta, e se este pode mudar a lista deles.
+    fn show_devices(&mut self) {
+        let here = self.linked.as_ref().map(|it| it.device.public().to_string());
+        let all = self.links.iter().flat_map(|links| &links.computers).map(|it| Device {
+            name: it.name.clone(),
+            is_here: Some(&it.key) == here.as_ref(),
+            key: it.key.clone(),
+        });
+        self.me.devices = all.collect();
+        self.me.is_main = self.me.devices.first().is_some_and(|it| it.is_here);
+        self.me.needs_code = self.links.as_ref().is_some_and(|it| it.keeper.is_some());
+        let from = self.links.as_ref().and_then(devices::manages_from);
+        self.me.can_manage = from.is_some_and(|from| from <= seconds());
+        self.me.manages_from = from.filter(|_| !self.me.can_manage);
     }
 
     /// As ligações abertas ainda mostram a de antes: ver `App::renew`.
     pub fn set_links(&mut self, links: &Links) -> Result<(), Trouble> {
         self.store.save_links(Some(links)).map_err(|_| Trouble::NotSaved)?;
-        self.me.needs_code = links.keeper.is_some();
+        self.links = Some(links.clone());
+        self.show_devices();
+        self.list.touch();
         Ok(())
+    }
+
+    /// Outro dispositivo mudou a lista deles, ou trouxe a chave dela.
+    fn hear_devices(&mut self, words: &str) {
+        let Some(links) = &self.links else { return };
+        match devices::hear(links, self.key(), words) {
+            Some(Heard::New(links)) => {
+                if self.set_links(&links).is_ok() {
+                    self.linked = linked(&links, self.key());
+                    self.show_devices();
+                    self.has_news = true;
+                }
+            }
+            Some(Heard::Out(roster)) => self.is_unlinked |= self.is_out(&roster),
+            None => {}
+        }
     }
 
     /// O que há nela, para levar a outro dispositivo.
@@ -144,12 +222,125 @@ impl Account {
     pub fn save(&mut self) {
         self.list.mark(&mut self.settings);
         let _ = self.store.save(&self.settings);
-        self.settings.interface.nickname.trim().clone_into(&mut self.me.name);
+        self.show();
+    }
+
+    fn show(&mut self) {
+        let it = &self.settings.interface;
+        it.nickname.trim().clone_into(&mut self.me.name);
+        it.phrase.clone_into(&mut self.me.phrase);
+        self.me.mood = Mood::from_code(&it.mood).code();
+        self.me.medals = self.medals.shown(self.key());
+    }
+
+    /// Passo a aparecer assim, em todos os dispositivos da conta.
+    pub fn write(&mut self, words: Words) {
+        let it = &mut self.settings.interface;
+        if let Some(name) = words.name.map(|it| clean_name(&it)).filter(|it| !it.is_empty()) {
+            it.nickname = name;
+        }
+        if let Some(phrase) = words.phrase {
+            it.phrase = clean_phrase(&phrase);
+        }
+        if let Some(mood) = words.mood {
+            Mood::from_code(&mood).code().clone_into(&mut it.mood);
+            it.mood_until = None;
+        }
+        looks::note(it, seconds());
+        self.save();
+    }
+
+    /// O status tinha um prazo, e ele venceu: não é uma escolha minha.
+    pub fn end_mood(&mut self) {
+        let it = &mut self.settings.interface;
+        if it.mood_until.take_if(|until| *until <= seconds()).is_some() {
+            Mood::Online.code().clone_into(&mut it.mood);
+            looks::settle(it);
+            self.save();
+        }
+    }
+
+    /// A minha foto, pelo resumo de cada parte.
+    pub fn face(&self) -> Option<Face> {
+        let motion = self.photo.motion.as_ref().map(|it| sha256(it));
+        Some(Face { still: sha256(self.photo.still.as_ref()?), motion })
+    }
+
+    /// De quando é a foto daqui. `None` se ela não é a que devia ser: a cópia que vincula vem sem a animada.
+    pub fn photo_at(&self) -> Option<u64> {
+        let stamp = self.settings.interface.looks.get(looks::PHOTO)?;
+        let value = looks::photo_value(self.face().as_ref());
+        (stamp.is == sha256(value.as_bytes())).then_some(stamp.at)
+    }
+
+    /// Em outro dispositivo há uma mais nova, ou a mesma, inteira.
+    pub fn lacks_photo(&self, at: u64, value: &str) -> bool {
+        let here = self.settings.interface.looks.get(looks::PHOTO).map_or(0, |it| it.at);
+        let is_mine = || looks::photo_value(self.face().as_ref()) == value;
+        at > here || (at == here && self.photo_at().is_none() && !is_mine())
+    }
+
+    /// Troca a foto, que é a de `at`. Sem `still`, tira. Falso se não deu para salvar.
+    pub fn wear_photo(
+        &mut self,
+        still: Option<Vec<u8>>,
+        motion: Option<Vec<u8>>,
+        at: u64,
+        pictures: &mut Pictures,
+    ) -> bool {
+        if self.store.save_photo(still.as_deref(), motion.as_deref()).is_err() {
+            return false;
+        }
+        self.photo = Look { still: still.map(Into::into), motion: motion.map(Into::into) };
+        let is = sha256(looks::photo_value(self.face().as_ref()).as_bytes());
+        self.settings.interface.looks.insert(looks::PHOTO.to_owned(), Stamp { at, is });
+        self.show_photo(pictures);
+        true
+    }
+
+    /// A que escolhi neste celular. `None` tira a que há.
+    pub fn choose_photo(
+        &mut self,
+        photo: Option<&Path>,
+        pictures: &mut Pictures,
+    ) -> Result<(), Trouble> {
+        let read = |path: &Path| {
+            let data = std::fs::read(path).map_err(|_| Trouble::NotSaved)?;
+            // É o que os outros programas sabem mostrar.
+            let is_jpeg = data.starts_with(&[0xFF, 0xD8, 0xFF]);
+            let fits = data.len() as u64 <= Face::MOST_STILL;
+            if is_jpeg && fits { Ok(data) } else { Err(Trouble::TooBig) }
+        };
+        let still = photo.map(read).transpose()?;
+        let old = self.settings.interface.looks.get(looks::PHOTO).map_or(0, |it| it.at);
+        if !self.wear_photo(still, None, seconds().max(old + 1), pictures) {
+            return Err(Trouble::NotSaved);
+        }
+        self.save();
+        Ok(())
+    }
+
+    /// Aprende estas insígnias. Verdadeiro se alguma é nova.
+    pub fn learn(&mut self, all: impl IntoIterator<Item = Tidings>) -> bool {
+        let me = self.key();
+        let before = self.medals.told_of(me);
+        let is_new = all.into_iter().fold(false, |is_new, it| self.medals.learn(it) | is_new);
+        if is_new {
+            let texts = self.medals.tidings();
+            let texts = texts.into_iter().filter_map(|it| serde_json::to_string(&it).ok());
+            self.settings.medals = texts.collect();
+            if self.medals.told_of(me) != before {
+                self.list.touch();
+            }
+            self.save();
+        }
+        is_new
     }
 
     /// Deixa a minha foto onde a tela a acha.
     pub fn show_photo(&mut self, pictures: &mut Pictures) {
-        self.me.face = self.store.photo().and_then(|photo| pictures.keep(&photo.into()));
+        self.me.face = self.photo.still.as_ref().and_then(|photo| pictures.keep(photo));
+        self.me.motion = self.photo.motion.as_ref().and_then(|photo| pictures.keep(photo));
     }
 
     /// Outro dispositivo da conta acabou de se ligar a este.
@@ -160,9 +351,17 @@ impl Account {
     /// Outro dispositivo aberto mudou a lista agora. Verdadeiro se ela mudou aqui também.
     pub fn hear_note(&mut self, page: Vec<u8>) -> bool {
         let (me, blocked) = (self.identity.clone(), blocked(&self.settings.people));
-        let state = State { me: &me, blocked: &blocked, servers: &[], is_answering: true };
+        let links = self.links.clone();
+        let state = State {
+            me: &me,
+            blocked: &blocked,
+            servers: &[],
+            medals: &self.medals,
+            links: links.as_ref(),
+            is_answering: true,
+        };
         let news = self.list.hear(&mut self.settings, &state, page);
-        self.leave_servers(&news);
+        self.heed(&news);
         news.is_new
     }
 
@@ -171,15 +370,38 @@ impl Account {
     pub fn follow_list(&mut self, servers: &[String]) -> News {
         let is_answering = self.linked.is_some();
         let (me, blocked) = (self.identity.clone(), blocked(&self.settings.people));
-        let state = State { me: &me, blocked: &blocked, servers, is_answering };
+        let links = self.links.clone();
+        let state = State {
+            me: &me,
+            blocked: &blocked,
+            servers,
+            medals: &self.medals,
+            links: links.as_ref(),
+            is_answering,
+        };
         let news = self.list.follow(&mut self.settings, &state);
-        self.leave_servers(&news);
+        self.heed(&news);
         news
     }
 
-    /// Saí deles em outro dispositivo.
-    fn leave_servers(&mut self, news: &News) {
+    /// O que mudou em outro dispositivo.
+    fn heed(&mut self, news: &News) {
+        if let Some(order) = &news.order {
+            let places = same_more::arranged(&self.settings.servers, order);
+            let old = std::mem::take(&mut self.settings.servers);
+            let mut old: Vec<_> = old.into_iter().map(Some).collect();
+            self.settings.servers =
+                places.into_iter().filter_map(|at| old.get_mut(at)?.take()).collect();
+        }
+        // Saí destes em outro dispositivo.
         self.settings.servers.retain(|saved| !same_servers::leaves(saved, &news.leaves));
+        self.learn(news.medals.iter().filter_map(|text| serde_json::from_str(text).ok()));
+        if let Some(words) = &news.devices {
+            self.hear_devices(words);
+        }
+        if news.is_new {
+            self.show();
+        }
     }
 
     /// Onde ficam as conversas.
@@ -218,6 +440,12 @@ impl Account {
         Standing { mood, on_phone: true, ..Standing::default() }
     }
 
+    pub fn rosters(&self) -> Rosters {
+        let read =
+            |it: KnownRoster| Some((it.key.parse().ok()?, serde_json::from_str(&it.roster).ok()?));
+        self.store.rosters().into_iter().filter_map(read).collect()
+    }
+
     /// Com ela, os outros sabem quem entrou.
     pub fn dress(&self, network: Network) -> Network {
         let blocked = self.blocked();
@@ -225,21 +453,19 @@ impl Account {
         let friends = friends.map(|it| &it.key);
         let checked = self.settings.people.iter().filter(|it| it.checked).map(|it| &it.key);
         let close = friends.chain(checked).filter_map(|key| key.parse().ok());
-        let rosters =
-            self.store.rosters().into_iter().filter_map(|it| {
-                Some((it.key.parse().ok()?, serde_json::from_str(&it.roster).ok()?))
-            });
         Network {
             identity: Some(self.identity.clone()),
             linked: self.linked.clone(),
             known: known(&self.settings.people, &self.settings.friends),
             close: close.filter(|key| !blocked.contains(key)).collect(),
             blocked,
-            photo: self.store.photo().map(Into::into),
+            photo: self.photo.still.clone(),
+            motion: self.photo.motion.clone(),
+            medals: self.medals.clone(),
             phrase: self.settings.interface.phrase.clone(),
             presence: self.standing(),
             is_phone: true,
-            rosters: rosters.collect(),
+            rosters: self.rosters(),
             ..network
         }
     }

@@ -1950,7 +1950,13 @@ impl App {
             return;
         }
         let before = before.unwrap_or(len);
-        let to = if before > from { before - 1 } else { before };
+        self.move_hub(from, if before > from { before - 1 } else { before });
+        self.persist();
+    }
+
+    /// Sem salvar ainda. Os dois lugares existem.
+    pub(super) fn move_hub(&mut self, from: usize, to: usize) {
+        let len = self.settings.servers.len();
         self.hubs.lives.resize_with(len, Live::default);
         let saved = self.settings.servers.remove(from);
         self.settings.servers.insert(to, saved);
@@ -1970,7 +1976,6 @@ impl App {
         self.hubs.arranging = self.hubs.arranging.map(moved);
         self.trail.shuffle(page);
         self.menu = None;
-        self.persist();
     }
 
     fn start_guard(&self, index: usize) -> Option<Guarding> {

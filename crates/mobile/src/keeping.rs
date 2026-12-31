@@ -220,7 +220,7 @@ impl App {
 
     /// Mudar a lista refaz as ligações, e derrubaria uma chamada.
     fn change_devices(&self) -> Result<(&Account, Links), Trouble> {
-        let account = self.account.as_ref().filter(|it| it.me.is_main && self.call.is_none());
+        let account = self.account.as_ref().filter(|it| it.me.can_manage && self.call.is_none());
         let account = account.ok_or(Trouble::NotSaved)?;
         Ok((account, account.links().ok_or(Trouble::NotSaved)?))
     }
