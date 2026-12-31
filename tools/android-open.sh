@@ -569,8 +569,9 @@ photo 13a1-escolher-foto
 if seen 'content-desc="Photo taken'; then
     tap "Photo taken[^\"]*" first
 else
-    seen 'text="faixa.jpg"' || { tap "Show roots"; tap "Downloads"; sleep 3; }
-    tap "faixa.jpg"
+    # Só as imagens, em quadros sem o nome. A primeira fica sempre no mesmo lugar.
+    seen 'text="Downloads"' || { tap "Show roots"; tap "Downloads"; sleep 3; }
+    if seen 'text="faixa.jpg"'; then tap "faixa.jpg"; else "$adb" shell input tap 216 568; fi
 fi
 sleep 4
 photo 13a2-recortar
