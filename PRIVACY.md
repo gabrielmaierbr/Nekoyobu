@@ -59,7 +59,7 @@ Um grupo pode ter um servidor próprio, que guarda o chat, os arquivos, a foto, 
 - **Em um servidor na casa de alguém**, voz, tela e câmera vão direto entre os computadores de quem está no canal, e **os membros podem ver o IP uns dos outros**. O mesmo vale se quem hospeda desligar o repasse. Um programa anterior à versão 0.21.0 continua passando pelo servidor.
 - A conversa escrita de cada canal de voz fica salva no servidor, como a dos outros canais. A administração pode silenciar alguém, e o servidor lembra disso até ser desfeito.
 - **O que você já leu:** desde a 0.34.0, o servidor guarda a última mensagem que você leu em cada canal, para os seus dispositivos mostrarem o mesmo. O programa não mostra isso a outros membros. Quem hospeda pode ver nos dados do servidor. Sai quando você deixa o servidor.
-- **Megafone:** desde a 0.35.0, o servidor guarda o aviso que a administração publicou, com o nome de quem publicou, até alguém o tirar, e qual foi o último que você dispensou. O programa não mostra a outros membros o que você dispensou.
+- **Megafone:** desde a 0.35.0, o servidor guarda o aviso que a administração publicou, com o nome de quem publicou, até alguém o tirar ou o tempo dele acabar, e qual foi o último que você dispensou. O programa não mostra a outros membros o que você dispensou.
 - O que você escreve leva a sua assinatura, e o programa de quem lê a confere: quem hospeda não consegue trocar as suas palavras.
 - Ao editar uma mensagem, as versões anteriores continuam no servidor, e quem vê o canal pode lê-las. Apagar a mensagem apaga todas.
 - A prévia de um link é feita pelo seu computador, que abre a página, e fica salva no servidor com a mensagem. Quem lê não se conecta ao site. Dá para desligar nas Preferências.

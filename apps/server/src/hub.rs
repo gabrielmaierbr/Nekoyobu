@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::num::NonZeroU32;
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -137,6 +137,8 @@ pub struct Hub {
     musics: Mutex<HashMap<i64, (Music, Instant)>>,
     /// Quem toca pelo robô da rádio, em cada canal de voz: o lugar dela aqui.
     booths: Mutex<HashMap<i64, u64>>,
+    /// Quando o aviso do megafone sai do ar. Zero, nunca.
+    hushes: AtomicU64,
     /// O que cada um transmite, em uma imagem parada, e desde quando.
     glimpses: Mutex<HashMap<PublicKey, (Glimpse, Instant)>>,
     seats: Mutex<HashMap<u64, Seat>>,
@@ -224,6 +226,8 @@ impl Hub {
             arriving: Mutex::new(0),
             guests: Mutex::default(),
             is_closed: Flag::new(false),
+            // O que venceu com o servidor desligado sai logo.
+            hushes: AtomicU64::new(1),
             approval: setup.approval,
             switch: switch.map(Mutex::new),
             is_inside,
@@ -1413,6 +1417,27 @@ impl Hub {
         self.end_terms();
     }
 
+    /// Tira do ar o aviso do megafone que venceu. Barato: chamar a cada segundo.
+    pub fn hush(&self) {
+        let until = self.hushes.load(Ordering::Relaxed);
+        if until == 0 || until > now() {
+            return;
+        }
+        let is_over = {
+            let store = lock(&self.store);
+            let until = store.shout().ok().flatten().and_then(|it| it.until);
+            let is_over = until.is_some_and(|it| it <= now());
+            if is_over && store.set_shout(None).is_err() {
+                return;
+            }
+            self.hushes.store(until.filter(|_| !is_over).unwrap_or(0), Ordering::Relaxed);
+            is_over
+        };
+        if is_over {
+            self.show_shout(|_| true);
+        }
+    }
+
     /// Leva alguém a outro canal de voz. Quem muda é o programa dela: aqui só se pede.
     fn carry(&self, mine: &Rights, other: PublicKey, channel: i64, keep: bool) -> Answer {
         if !mine.can(Power::People) {
@@ -1985,7 +2010,7 @@ impl Hub {
                 self.note(key, &Deed::Rested { place });
                 self.show_rest(|_| true);
             }
-            Ask::Shout(text) => {
+            Ask::Shout { text, seconds } => {
                 needs(Role::Admin)?;
                 let text = text.map(|text| {
                     clean_text(&text)
@@ -2007,8 +2032,13 @@ impl Hub {
                     // Quem dispensou o anterior ainda vê este, mesmo com o relógio atrasado.
                     let id = i64::try_from(now()).unwrap_or(i64::MAX);
                     let id = old.map_or(id, |old| id.max(old.id + 1));
-                    let shout = text.map(|text| Shout { id, by, text });
+                    let most = Shout::TIMES[Shout::TIMES.len() - 1];
+                    let seconds = seconds.filter(|it| (1..=most).contains(it));
+                    let until = seconds.map(|it| now() + u64::from(it) * 1000);
+                    let shout = text.map(|text| Shout { id, by, text, until });
                     store.set_shout(shout.as_ref()).map_err(broken)?;
+                    let until = shout.as_ref().and_then(|it| it.until);
+                    self.hushes.store(until.unwrap_or(0), Ordering::Relaxed);
                     is_on = shout.is_some();
                 }
                 self.note(key, &Deed::Shouted { on: is_on });

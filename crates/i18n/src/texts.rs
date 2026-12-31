@@ -1179,6 +1179,8 @@ pub struct HubTexts {
     pub megaphone: &'static str,
     pub shout_hint: &'static str,
     pub shout_new: &'static str,
+    pub shout_time: &'static str,
+    pub shout_stays: &'static str,
     pub shout_go: &'static str,
     pub shout_off: &'static str,
     pub shout_now: &'static str,

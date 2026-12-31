@@ -918,6 +918,16 @@ pub fn count(theme: &Theme) -> container::Style {
     }
 }
 
+/// O mesmo, no canto de um botão do alto da tela, um pouco para fora. O contorno da cor do fundo os separa.
+pub fn outside(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    container::Style {
+        text_color: Some(c.on_notice),
+        border: border::rounded(9).width(2).color(c.background),
+        ..container::background(c.notice)
+    }
+}
+
 /// O mesmo, pregado na borda de um canal. O contorno da cor da lista o separa de qualquer imagem.
 pub fn pinned(theme: &Theme) -> container::Style {
     let c = colors(theme);

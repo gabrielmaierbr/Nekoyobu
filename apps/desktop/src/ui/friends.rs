@@ -770,8 +770,8 @@ pub fn toggle<'a>(
         (false, 0) => Kind::Secondary,
         (false, _) => Kind::Primary,
     };
-    let count = super::widgets::count(waiting);
     if is_named {
+        let count = super::widgets::count(waiting);
         let size = (theme::SMALL, theme::CONTROL_SMALL);
         return with_count(Icon::Friend, title, count, kind, size).on_press(open).into();
     }
@@ -781,9 +781,16 @@ pub fn toggle<'a>(
         .width(theme::CONTROL_SMALL)
         .height(theme::CONTROL_SMALL)
         .on_press(open);
-    // Sem lugar para o nome, o número fica no canto.
-    let button = iced::widget::stack![button].push(count.map(|count| {
-        container(count).align_right(theme::CONTROL_SMALL + 6.0).padding(Padding::ZERO)
-    }));
+    // Sem lugar para o nome, o número fica no canto, quase todo para fora.
+    let button: Element<'a, Message> = if waiting == 0 {
+        button.into()
+    } else {
+        let words = if waiting > 99 { "99+".to_owned() } else { waiting.to_string() };
+        #[allow(clippy::cast_precision_loss)]
+        let wide = words.len() as f32 * 6.0 + 14.0;
+        let words = text(words).size(11).font(fonts::BOLD).wrapping(text::Wrapping::None);
+        let count = container(words).center_x(wide).center_y(20).style(theme::outside);
+        super::pin::pin(button, count, -9.0, true)
+    };
     super::hint::hint(button, title, super::hint::Side::Below)
 }

@@ -7,11 +7,12 @@ use nekoyobu_hub::Shout;
 use super::button::{button, mark};
 use super::fonts;
 use super::hint;
-use super::hubs::{HubView, send};
+use super::hubs::{HubView, chips, send};
 use super::icons::{self, Icon};
 use super::sheet::{head, sheet};
+use super::staff::span;
 use super::theme::{self, Kind};
-use super::widgets::{action, caption, footer, shorten};
+use super::widgets::{action, caption, field, footer, shorten};
 use crate::app::{HubLive, HubMessage, ManageMessage, Message};
 
 /// O aviso. `close`: o que fazer quando a pessoa o dispensa.
@@ -57,12 +58,18 @@ impl<'a> HubView<'a> {
             .padding(12)
             .size(14)
             .style(theme::editor);
+        let times = Shout::TIMES.map(Some).into_iter().chain([None]).map(|time| {
+            let label = time.map_or_else(|| t.shout_stays.to_owned(), |it| span(it.into()));
+            let pick = HubMessage::Manage(ManageMessage::ShoutTime(time));
+            (label, managing.shout_time == time, pick)
+        });
+        let times = field(t.shout_time, chips(times));
         let written = managing.shout.text();
         let count = caption(format!("{}/{}", written.trim().chars().count(), Shout::MOST));
         let can = !written.trim().is_empty();
         let go = action(t.shout_go, Kind::Primary, theme::MEDIUM);
         let go = go.on_press_maybe(can.then(|| say(ManageMessage::Cry)));
-        let write = column![head(Icon::Megaphone, t.shout_new), writing, footer(count, go)];
+        let write = column![head(Icon::Megaphone, t.shout_new), writing, times, footer(count, go)];
         let now = live.state.shout.as_ref().map(|shout| {
             let off = action(t.shout_off, Kind::Danger, theme::MEDIUM);
             let off = off.on_press(say(ManageMessage::Hush));

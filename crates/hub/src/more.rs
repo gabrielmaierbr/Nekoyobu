@@ -45,16 +45,21 @@ impl Invitation {
     }
 }
 
-/// O megafone: um aviso da administração, à vista de todos até alguém o tirar. Desde a 0.35.0.
+/// O megafone: um aviso da administração, à vista de todos por um tempo ou até alguém o tirar. Desde a 0.35.0.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shout {
     /// Milésimos desde 1970. O seguinte tem sempre um maior.
     pub id: i64,
     pub by: Named,
     pub text: String,
+    /// Até quando, em milésimos desde 1970. Quem o tira é o servidor: o relógio de cada um pode estar errado.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<u64>,
 }
 
 impl Shout {
+    /// Quanto pode ficar no ar, em segundos. Mais que o último é até alguém o tirar.
+    pub const TIMES: [u32; 4] = [15, 30, 60, 120];
     /// Em letras.
     pub const MOST: usize = 300;
     /// Entre os canais que já li, o lugar do último que dispensei. Nenhum canal tem este número.

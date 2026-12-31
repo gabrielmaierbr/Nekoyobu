@@ -2885,9 +2885,10 @@ fn a_nickname_who_is_writing_and_where_to_rest() {
     until(&ana, "a cor", |it| seen(it).2 == Some(1));
     assert!(ana.with(|it| writes(it).is_empty()));
     // O megafone: só a administração fala nele, e quem dispensa um aviso não o vê de novo.
-    leo.ask(Ask::Shout(Some("eu mando".into())));
+    let shout = |text: Option<&str>, seconds| Ask::Shout { text: text.map(Into::into), seconds };
+    leo.ask(shout(Some("eu mando"), None));
     assert_eq!(trouble(&leo), Trouble::NotAllowed);
-    ana.ask(Ask::Shout(Some("  hoje às 20h\u{202e} \n\n".into())));
+    ana.ask(shout(Some("  hoje às 20h\u{202e} \n\n"), None));
     let heard = |it: &State| it.shout.as_ref().map(|it| (it.text.clone(), it.by.name.clone()));
     until(&leo, "o aviso", |it| heard(it).is_some_and(|it| it.0 == "hoje às 20h"));
     let first = leo.with(|it| it.shout.as_ref().unwrap().id);
@@ -2895,11 +2896,17 @@ fn a_nickname_who_is_writing_and_where_to_rest() {
     leo.ask(Ask::Read(vec![(0, i64::MAX)]));
     until(&leo, "dispensar", |it| it.reads.as_ref().and_then(|it| it.get(&0)) == Some(&first));
     assert!(ana.with(|it| it.reads.as_ref().is_none_or(|it| !it.contains_key(&0))));
-    ana.ask(Ask::Shout(Some("a".repeat(5000))));
+    ana.ask(shout(Some(&"a".repeat(5000)), Some(9999)));
     until(&leo, "o seguinte", |it| it.shout.as_ref().is_some_and(|it| it.id > first));
     assert_eq!(leo.with(|it| it.shout.as_ref().unwrap().text.len()), nekoyobu_hub::Shout::MOST);
-    ana.ask(Ask::Shout(None));
+    // Mais que o maior prazo é até alguém o tirar.
+    assert!(leo.with(|it| it.shout.as_ref().unwrap().until.is_none()));
+    ana.ask(shout(None, None));
     until(&leo, "sem aviso", |it| it.has_megaphone && it.shout.is_none());
+    // Com prazo, sai sozinho.
+    ana.ask(shout(Some("rapidinho"), Some(2)));
+    until(&leo, "o rápido", |it| it.shout.as_ref().is_some_and(|it| it.until.is_some()));
+    until(&leo, "sair sozinho", |it| it.shout.is_none());
     // O canal de quem fica parado.
     let voice = ana.with(|it| it.voices[0].id);
     leo.ask(Ask::Rest(Some(Rest { voice, minutes: 10 })));

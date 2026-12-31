@@ -96,7 +96,7 @@ mod tests {
     fn a_shout_i_closed_stays_closed_everywhere() {
         let by =
             nekoyobu_hub::Named { key: nekoyobu_network::PublicKey([1; 32]), name: "Ana".into() };
-        let shout = Some(Shout { id: 50, by, text: "oi".into() });
+        let shout = Some(Shout { id: 50, by, text: "oi".into(), until: None });
         let reads = Some(HashMap::new());
         let mut state = State { phase: Phase::Open, shout, reads, ..State::default() };
         let mut seen = BTreeMap::new();

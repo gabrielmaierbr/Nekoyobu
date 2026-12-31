@@ -32,6 +32,8 @@ pub const DATABASE: &str = "servidor.db";
 const SWEEP: Duration = Duration::from_secs(3600);
 /// De quanto em quanto tempo se olham os prazos das punições.
 const TICK: Duration = Duration::from_secs(15);
+/// E o do aviso do megafone, que pode durar só alguns segundos.
+const HUSH: Duration = Duration::from_secs(1);
 
 /// Leva para outra pasta tudo o que um servidor guardou, mesmo com ele ligado. O que for escrito
 /// depois não vai junto. A configuração, com a chave, é escrita à parte.
@@ -91,14 +93,18 @@ impl Server {
         threads.extend(relay(&hub, places, address.port()));
         let sweeper = hub.clone();
         threads.push(thread::spawn(move || {
-            let mut swept: Option<Instant> = None;
+            let (mut swept, mut ticked): (Option<Instant>, Option<Instant>) = (None, None);
             while !sweeper.is_closed.load(Ordering::Relaxed) {
                 if swept.is_none_or(|at| at.elapsed() >= SWEEP) {
                     swept = Some(Instant::now());
                     sweeper.sweep();
                 }
-                sweeper.tick();
-                thread::park_timeout(TICK);
+                if ticked.is_none_or(|at| at.elapsed() >= TICK) {
+                    ticked = Some(Instant::now());
+                    sweeper.tick();
+                }
+                sweeper.hush();
+                thread::park_timeout(HUSH);
             }
         }));
         let code = hub.code();

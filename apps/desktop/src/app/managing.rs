@@ -83,6 +83,8 @@ pub struct Managing {
     pub plan: Option<Plan>,
     /// O aviso que se escreve para o megafone.
     pub shout: text_editor::Content,
+    /// Por quantos segundos ele fica. `None`: até alguém o tirar.
+    pub shout_time: Option<u32>,
 }
 
 impl Managing {
@@ -114,6 +116,7 @@ pub enum ManageMessage {
     Save,
     /// O que se escreve para o megafone, publicá-lo e tirá-lo.
     Shout(text_editor::Action),
+    ShoutTime(Option<u32>),
     Cry,
     Hush,
 }
@@ -196,10 +199,14 @@ impl App {
                 }
             }
             ManageMessage::Cry => {
+                let seconds = managing.shout_time;
                 let text = std::mem::take(&mut managing.shout).text();
-                self.hubs.lives[index].ask(Ask::Shout(Some(text)));
+                self.hubs.lives[index].ask(Ask::Shout { text: Some(text), seconds });
             }
-            ManageMessage::Hush => self.hubs.lives[index].ask(Ask::Shout(None)),
+            ManageMessage::Hush => {
+                self.hubs.lives[index].ask(Ask::Shout { text: None, seconds: None })
+            }
+            ManageMessage::ShoutTime(time) => managing.shout_time = time,
             ManageMessage::Plan(plan) => managing.plan = Some(plan),
             ManageMessage::Save => {
                 if let Some(plan) = managing.plan.take() {

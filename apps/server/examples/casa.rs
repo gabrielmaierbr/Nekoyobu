@@ -42,7 +42,7 @@ fn main() {
         client.ask(Ask::Sign { of, picture: Some(face.clone()) });
     }
     client.ask(Ask::Image(Some(face)));
-    client.ask(Ask::Shout(Some("Reinicio hoje, 20h".into())));
+    client.ask(Ask::Shout { text: Some("Reinicio hoje, 20h".into()), seconds: None });
     let mut ticket = 0;
     let mut say = |words: String, files| {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();

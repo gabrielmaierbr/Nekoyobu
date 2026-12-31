@@ -1124,6 +1124,8 @@ pub(crate) static TEXTS: Texts = Texts {
         megaphone: "Megáfono",
         shout_hint: "Escribe un aviso para todos",
         shout_new: "Nuevo aviso",
+        shout_time: "Tiempo en el aire",
+        shout_stays: "Hasta quitarlo",
         shout_go: "Publicar",
         shout_off: "Retirar",
         shout_now: "En el aire ahora",

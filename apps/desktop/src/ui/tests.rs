@@ -2780,6 +2780,7 @@ fn shout() -> nekoyobu_hub::Shout {
         id: 9,
         by: nekoyobu_hub::Named { key: PublicKey([1; 32]), name: "Ana".into() },
         text: "Hoje o servidor para às 20h para atualizar. Volta em dez minutos.".into(),
+        until: None,
     }
 }
 

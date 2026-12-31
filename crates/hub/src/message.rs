@@ -1296,8 +1296,12 @@ pub enum Ask {
         color: Option<u8>,
     },
     Rest(Option<Rest>),
-    /// Põe um aviso no megafone, ou o tira. Só depois de o servidor mandar [`Tell::Shout`].
-    Shout(Option<String>),
+    /// Põe um aviso no megafone, por tantos segundos ou até alguém o tirar, ou o tira. Só depois de o servidor
+    /// mandar [`Tell::Shout`].
+    Shout {
+        text: Option<String>,
+        seconds: Option<u32>,
+    },
     /// A chave pública de um bot novo. O segredo dela fica com quem o criou.
     NewBot {
         key: PublicKey,
