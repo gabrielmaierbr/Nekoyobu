@@ -4667,8 +4667,13 @@ impl App {
             _ => &[],
         };
         let here = here.iter().filter(|person| !is_blocked(known, person));
-        let shown: Vec<_> = here.chain(self.circle.people()).cloned().collect();
-        self.portraits.follow(&shown);
+        let here: Vec<_> = here.cloned().collect();
+        let near = |(key, live): (&PublicKey, &crate::friends::Live)| {
+            Some((*key, live.snapshot.people.first()?.clone()))
+        };
+        let near: Vec<_> = self.circle.lives.iter().filter_map(near).collect();
+        self.portraits.follow(&here);
+        self.portraits.follow_near(&near);
         let lives = &self.circle.lives;
         let tune = |key: &PublicKey| lives.get(key).and_then(crate::friends::Live::listening);
         for key in lives.keys() {

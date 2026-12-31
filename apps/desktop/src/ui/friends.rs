@@ -278,7 +278,7 @@ impl<'a> FriendsView<'a> {
     /// A foto que veio dele ou, sem ligação agora, a de um servidor em que estamos os dois, ou a última
     /// que se viu.
     pub fn photo(self, key: Option<PublicKey>, live: Option<&Live>) -> Option<&'a Handle> {
-        let photo = live.and_then(|live| self.portraits.of(Some(live.peer?)));
+        let photo = live.and_then(|_| self.portraits.of_near(key?));
         let saved = || self.portraits.of_member(key?).or_else(|| self.portraits.of_friend(key?));
         photo.or_else(saved)
     }

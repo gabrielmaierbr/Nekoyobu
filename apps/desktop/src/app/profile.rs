@@ -294,12 +294,13 @@ impl App {
         let is_bot = here.map_or(everywhere, |(.., member)| member.bot);
         let mine = is_me.then(|| self.settings.interface.nickname.clone());
         let name = mine.or_else(|| self.known_name(key)).unwrap_or(id);
-        let peers = [live.and_then(|live| live.peer), person.map(|person| person.id)];
+        let peer = person.map(|person| person.id);
         let photo = if is_me {
             self.portraits.of(None)
         } else {
-            let mut near = peers.into_iter().flatten();
-            near.find_map(|peer| self.portraits.of(Some(peer)))
+            self.portraits
+                .of_near(key)
+                .or_else(|| self.portraits.of(Some(peer?)))
                 .or_else(|| self.portraits.of_member(key))
         };
         let places = shared.iter().map(|(live, saved, member)| {

@@ -4042,11 +4042,29 @@ fn a_friend_shows_the_same_photo_everywhere() {
     let mut all = circle();
     let leo = PublicKey([1; 32]);
     all.lives.get_mut(&leo).unwrap().peer = Some(PeerId(1));
-    let view = friends(t, &all);
-    let theirs = view.portraits.of(Some(PeerId(1))).map(Handle::id);
-    assert!(theirs.is_some());
-    assert_eq!(view.photo(Some(leo), all.lives.get(&leo)).map(Handle::id), theirs);
-    assert!(view.photo(Some(leo), None).is_none());
+    let mut file = std::io::Cursor::new(Vec::new());
+    let picture = image::RgbImage::from_pixel(64, 64, image::Rgb([20, 90, 200]));
+    picture.write_to(&mut file, image::ImageFormat::Jpeg).unwrap();
+    let person = nekoyobu_network::Person {
+        photo: Some(file.into_inner().into()),
+        ..nekoyobu_network::Person::beyond(PeerId(1), leo)
+    };
+    // Outra pessoa, na chamada, com o mesmo número: a foto dela não é a dele.
+    let mut mine = Portraits::default();
+    let mut other = std::io::Cursor::new(Vec::new());
+    let picture = image::RgbImage::from_pixel(64, 64, image::Rgb([220, 30, 30]));
+    picture.write_to(&mut other, image::ImageFormat::Jpeg).unwrap();
+    mine.set(Some(PeerId(1)), Some(other.into_inner().into()), None);
+    let shown = |mine: &Portraits, live| {
+        let view = FriendsView { portraits: mine, ..friends(t, &all) };
+        view.photo(Some(leo), live).map(Handle::id)
+    };
+    assert!(shown(&mine, all.lives.get(&leo)).is_none());
+    mine.follow_near(&[(leo, person)]);
+    let theirs = mine.of_near(leo).map(Handle::id);
+    assert!(theirs.is_some() && theirs != mine.of(Some(PeerId(1))).map(Handle::id));
+    assert_eq!(shown(&mine, all.lives.get(&leo)), theirs);
+    assert!(shown(&mine, None).is_none());
 }
 
 /// Levar o perfil para outro computador, passo a passo, nos três idiomas.

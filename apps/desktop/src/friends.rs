@@ -6,7 +6,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use nekoyobu_network::{
-    FileId, Friends, Listening, Look, Mood, PeerId, Person, Playing, PublicKey, Room, Snapshot,
+    FileId, Friends, Listening, Look, Mood, PeerId, Playing, PublicKey, Room, Snapshot,
 };
 
 use crate::chat::{Author, Chat};
@@ -260,10 +260,6 @@ impl Circle {
 
     pub fn is_showing(&self) -> bool {
         self.lives.values().any(|live| live.talk.is_playing())
-    }
-
-    pub fn people(&self) -> impl Iterator<Item = &Person> {
-        self.lives.values().flat_map(|live| &live.snapshot.people)
     }
 
     /// Mensagens por ler, de todos os que não silenciei.

@@ -102,7 +102,8 @@ pub struct Person {
 
 impl Person {
     /// Um amigo que outro dispositivo meu atende.
-    pub(crate) fn beyond(id: PeerId, key: PublicKey) -> Self {
+    #[must_use]
+    pub fn beyond(id: PeerId, key: PublicKey) -> Self {
         Self {
             id,
             name: String::new(),

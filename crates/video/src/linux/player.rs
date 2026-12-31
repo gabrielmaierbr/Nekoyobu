@@ -3,14 +3,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::{Film, Playback, Screen, Sound};
+use crate::{Film, Manner, Playback, Screen, Sound};
 
 pub struct Player {
     pub screen: Arc<Screen>,
 }
 
 impl Player {
-    pub fn open(_: Film, _: Box<dyn Sound>) -> Self {
+    pub fn open(_: Film, _: Box<dyn Sound>, _: Manner) -> Self {
         Self { screen: Arc::default() }
     }
 
@@ -21,4 +21,8 @@ impl Player {
     pub const fn pause(&self, _: bool) {}
 
     pub const fn seek(&self, _: Duration) {}
+
+    pub const fn choose_words(&self, _: Option<i32>) {}
+
+    pub const fn choose_sound(&self, _: i32) {}
 }

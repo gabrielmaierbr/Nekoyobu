@@ -119,6 +119,9 @@ pub struct Portraits {
     all: HashMap<Option<PeerId>, Portrait>,
     /// As dos membros dos servidores.
     members: HashMap<PublicKey, Portrait>,
+    /// As dos amigos com quem há ligação agora. Pela chave, e não pelo número: com outro dispositivo da
+    /// conta atendendo, todos chegam com o mesmo, e a foto de um aparecia em todos.
+    near: HashMap<PublicKey, Portrait>,
     /// As dos amigos, salvas da última vez. Paradas.
     friends: HashMap<PublicKey, Portrait>,
     /// As imagens largas: sem chave, a minha. As outras, só enquanto o perfil está aberto.
@@ -200,6 +203,7 @@ impl Portraits {
 
     fn everyone(&mut self) -> impl Iterator<Item = &mut Portrait> {
         let people = self.all.values_mut().chain(self.members.values_mut());
+        let people = people.chain(self.near.values_mut());
         let wide = self.banners.values_mut().chain(self.covers.values_mut());
         let effects = self.effects.values_mut().chain(self.worn.values_mut());
         people.chain(wide).chain(self.signs.values_mut()).chain(effects)
@@ -215,8 +219,8 @@ impl Portraits {
         let known = |all: &HashMap<PublicKey, Portrait>| {
             Some(all.get(&key?)?.photo.clone()).filter(|photo| !photo.is_empty())
         };
-        here.map(|it| it.photo.clone())
-            .filter(|photo| !photo.is_empty())
+        known(&self.near)
+            .or_else(|| here.map(|it| it.photo.clone()).filter(|photo| !photo.is_empty()))
             .or_else(|| known(&self.members))
             .or_else(|| known(&self.friends))
     }
@@ -229,6 +233,9 @@ impl Portraits {
     pub fn motion(&self, id: Option<PeerId>, key: Option<PublicKey>) -> Photo {
         let here = id.and_then(|id| self.all.get(&Some(id)));
         let there = || self.members.get(&key?);
+        if let Some(near) = key.and_then(|key| self.near.get(&key)) {
+            return near.motion.clone().or_else(|| there()?.motion.clone());
+        }
         here.and_then(|it| it.motion.clone()).or_else(|| there()?.motion.clone())
     }
 
@@ -257,6 +264,7 @@ impl Portraits {
                 && self.heard_keys.insert(*key, now).is_none()
             {
                 start(self.members.get_mut(key));
+                start(self.near.get_mut(key));
             }
         }
     }
@@ -389,8 +397,9 @@ impl Portraits {
         let people = || self.all.iter().any(|(id, it)| is_rolling(it, self.heard.get(id)));
         let members =
             || self.members.iter().any(|(key, it)| is_rolling(it, self.heard_keys.get(key)));
+        let near = || self.near.iter().any(|(key, it)| is_rolling(it, self.heard_keys.get(key)));
         let signs = || self.signs.values().any(|it| it.film.is_some());
-        !self.is_still && (people() || (has_members && (members() || signs())))
+        !self.is_still && (people() || near() || (has_members && (members() || signs())))
     }
 
     /// A minha, e a versão animada dela.
@@ -409,6 +418,20 @@ impl Portraits {
 
     pub fn set_friend(&mut self, key: PublicKey, photo: Photo) {
         put(&mut self.friends, key, photo, None, Shape::Square, self.is_resting);
+    }
+
+    /// A que vem pela ligação com ele.
+    pub fn of_near(&self, key: PublicKey) -> Option<&Handle> {
+        self.face(self.near.get(&key)?, self.heard_keys.get(&key))
+    }
+
+    /// As dos amigos ligados agora, e só elas.
+    pub fn follow_near(&mut self, people: &[(PublicKey, Person)]) {
+        self.near.retain(|key, _| people.iter().any(|(it, _)| it == key));
+        for (key, person) in people {
+            let (photo, motion) = (person.photo.clone(), person.motion.clone());
+            put(&mut self.near, *key, photo, motion, Shape::Square, self.is_resting);
+        }
     }
 
     /// A última que se viu de um amigo.
@@ -957,6 +980,37 @@ mod tests {
             assert!(read_frames(wrong, Shape::Square).is_none());
         }
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// Com o celular atendendo a conta, os amigos chegam todos com o mesmo número. Cada um continua com
+    /// a própria foto, e ninguém da chamada fica com a de um deles.
+    #[test]
+    fn friends_with_the_same_number_keep_their_own_faces() {
+        let photo = |shade: u8| -> Photo {
+            let picture = image::RgbImage::from_pixel(64, 64, image::Rgb([shade, 40, 90]));
+            let mut file = std::io::Cursor::new(Vec::new());
+            picture.write_to(&mut file, image::ImageFormat::Jpeg).unwrap();
+            Some(file.into_inner().into())
+        };
+        let key = |number: u8| nekoyobu_network::Identity::from_seed(&[number; 32]).unwrap().key();
+        let (ana, leo) = (key(1), key(2));
+        let person =
+            |key, shade| (key, Person { photo: photo(shade), ..Person::beyond(PeerId(1), key) });
+        let mut portraits = Portraits::default();
+        let near = [person(ana, 20), person(leo, 220)];
+        portraits.follow(&[]);
+        portraits.follow_near(&near);
+        let faces = [ana, leo].map(|key| portraits.of_near(key).unwrap().id());
+        assert_ne!(faces[0], faces[1]);
+        assert!(
+            portraits.of(Some(PeerId(1))).is_none(),
+            "ninguém da chamada tem a foto de um amigo"
+        );
+        let file = |key| portraits.file(Some(PeerId(1)), Some(key));
+        assert!(file(ana) == near[0].1.photo && file(leo) == near[1].1.photo);
+        // Quem se desliga leva a foto, e a dos outros fica.
+        portraits.follow_near(&near[1..]);
+        assert!(portraits.of_near(ana).is_none() && portraits.of_near(leo).is_some());
     }
 
     #[test]
