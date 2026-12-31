@@ -789,27 +789,24 @@ impl Desk {
                 self.asking -= 1;
                 let mut is_back_soon = false;
                 if let Target::Friend(key) = target {
-                    match outcome {
-                        // Tenho algo para quem cochila, e a porta dele pode só estar voltando de uma troca de
-                        // rede: insisto um pouco antes de o dar por ausente.
-                        Outcome::Absent
-                            if self.asleep.contains(&key)
-                                && self.roused.contains(&key)
-                                && self.absent.get(&key).is_none_or(|times| *times < 3) =>
-                        {
-                            *self.absent.entry(key).or_default() += 1;
-                            is_back_soon = true;
-                        }
-                        Outcome::Absent => {
-                            *self.absent.entry(key).or_default() += 1;
+                    // Tenho algo para quem cochila, e a porta dele pode só estar voltando de uma troca de rede:
+                    // insisto um pouco. Um celular que ficou sem bateria também não responde, e não está online.
+                    let is_roused = self.asleep.contains(&key) && self.roused.contains(&key);
+                    let is_lost = matches!(outcome, Outcome::Absent)
+                        || (is_roused && matches!(outcome, Outcome::Lost));
+                    if is_lost {
+                        let times = self.absent.entry(key).or_default();
+                        *times += 1;
+                        is_back_soon = is_roused && *times <= 3;
+                        if !is_back_soon {
                             self.roused.remove(&key);
                             if self.asleep.remove(&key) {
                                 self.send_kin(self.kin.iter(), &Own::Gone(key));
                                 let _ = self.events.send(FriendEvent::Vanished(key));
                             }
                         }
-                        Outcome::Lost | Outcome::Asleep => {}
-                        _ => _ = self.absent.remove(&key),
+                    } else if !matches!(outcome, Outcome::Lost | Outcome::Asleep) {
+                        self.absent.remove(&key);
                     }
                 }
                 let wait = match (&target, outcome) {
