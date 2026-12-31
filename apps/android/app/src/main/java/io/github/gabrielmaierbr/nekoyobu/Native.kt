@@ -106,6 +106,11 @@ object Native {
 
     /** Toca um som do grupo para todos do canal de voz. */
     /** Dispensa o aviso do megafone deste servidor. */
+    fun manage(hub: Int?) = ask("manage") { put("hub", hub ?: JSONObject.NULL) }
+
+    /** Faz algo por um servidor de que cuido. */
+    fun deed(hub: Int, deed: Deed) = ask("deed") { put("hub", hub).put("what", deed.write()) }
+
     fun heard(hub: Int, id: Long) = ask("heard") { put("hub", hub).put("id", id) }
 
     fun playSound(id: Long) = ask("play_sound") { put("id", id) }
@@ -336,10 +341,133 @@ data class Hub(
     val order: String?,
     val shout: Shout?,
     val isMine: Boolean,
+    /** Cuido de algo nele. */
+    val canManage: Boolean,
     val trouble: String?,
 ) {
     val isOpen get() = standing == "open"
 }
+
+/** O que se pede em Gerenciar, como em `crates/mobile/src/hubs/manage.rs`. */
+class Deed(private val name: String, private vararg val fields: Pair<String, Any?>) {
+    fun write() = JSONObject().put("deed", name).apply {
+        for ((field, value) in fields) {
+            when (value) {
+                null -> put(field, JSONObject.NULL)
+                is List<*> -> put(field, JSONArray(value))
+                else -> put(field, value)
+            }
+        }
+    }
+}
+
+data class Way(val id: Long, val name: String)
+
+/** Alguém na lista de membros, ou à porta. */
+data class Human(
+    val key: String,
+    val name: String,
+    val face: String?,
+    val role: String,
+    val isOnline: Boolean,
+    val grades: List<Long>,
+    val canRule: Boolean,
+    val canGrant: Boolean,
+    val canRaise: Boolean,
+    val isPunished: Boolean,
+    val isHushed: Boolean,
+    val voice: String?,
+    val ways: List<Way>,
+)
+
+data class Badge(val id: Long, val name: String, val color: Int, val powers: List<String>)
+
+data class Pass(val code: String, val link: String, val until: Long?, val left: Int?, val grade: String?)
+
+data class Spot(val id: Long, val isText: Boolean, val name: String)
+
+data class Complaint(
+    val id: Long,
+    val at: Long,
+    val by: String,
+    val about: String,
+    val place: String,
+    val text: String,
+    val reason: String,
+)
+
+/** A tela de Gerenciar de um servidor. */
+data class Desk(
+    val name: String,
+    val image: String?,
+    val canChannels: Boolean,
+    val isAdmin: Boolean,
+    val waiting: List<Human>,
+    val members: List<Human>,
+    val grades: List<Badge>,
+    val banned: List<Human>,
+    val invites: List<Pass>,
+    val hasInvites: Boolean,
+    /** `null` quando não cabe a mim. */
+    val approval: Boolean?,
+    val channels: List<Spot>,
+    val rules: String?,
+    val shout: String?,
+    val hasMegaphone: Boolean,
+    val reports: List<Complaint>,
+)
+
+private fun readHuman(it: JSONObject) = Human(
+    key = it.getString("key"),
+    name = it.getString("name"),
+    face = it.word("face"),
+    role = it.getString("role"),
+    isOnline = it.getBoolean("is_online"),
+    grades = it.getJSONArray("grades").let { all -> List(all.length(), all::getLong) },
+    canRule = it.getBoolean("can_rule"),
+    canGrant = it.getBoolean("can_grant"),
+    canRaise = it.getBoolean("can_raise"),
+    isPunished = it.getBoolean("is_punished"),
+    isHushed = it.getBoolean("is_hushed"),
+    voice = it.word("voice"),
+    ways = it.getJSONArray("ways").each { way -> Way(way.getLong("id"), way.getString("name")) },
+)
+
+private fun readDesk(it: JSONObject) = Desk(
+    name = it.getString("name"),
+    image = it.word("image"),
+    canChannels = it.getBoolean("can_channels"),
+    isAdmin = it.getBoolean("is_admin"),
+    waiting = it.getJSONArray("waiting").each(::readHuman),
+    members = it.getJSONArray("members").each(::readHuman),
+    grades = it.getJSONArray("grades").each { one ->
+        val powers = one.getJSONArray("powers")
+        Badge(one.getLong("id"), one.getString("name"), one.getInt("color"), List(powers.length(), powers::getString))
+    },
+    banned = it.getJSONArray("banned").each(::readHuman),
+    invites = it.getJSONArray("invites").each { one ->
+        Pass(one.getString("code"), one.getString("link"), one.number("until"), one.number("left")?.toInt(), one.word("grade"))
+    },
+    hasInvites = it.getBoolean("has_invites"),
+    approval = if (it.isNull("approval")) null else it.getBoolean("approval"),
+    channels = it.getJSONArray("channels").each { one ->
+        Spot(one.getLong("id"), one.getBoolean("is_text"), one.getString("name"))
+    },
+    rules = it.word("rules"),
+    shout = it.word("shout"),
+    hasMegaphone = it.getBoolean("has_megaphone"),
+    reports = it.getJSONArray("reports").each { one ->
+        Complaint(
+            id = one.getLong("id"),
+            at = one.getLong("at"),
+            by = one.getString("by"),
+            about = one.getString("about"),
+            place = one.getString("place"),
+            text = one.getString("text"),
+            reason = one.getString("reason"),
+        )
+    },
+)
 
 private fun <T> JSONArray.each(read: (JSONObject) -> T) = List(length()) { read(getJSONObject(it)) }
 
@@ -391,6 +519,7 @@ private fun readHub(it: JSONObject) = Hub(
     order = it.word("order"),
     shout = it.optJSONObject("shout")?.let { Shout(it.getLong("id"), it.getString("text"), it.getString("by")) },
     isMine = it.getBoolean("is_mine"),
+    canManage = it.getBoolean("can_manage"),
     trouble = it.word("trouble"),
 )
 
@@ -540,6 +669,8 @@ data class Shown(
     val isBringing: Boolean = false,
     val hubs: List<Hub> = emptyList(),
     val talk: TextTalk? = null,
+    /** A tela de Gerenciar, enquanto está aberta. */
+    val desk: Desk? = null,
     val friends: List<Friend> = emptyList(),
     val lines: List<Said> = emptyList(),
     val rings: List<Ring> = emptyList(),
@@ -610,6 +741,7 @@ data class Shown(
                 isBringing = it.getBoolean("is_bringing"),
                 hubs = it.getJSONArray("hubs").each(::readHub),
                 talk = it.optJSONObject("talk")?.let(::readTalk),
+                desk = it.optJSONObject("desk")?.let(::readDesk),
                 friends = it.getJSONArray("friends").each { one ->
                     Friend(
                         code = one.getString("code"),

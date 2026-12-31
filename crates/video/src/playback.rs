@@ -78,6 +78,8 @@ pub struct Manner {
     pub with_words: bool,
     /// A língua das legendas, nos nomes que os arquivos usam.
     pub languages: &'static [&'static str],
+    /// Pedaços do título da que é do país da pessoa, quando há mais de uma na língua dela.
+    pub near: &'static [&'static str],
 }
 
 /// O que há no arquivo que este Windows não abre.

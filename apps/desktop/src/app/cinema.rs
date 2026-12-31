@@ -33,6 +33,8 @@ pub enum CinemaMessage {
     /// Só eu paro de ver. De quem começou, acaba para todos.
     Leave,
     Toggle,
+    /// Os outros também pausam e pulam. Só de quem começou.
+    Share(bool),
     GoTo(f32),
     Volume(u16),
     /// Só para mim.
@@ -88,7 +90,11 @@ impl App {
             Language::English => &["eng", "en"],
             Language::Spanish => &["spa", "es", "spl", "es-419"],
         };
-        Manner { with_words, languages }
+        let near: &[&str] = match self.language {
+            Language::PortugueseBrazil => &["bras", "braz", "pt-br", "ptbr"],
+            Language::English | Language::Spanish => &[],
+        };
+        Manner { with_words, languages, near }
     }
 
     pub(super) fn cinema_view(&self) -> Option<CinemaView<'_>> {
@@ -158,6 +164,7 @@ impl App {
                     self.with_room(|room| room.cue_reel(at, paused));
                 }
             }
+            CinemaMessage::Share(on) => self.with_room(|room| room.share_reel(on)),
             CinemaMessage::GoTo(part) => {
                 let length = self.cinema.showing.as_ref().map(|it| it.state().length);
                 if let Some((length, together)) = length.zip(self.together()) {

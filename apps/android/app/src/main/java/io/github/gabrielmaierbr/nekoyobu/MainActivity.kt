@@ -394,6 +394,14 @@ class MainActivity : ComponentActivity() {
         var peek by rememberSaveable { mutableStateOf<Long?>(null) }
         // O canal de texto aberto no servidor.
         var text by rememberSaveable { mutableStateOf<Long?>(null) }
+        // Gerenciar, do servidor aberto. Quem deixa de cuidar dele volta aos canais.
+        var manages by rememberSaveable { mutableStateOf(false) }
+        LaunchedEffect(open, manages) { shown = Native.manage(open?.takeIf { manages }) }
+        var hadDesk by remember { mutableStateOf(false) }
+        LaunchedEffect(shown.desk == null) {
+            if (shown.desk == null && hadDesk) manages = false
+            hadDesk = shown.desk != null
+        }
         val hub = open?.let(shown.hubs::getOrNull)
         LaunchedEffect(goes) {
             val goal = goes ?: return@LaunchedEffect
@@ -510,7 +518,10 @@ class MainActivity : ComponentActivity() {
                         val wrong = (if (lacksMicrophone) R.string.needs_microphone else trouble(hub.trouble ?: shown.trouble?.takeIf { it !in ELSEWHERE }))
                             ?.let { stringResource(it) }
                         val written = shown.talk
-                        if (text != null && written != null) {
+                        val desk = shown.desk
+                        if (manages && desk != null) {
+                            ManagePage(desk, wrong, onDo = { shown = Native.deed(at, it) }) { manages = false }
+                        } else if (text != null && written != null) {
                             HubTalk(
                                 written,
                                 hub.shout,
@@ -547,6 +558,7 @@ class MainActivity : ComponentActivity() {
                                     open = null
                                     shown = Native.quit(at)
                                 },
+                                onManage = { manages = true },
                             ) { open = null }
                         }
                     }

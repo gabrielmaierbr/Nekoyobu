@@ -622,6 +622,8 @@ pub(crate) static TEXTS: Texts = Texts {
         together_mine: "Tenho o arquivo",
         together_leave: "Parar de ver",
         together_end: "Encerrar",
+        shared_reel: "Todos controlam",
+        shared_reel_hint: "Os outros também pausam e pulam",
         other_film: "É outro arquivo.",
         clip_short: "Salvar 30 segundos",
         clip_saving: "Salvando o clipe…",

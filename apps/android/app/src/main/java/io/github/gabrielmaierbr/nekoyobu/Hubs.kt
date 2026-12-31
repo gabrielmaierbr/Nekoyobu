@@ -135,6 +135,7 @@ fun HubPage(
     onProve: (String) -> Unit,
     onAgree: () -> Unit,
     onQuit: () -> Unit,
+    onManage: () -> Unit,
     onBack: () -> Unit,
 ) {
     var quits by remember { mutableStateOf(false) }
@@ -142,6 +143,7 @@ fun HubPage(
     Column(Modifier.fillMaxSize().imePadding()) {
         val name = hub.name.ifEmpty { "Nekoyobu" }
         Top(name, onBack) {
+            if (hub.canManage) Mark(Icons.gear, stringResource(R.string.manage), onPress = onManage)
             if (!hub.isMine) Mark(Icons.exit, stringResource(R.string.hub_leave), Dark.muted) { quits = true }
         }
         Column(

@@ -446,6 +446,7 @@ impl<'a> Files<'a> {
             volume: f32::from(self.chat.volume.0) / 100.0,
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             on_volume: Box::new(|part| send(ChatMessage::Volume((part * 100.0).round() as u16))),
+            has_volume: true,
         });
         let is_playing = open.is_some_and(|state| !state.paused);
         let icon = if is_playing { Icon::Pause } else { Icon::Play };

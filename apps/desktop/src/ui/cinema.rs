@@ -50,6 +50,8 @@ impl<'a> CinemaView<'a> {
             volume: f32::from(self.volume) / 100.0,
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             on_volume: Box::new(|part| send(CinemaMessage::Volume((part * 100.0).round() as u16))),
+            // Na tela cheia, a barra de baixo não está à vista.
+            has_volume: self.is_full,
         });
         let is_paused = self.together.reel.paused;
         let icon = if is_paused { Icon::Play } else { Icon::Pause };
@@ -76,7 +78,14 @@ impl<'a> CinemaView<'a> {
         let film = cover(content, send(CinemaMessage::Toggle)).corner(Icon::Expand, full);
         let open = Message::Menu(Some(Menu { target: Target::Film, at: None }));
         let film = if has_choices { film.corner(Icon::Words, open) } else { film };
-        film.middle(icon, is_paused && note.is_none()).note(note).bar(bar).into()
+        // De quem só assiste, o vídeo não obedece até quem começou deixar.
+        let can = self.can_cue();
+        let film = if can { film.middle(icon, is_paused && note.is_none()) } else { film };
+        film.locked(!can).note(note).bar(bar).into()
+    }
+
+    const fn can_cue(self) -> bool {
+        self.together.is_mine || self.together.reel.shared
     }
 
     /// As legendas e o áudio, só para mim.
@@ -116,7 +125,15 @@ impl<'a> CinemaView<'a> {
                 super::hint::hint(slider, self.t.files.film_volume, super::hint::Side::Above);
             let label = if self.together.is_mine { s.together_end } else { s.together_leave };
             let leave = button(label, Kind::Secondary, CinemaMessage::Leave);
-            if is_quiet { vec![leave] } else { vec![slider, leave] }
+            // Só quem começou decide se os outros mexem no vídeo.
+            let shared = self.together.reel.shared;
+            let share = self.together.is_mine.then(|| {
+                let kind = if shared { Kind::Selected } else { Kind::Secondary };
+                let share = button(s.shared_reel, kind, CinemaMessage::Share(!shared));
+                super::hint::hint(share, s.shared_reel_hint, super::hint::Side::Above)
+            });
+            let slider = (!is_quiet).then_some(slider);
+            share.into_iter().chain(slider).chain([leave]).collect()
         } else if PLAYS_FILMS {
             vec![
                 button(s.together_mine, Kind::Secondary, CinemaMessage::HaveIt),
@@ -143,7 +160,7 @@ pub fn choices<'a>(
     target: Target,
 ) -> Option<(String, Vec<Item<'a>>)> {
     let s = &t.share;
-    let name = |at: usize, track: &Track| {
+    let plain = |at: usize, track: &Track| {
         let tongue = match track.language.to_lowercase().as_str() {
             "por" | "pob" | "pt" | "pt-br" => s.tongue_por,
             "eng" | "en" => s.tongue_eng,
@@ -157,6 +174,14 @@ pub fn choices<'a>(
             (tongue, title) if title.starts_with(tongue) => title.to_owned(),
             (tongue, title) => format!("{tongue}, {title}"),
         }
+    };
+    // Duas com o mesmo nome se distinguem pela ordem no arquivo.
+    let name = |all: &[Track], at: usize| {
+        let name = plain(at, &all[at]);
+        let same = |it: &usize| plain(*it, &all[*it]) == name;
+        let before = (0..at).filter(same).count();
+        let is_alone = (0..all.len()).filter(same).count() < 2;
+        if is_alone { name } else { format!("{name} {}", before + 1) }
     };
     Some(match target {
         Target::Film if state.words.is_empty() => {
@@ -177,14 +202,14 @@ pub fn choices<'a>(
                 Item::Check(s.no_words, state.word.is_none(), send(CinemaMessage::Words(None)));
             let all = state.words.iter().enumerate().map(|(at, it)| {
                 let choose = send(CinemaMessage::Words(Some(it.stream)));
-                Item::Choice(name(at, it), state.word == Some(it.stream), choose)
+                Item::Choice(name(&state.words, at), state.word == Some(it.stream), choose)
             });
             (s.words.to_owned(), std::iter::once(none).chain(all).collect())
         }
         Target::FilmVoice => {
             let all = state.sounds.iter().enumerate().map(|(at, it)| {
                 let choose = send(CinemaMessage::Voice(it.stream));
-                Item::Choice(name(at, it), state.sound == Some(it.stream), choose)
+                Item::Choice(name(&state.sounds, at), state.sound == Some(it.stream), choose)
             });
             (s.film_voice.to_owned(), all.collect())
         }

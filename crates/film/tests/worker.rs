@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use nekoyobu_film::{Answer, IS_HERE, WORD, Worker, serve, usual_words};
+use nekoyobu_film::{Answer, IS_HERE, WORD, Worker, letters, serve, usual_words};
 
 const MOST: (u32, u32) = (2560, 1440);
 
@@ -28,13 +28,15 @@ fn main() {
     for path in &files {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
         let bytes = Arc::new(std::fs::read(path).unwrap());
-        let (count, spent, photo) =
+        let (count, spent, photo, jumped) =
             watch(&bytes, true).unwrap_or_else(|why| panic!("{name}: {why}"));
         let speed = f64::from(count) / spent.as_secs_f64();
         println!("certo {name}: {count} quadros em {spent:.1?}, {speed:.0} por segundo");
         if let Some(to) = std::env::var_os("NEKO_FOTOS") {
             let (size, pixels) = photo.unwrap();
             save(&Path::new(&to).join(format!("{name}.bmp")), size, &pixels);
+            let (size, pixels) = jumped.unwrap();
+            save(&Path::new(&to).join(format!("{name}-pulo.bmp")), size, &pixels);
         }
     }
     // Estragados de todo jeito: a cópia pode desistir ou cair, e quem a chamou continua de pé.
@@ -61,8 +63,9 @@ fn main() {
 }
 
 type Photo = ((u32, u32), Vec<u8>);
+type Seen = (u32, Duration, Option<Photo>, Option<Photo>);
 
-fn watch(bytes: &Arc<Vec<u8>>, whole: bool) -> Result<(u32, Duration, Option<Photo>), String> {
+fn watch(bytes: &Arc<Vec<u8>>, whole: bool) -> Result<Seen, String> {
     let file = bytes.clone();
     let source = Box::new(move |at: u64, to: &mut [u8]| {
         let from = usize::try_from(at).ok().and_then(|at| file.get(at..)).unwrap_or_default();
@@ -70,12 +73,12 @@ fn watch(bytes: &Arc<Vec<u8>>, whole: bool) -> Result<(u32, Duration, Option<Pho
         to[..len].copy_from_slice(&from[..len]);
         Some(len)
     });
-    let arial = std::fs::read("C:\\Windows\\Fonts\\arial.ttf").unwrap_or_default();
-    let bold = std::fs::read("C:\\Windows\\Fonts\\arialbd.ttf").unwrap_or_default();
-    let fonts = [("Arial", arial.as_slice()), ("Arial Bold", bold.as_slice())];
+    // As mesmas que o programa entrega.
+    let fonts = letters();
+    let fonts: Vec<_> = fonts.iter().map(|(name, font)| (*name, font.as_slice())).collect();
     let text = |error: std::io::Error| error.to_string();
     let (worker, about) = Worker::open(bytes.len() as u64, MOST, &fonts, source).map_err(text)?;
-    worker.choose_words(usual_words(&about.words, &["por"])).map_err(text)?;
+    worker.choose_words(usual_words(&about.words, &["por"], &[])).map_err(text)?;
     let start = Instant::now();
     let (mut count, mut photo, mut last) = (0, None, Duration::ZERO);
     let most = if whole { u32::MAX } else { 40 };
@@ -100,14 +103,29 @@ fn watch(bytes: &Arc<Vec<u8>>, whole: bool) -> Result<(u32, Duration, Option<Pho
         }
     }
     let spent = start.elapsed();
+    let mut jumped = None;
     if whole {
-        // Pular para o meio e voltar ao começo.
-        for (turn, to) in [(1, about.length / 2), (2, Duration::ZERO)] {
+        // Pular para o meio, com e sem a legenda, e voltar ao começo.
+        for (turn, to) in [(1, about.length / 2), (2, about.length / 2), (3, Duration::ZERO)] {
+            if turn == 2 {
+                worker.choose_words(None).map_err(text)?;
+            }
             worker.go(turn, to).map_err(text)?;
             worker.ask_picture().map_err(text)?;
             loop {
                 match worker.next().map_err(text)? {
-                    Answer::Picture { turn: now, at, .. } if now == turn => {
+                    Answer::Picture { turn: now, at, size, pixels } if now == turn => {
+                        if turn == 1 {
+                            jumped = Some((size, pixels));
+                        } else if turn == 2 && !about.words.is_empty() {
+                            // A fala pede uma letra que não veio no vídeo.
+                            let below = pixels.len() * 4 / 5;
+                            let with = &jumped.as_ref().unwrap().1[below..];
+                            let count = with.iter().zip(&pixels[below..]).filter(|(a, b)| a != b);
+                            if count.count() < 2000 {
+                                return Err("a legenda não apareceu".into());
+                            }
+                        }
                         assert!(
                             at.abs_diff(to) < Duration::from_millis(120),
                             "{at:?} em vez de {to:?}"
@@ -122,7 +140,7 @@ fn watch(bytes: &Arc<Vec<u8>>, whole: bool) -> Result<(u32, Duration, Option<Pho
             }
         }
     }
-    Ok((count, spent, photo))
+    Ok((count, spent, photo, jumped))
 }
 
 fn save(path: &Path, (width, height): (u32, u32), pixels: &[u8]) {

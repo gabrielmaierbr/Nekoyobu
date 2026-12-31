@@ -387,6 +387,51 @@ sleep 3
 photo 10d-de-volta-ao-servidor
 "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
 "$adb" shell cat /sdcard/tela.xml | grep -q "text=\"geral\"" || { echo "não voltou ao servidor"; exit 1; }
+# Gerenciar: um canal novo, e a página de uma pessoa.
+tap "Manage server"
+sleep 2
+photo 10d2-gerenciar
+tap "Channels"
+tap "New text channel"
+tap "Name"
+"$adb" shell input text "novidades"
+tap "Save"
+sleep 3
+seen 'text="novidades"' || { echo "o canal não foi criado"; exit 1; }
+photo 10d3-canais
+tap "Back"
+tap "Roles"
+tap "New role"
+tap "Name"
+"$adb" shell input text "Guarda"
+tap "Save"
+sleep 3
+tap "Guarda"
+sleep 1
+photo 10d4-cargo
+tap "Back"
+tap "Back"
+tap "Members"
+sleep 1
+photo 10d5-membros
+tap "Bia"
+sleep 1
+photo 10d6-pessoa
+tap "Back"
+tap "Back"
+tap "Invites"
+sleep 1
+tap "Create invite"
+sleep 3
+seen 'content-desc="Copy invite"' || { echo "o convite não foi criado"; exit 1; }
+photo 10d7-convites
+tap "Back"
+tap "Megaphone"
+sleep 1
+photo 10d8-megafone
+tap "Back"
+tap "Back"
+alive "em Gerenciar"
 # Sai do servidor, e entra nele outra vez pelo endereço.
 tap "Leave server"
 photo 10e-sair-do-servidor

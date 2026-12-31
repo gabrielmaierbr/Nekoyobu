@@ -2928,7 +2928,16 @@ fn photos_of_films_that_do_not_play() {
             nekoyobu_video::Manner::default(),
         );
         let title = "Um episódio de anime qualquer - S03E10 [PT-BR Subs].mkv".to_owned();
-        let reel = Reel { by: PeerId(0), title, size, file: 1, at: 0, paused: false, turn: 1 };
+        let reel = Reel {
+            by: PeerId(0),
+            title,
+            size,
+            file: 1,
+            at: 0,
+            paused: false,
+            turn: 1,
+            shared: false,
+        };
         let together = Together { reel, since: std::time::Instant::now(), is_mine: true };
         let (showing, volume) = (Some(&showing), 0);
         let view = || super::cinema::CinemaView {
@@ -3022,6 +3031,7 @@ fn the_volume_rises_from_the_speaker() {
         on_seek: Box::new(|_| Did::Seek),
         volume: 0.5,
         on_volume: Box::new(Did::Volume),
+        has_volume: true,
     };
     let film = iced::widget::space().width(250).height(340);
     let cover = super::cover::cover(film, Did::Pressed).bar(Some(bar));
@@ -3078,6 +3088,7 @@ fn a_film_offers_its_words_and_voices() {
         track(4, "por", "Português (Brasil)"),
         track(5, "por", "Placas"),
         track(6, "und", ""),
+        track(7, "por", "Placas"),
     ];
     let sounds = [track(1, "jpn", ""), track(2, "por", "Dublado")];
     let state = nekoyobu_video::Playback {
@@ -3104,8 +3115,9 @@ fn a_film_offers_its_words_and_voices() {
         ("Nenhuma", false),
         ("Inglês", false),
         ("Português (Brasil)", true),
-        ("Português, Placas", false),
+        ("Português, Placas 1", false),
         ("Faixa 4", false),
+        ("Português, Placas 2", false),
     ];
     assert_eq!(all, wanted.map(is));
     let (_, all) = names(super::menu::Target::FilmVoice);
@@ -4837,6 +4849,7 @@ fn the_volume_is_on_the_film() {
             volume,
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             on_volume: Box::new(|it| Message::OutputVolume((it * 100.0).round() as u16)),
+            has_volume: true,
         };
         let film = iced::widget::space().width(width).height(180);
         let mut screen =
@@ -4870,7 +4883,7 @@ fn a_still_mouse_hides_what_covers_a_film() {
         let on_seek = Box::new(|_| Message::Tick);
         let on_volume = Box::new(|_| Message::Tick);
         let label = "0:12 / 1:20".into();
-        let bar = Bar { part: 0.3, label, on_seek, volume: 1.0, on_volume };
+        let bar = Bar { part: 0.3, label, on_seek, volume: 1.0, on_volume, has_volume: true };
         let film = cover(iced::widget::space().width(320).height(180), Message::Tick);
         film.title("gol do meio de campo.mp4")
             .bar(Some(bar))

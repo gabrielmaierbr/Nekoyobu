@@ -4919,6 +4919,149 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// Quem cuida de um servidor faz pelo celular o mesmo que pelo computador, e quem não cuida não vê a tela.
+    #[test]
+    fn the_phone_manages_a_server() {
+        use nekoyobu_hub::{Penalty, Power};
+        use nekoyobu_mobile::{App as Phone, Ask as Tap, Deed, Desk, Standing};
+        use nekoyobu_storage::Store;
+        nekoyobu_audio::silence();
+        let folder = std::env::temp_dir().join(format!("turma-cuida-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let (mut ana, mut leo) = (app("Ana"), app("Leo"));
+        let owner = ana.identity.as_ref().map(|it| it.key());
+        let setup = Setup::new("Toca", owner).unwrap();
+        let setup = Setup { port: 0, approval: false, home: Some(false), ..setup };
+        let server = Server::start(&folder, &setup, &[Ipv4Addr::LOCALHOST.into()]).unwrap();
+        let address = format!("127.0.0.1:{}", server.address.port());
+        for app in [&mut ana, &mut leo] {
+            app.computers.begin(app.seed.unwrap());
+            press(app, HubMessage::Address(address.clone()));
+            press(app, HubMessage::Enter);
+        }
+        until([&mut ana, &mut leo], "abrir", |ana, leo| {
+            ana.hubs.lives[0].state.members.len() == 2 && leo.hubs.lives[0].state.voices.len() == 1
+        });
+
+        let place = folder.join("celular");
+        let store = Store::at(&place);
+        store.adopt(&PublicKey([7; 32]).to_string()).unwrap();
+        let mut settings = nekoyobu_storage::Settings::default();
+        settings.interface.nickname = "Bia".into();
+        store.save(&settings).unwrap();
+        let phone = std::cell::RefCell::new(Phone::at(leo.servers[0].clone()));
+        let tap = |tap: Tap| phone.borrow_mut().answer(tap);
+        tap(Tap::Open { folder: place.to_str().unwrap().to_owned(), plays: Vec::new() });
+        tap(Tap::Enter { place: address.clone() });
+        until([&mut ana, &mut leo], "o celular entrar", |ana, _| {
+            tap(Tap::Look).hubs[0].standing == Standing::Open
+                && ana.hubs.lives[0].state.members.len() == 3
+        });
+        // Sem cuidar de nada, a tela não abre, e pedir não adianta.
+        assert!(!tap(Tap::Look).hubs[0].can_manage);
+        assert!(tap(Tap::Manage { hub: Some(0) }).desk.is_none());
+        let deed = |what: Deed| tap(Tap::Deed { hub: 0, what });
+        deed(Deed::NewChannel { name: "invasão".into(), is_text: true });
+
+        let key = |ana: &App, name: &str| {
+            let members = &ana.hubs.lives[0].state.members;
+            members.iter().find(|it| it.name == name).unwrap().key
+        };
+        let (bia, his) = (key(&ana, "Bia"), key(&ana, "Leo"));
+        press(&mut ana, HubMessage::SetRole(bia, Role::Admin));
+        until([&mut ana, &mut leo], "virar administradora", |_, _| tap(Tap::Look).desk.is_some());
+        let desk = || tap(Tap::Look).desk.unwrap();
+        let first = desk();
+        assert!(first.is_admin && first.can_people && first.can_channels && first.has_megaphone);
+        assert!(first.channels.iter().all(|it| it.name != "invasão"), "{:?}", first.channels);
+        // Está abaixo da dona, e acima dos membros.
+        let human = |desk: &Desk, name: &str| {
+            desk.members.iter().find(|it| it.name == name).unwrap().clone()
+        };
+        assert!(!human(&first, "Ana").can_rule && human(&first, "Leo").can_rule);
+        assert!(human(&first, "Bia").is_me && !human(&first, "Leo").can_raise);
+        assert_eq!(first.members[0].role, "owner");
+        let leo_key = human(&first, "Leo").key;
+
+        // Canais: criar, mudar o nome sem mexer no resto, e apagar.
+        deed(Deed::NewChannel { name: "avisos".into(), is_text: true });
+        deed(Deed::NewChannel { name: "jogos".into(), is_text: false });
+        until([&mut ana, &mut leo], "os canais", |ana, _| {
+            let state = &ana.hubs.lives[0].state;
+            state.channels.iter().any(|it| it.name == "avisos") && state.voices.len() == 2
+        });
+        until([&mut ana, &mut leo], "no celular", |_, _| desk().channels.len() >= 4);
+        let find = |name: &str| desk().channels.into_iter().find(|it| it.name == name).unwrap();
+        let (text, voice) = (find("avisos"), find("jogos"));
+        deed(Deed::RenameChannel { id: text.id, is_text: true, name: "novidades".into() });
+        deed(Deed::DropChannel { id: voice.id, is_text: false });
+        until([&mut ana, &mut leo], "mudar", |ana, _| {
+            let state = &ana.hubs.lives[0].state;
+            state.voices.len() == 1 && state.channels.iter().any(|it| it.name == "novidades")
+        });
+
+        // Um cargo, com poder, para Leo.
+        deed(Deed::NewGrade { name: "Moderador".into() });
+        until([&mut ana, &mut leo], "o cargo", |_, _| desk().grades.len() == 1);
+        let grade = desk().grades[0].clone();
+        let powers = vec![Power::Messages];
+        let name = "Guarda".to_owned();
+        deed(Deed::ChangeGrade { id: grade.id, name, color: 200, powers: powers.clone() });
+        deed(Deed::Grant { key: leo_key.clone(), grades: vec![grade.id, 999] });
+        until([&mut ana, &mut leo], "o cargo dele", |ana, _| {
+            let state = &ana.hubs.lives[0].state;
+            let him = state.members.iter().find(|it| it.key == his).unwrap();
+            him.grades == [grade.id]
+                && state.grades[0].name == "Guarda"
+                && state.grades[0].powers == powers
+        });
+
+        // Convite, regras, megafone e o nome do servidor.
+        deed(Deed::Invite { hours: Some(24), uses: Some(3), grade: Some(grade.id) });
+        until([&mut ana, &mut leo], "o convite", |_, _| desk().invites.len() == 1);
+        let pass = desk().invites[0].clone();
+        assert_eq!(pass.link, format!("{address}#{}", pass.code));
+        assert!(pass.left == Some(3) && pass.until.is_some());
+        assert_eq!(pass.grade.as_deref(), Some("Guarda"));
+        deed(Deed::DropInvite { code: pass.code });
+        deed(Deed::Rules { text: "Sem spam".into() });
+        deed(Deed::Shout { text: " Hoje tem jogo ".into(), seconds: None });
+        until([&mut ana, &mut leo], "tudo chegar", |ana, _| {
+            let state = &ana.hubs.lives[0].state;
+            state.invites.is_empty()
+                && state.order.as_ref().is_some_and(|it| it.text == "Sem spam")
+                && state.shout.as_ref().is_some_and(|it| it.text == "Hoje tem jogo")
+        });
+        assert_eq!(desk().rules.as_deref(), Some("Sem spam"));
+        deed(Deed::HushShout);
+
+        // De castigo, perdoado, banido, e de volta à porta.
+        let punish = |penalty| Deed::Punish {
+            key: leo_key.clone(),
+            penalty,
+            hours: Some(24),
+            reason: "spam".into(),
+        };
+        deed(punish(Penalty::Mute));
+        until([&mut ana, &mut leo], "de castigo", |_, _| human(&desk(), "Leo").is_punished);
+        deed(Deed::Pardon { key: leo_key.clone() });
+        until([&mut ana, &mut leo], "perdoado", |_, _| !human(&desk(), "Leo").is_punished);
+        deed(punish(Penalty::Ban));
+        until([&mut ana, &mut leo], "banido", |_, _| {
+            desk().banned.len() == 1 && desk().members.len() == 2
+        });
+        assert_eq!(desk().banned[0].key, leo_key);
+        deed(Deed::Unban { key: leo_key.clone() });
+        until([&mut ana, &mut leo], "liberado", |_, _| desk().banned.is_empty());
+
+        // Sem a administração, a tela fecha sozinha.
+        press(&mut ana, HubMessage::SetRole(bia, Role::Member));
+        until([&mut ana, &mut leo], "fechar", |_, _| tap(Tap::Look).desk.is_none());
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// Bia só tem o celular: entra no servidor de Ana com o convite, aceita as regras, manda e recebe arquivos,
     /// conversa no canal de voz, confirma a idade e sai.
     #[test]

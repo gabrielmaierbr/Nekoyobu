@@ -275,9 +275,25 @@ fn a_film_ends_for_everyone_with_who_started_it() {
         room.snapshot().transfers.into_iter().find(|it| it.id == file).map(|it| (it.state, it.done))
     };
     until("começar a chegar", || state(&rooms[1]).filter(|(_, done)| *done > 0));
-    // Qualquer um pausa e anda, mas só quem começou encerra.
+    // De início, só quem começou mexe nele.
+    let plays = |room: &Room, on: bool| room.snapshot().together.filter(|it| it.reel.paused != on);
     rooms[2].cue_reel(Duration::from_secs(5), false);
-    until("andar", || rooms[1].snapshot().together.filter(|it| !it.reel.paused));
+    rooms[2].share_reel(true);
+    thread::sleep(Duration::from_millis(400));
+    assert!(rooms.iter().all(|room| plays(room, false).is_some_and(|it| !it.reel.shared)));
+    // Deixando, os outros também, e cada um com a mesma resposta.
+    rooms[0].cue_reel(Duration::from_secs(2), false);
+    rooms[0].share_reel(true);
+    until("poder", || rooms[2].snapshot().together.filter(|it| it.reel.shared));
+    rooms[2].cue_reel(Duration::from_secs(5), true);
+    until("pausar para todos", || rooms.iter().all(|it| plays(it, false).is_some()).then_some(()));
+    assert_eq!(rooms[1].snapshot().together.unwrap().reel.at, 5000);
+    // E volta a ser só dele.
+    rooms[0].share_reel(false);
+    until("não poder", || rooms[2].snapshot().together.filter(|it| !it.reel.shared));
+    rooms[2].cue_reel(Duration::from_secs(9), false);
+    thread::sleep(Duration::from_millis(400));
+    assert!(rooms.iter().all(|room| plays(room, false).is_some()));
     rooms[2].end_reel();
     thread::sleep(Duration::from_millis(300));
     assert!(rooms.iter().all(|room| room.snapshot().together.is_some()));

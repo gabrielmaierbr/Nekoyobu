@@ -411,6 +411,11 @@ impl Room {
         self.command(Command::Reel(Cue::At { at, paused }));
     }
 
+    /// Deixa os outros pausarem e pularem também, ou não. Só vale de quem começou.
+    pub fn share_reel(&self, on: bool) {
+        self.command(Command::Reel(Cue::Share(on)));
+    }
+
     /// Acaba para todos. Só vale de quem começou.
     pub fn end_reel(&self) {
         self.command(Command::Reel(Cue::End));

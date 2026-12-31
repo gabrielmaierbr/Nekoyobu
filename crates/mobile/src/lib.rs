@@ -37,11 +37,11 @@ use chat::{Chat, Scene};
 use circle::Circle;
 pub use circle::{Calling, Line, Ring, Shown as FriendShown, Standing as Bond};
 pub use files::{File, Outgoing, Sending};
-use hubs::{Change, Hubs};
 pub use hubs::{
-    Group, Here, Jingle, Kind, Message, Player, Quote, Room, Shown as HubShown, Standing,
-    Talk as HubTalk, Talker,
+    Badge, Complaint, Deed, Desk, Group, Here, Human, Jingle, Kind, Message, Pass, Path, Player,
+    Quote, Room, Shown as HubShown, Spot, Standing, Talk as HubTalk, Talker,
 };
+use hubs::{Change, Hubs};
 use nekoyobu_hub::Sign;
 pub use paint::Window;
 use pictures::Pictures;
@@ -67,6 +67,15 @@ pub enum Ask {
     Taste {
         height: Option<u32>,
         fps: Option<u32>,
+    },
+    /// A tela de Gerenciar deste servidor abriu. Sem `hub`, fechou.
+    Manage {
+        hub: Option<usize>,
+    },
+    /// Faz algo por ela.
+    Deed {
+        hub: usize,
+        what: Deed,
     },
     /// Dispensei este aviso do megafone.
     Heard {
@@ -293,6 +302,8 @@ pub struct Shown {
     /// A conta está vindo do computador.
     pub is_bringing: bool,
     pub hubs: Vec<HubShown>,
+    /// A tela de Gerenciar, enquanto está aberta e me cabe.
+    pub desk: Option<Desk>,
     /// O canal de texto aberto.
     pub talk: Option<HubTalk>,
     pub friends: Vec<FriendShown>,
@@ -615,6 +626,12 @@ impl App {
             }
             Ask::PlaySound { id } => self.hubs.play(id),
             Ask::Taste { height, fps } => self.taste = Taste { height, fps },
+            Ask::Manage { hub } => {
+                if let Some(account) = &self.account {
+                    self.hubs.manage(account, hub);
+                }
+            }
+            Ask::Deed { hub, what } => self.hubs.deed(hub, what),
             Ask::Heard { hub, id } => {
                 if let Some(account) = &mut self.account {
                     self.hubs.heard(account, hub, id);
@@ -984,6 +1001,7 @@ impl App {
                 self.hubs.elsewhere(it.key()).or_else(|| self.circle.elsewhere.clone())
             }),
             talk: account.and_then(|it| self.hubs.talk(it, &self.pictures)),
+            desk: account.and_then(|it| self.hubs.desk(it, &self.pictures)),
             friends: account
                 .map(|it| self.circle.shown(it, &self.hubs, &self.pictures))
                 .unwrap_or_default(),
@@ -1371,7 +1389,7 @@ mod tests {
         let shown = call(r#"{"do":"join","invite":"x","name":"Lia"}"#);
         assert_eq!(
             shown,
-            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"hubs":[],"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[],"elsewhere":null,"rooms":[],"entered":null,"here":null,"calling":null,"chat":null,"tune":null,"blocked":[],"camera":null}"#
+            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"hubs":[],"desk":null,"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[],"elsewhere":null,"rooms":[],"entered":null,"here":null,"calling":null,"chat":null,"tune":null,"blocked":[],"camera":null}"#
         );
         assert_eq!(call(r#"{"do":"algo novo"}"#), shown);
     }

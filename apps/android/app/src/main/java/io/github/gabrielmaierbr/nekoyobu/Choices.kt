@@ -117,7 +117,7 @@ fun Choices(
     }
 }
 
-private fun copy(context: Context, text: String) {
+fun copy(context: Context, text: String) {
     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Nekoyobu", text))
     // Do 13 em diante, o próprio Android mostra que copiou.
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()

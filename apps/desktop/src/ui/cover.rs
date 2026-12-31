@@ -52,6 +52,8 @@ pub struct Bar<'a, Message> {
     /// De 0 a 1.
     pub volume: f32,
     pub on_volume: Box<dyn Fn(f32) -> Message + 'a>,
+    /// Falso onde há outra barra de volume por perto.
+    pub has_volume: bool,
 }
 
 pub struct Cover<'a, Message> {
@@ -66,6 +68,8 @@ pub struct Cover<'a, Message> {
     note: Option<&'a str>,
     /// Em cima, à esquerda.
     title: Option<&'a str>,
+    /// Quem manda é outra pessoa: clicar no vídeo e na barra não faz nada.
+    is_locked: bool,
 }
 
 /// Clicar fora dos botões, ou no do meio, manda `on_press`.
@@ -74,7 +78,7 @@ pub fn cover<'a, Message>(
     on_press: Message,
 ) -> Cover<'a, Message> {
     let (corner, middle, bar, note, title) = (Vec::new(), None, None, None, None);
-    Cover { content: content.into(), on_press, corner, middle, bar, note, title }
+    Cover { content: content.into(), on_press, corner, middle, bar, note, title, is_locked: false }
 }
 
 impl<'a, Message> Cover<'a, Message> {
@@ -99,6 +103,16 @@ impl<'a, Message> Cover<'a, Message> {
         self
     }
 
+    pub const fn locked(mut self, on: bool) -> Self {
+        self.is_locked = on;
+        self
+    }
+
+    /// A faixa tem o volume.
+    fn is_loud(&self) -> bool {
+        self.bar.as_ref().is_some_and(|bar| bar.has_volume)
+    }
+
     pub const fn title(mut self, title: &'a str) -> Self {
         self.title = Some(title);
         self
@@ -111,7 +125,7 @@ impl<'a, Message> Cover<'a, Message> {
 
     fn spot(&self, bounds: Rectangle, at: Point, is_open: bool) -> Option<Spot> {
         // Aberta, ela vale mais que o que está embaixo, e o caminho até ela também é dela.
-        if let Some(tall) = rise(bounds).filter(|_| is_open && self.bar.is_some())
+        if let Some(tall) = rise(bounds).filter(|_| is_open && self.is_loud())
             && (Rectangle { height: tall.height + 6.0, ..tall }).contains(at)
         {
             return Some(Spot::Loud);
@@ -119,7 +133,7 @@ impl<'a, Message> Cover<'a, Message> {
         let corner = (0..self.corner.len()).find(|index| corner(bounds, *index).contains(at));
         let on_bar = (self.bar.is_some() && strip(bounds).contains(at)).then(|| {
             let is_in = |it: Rectangle| at.x >= it.x - 5.0 && at.x <= it.x + it.width + 5.0;
-            match loud(bounds) {
+            match loud(bounds).filter(|_| self.is_loud()) {
                 Some((speaker, _)) if is_in(speaker) => Spot::Speaker,
                 Some((_, Some(line))) if is_in(line) => Spot::Loud,
                 _ => Spot::Bar,
@@ -236,10 +250,10 @@ fn rise(bounds: Rectangle) -> Option<Rectangle> {
 
 /// A linha, dentro da faixa, com o tempo ao lado quando ele cabe.
 #[allow(clippy::cast_precision_loss)]
-fn track(bounds: Rectangle, letters: usize) -> Rectangle {
+fn track(bounds: Rectangle, letters: usize, is_loud: bool) -> Rectangle {
     let strip = strip(bounds);
     let label = if bounds.width >= ROOMY { letters as f32 * 6.2 + 10.0 } else { 0.0 };
-    let label = label + after(bounds);
+    let label = label + if is_loud { after(bounds) } else { 0.0 };
     Rectangle {
         x: strip.x + 10.0,
         y: strip.center_y() - TRACK / 2.0,
@@ -350,7 +364,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Cover<'_, Message> {
             shell.request_redraw();
         }
         let letters = self.bar.as_ref().map_or(0, |bar| bar.label.len());
-        let track = track(bounds, letters);
+        let track = track(bounds, letters, self.is_loud());
         let part = |at: Point| ((at.x - track.x) / track.width).clamp(0.0, 1.0);
         let tuned = |at: Point| {
             if let Some(tall) = rise(bounds) {
@@ -368,6 +382,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Cover<'_, Message> {
                 let Some(at) = at else { return };
                 match self.spot(bounds, at, state.is_open) {
                     Some(Spot::Corner(index)) => shell.publish(self.corner[index].1.clone()),
+                    Some(Spot::Bar | Spot::Middle) | None if self.is_locked => {}
                     Some(Spot::Bar) => state.drag = Some(part(at)),
                     Some(Spot::Speaker) => {
                         if let Some(bar) = &self.bar {
@@ -459,7 +474,9 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Cover<'_, Message> {
                 if let Some(bar) = &self.bar {
                     let part = state.drag.unwrap_or(bar.part);
                     line(renderer, theme, bounds, bar, (part, shown));
-                    sound(renderer, bounds, bar.volume, (shown, state.lit(Spot::Speaker)));
+                    if bar.has_volume {
+                        sound(renderer, bounds, bar.volume, (shown, state.lit(Spot::Speaker)));
+                    }
                 }
             }
             if let Some(note) = self.note {
@@ -472,7 +489,9 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Cover<'_, Message> {
                 let lit = if always { 0.5 + lit / 2.0 } else { lit };
                 face(renderer, middle(bounds), icon, (shown, lit));
             }
-            if let (Some(bar), Some(tall)) = (&self.bar, rise(bounds)) {
+            if let (Some(bar), Some(tall)) = (&self.bar, rise(bounds))
+                && bar.has_volume
+            {
                 let lit = state.lit(Spot::Speaker) + state.lit(Spot::Loud);
                 let lit = if state.is_tuning { 1.0 } else { lit.min(1.0) };
                 tower(renderer, tall, bar.volume, shown * lit);
@@ -522,7 +541,7 @@ fn line<Message>(
     bar: &Bar<'_, Message>,
     (part, shown): (f32, f32),
 ) {
-    let (strip, track) = (strip(bounds), track(bounds, bar.label.len()));
+    let (strip, track) = (strip(bounds), track(bounds, bar.label.len(), bar.has_volume));
     let rounded = border::rounded(border::Radius::default().bottom(theme::SMALL_RADIUS));
     let quad = |bounds, border| renderer::Quad { bounds, border, ..renderer::Quad::default() };
     renderer.fill_quad(quad(strip, rounded), FACE.scale_alpha(shown * OPACITY));
@@ -536,7 +555,8 @@ fn line<Message>(
     let knob = Rectangle::new(at, Size::new(knob, knob));
     renderer.fill_quad(quad(knob, border::rounded(3.0)), accent.scale_alpha(shown));
     if bounds.width >= ROOMY {
-        let at = Point::new(strip.x + strip.width - 10.0 - after(bounds), strip.center_y());
+        let after = if bar.has_volume { after(bounds) } else { 0.0 };
+        let at = Point::new(strip.x + strip.width - 10.0 - after, strip.center_y());
         write(renderer, &bar.label, LETTER, at, (text::Alignment::Right, shown), strip);
     }
 }

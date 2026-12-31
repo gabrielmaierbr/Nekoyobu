@@ -674,6 +674,8 @@ pub struct ShareTexts {
     pub together_mine: &'static str,
     pub together_leave: &'static str,
     pub together_end: &'static str,
+    pub shared_reel: &'static str,
+    pub shared_reel_hint: &'static str,
     pub other_film: &'static str,
     pub clip_short: &'static str,
     pub clip_saving: &'static str,

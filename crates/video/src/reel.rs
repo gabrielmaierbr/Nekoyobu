@@ -12,8 +12,6 @@ use crate::playback::Film;
 
 /// Pedidos feitos antes da hora. Cada quadro em 1440p ocupa 15 MB.
 const AHEAD: usize = 3;
-/// As letras de quando o vídeo não traz as dele.
-const FONTS: [&str; 4] = ["arial.ttf", "arialbd.ttf", "ariali.ttf", "arialbi.ttf"];
 
 /// O que veio, já pronto para mostrar ou tocar.
 pub enum Piece {
@@ -38,12 +36,7 @@ pub struct Reel {
 impl Reel {
     pub fn open(film: &Film, gate: Arc<Gate>, most: (u32, u32)) -> Result<(Self, About)> {
         let arriving = Arriving::new(film.file.try_clone()?, film.size, gate);
-        let folder = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        let folder = std::path::Path::new(&folder).join("Fonts");
-        let fonts: Vec<_> = FONTS
-            .iter()
-            .filter_map(|name| Some((*name, std::fs::read(folder.join(name)).ok()?)))
-            .collect();
+        let fonts = nekoyobu_film::letters();
         let fonts: Vec<_> = fonts.iter().map(|(name, font)| (*name, font.as_slice())).collect();
         let source = Box::new(move |at, target: &mut [u8]| arriving.read_at(at, target));
         let (worker, about) = Worker::open(film.size, most, &fonts, source)?;

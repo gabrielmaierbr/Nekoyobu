@@ -100,6 +100,9 @@ pub struct Reel {
     pub paused: bool,
     /// Cresce a cada mudança.
     pub turn: u32,
+    /// Os outros também pausam e pulam. Desde a 0.36.1: antes, todos podiam.
+    #[serde(default)]
+    pub shared: bool,
 }
 
 /// Quem pode desenhar na tela de quem envia.

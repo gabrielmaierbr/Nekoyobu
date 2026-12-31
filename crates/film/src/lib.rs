@@ -376,13 +376,32 @@ pub fn serve() {
     let _ = inside::serve();
 }
 
-/// Qual legenda aparece sem ninguém escolher: na língua da pessoa, inteira, ou a que o arquivo marcou.
-pub fn usual_words(tracks: &[Track], wanted: &[&str]) -> Option<i32> {
+/// O nome da letra reserva, como a libass a procura: não é o do arquivo.
+const FAMILY: &str = "Arial";
+
+/// As letras das legendas que pedem uma que não veio no vídeo.
+pub fn letters() -> Vec<(&'static str, Vec<u8>)> {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    let folder = std::path::Path::new(&root).join("Fonts");
+    let files = ["arial.ttf", "arialbd.ttf", "ariali.ttf", "arialbi.ttf"];
+    files.iter().filter_map(|name| Some((FAMILY, std::fs::read(folder.join(name)).ok()?))).collect()
+}
+
+/// Qual legenda aparece sem ninguém escolher: a da língua da pessoa, com as falas todas e, se o arquivo
+/// diz, do país dela. Sem nenhuma, a que ele marcou. `near` são pedaços do título, em minúsculas.
+pub fn usual_words(tracks: &[Track], wanted: &[&str], near: &[&str]) -> Option<i32> {
+    /// Só placas e músicas, sem as falas. Nem todo arquivo as marca como tal.
+    const PARTS: [&str; 9] =
+        ["sign", "song", "forced", "placa", "música", "musica", "karaok", "forçad", "letreiro"];
+    let title = |it: &Track| it.title.to_lowercase();
     let speaks = |it: &&Track| wanted.iter().any(|one| it.language.eq_ignore_ascii_case(one));
-    let whole = tracks.iter().filter(speaks).find(|it| !it.is_forced);
-    let any = || tracks.iter().find(speaks);
+    let is_part = |it: &Track| it.is_forced || PARTS.iter().any(|part| title(it).contains(part));
+    let is_near = |it: &Track| near.iter().any(|part| title(it).contains(part));
+    let mine = tracks.iter().filter(speaks);
+    // `min_by_key` fica com o primeiro entre iguais.
+    let best = mine.min_by_key(|it| (is_part(it), !is_near(it)));
     let marked = || tracks.iter().find(|it| it.is_default);
-    whole.or_else(any).or_else(marked).or_else(|| tracks.first()).map(|it| it.stream)
+    best.or_else(marked).or_else(|| tracks.first()).map(|it| it.stream)
 }
 
 #[cfg(test)]
@@ -400,10 +419,23 @@ mod tests {
             track(3, "por", false, true),
             track(4, "POR", false, false),
         ];
-        assert_eq!(usual_words(&all, &["por", "pob", "pt"]), Some(4));
-        assert_eq!(usual_words(&all[..2], &["por"]), Some(3));
-        assert_eq!(usual_words(&all, &["spa"]), Some(2));
-        assert_eq!(usual_words(&[], &["por"]), None);
+        assert_eq!(usual_words(&all, &["por", "pob", "pt"], &[]), Some(4));
+        assert_eq!(usual_words(&all[..2], &["por"], &[]), Some(3));
+        assert_eq!(usual_words(&all, &["spa"], &[]), Some(2));
+        assert_eq!(usual_words(&[], &["por"], &[]), None);
+        // Três em português: só as placas, a de Portugal e a do Brasil.
+        let named = |stream, title: &str| Track {
+            title: title.into(),
+            ..track(stream, "por", false, false)
+        };
+        let all = [
+            named(2, "Signs & Songs"),
+            named(3, "Português"),
+            named(4, "Português (Brasil)"),
+            named(5, "Português (Brasil) Placas"),
+        ];
+        assert_eq!(usual_words(&all, &["por"], &["bras", "braz"]), Some(4));
+        assert_eq!(usual_words(&all[..2], &["por"], &["bras"]), Some(3));
     }
 
     /// Ela pode ter sido tomada por um vídeo de má-fé: nada do que diz é aceito sem conferir.

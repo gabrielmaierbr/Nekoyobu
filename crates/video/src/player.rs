@@ -324,7 +324,7 @@ impl Showing {
         };
         let (has_sound, length) = if let Some(about) = about {
             showing.size = about.size;
-            let word = nekoyobu_film::usual_words(&about.words, manner.languages);
+            let word = nekoyobu_film::usual_words(&about.words, manner.languages, manner.near);
             if let Source::Ours(reel) = &showing.source {
                 reel.choose_words(word)?;
             }

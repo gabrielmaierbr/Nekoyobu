@@ -1,5 +1,7 @@
 //! Os servidores da conta no celular: a ligação com cada um, os canais, e a voz de um deles.
 
+mod manage;
+
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -29,6 +31,8 @@ use crate::alerts::{About as Matter, Alert, is_hushed, is_quiet};
 use crate::files::{File, Outgoing, Sending, is_picture};
 use crate::pictures::{Pictures, Source};
 use crate::sound::Now;
+
+pub use manage::{Badge, Complaint, Deed, Desk, Human, Pass, Spot, Way as Path};
 
 /// Ligar e desligar o microfone várias vezes seguidas não vira uma mensagem a cada vez.
 const TELL_EVERY: Duration = Duration::from_millis(700);
@@ -206,6 +210,8 @@ pub struct Shown {
     pub shout: Option<Shouted>,
     /// Quem o criou não sai dele.
     pub is_mine: bool,
+    /// Cuido de algo nele.
+    pub can_manage: bool,
     /// O último pedido não deu certo.
     pub trouble: Option<Trouble>,
 }
@@ -768,6 +774,8 @@ pub struct Hubs {
     /// O servidor que está na tela, e o canal de texto aberto nele.
     page: Option<String>,
     text: Option<i64>,
+    /// O servidor cuja tela de Gerenciar está aberta.
+    desk: Option<String>,
     /// Recados fechados de amigos que os servidores trouxeram.
     whispers: Vec<(PublicKey, Vec<u8>)>,
     reached: Option<(HashSet<PublicKey>, bool)>,
@@ -998,6 +1006,7 @@ impl Hubs {
                     by: it.by.name.clone(),
                 }),
                 is_mine: hub.state.role == Role::Owner,
+                can_manage: hub.can_manage(me),
                 name: saved.name.clone(),
                 standing: hub.standing(),
                 online: hub.state.online(),

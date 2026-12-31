@@ -24,6 +24,8 @@ pub enum Cue {
         at: u64,
         paused: bool,
     },
+    /// Os outros também mexem nele, ou só eu.
+    Share(bool),
     End,
 }
 
@@ -56,10 +58,15 @@ impl Node {
         let me = self.me.id;
         let reel = match (cue, self.reel.as_ref().map(|it| &it.reel)) {
             (Cue::Start { title, size, file }, None) => {
-                Reel { by: me, title, size, file, at: 0, paused: true, turn: 0 }
+                Reel { by: me, title, size, file, at: 0, paused: true, turn: 0, shared: false }
             }
-            (Cue::At { at, paused }, Some(reel)) => {
+            (Cue::At { at, paused }, Some(reel)) if reel.by == me || reel.shared => {
                 Reel { at: at.min(LONGEST), paused, turn: reel.turn + 1, ..reel.clone() }
+            }
+            (Cue::Share(shared), Some(reel)) if reel.by == me => {
+                // O ponto vai junto: quem ouve isto recomeça a contar daqui.
+                let now = self.reel.as_ref().map(Rolling::moved).unwrap_or(reel.clone());
+                Reel { shared, turn: reel.turn + 1, ..now }
             }
             (Cue::End, Some(reel)) if reel.by == me => {
                 let file = reel.file;
@@ -92,6 +99,12 @@ impl Node {
             }
             return;
         };
+        // Só quem começou muda, a não ser que tenha deixado os outros. E só ele deixa.
+        if now.is_some_and(|(now, _)| {
+            from != now.by && (!now.shared || reel.shared != now.shared || reel.title != now.title)
+        }) {
+            return;
+        }
         let is_it = |now: &Reel| (now.by, now.file) == (reel.by, reel.file);
         let is_news = match now {
             // Dois mexendo ao mesmo tempo: vale o de número menor, para todos ficarem iguais.

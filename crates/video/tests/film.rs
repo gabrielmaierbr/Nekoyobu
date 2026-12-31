@@ -105,7 +105,7 @@ mod ours {
         let size = path.metadata().unwrap().len();
         let film = Film::open(path, size).unwrap();
         let ear = Arc::new(Mutex::new(Ear::default()));
-        let manner = Manner { with_words: true, languages: &["por", "pt"] };
+        let manner = Manner { with_words: true, languages: &["por", "pt"], near: &["bras"] };
         let player = Player::open(film, Box::new(Heard(ear.clone())), manner);
         let opened = until(&player, "abrir", |now| now.size.is_some())?;
         until(&player, "andar", |now| now.position > Duration::from_millis(900))?;
