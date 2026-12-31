@@ -2958,7 +2958,8 @@ fn photos_of_films_that_do_not_play() {
 fn nothing_covers_the_window_buttons() {
     use iced::advanced::{Layout, layout::Limits, widget::Tree};
     let t = Language::PortugueseBrazil.texts();
-    let first = super::frame::below(16.0);
+    // Sem a moldura do programa, como no Linux, vale só a margem de cada um. A menor é a do cartão.
+    let first = super::frame::below(8.0);
     let mut renderer =
         iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(fonts::REGULAR, 16.0.into()));
     drop(simulate(iced::widget::space().into(), USUAL));
