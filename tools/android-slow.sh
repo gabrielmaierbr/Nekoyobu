@@ -40,7 +40,6 @@ sleep 8
 tap "I read and accept"
 photo inicio
 # Uma conta, para haver o que manter ligado.
-tap "You"
 tap "Create a profile"
 tap "Your name"
 "$adb" shell input text "Nina"
@@ -65,6 +64,8 @@ sleep 80
 third=$(spent)
 sleep 40
 last=$(spent)
+"$adb" shell dumpsys power | sed -n '/Wake Locks:/,/^$/p' | grep "nekoyobu:" && { echo "o processador continua preso"; exit 1; }
+"$adb" shell dumpsys alarm | grep -m1 "$id" || { echo "sem despertador"; exit 1; }
 echo "fora da tela: $((last - third)) centésimos em 40 segundos"
 "$adb" shell pidof $id > /dev/null || { echo "caiu"; "$adb" logcat -d -b crash | tail -40; exit 1; }
 "$adb" logcat -d | grep "ANR in $id" && { echo "travou"; exit 1; }

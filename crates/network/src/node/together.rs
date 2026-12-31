@@ -39,11 +39,13 @@ pub struct Rolling {
     pub reel: Reel,
     pub since: Instant,
     from: PeerId,
+    /// Alguém mexeu porque já podia, e o aviso de que pode ainda não me chegou: vem por outra ligação.
+    early: Option<(PeerId, Reel)>,
 }
 
 impl Rolling {
     fn new(reel: Reel, from: PeerId) -> Self {
-        Self { reel, since: Instant::now(), from }
+        Self { reel, since: Instant::now(), from, early: None }
     }
 
     /// Onde ele está agora.
@@ -92,33 +94,7 @@ impl Node {
     }
 
     pub(super) fn hear_reel(&mut self, from: PeerId, reel: Option<Reel>) {
-        let now = self.reel.as_ref().map(|it| (&it.reel, it.from));
-        let Some(reel) = reel else {
-            if now.is_some_and(|(now, _)| now.by == from) {
-                self.reel = None;
-            }
-            return;
-        };
-        // Só quem começou muda, a não ser que tenha deixado os outros. E só ele deixa.
-        if now.is_some_and(|(now, _)| {
-            from != now.by && (!now.shared || reel.shared != now.shared || reel.title != now.title)
-        }) {
-            return;
-        }
-        let is_it = |now: &Reel| (now.by, now.file) == (reel.by, reel.file);
-        let is_news = match now {
-            // Dois mexendo ao mesmo tempo: vale o de número menor, para todos ficarem iguais.
-            Some((now, last)) if is_it(now) => {
-                reel.turn > now.turn || (reel.turn == now.turn && from < last)
-            }
-            Some((now, _)) => now.by == from && reel.by == from,
-            None => reel.by == from,
-        };
-        if is_news {
-            let title = clean_text(&reel.title).chars().take(200).collect();
-            let at = reel.at.min(LONGEST);
-            self.reel = Some(Rolling::new(Reel { title, at, ..reel }, from));
-        }
+        hear(&mut self.reel, from, reel);
     }
 
     /// Sem quem o começou, ele acaba.
@@ -127,5 +103,88 @@ impl Node {
         if self.reel.as_ref().is_some_and(|it| !is_here(it.reel.by)) {
             self.reel = None;
         }
+    }
+}
+
+/// O que alguém contou do vídeo, se vier de quem pode.
+fn hear(rolling: &mut Option<Rolling>, from: PeerId, reel: Option<Reel>) {
+    let now = rolling.as_ref().map(|it| (&it.reel, it.from));
+    let Some(reel) = reel else {
+        if now.is_some_and(|(now, _)| now.by == from) {
+            *rolling = None;
+        }
+        return;
+    };
+    // Só quem começou muda, a não ser que tenha deixado os outros. E só ele deixa.
+    if now.is_some_and(|(now, _)| {
+        from != now.by && (!now.shared || reel.shared != now.shared || reel.title != now.title)
+    }) {
+        if let Some(now) = rolling
+            && (now.reel.by, now.reel.file) == (reel.by, reel.file)
+            && !now.reel.shared
+            && reel.shared
+            && reel.turn > now.reel.turn + 1
+        {
+            now.early = Some((from, reel));
+        }
+        return;
+    }
+    let is_it = |now: &Reel| (now.by, now.file) == (reel.by, reel.file);
+    let is_news = match now {
+        // Dois mexendo ao mesmo tempo: vale o de número menor, para todos ficarem iguais.
+        Some((now, last)) if is_it(now) => {
+            reel.turn > now.turn || (reel.turn == now.turn && from < last)
+        }
+        Some((now, _)) => now.by == from && reel.by == from,
+        None => reel.by == from,
+    };
+    if is_news {
+        let title = clean_text(&reel.title).chars().take(200).collect();
+        let at = reel.at.min(LONGEST);
+        let early = rolling.take().and_then(|it| it.early);
+        let new = Rolling::new(Reel { title, at, ..reel }, from);
+        let is_shared = new.reel.shared;
+        *rolling = Some(new);
+        match early {
+            Some((who, reel)) if is_shared => hear(rolling, who, Some(reel)),
+            early => _ = rolling.as_mut().map(|it| it.early = early),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pause_that_comes_before_the_permission_still_counts() {
+        let (leo, bia, lia) = (PeerId(1), PeerId(2), PeerId(3));
+        let start = Reel {
+            by: leo,
+            title: "x".into(),
+            size: 9,
+            file: 7,
+            at: 0,
+            paused: false,
+            turn: 1,
+            shared: false,
+        };
+        let open = Reel { shared: true, turn: 2, ..start.clone() };
+        let pause = Reel { at: 5000, paused: true, turn: 3, ..open.clone() };
+        let mut seen = None;
+        hear(&mut seen, leo, Some(start.clone()));
+        // As duas vêm por ligações diferentes, e a de Bia ganhou.
+        hear(&mut seen, bia, Some(pause.clone()));
+        assert!(!seen.as_ref().unwrap().reel.paused, "ainda não se sabe que ela pode");
+        hear(&mut seen, leo, Some(open));
+        let now = &seen.as_ref().unwrap().reel;
+        assert!(now.paused && now.at == 5000 && now.shared);
+        // Sem Leo deixar, nada muda.
+        let mut seen = None;
+        hear(&mut seen, leo, Some(start.clone()));
+        hear(&mut seen, lia, Some(pause));
+        hear(&mut seen, leo, Some(Reel { at: 3000, turn: 4, ..start }));
+        let now = &seen.as_ref().unwrap().reel;
+        assert!(!now.paused && now.at == 3000);
     }
 }

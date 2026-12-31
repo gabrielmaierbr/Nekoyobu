@@ -21,15 +21,24 @@ photo() { "$adb" exec-out screencap -p > "fotos/$1.png"; }
 alive() {
     "$adb" shell pidof $id > /dev/null || { echo "caiu: $1"; "$adb" logcat -d -b crash | tail -60; exit 1; }
 }
+# O Android às vezes mata quem lê a tela: tenta de novo.
+look() {
+    for _ in 1 2 3 4; do
+        "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null 2>&1 && return
+        sleep 2
+    done
+    echo "não consegui ler a tela"
+    exit 1
+}
 # Onde está o centro do que tem este texto, ou este nome para o leitor de tela.
 tap() {
-    "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
+    look
     # O simulado, sobrecarregado, trava a barra dele e cobre o app com esta pergunta.
     if [ "$1" != Wait ] && "$adb" shell cat /sdcard/tela.xml | grep -q "System UI isn.t responding"; then
         echo "o simulado travou a barra: espero"
         (tap Wait)
         sleep 8
-        "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
+        look
     fi
     place=$("$adb" shell cat /sdcard/tela.xml | tr '>' '\n' | grep -E "(text|content-desc)=\"$1\"" |
         if [ "${2:-last}" = first ]; then head -1; else tail -1; fi |
@@ -43,7 +52,7 @@ tap() {
 # lista, e o dedo cai em outra.
 hold() {
     for _ in 1 2 3 4 5; do
-        "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
+        look
         place=$("$adb" shell cat /sdcard/tela.xml | tr '>' '\n' | grep -E "(text|content-desc)=\"$1\"" | tail -1 |
             sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/')
         if [ -n "$place" ]; then
@@ -60,7 +69,7 @@ hold() {
     photo nao-achei
     exit 1
 }
-seen() { "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null; "$adb" shell cat /sdcard/tela.xml | grep -q "$1"; }
+seen() { look; "$adb" shell cat /sdcard/tela.xml | grep -q "$1"; }
 # Só com o teclado aberto: sem ele, Voltar sairia da tela.
 fold() {
     "$adb" shell dumpsys input_method | grep -q "mInputShown=true" && "$adb" shell input keyevent KEYCODE_BACK
@@ -242,7 +251,7 @@ tap "Toca"
 sleep 1
 photo 10b-canais
 # A mesma conta está lá pelo "computador".
-"$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
+look
 "$adb" shell cat /sdcard/tela.xml | grep -q "On another device" || { echo "não me vi no canal"; cat casa.txt perfil.txt; exit 1; }
 tap "geral"
 sleep 2
@@ -250,8 +259,12 @@ photo 10b2-conversa
 # O megafone, na conversa.
 seen "Reinicio hoje" || { echo "o aviso não apareceu"; photo nao-achei; exit 1; }
 # A imagem de Bia abre inteira e vai para a galeria. De lá, volta como um arquivo meu.
-tap "faixa.jpg"
-sleep 3
+# Um recado que chega no meio move a lista, e o dedo cai em outra coisa.
+for _ in 1 2 3 4; do
+    tap "faixa.jpg"
+    sleep 3
+    seen 'content-desc="Save"' && break
+done
 photo 10b2c-imagem
 tap "Save"
 sleep 3
@@ -286,7 +299,7 @@ tap "Send"
 "$adb" shell input keyevent KEYCODE_BACK
 sleep 2
 photo 10b3-escrita
-"$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
+look
 "$adb" shell cat /sdcard/tela.xml | grep -q "do-celular" || { echo "a mensagem não apareceu"; exit 1; }
 # Responde, muda e apaga.
 hold "do-celular" "Edit"
@@ -391,7 +404,7 @@ tap "voz"
 tap "Leave"
 sleep 3
 photo 10d-de-volta-ao-servidor
-"$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
+look
 "$adb" shell cat /sdcard/tela.xml | grep -q "text=\"geral\"" || { echo "não voltou ao servidor"; exit 1; }
 # Gerenciar: um canal novo, e a página de uma pessoa.
 tap "Manage server"
@@ -526,7 +539,7 @@ tap "I use it on my computer"
 sleep 1
 # Uma conta que nasce aqui, com o código de recuperação.
 code_here() {
-    "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
+    look
     "$adb" shell cat /sdcard/tela.xml | grep -oE 'text="[0-9A-Z]{4}(-[0-9A-Z]{4}){3}"' | head -1 | sed -E 's/text="(.*)"/\1/'
 }
 tap "Create a profile"
