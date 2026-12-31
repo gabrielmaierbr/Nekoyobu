@@ -50,4 +50,17 @@ pub struct Playback {
     pub waiting: bool,
     /// Por que não toca.
     pub trouble: Option<String>,
+    /// O que falta para tocar, quando se sabe.
+    pub lack: Option<Lack>,
+    /// Há som no arquivo, em um formato que não se abre aqui: só a imagem toca.
+    pub is_silent: bool,
+}
+
+/// O que há no arquivo que este Windows não abre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lack {
+    /// Falta a extensão da Microsoft.
+    Hevc,
+    /// H.264 com dez bits por cor. O Windows não abre de jeito nenhum.
+    TenBits,
 }

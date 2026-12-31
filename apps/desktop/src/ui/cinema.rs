@@ -7,6 +7,7 @@ use nekoyobu_network::Together;
 use nekoyobu_video::PLAYS_FILMS;
 
 use super::cover::{Bar, cover};
+use super::files::{get_hevc, why_not};
 use super::fonts;
 use super::icons::{self, Icon};
 use super::screen::View;
@@ -54,7 +55,7 @@ impl<'a> CinemaView<'a> {
         let is_loading = open.is_none_or(|state| state.waiting && !state.paused);
         let has_trouble = state.as_ref().is_some_and(|state| state.trouble.is_some());
         let note = match (has_trouble, is_loading) {
-            (true, _) => Some(self.t.files.no_film),
+            (true, _) => Some(why_not(self.t, state.as_ref().and_then(|state| state.lack))),
             (_, true) => Some(self.t.files.loading),
             _ => None,
         };
@@ -86,6 +87,18 @@ impl<'a> CinemaView<'a> {
         let by = if self.together.is_mine { s.together } else { self.by };
         let below =
             if self.together.is_mine { by.to_owned() } else { (s.together_by)(&shorten(by, 20)) };
+        let state = self.showing.map(Showing::state);
+        // Só eu fico sem o som: o arquivo de cada um pode ser outro.
+        let below = match &state {
+            Some(state) if state.is_silent && state.trouble.is_none() => {
+                self.t.files.no_sound.into()
+            }
+            _ => below,
+        };
+        // Sem nada para ouvir, o volume dá lugar ao que resolve.
+        let is_quiet =
+            state.as_ref().is_some_and(|state| state.trouble.is_some() || state.is_silent);
+        let lack = state.and_then(|state| state.lack);
         let words = column![title, caption(below).wrapping(text::Wrapping::None)].spacing(1);
         let button =
             |label, kind, message| small(label, kind, theme::MEDIUM).on_press(send(message)).into();
@@ -97,7 +110,8 @@ impl<'a> CinemaView<'a> {
             let slider =
                 super::hint::hint(slider, self.t.files.film_volume, super::hint::Side::Above);
             let label = if self.together.is_mine { s.together_end } else { s.together_leave };
-            vec![slider, button(label, Kind::Secondary, CinemaMessage::Leave)]
+            let leave = button(label, Kind::Secondary, CinemaMessage::Leave);
+            if is_quiet { vec![leave] } else { vec![slider, leave] }
         } else if PLAYS_FILMS {
             vec![
                 button(s.together_mine, Kind::Secondary, CinemaMessage::HaveIt),
@@ -109,6 +123,7 @@ impl<'a> CinemaView<'a> {
         };
         let line = row![icons::icon(Icon::Play, 16.0, |c| c.info)]
             .push(container(words).width(Fill).clip(true))
+            .push(get_hevc(self.t, lack))
             .extend(actions);
         let line = container(line.spacing(12).align_y(Center)).padding([8, 14]);
         line.width(Fill).style(theme::block).into()

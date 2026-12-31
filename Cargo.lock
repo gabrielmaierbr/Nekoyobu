@@ -2796,12 +2796,13 @@ dependencies = [
 
 [[package]]
 name = "nekoyobu"
-version = "0.35.0"
+version = "0.35.1"
 dependencies = [
  "base64 0.22.1",
  "brand",
  "iced",
  "iced_test",
+ "iced_tiny_skia",
  "iced_wgpu",
  "iced_winit",
  "image",
@@ -3025,7 +3026,7 @@ dependencies = [
 
 [[package]]
 name = "nekoyobu-server"
-version = "0.35.0"
+version = "0.35.1"
 dependencies = [
  "aws-lc-rs",
  "brand",

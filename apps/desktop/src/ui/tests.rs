@@ -2794,6 +2794,240 @@ fn the_menu_makes_room_for_a_long_name() {
     assert!(long.ends_with('…') && long.chars().count() > 30, "{long}");
 }
 
+/// Passeia com o mouse pela janela, quadro a quadro, na placa de verdade: minimizar, maximizar e fechar continuam
+/// pintados onde quer que ele esteja.
+#[test]
+#[ignore = "usa a placa de vídeo"]
+fn the_window_buttons_are_always_painted() {
+    use iced::advanced::renderer::Headless;
+    use iced::{Event, mouse, window};
+    use iced_test::runtime::{UserInterface, user_interface};
+    let t = Language::PortugueseBrazil.texts();
+    let (snapshot, screens) = (room(4), tiles());
+    let mut lost = Vec::new();
+    super::motion::enable(std::env::var_os("NEKO_ANIMA").is_some());
+    let backend = std::env::var("NEKO_DESENHO").ok();
+    let scales = std::env::var("NEKO_ESCALA")
+        .map_or(vec![1.0_f32, 1.25, 1.5, 1.75], |scale| vec![scale.parse().unwrap()]);
+    for scale in scales {
+        // Como a pessoa a deixou, ponto a ponto.
+        let wide: u32 = std::env::var("NEKO_LARGURA").map_or(1280, |wide| wide.parse().unwrap());
+        let size = Size::new(wide, wide * 5 / 8 + 1);
+        let window_size = Size::new(size.width as f32 / scale, size.height as f32 / scale);
+        let away = window_size.width - 1280.0;
+        for tone in [Tone::Oled, Tone::Light] {
+            for has_tiles in [false, true] {
+                let mut renderer = iced_test::futures::futures::executor::block_on(
+                    <iced::Renderer as Headless>::new(
+                        super::fonts::REGULAR,
+                        16.0.into(),
+                        backend.as_deref(),
+                    ),
+                )
+                .unwrap();
+                let theme = theme::new(tone);
+                let mut cache = user_interface::Cache::new();
+                let mut spots = vec![(600.0, 400.0), (900.0, 30.0), (1200.0, 30.0)];
+                spots.extend((0..16).map(|step| (1115.0 + step as f32 * 10.0, 24.0)));
+                spots.extend([
+                    (1160.0, 80.0),
+                    (1160.0, 120.0),
+                    (640.0, 3.0),
+                    (1277.0, 2.0),
+                    (1240.0, 1.0),
+                ]);
+                for (x, y) in spots {
+                    let x = x + away;
+                    for _ in 0..if super::motion::is_on() { 9 } else { 4 } {
+                        if super::motion::is_on() {
+                            std::thread::sleep(std::time::Duration::from_millis(9));
+                        }
+                        let base = call(t, &snapshot, &[]);
+                        let view =
+                            if has_tiles { CallView { tiles: &screens, ..base } } else { base };
+                        let whole = iced::widget::stack![view.view(), super::frame::around(false)];
+                        let whole = super::fonts::fresh(super::frame::settled(whole));
+                        let mut ui = UserInterface::build(whole, window_size, cache, &mut renderer);
+                        let at = iced::Point::new(x, y);
+                        let cursor = mouse::Cursor::Available(at);
+                        let events = [
+                            Event::Mouse(mouse::Event::CursorMoved { position: at }),
+                            Event::Window(
+                                window::Event::RedrawRequested(std::time::Instant::now()),
+                            ),
+                        ];
+                        let mut messages = Vec::new();
+                        let clipboard = &mut iced::advanced::clipboard::Null;
+                        let _ = ui.update(&events, cursor, &mut renderer, clipboard, &mut messages);
+                        let style =
+                            iced::advanced::renderer::Style { text_color: iced::Color::WHITE };
+                        ui.draw(&mut renderer, &theme, &style, cursor);
+                        cache = ui.into_cache();
+
+                        let back = theme::colors(&theme).background;
+                        let picture = renderer.screenshot(size, scale, back);
+                        let light = |px: u32, py: u32| {
+                            let at = ((py * size.width + px) * 4) as usize;
+                            [0, 1, 2].map(|part| i32::from(picture[at + part]))
+                        };
+                        for index in 0..3 {
+                            let middle = window_size.width - 46.0 * (2.5 - index as f32);
+                            let (left, top) =
+                                (((middle - 7.0) * scale) as u32, (21.0 * scale) as u32);
+                            let side = (14.0 * scale) as u32;
+                            let all =
+                                (0..side * side).map(|it| light(left + it % side, top + it / side));
+                            let all: Vec<_> = all.collect();
+                            let spread = |part: usize| {
+                                let values = all.iter().map(|it: &[i32; 3]| it[part]);
+                                values.clone().max().unwrap() - values.min().unwrap()
+                            };
+                            if (0..3).map(spread).max().unwrap() < 40 {
+                                lost.push((scale, tone, has_tiles, (x, y), index));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!(
+        "{}",
+        iced::advanced::renderer::Headless::name(
+            &iced_test::futures::futures::executor::block_on(<iced::Renderer as Headless>::new(
+                super::fonts::REGULAR,
+                16.0.into(),
+                backend.as_deref()
+            ))
+            .unwrap()
+        )
+    );
+    println!("{} sumiços: {:?}", lost.len(), &lost[..lost.len().min(20)]);
+    assert!(lost.is_empty());
+}
+
+/// O que se vê quando o Windows não abre o vídeo de “Assistir junto”: `NEKO_FILMES=<pasta>`, com
+/// `NEKO_FAULT=hevc` para fingir que falta a extensão.
+#[cfg(windows)]
+#[test]
+#[ignore = "precisa de vídeos, e abre a saída de som"]
+fn photos_of_films_that_do_not_play() {
+    use nekoyobu_network::{FileId, Reel, Together};
+    let folder = std::path::PathBuf::from(std::env::var("NEKO_FILMES").unwrap());
+    let t = Language::PortugueseBrazil.texts();
+    for (name, part) in [("hevc-10", "falta"), ("h264-10", "dez"), ("h264-ac3", "mudo")] {
+        let path = folder.join(format!("{name}.mkv"));
+        let size = std::fs::metadata(&path).unwrap().len();
+        let film = nekoyobu_video::Film::open(&path, size).unwrap();
+        let showing = crate::film::Showing::start(FileId { owner: None, number: 1 }, film, None, 0);
+        let title = "Um episódio de anime qualquer - S03E10 [PT-BR Subs].mkv".to_owned();
+        let reel = Reel { by: PeerId(0), title, size, file: 1, at: 0, paused: false, turn: 1 };
+        let together = Together { reel, since: std::time::Instant::now(), is_mine: true };
+        let (showing, volume) = (Some(&showing), 0);
+        let view = || super::cinema::CinemaView {
+            t,
+            together: &together,
+            by: "Ana",
+            is_in: true,
+            showing,
+            volume,
+            is_full: false,
+        };
+        // O vídeo só abre depois de a janela dizer em que placa é desenhada.
+        drop(real_shot(view().film(), Size::new(520.0, 380.0), Tone::Oled, 1.0));
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        for width in [520.0, 1000.0] {
+            let screen = iced::widget::column![view().film(), view().strip()].spacing(8);
+            let shot = real_shot(screen.into(), Size::new(width, 380.0), Tone::Oled, 1.0);
+            let to = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/telas");
+            shot.save(format!("{to}/filme-{part}-{width}.png")).unwrap();
+        }
+    }
+}
+
+/// Sem a placa de vídeo, só o que mudou é pintado de novo. Quadro a quadro, com o mouse passeando, a janela tem de
+/// ficar igual a uma pintada inteira.
+#[test]
+#[ignore = "demora"]
+fn painting_only_what_changed_gives_the_same_window() {
+    use iced::{Event, mouse, window};
+    use iced_test::runtime::{UserInterface, user_interface};
+    use iced_tiny_skia::graphics::{Viewport, damage};
+    use resvg::tiny_skia::{Mask, Pixmap};
+    let t = Language::PortugueseBrazil.texts();
+    let snapshot = room(4);
+    drop(simulate(iced::widget::space().into(), USUAL));
+    super::motion::enable(true);
+    let scale: f32 = std::env::var("NEKO_ESCALA").map_or(1.0, |scale| scale.parse().unwrap());
+    let theme = theme::new(Tone::Oled);
+    let back = theme::colors(&theme).background;
+    let new = || iced_tiny_skia::Renderer::new(super::fonts::REGULAR, 16.0.into());
+    let mut renderer = iced::Renderer::Secondary(new());
+    let (width, height) = ((USUAL.width * scale) as u32, (USUAL.height * scale) as u32);
+    let viewport = Viewport::with_physical_size(Size::new(width, height), scale);
+    let (mut kept, mut whole) =
+        (Pixmap::new(width, height).unwrap(), Pixmap::new(width, height).unwrap());
+    let mut mask = Mask::new(width, height).unwrap();
+    let mut last: Option<Vec<iced_tiny_skia::Layer>> = None;
+    let mut cache = user_interface::Cache::new();
+    let mut spots = vec![(600.0, 400.0), (900.0, 30.0), (1200.0, 30.0), (600.0, 400.0)];
+    spots.extend((0..16).map(|step| (1115.0 + step as f32 * 10.0, 24.0)));
+    spots.extend([(1160.0, 80.0), (1160.0, 120.0), (1190.0, 30.0), (900.0, 300.0), (1150.0, 10.0)]);
+    let mut wrong = Vec::new();
+    for (index, (x, y)) in spots.into_iter().enumerate() {
+        for step in 0..5 {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            let view = super::frame::settled(call(t, &snapshot, &[]).view());
+            let view = iced::widget::stack![view, super::frame::around(false)];
+            let mut ui = UserInterface::build(view, USUAL, cache, &mut renderer);
+            let at = iced::Point::new(x, y);
+            let cursor = mouse::Cursor::Available(at);
+            let events = [
+                Event::Mouse(mouse::Event::CursorMoved { position: at }),
+                Event::Window(window::Event::RedrawRequested(std::time::Instant::now())),
+            ];
+            let clipboard = &mut iced::advanced::clipboard::Null;
+            let _ = ui.update(&events, cursor, &mut renderer, clipboard, &mut Vec::new());
+            let style = iced::advanced::renderer::Style { text_color: iced::Color::WHITE };
+            ui.draw(&mut renderer, &theme, &style, cursor);
+            cache = ui.into_cache();
+            let iced::Renderer::Secondary(painter) = &mut renderer else { unreachable!() };
+            let all = iced::Rectangle::with_size(viewport.logical_size());
+            let layers = painter.layers().to_vec();
+            let changed = last.as_ref().map_or(vec![all], |last| {
+                damage::diff(
+                    last,
+                    &layers,
+                    |layer| vec![layer.bounds],
+                    iced_tiny_skia::Layer::damage,
+                )
+            });
+            last = Some(layers);
+            let changed = damage::group(changed, all);
+            painter.draw(&mut kept.as_mut(), &mut mask, &viewport, &changed, back);
+            painter.draw(&mut whole.as_mut(), &mut mask, &viewport, &[all], back);
+            let differs = |(a, b): (&[u8], &[u8])| (0..3).any(|it| a[it].abs_diff(b[it]) > 24);
+            let spots: Vec<_> = kept
+                .data()
+                .chunks(4)
+                .zip(whole.data().chunks(4))
+                .enumerate()
+                .filter(|(_, pair)| differs(*pair))
+                .map(|(at, _)| (at as u32 % width, at as u32 / width))
+                .collect();
+            if !spots.is_empty() {
+                let (left, right) =
+                    (spots.iter().map(|it| it.0).min(), spots.iter().map(|it| it.0).max());
+                let (top, low) =
+                    (spots.iter().map(|it| it.1).min(), spots.iter().map(|it| it.1).max());
+                wrong.push((index, step, (x, y), spots.len(), (left, right, top, low)));
+            }
+        }
+    }
+    println!("{} quadros errados: {:#?}", wrong.len(), &wrong[..wrong.len().min(12)]);
+    assert!(wrong.is_empty());
+}
+
 /// Só se oferece menos do que a pessoa transmite, e quem está em uma versão antiga não tem a opção.
 #[test]
 fn the_quality_i_watch_is_offered_only_below_theirs() {

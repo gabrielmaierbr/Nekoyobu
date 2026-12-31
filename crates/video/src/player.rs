@@ -22,10 +22,10 @@ use crate::Result;
 use crate::arriving::{Arriving, Gate};
 use crate::camera::{attributes, copy_pixels, pair, upload};
 use crate::codec::reduced;
-use crate::encoder::start_media_foundation;
+use crate::encoder::{fault, start_media_foundation};
 use crate::frame::{Frame, Screen};
 use crate::gpu::create_device;
-use crate::playback::{Film, Playback, Sound};
+use crate::playback::{Film, Lack, Playback, Sound};
 use crate::texture::TextureRing;
 use crate::timer::PreciseTimer;
 
@@ -184,6 +184,37 @@ fn units(time: i64) -> Duration {
     Duration::from_nanos(u64::try_from(time).unwrap_or(0) * 100)
 }
 
+/// O que este vídeo pede que nem todo Windows tem.
+fn lack_of(kind: &IMFMediaType) -> Option<Lack> {
+    /// Os perfis de H.264 com mais de oito bits por cor.
+    const DEEP: [u8; 3] = [110, 122, 244];
+    // SAFETY: consultas ao próprio tipo, e o texto que ele devolve é copiado e solto.
+    unsafe {
+        let subtype = kind.GetGUID(&MF_MT_SUBTYPE).ok()?;
+        if [MFVideoFormat_HEVC, MFVideoFormat_HEVC_ES].contains(&subtype) {
+            return Some(Lack::Hevc);
+        }
+        if ![MFVideoFormat_H264, MFVideoFormat_H264_ES].contains(&subtype) {
+            return None;
+        }
+        let profile =
+            kind.GetUINT32(&MF_MT_MPEG2_PROFILE).ok().and_then(|it| u8::try_from(it).ok());
+        let told = [&MF_MT_MPEG_SEQUENCE_HEADER, &MF_MT_USER_DATA].into_iter().find_map(|name| {
+            let mut data = vec![0; kind.GetBlobSize(name).ok()? as usize];
+            kind.GetBlob(name, &mut data, None).ok()?;
+            // Depois da marca de um conjunto de parâmetros, o primeiro byte é o perfil.
+            data.windows(2)
+                .find(|it| {
+                    it[0] & 0x9F == 7
+                        && [66, 77, 88, 100].iter().chain(&DEEP).any(|known| *known == it[1])
+                })
+                .map(|it| it[1])
+        });
+        let is_deep = told.or(profile).is_some_and(|it| DEEP.contains(&it));
+        is_deep.then_some(Lack::TenBits)
+    }
+}
+
 impl Showing {
     fn open(
         film: Film,
@@ -241,6 +272,10 @@ impl Showing {
             let seen = sound.played();
             let track = Track { sound, spare: Vec::new(), ended: false, start: None, seen };
             showing.track = Some(track);
+        } else {
+            // SAFETY: consulta ao próprio leitor.
+            let has_sound = unsafe { showing.reader.GetNativeMediaType(AUDIO, 0) }.is_ok();
+            lock(&showing.state).is_silent = has_sound;
         }
         let mut state = lock(&showing.state);
         (state.size, state.length) = (Some(showing.size), showing.length());
@@ -255,6 +290,12 @@ impl Showing {
                 .SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0.cast_unsigned(), false)?;
             self.reader.SetStreamSelection(VIDEO, true)?;
             let native = self.reader.GetNativeMediaType(VIDEO, 0)?;
+            let lack = lack_of(&native);
+            // Dele o Windows só avisa ao abrir o primeiro quadro.
+            if lack == Some(Lack::TenBits) {
+                lock(&self.state).lack = lack;
+                return Err("H.264 de dez bits".into());
+            }
             let whole = pair(native.GetUINT64(&MF_MT_FRAME_SIZE)?);
             // Vídeos de celular dizem para que lado ficam, e o Windows os gira.
             let turn = native.GetUINT32(&MF_MT_VIDEO_ROTATION).unwrap_or(0);
@@ -264,7 +305,12 @@ impl Showing {
             rgb.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             rgb.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_ARGB32)?;
             rgb.SetUINT64(&MF_MT_FRAME_SIZE, u64::from(width) << 32 | u64::from(height))?;
-            self.reader.SetCurrentMediaType(VIDEO, None, &rgb)?;
+            let chosen = self.reader.SetCurrentMediaType(VIDEO, None, &rgb);
+            let chosen = chosen.and_then(|()| lack.map_or(Ok(()), |_| fault("hevc")));
+            if chosen.is_err() {
+                lock(&self.state).lack = lack;
+            }
+            chosen?;
             self.keep_every_picture();
         }
         self.measure()
@@ -670,6 +716,37 @@ mod tests {
             assert_eq!(state.size, Some((640, 360)), "{name}");
             assert!(state.length.abs_diff(Duration::from_secs(30)) < Duration::from_millis(300));
             assert!(peak > 0.05, "{name}: sem som");
+        }
+    }
+
+    /// Diz o que acontece com cada vídeo desta pasta: `NEKO_FILMES=<pasta>`.
+    #[test]
+    #[ignore = "precisa de uma pasta com vídeos"]
+    fn what_happens_to_each_file() {
+        let (device, _) = create_device(None).unwrap();
+        Screen::set_window_adapter(crate::gpu::card_of(&device).unwrap());
+        let folder = std::env::var("NEKO_FILMES").unwrap();
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let size = std::fs::metadata(&path).unwrap().len();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if !name.ends_with("mkv") {
+                continue;
+            }
+            let Ok(film) = Film::open(&path, size) else { continue };
+            let ear = Arc::new(Ear::default());
+            let player = Player::open(film, Box::new(Heard(ear.clone())));
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(4) && player.state().trouble.is_none() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let state = player.state();
+            let shown = player.screen.latest().is_some();
+            let is_heard = *lock(&ear.peak) > 0.01;
+            println!(
+                "{name}: imagem={shown} som={is_heard} mudo={} {:?} {:?}",
+                state.is_silent, state.lack, state.trouble
+            );
         }
     }
 

@@ -196,7 +196,7 @@ pub enum Control {
     Sharing(Option<Stream>),
     /// Quem envia quer, ou não quer mais, receber a sua tela.
     Watching(bool),
-    /// O máximo que quem envia quer receber de cada tela. Desde a 0.36.0, como a de baixo.
+    /// O máximo que quem envia quer receber de cada tela. Desde a 0.35.1, como a de baixo.
     Taste(Taste),
     /// Quem envia sabe mandar a tela dele mais leve a quem pedir.
     Tastes,

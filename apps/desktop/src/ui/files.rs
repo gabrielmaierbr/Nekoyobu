@@ -7,7 +7,7 @@ use iced::widget::{
 use iced::{Center, ContentFit, Element, Fill, mouse};
 use nekoyobu_i18n::Texts;
 use nekoyobu_network::{FileId, FileTrouble, Snapshot, Transfer, TransferState, is_program};
-use nekoyobu_video::{PLAYS_FILMS, Playback};
+use nekoyobu_video::{Lack, PLAYS_FILMS, Playback};
 
 use super::cover::{Bar, Cover, cover};
 use super::hint::{self, hint};
@@ -365,15 +365,19 @@ impl<'a> Files<'a> {
             Some(_) => film.corner(Icon::Expand, send(ChatMessage::Enlarge(Some(file.id)))),
             None => film,
         };
+        let lack = state.as_ref().and_then(|state| state.lack);
+        let is_silent = state.as_ref().is_some_and(|state| state.is_silent);
         let trouble = state.and_then(|state| state.trouble).map(|_| {
             let outside = file.here(self.snapshot).map(|_| {
                 small(f.outside, Kind::Secondary, 0.0)
                     .width(Fill)
                     .on_press(send(ChatMessage::OpenOutside(file.id)))
             });
-            let words = caption(f.no_film).style(theme::tinted(|c| c.warning));
-            column![words].push(outside).spacing(6)
+            let words = caption(why_not(self.t, lack)).style(theme::tinted(|c| c.warning));
+            column![words].push(outside).push(get_hevc(self.t, lack)).spacing(6)
         });
+        let trouble =
+            trouble.map(Element::from).or_else(|| is_silent.then(|| caption(f.no_sound).into()));
         let transfer = file.arrival(self.snapshot).filter(|transfer| match transfer.state {
             TransferState::Offered => false,
             TransferState::Kept => !file.passing,
@@ -522,6 +526,23 @@ fn fraction(done: u64, size: u64) -> f32 {
 
 fn bar<'a>(done: u64, size: u64) -> Element<'a, Message> {
     progress_bar(0.0..=1.0, fraction(done, size)).girth(6).style(theme::meter).into()
+}
+
+/// Por que um vídeo não toca, no que dá para saber.
+pub const fn why_not(t: &Texts, lack: Option<Lack>) -> &'static str {
+    match lack {
+        Some(Lack::Hevc) => t.files.no_hevc,
+        Some(Lack::TenBits) => t.files.ten_bits,
+        None => t.files.no_film,
+    }
+}
+
+/// A página da extensão que falta, na loja da Microsoft.
+pub fn get_hevc<'a>(t: &'a Texts, lack: Option<Lack>) -> Option<Element<'a, Message>> {
+    const STORE: &str = "https://apps.microsoft.com/detail/9NMZLZ57R3T7";
+    let open = Message::Chat(ChatMessage::OpenLink(STORE.into()));
+    let get = small(t.files.get_hevc, Kind::Secondary, theme::MEDIUM).on_press(open);
+    (lack == Some(Lack::Hevc)).then(|| get.into())
 }
 
 fn explain(t: &Texts, trouble: &FileTrouble) -> String {
