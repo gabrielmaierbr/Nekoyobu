@@ -1450,8 +1450,11 @@ impl Session {
         };
         let is_overuse = bwe.is_overusing();
         let minimum = bwe.minimum_bitrate();
+        // Nekoyobu: only while someone wants pictures. It used to go on for the whole call, 65 packets
+        // a second to each person, and a phone never got to rest.
+        let is_wanted = bwe.desired_bitrate() > Bitrate::ZERO;
 
-        let has_active_media = self.has_active_outgoing_media();
+        let has_active_media = is_wanted && self.has_active_outgoing_media();
 
         // Calculate pacing and padding rates
         let result =

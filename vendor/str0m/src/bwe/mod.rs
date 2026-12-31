@@ -129,6 +129,10 @@ impl Bwe {
         self.desired_bitrate = desired;
     }
 
+    pub fn desired_bitrate(&self) -> Bitrate {
+        self.desired_bitrate
+    }
+
     pub fn minimum_bitrate(&self) -> Bitrate {
         self.minimum_bitrate
     }

@@ -65,7 +65,8 @@ impl Far {
     }
 }
 
-fn gather(count: u8, close: bool, delay: u64, lost_in: u64) {
+/// Devolve quantos pacotes passam pelo servidor em seis segundos, com todos calados.
+fn gather(count: u8, close: bool, delay: u64, lost_in: u64) -> u64 {
     let far = Far::start(Duration::from_millis(delay), lost_in);
     let meeting = meeting_point::Server::start();
     let who: Vec<_> =
@@ -139,18 +140,19 @@ fn gather(count: u8, close: bool, delay: u64, lost_in: u64) {
         old = now;
         thread::sleep(Duration::from_millis(3));
     }
-    println!(
-        "trocas: {flips}, pacotes no servidor: {}",
-        far.passed.load(Ordering::Relaxed) - before
-    );
+    let passed = far.passed.load(Ordering::Relaxed) - before;
+    println!("trocas: {flips}, pacotes no servidor: {passed}");
     println!("{:?}", old.first());
     far.closed.store(true, Ordering::Relaxed);
+    passed
 }
 
 /// Um pacote em cada vinte se perde, e todos se ligam a todos mesmo assim.
 #[test]
 fn everyone_gets_in_through_a_server_that_loses_packets() {
-    gather(4, false, 30, 20);
+    let passed = gather(4, false, 30, 20);
+    // Eram mais de cinco mil: o motor enchia a rede para a medir, sem ninguém mandar imagem.
+    assert!(passed < 1500, "{passed} pacotes com todos calados");
 }
 
 #[test]
