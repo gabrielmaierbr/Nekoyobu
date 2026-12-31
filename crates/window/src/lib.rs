@@ -101,7 +101,11 @@ pub use linux_tray::Tray;
 #[cfg(target_os = "macos")]
 pub use mac_tray::Tray;
 #[cfg(windows)]
-pub use tray::Tray;
+pub use tray::{Speaker, Tray};
+#[cfg(windows)]
+mod toast;
+#[cfg(windows)]
+pub use toast::{clear_toasts, show_toast};
 #[cfg(target_os = "linux")]
 mod linux_notice;
 #[cfg(target_os = "macos")]
@@ -175,8 +179,8 @@ fn is_web(link: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayEvent {
     Open,
-    /// O último aviso do sistema.
-    Notice,
+    /// Este aviso do sistema. Zero: o último.
+    Notice(u64),
     /// O menu, com o mouse neste ponto da tela. Só no Windows, onde quem o desenha é o programa.
     Menu(i32, i32),
     ToggleMic,

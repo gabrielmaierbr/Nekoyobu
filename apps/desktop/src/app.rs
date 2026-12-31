@@ -751,6 +751,8 @@ pub struct App {
     is_calling: bool,
     /// O último aviso do sistema, e aonde ele leva.
     noticed: Option<(String, String, alerts::Lead)>,
+    /// Aonde levam os últimos, pelo número de cada um.
+    leads: std::collections::VecDeque<(u64, alerts::Lead)>,
     /// Escolhendo as teclas desta ação. O sinal cancela a espera.
     recording: Option<(Action, Arc<AtomicBool>)>,
     /// A ação que perdeu o atalho para outra.
@@ -915,6 +917,8 @@ impl App {
         let cues = Cues::open(settings.audio.output.clone(), settings.sounds.volume);
         cues.set_jingles(settings.sounds.group);
         let language = settings.interface.language.as_deref().and_then(Language::from_locale);
+        #[cfg(windows)]
+        std::thread::spawn(tray::forget_notices);
         let tray = tray::open(language.unwrap_or_else(Language::detect).texts());
         let visible = !(is_hidden && tray.is_some());
         let (main, opening) = window::open(window::Settings {
@@ -1136,6 +1140,7 @@ impl App {
             focused: true,
             is_calling: false,
             noticed: None,
+            leads: std::collections::VecDeque::new(),
             recording: None,
             robbed: None,
             forgetting: None,
@@ -2026,9 +2031,9 @@ impl App {
         let close = self.close_tray_menu();
         let then = match event {
             TrayEvent::Open => self.come_forward(),
-            TrayEvent::Notice => {
-                let lead = self.noticed.take().filter(|_| self.gate.is_none());
-                let there = lead.map_or_else(Task::none, |(.., lead)| self.follow_lead(lead));
+            TrayEvent::Notice(number) => {
+                let lead = self.lead_of(number).filter(|_| self.gate.is_none());
+                let there = lead.map_or_else(Task::none, |lead| self.follow_lead(lead));
                 Task::batch([self.come_forward(), there])
             }
             // A escolha de quem está usando aparece, para entrar em outro ou deixar trancado.
@@ -2177,6 +2182,10 @@ impl App {
         self.stop_hosting();
         // O ícone sai junto, em vez de ficar até o mouse passar por ele.
         self.tray = None;
+        #[cfg(windows)]
+        if !cfg!(test) {
+            tray::forget_notices();
+        }
         iced::exit()
     }
 
@@ -3435,7 +3444,7 @@ impl App {
             None => private.then_some(Lead::Call),
         };
         if let Some(lead) = lead.filter(|_| !is_quiet) {
-            let photo = self.portraits.file(Some(from), identity);
+            let photo = self.face_for(Some(from), identity);
             self.notify_system(&name, sent.as_deref().unwrap_or(&text), lead, photo);
         }
         if !self.is_chat_open() {

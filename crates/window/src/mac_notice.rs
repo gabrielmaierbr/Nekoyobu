@@ -34,7 +34,7 @@ define_class!(
             _: &UNNotificationResponse,
             done: &DynBlock<dyn Fn()>,
         ) {
-            (self.ivars())(TrayEvent::Notice);
+            (self.ivars())(TrayEvent::Notice(0));
             done.call(());
         }
     }
@@ -66,7 +66,7 @@ fn attach(photo: &[u8], name: &str) -> Option<Retained<UNNotificationAttachment>
     made.ok()
 }
 
-/// Mostra um aviso do sistema, sem som, com uma foto em PNG. Clicar nele chama `send` com [`TrayEvent::Notice`]. Só na thread da
+/// Mostra um aviso do sistema, sem som, com uma foto em PNG. Clicar nele chama `send` com [`TrayEvent::Notice(0)`]. Só na thread da
 /// janela.
 pub fn notify_system(title: &str, text: &str, photo: Option<Vec<u8>>, send: fn(TrayEvent)) {
     // Fora de um .app, a central derruba o programa.

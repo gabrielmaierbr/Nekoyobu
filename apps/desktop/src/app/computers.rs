@@ -546,7 +546,7 @@ mod tests {
         until([&mut ana, &mut leo], "o aviso do Windows", |ana, _| ana.noticed.is_some());
         let (title, text, _) = ana.noticed.clone().unwrap();
         assert_eq!((&*title, &*text), ("Leo", "sem ver"));
-        let _ = ana.update(Message::Tray(nekoyobu_window::TrayEvent::Notice));
+        let _ = ana.update(Message::Tray(nekoyobu_window::TrayEvent::Notice(0)));
         assert!(ana.noticed.is_none() && ana.circle.open == Some(l));
         until([&mut ana, &mut leo], "no celular também", |_, _| sees(&|it| it.lines.len() == 4));
         // Aberta na tela, não avisa. Com o app fechado, sim, até alguém responder por ela.

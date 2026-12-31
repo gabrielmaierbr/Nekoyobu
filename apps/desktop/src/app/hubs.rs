@@ -976,7 +976,7 @@ impl App {
                         "" => files.collect::<Vec<_>>().join(", "),
                         text => text.to_owned(),
                     };
-                    let photo = self.portraits.file(None, Some(said.author));
+                    let photo = self.face_for(None, Some(said.author));
                     self.notify_system(title, &text, Lead::Hub(key, Some(channel)), photo);
                 }
                 self.is_calling |= !self.focused;

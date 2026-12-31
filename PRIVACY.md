@@ -104,6 +104,7 @@ Tudo fica na sua pasta de usuário: `%APPDATA%\Nekoyobu` no Windows, `~/.local/s
 - **Imagens dos servidores e dos canais, e as fotos de perfil de quem está neles e dos seus amigos,** para abrirem mais rápido. Limpar cache, nas Preferências, as apaga.
 - **Salas:** nome, apelidos, códigos de quem já esteve nela e data. O convite e a senha ficam cifrados.
 - **Amigos:** ID, chaves públicas e último nome. As mensagens que ainda esperam por alguém ficam cifradas, e saem daqui quando chegam.
+- **Fotos dos avisos do Windows:** desde a 0.36.0, a foto de quem escreveu fica em uma pasta temporária deste computador, porque o Windows só a lê de um arquivo. O programa apaga a pasta ao abrir e ao fechar.
 - **Servidores de grupo:** endereço, nome, chave pública e a última mensagem lida de cada canal. Dos que você criou, também a configuração, cifrada.
 - **Pessoas com quem você falou:** último apelido, data, volume, código e se está bloqueada.
 - **Registro das conversas:** cifrado, em `Record`, apagado sozinho depois de 6 meses.

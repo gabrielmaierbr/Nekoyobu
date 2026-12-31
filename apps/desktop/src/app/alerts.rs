@@ -1,10 +1,9 @@
 //! O que o programa avisa: o que aconteceu, o que falta e quem está chamando.
 
-use std::sync::Arc;
 use std::time::Instant;
 
 use iced::Task;
-use nekoyobu_network::{Phase, PublicKey, shown_id};
+use nekoyobu_network::{Look, PeerId, Phase, PublicKey, shown_id};
 use nekoyobu_storage::Settings;
 use nekoyobu_window::Firewall;
 
@@ -21,6 +20,9 @@ use crate::ui::theme::{Kind, Pick};
 use crate::ui::toast::Toast;
 use crate::ui::widgets::shorten;
 use crate::update::Status;
+
+/// Quantos avisos do sistema ainda levam a algum lugar, na central do Windows.
+const MOST_LEADS: usize = 30;
 
 /// Sobre o que é um aviso. Cada assunto tem a sua cor e o seu desenho, para se reconhecer sem ler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -274,7 +276,7 @@ impl App {
         name: &str,
         words: &str,
         lead: Lead,
-        photo: Option<Arc<[u8]>>,
+        face: Option<Look>,
     ) {
         if self.focused || self.is_busy() || !self.settings.interface.system_notices {
             return;
@@ -282,12 +284,34 @@ impl App {
         let name = if name.is_empty() { "Nekoyobu" } else { name };
         let words = crate::marks::plain(words).split_whitespace().collect::<Vec<_>>().join(" ");
         let (title, text) = (shorten(name, 60), shorten(&words, 120));
+        let number = self.leads.back().map_or(1, |(last, _)| last + 1);
         // As provas não enchem a tela de ninguém.
         if !cfg!(test) {
-            let photo = photo.and_then(|photo| crate::portraits::badge(&photo));
-            crate::tray::notify(self.tray.as_ref(), &title, &text, photo);
+            let words = (title.clone(), text.clone());
+            crate::tray::notify(self.tray.as_ref(), words, face, number);
+        }
+        self.leads.push_back((number, lead));
+        if self.leads.len() > MOST_LEADS {
+            self.leads.pop_front();
         }
         self.noticed = Some((title, text, lead));
+    }
+
+    /// Aonde leva este aviso do sistema. Zero: o último.
+    pub(super) fn lead_of(&mut self, number: u64) -> Option<Lead> {
+        let last = self.noticed.take().map(|(.., lead)| lead);
+        if number == 0 {
+            return last;
+        }
+        self.leads.iter().find(|(it, _)| *it == number).map(|(_, lead)| *lead)
+    }
+
+    /// A foto de alguém para um aviso do sistema: a parada e, se houver, a animada.
+    pub(super) fn face_for(&self, id: Option<PeerId>, key: Option<PublicKey>) -> Option<Look> {
+        let still = Some(self.portraits.file(id, key)?);
+        let friend = key.and_then(|key| self.circle.lives.get(&key));
+        let friend = || friend?.snapshot.people.first()?.motion.clone();
+        Some(Look { still, motion: self.portraits.motion(id, key).or_else(friend) })
     }
 
     pub(super) fn follow_lead(&mut self, lead: Lead) -> Task<Message> {

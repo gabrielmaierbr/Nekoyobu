@@ -179,7 +179,7 @@ impl App {
                 app.talk.chat.announce(name, &text);
             }
             if !app.is_quiet(key) {
-                let photo = app.portraits.file(None, Some(key));
+                let photo = app.face_for(None, Some(key));
                 app.notify_system(&who_wrote, &text, super::alerts::Lead::Friend(key), photo);
                 app.is_calling |= !app.focused;
                 app.shine(crate::ui::glow::Place::Friend(key));

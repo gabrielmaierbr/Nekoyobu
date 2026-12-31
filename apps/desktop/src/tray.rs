@@ -1,11 +1,16 @@
 //! O ícone ao lado do relógio, e uma cópia só do programa aberta.
 
+#[cfg(windows)]
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use nekoyobu_i18n::Texts;
+use nekoyobu_network::Look;
 use nekoyobu_session::MuteState;
 use nekoyobu_storage::place;
 use nekoyobu_window::{Instance, Tray, TrayEvent, TrayMenu, only};
+#[cfg(windows)]
+use nekoyobu_window::{clear_toasts, show_toast};
 use tokio::sync::Notify;
 
 static EVENTS: Mutex<Vec<TrayEvent>> = Mutex::new(Vec::new());
@@ -36,15 +41,109 @@ pub async fn next() -> TrayEvent {
     }
 }
 
-/// Um aviso do sistema, fora da janela, com a foto de alguém em PNG. No Windows, ele sai do ícone.
+/// Um aviso do sistema, fora da janela, com a foto de alguém. No Windows, a animada se mexe. Se ele não souber mostrar
+/// este, vai o antigo, que sai do ícone, com a parada. Clicar manda [`TrayEvent::Notice`] com `number`.
 #[cfg_attr(not(windows), allow(unused_variables))]
-pub fn notify(tray: Option<&Tray>, title: &str, text: &str, photo: Option<Vec<u8>>) {
+pub fn notify(
+    tray: Option<&Tray>,
+    (title, text): (String, String),
+    face: Option<Look>,
+    number: u64,
+) {
     #[cfg(windows)]
-    if let Some(tray) = tray {
-        tray.notify_message(title, text, photo);
+    {
+        let speaker = tray.map(Tray::speaker);
+        // Abrir os quadros leva um instante, e a janela não espera.
+        std::thread::spawn(move || {
+            let photo = face.as_ref().and_then(|it| crate::portraits::badge(it.still.as_ref()?));
+            let old = {
+                let (words, photo) = ((title.clone(), text.clone()), photo.clone());
+                move || {
+                    if let Some(speaker) = &speaker {
+                        speaker.notify_message(&words.0, &words.1, photo.clone());
+                    }
+                }
+            };
+            let folder = notices();
+            let moving = face.and_then(|it| crate::portraits::moving_badge(&it.motion?));
+            let picture = moving.map(|it| (it, "gif")).or_else(|| Some((photo?, "png")));
+            let picture = picture.and_then(|(file, kind)| kept(&folder, &file, kind));
+            let words = (title.as_str(), text.as_str());
+            let at = (number, folder.as_path());
+            let shown = show_toast(words, picture.as_deref(), at, send, old.clone());
+            if shown.is_err() {
+                old();
+            }
+        });
     }
     #[cfg(not(windows))]
-    nekoyobu_window::notify_system(title, text, photo, send);
+    {
+        let photo = face.and_then(|it| crate::portraits::badge(&it.still?));
+        nekoyobu_window::notify_system(&title, &text, photo, send);
+    }
+}
+
+/// Onde ficam as fotos dos avisos: o Windows só as lê de um arquivo, e depois.
+#[cfg(windows)]
+fn notices() -> PathBuf {
+    std::env::temp_dir().join("Nekoyobu-avisos")
+}
+
+/// A mesma foto é sempre o mesmo arquivo.
+#[cfg(windows)]
+fn kept(folder: &Path, file: &[u8], kind: &str) -> Option<PathBuf> {
+    let path = folder.join(format!("{}.{kind}", nekoyobu_hub::sha256(file)));
+    if !path.exists() {
+        std::fs::create_dir_all(folder).ok()?;
+        std::fs::write(&path, file).ok()?;
+    }
+    Some(path)
+}
+
+/// Ao abrir e ao fechar: os avisos que ficaram já não levam a lugar nenhum, e as fotos deles não fazem falta.
+#[cfg(windows)]
+pub fn forget_notices() {
+    clear_toasts();
+    let _ = std::fs::remove_dir_all(notices());
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    /// O aviso de verdade, com a foto que se mexe: `NEKO_ESPERA` diz por quantos segundos esperar um clique nele.
+    #[test]
+    #[ignore = "aparece na tela"]
+    fn a_real_notice_moves_and_is_clicked() {
+        let picture = |color: [u8; 3]| {
+            let mut file = std::io::Cursor::new(Vec::new());
+            let picture = image::RgbImage::from_pixel(160, 160, image::Rgb(color));
+            picture.write_to(&mut file, image::ImageFormat::Jpeg).unwrap();
+            file.into_inner()
+        };
+        let pace = Duration::from_millis(400);
+        let frames = [(picture([255, 0, 0]), pace), (picture([0, 255, 0]), pace)];
+        let motion = crate::portraits::write_frames(&frames).unwrap();
+        let look = Look { still: Some(frames[0].0.clone().into()), motion: Some(motion.into()) };
+        let wait = std::env::var("NEKO_ESPERA").ok().and_then(|it| it.parse().ok()).unwrap_or(6);
+        notify(
+            None,
+            ("Leo <Prova>".into(), "a foto se mexe & clicar leva à conversa".into()),
+            Some(look),
+            7,
+        );
+        let start = Instant::now();
+        let mut clicked = None;
+        while clicked.is_none() && start.elapsed() < Duration::from_secs(wait) {
+            std::thread::sleep(Duration::from_millis(50));
+            clicked = lock(&EVENTS).pop();
+        }
+        println!("clique: {clicked:?}");
+        forget_notices();
+        assert!(clicked.is_none_or(|it| it == TrayEvent::Notice(7)));
+    }
 }
 
 pub fn open(t: &Texts) -> Option<Tray> {

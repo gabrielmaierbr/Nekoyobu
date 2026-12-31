@@ -13,7 +13,7 @@ use nekoyobu_protocol::Codec;
 
 pub use film::write;
 
-/// Quanto se salva, pelo menos. O arquivo começa na última imagem completa antes disso: se ele levasse
+/// Quanto se salva, mais ou menos. O arquivo começa na imagem completa mais perto disso: se ele levasse
 /// quadros a pular, muitos programas o abririam no meio, com o som adiantado.
 pub const LENGTH: Duration = Duration::from_secs(30);
 const SPAN: u64 = LENGTH.as_nanos() as u64;
@@ -21,14 +21,14 @@ const SPAN: u64 = LENGTH.as_nanos() as u64;
 const MOST: usize = 160 << 20;
 /// Um vídeo só começa em uma imagem completa. Com tanto desde a última, vale pedir outra.
 const HEAVY: usize = 56 << 20;
-const BETWEEN_ASKS: u64 = 10_000_000_000;
+const BETWEEN_ASKS: u64 = 5_000_000_000;
 /// Sem nenhuma, nada se salva: insiste mais.
 const BETWEEN_FIRST: u64 = 3_000_000_000;
 /// A hora de um quadro depende do que se sabe do relógio de quem transmite, e isso melhora com o tempo. Só voltar
 /// mais do que isto é outra transmissão.
 const ANOTHER: u64 = 5_000_000_000;
 /// Com esta idade, a última imagem completa já deixaria o próximo trecho comprido demais.
-const OLD: u64 = 20_000_000_000;
+const OLD: u64 = 10_000_000_000;
 
 #[derive(Debug, Clone)]
 struct Picture {
@@ -153,9 +153,9 @@ impl Recent {
         let rest = self.pictures.iter().skip(start).position(|it| it.is_keyframe)?;
         let start = start + rest;
         let goal = now.saturating_sub(SPAN).max(shown(&self.pictures[start]));
-        // A última imagem completa que ainda vem antes do começo.
-        let before = self.pictures.iter().enumerate().skip(start);
-        let first = before.rev().find(|(_, it)| it.is_keyframe && shown(it) <= goal)?.0;
+        // A imagem completa mais perto do começo, antes ou depois dele.
+        let whole = self.pictures.iter().enumerate().skip(start).filter(|(_, it)| it.is_keyframe);
+        let first = whole.min_by_key(|(_, it)| shown(it).abs_diff(goal))?.0;
         let from = shown(&self.pictures[first]);
         let pictures: Vec<_> = self
             .pictures
@@ -254,15 +254,20 @@ mod tests {
     #[test]
     fn half_a_minute_is_kept_and_little_is_asked() {
         let mut recent = Recent::default();
-        // Em dois minutos, uma imagem completa a mais a cada vinte segundos.
+        // Em dois minutos, uma imagem completa a mais a cada dez segundos.
         let asked = watch(&mut recent, 0..120, 40);
-        assert!((5..=6).contains(&asked), "{asked}");
-        assert!(recent.pictures.len() <= 620, "{}", recent.pictures.len());
+        assert!((10..=12).contains(&asked), "{asked}");
+        assert!(recent.pictures.len() <= 420, "{}", recent.pictures.len());
         let now = 220 * SECOND;
         let cut = recent.cut(now).unwrap();
         // Nada antes do começo: quem não sabe pular quadros abriria o vídeo no meio, sem o som junto.
         assert!(cut.pictures[0].1 && cut.pictures[0].2 == cut.from);
-        assert!(cut.length >= LENGTH && cut.length < LENGTH + Duration::from_secs(21));
+        // Seja quando for, perto dos trinta segundos.
+        for more in 0..12 {
+            watch(&mut recent, 120 + more..121 + more, 40);
+            let length = recent.cut((221 + more) * SECOND).unwrap().length;
+            assert!(length.abs_diff(LENGTH) < Duration::from_secs(6), "{length:?}");
+        }
         // Sem o tremor da rede.
         assert!(cut.pictures.windows(2).all(|it| it[1].2 - it[0].2 == SECOND / 10));
     }

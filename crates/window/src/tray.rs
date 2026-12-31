@@ -66,7 +66,11 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 }
 
 /// Descartar tira o ícone.
-pub struct Tray {
+pub struct Tray(Speaker);
+
+/// Avisa pelo ícone, de qualquer thread. Sem ele, não faz nada.
+#[derive(Clone)]
+pub struct Speaker {
     window: isize,
     shared: Arc<Mutex<Shared>>,
 }
@@ -78,7 +82,11 @@ impl Tray {
         let (ready, window) = channel();
         let theirs = shared.clone();
         std::thread::spawn(move || run(theirs, Box::new(send), &ready));
-        Some(Self { window: window.recv().ok()?, shared })
+        Some(Self(Speaker { window: window.recv().ok()?, shared }))
+    }
+
+    pub fn speaker(&self) -> Speaker {
+        self.0.clone()
     }
 
     /// Aqui o menu é uma janela do programa. Ver [`TrayEvent::Menu`].
@@ -86,9 +94,18 @@ impl Tray {
 
     /// Aviso do sistema, ao lado do ícone.
     pub fn notify(&self, title: &str, text: &str) {
-        self.put_notice(title, text, false, None);
+        self.0.put_notice(title, text, false, None);
     }
 
+    /// Põe ou tira o ponto vermelho.
+    pub fn set_news(&self, on: bool) {
+        if std::mem::replace(&mut lock(&self.0.shared).has_news, on) != on {
+            self.0.post(NEWS);
+        }
+    }
+}
+
+impl Speaker {
     /// De uma mensagem: sem o som do sistema, e só fora do "Não perturbe" dele. Clicar manda
     /// [`TrayEvent::Notice`].
     pub fn notify_message(&self, title: &str, text: &str, photo: Option<Vec<u8>>) {
@@ -103,13 +120,6 @@ impl Tray {
         self.post(NOTICE);
     }
 
-    /// Põe ou tira o ponto vermelho.
-    pub fn set_news(&self, on: bool) {
-        if std::mem::replace(&mut lock(&self.shared).has_news, on) != on {
-            self.post(NEWS);
-        }
-    }
-
     fn post(&self, message: u32) {
         let window = HWND(self.window as *mut _);
         // SAFETY: só põe uma mensagem na fila da nossa janela. Sem ela, devolve erro.
@@ -119,7 +129,7 @@ impl Tray {
 
 impl Drop for Tray {
     fn drop(&mut self) {
-        self.post(WM_CLOSE);
+        self.0.post(WM_CLOSE);
     }
 }
 
@@ -268,7 +278,7 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
         }
         CLICK => match (l.0 & 0xffff) as u32 {
             NIN_SELECT | NIN_KEYSELECT => send(TrayEvent::Open),
-            NIN_BALLOONUSERCLICK => send(TrayEvent::Notice),
+            NIN_BALLOONUSERCLICK => send(TrayEvent::Notice(0)),
             WM_CONTEXTMENU => {
                 // Onde o mouse está, com sinal: o monitor pode ficar à esquerda do principal.
                 let (x, y) = (w.0 as u16 as i16, (w.0 >> 16) as u16 as i16);
@@ -316,7 +326,7 @@ mod tests {
         // Sem um ícone, como neste programa de provas, o Windows não mostra aviso nenhum.
         tray.set_news(true);
         std::thread::sleep(std::time::Duration::from_millis(500));
-        tray.notify_message("Prova do Nekoyobu", "um aviso com foto", photo);
+        tray.speaker().notify_message("Prova do Nekoyobu", "um aviso com foto", photo);
         std::thread::sleep(std::time::Duration::from_secs(6));
     }
 }

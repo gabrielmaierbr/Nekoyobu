@@ -148,16 +148,26 @@ pub struct Portraits {
 
 /// A foto pequena, em PNG e com os cantos do programa, para um aviso do sistema.
 pub fn badge(photo: &[u8]) -> Option<Vec<u8>> {
-    const SIDE: u32 = 96;
-    const ROUND: f32 = 22.0;
     let photo = image::load_from_memory(photo).ok()?;
     let filter = image::imageops::FilterType::Lanczos3;
-    let mut photo = photo.resize_to_fill(SIDE, SIDE, filter).to_rgba8();
+    let mut photo = photo.resize_to_fill(BADGE, BADGE, filter).to_rgba8();
+    round(&mut photo);
+    let mut file = std::io::Cursor::new(Vec::new());
+    photo.write_to(&mut file, image::ImageFormat::Png).ok()?;
+    Some(file.into_inner())
+}
+
+/// O lado da foto de um aviso.
+const BADGE: u32 = 96;
+
+/// Os cantos do programa.
+fn round(photo: &mut RgbaImage) {
+    const ROUND: f32 = 22.0;
     for (x, y, pixel) in photo.enumerate_pixels_mut() {
         // Quanto passa do centro da curva deste canto.
         #[allow(clippy::cast_precision_loss)]
         let past = |at: u32| {
-            let (at, side) = (at as f32 + 0.5, SIDE as f32);
+            let (at, side) = (at as f32 + 0.5, BADGE as f32);
             (ROUND - at.min(side - at)).max(0.0)
         };
         let inside = (ROUND - past(x).hypot(past(y)) + 0.5).clamp(0.0, 1.0);
@@ -165,9 +175,6 @@ pub fn badge(photo: &[u8]) -> Option<Vec<u8>> {
         let alpha = (f32::from(pixel.0[3]) * inside) as u8;
         pixel.0[3] = alpha;
     }
-    let mut file = std::io::Cursor::new(Vec::new());
-    photo.write_to(&mut file, image::ImageFormat::Png).ok()?;
-    Some(file.into_inner())
 }
 
 /// Até soltar os quadros. Quem só foi ver outra janela não espera nada ao voltar.
@@ -216,6 +223,13 @@ impl Portraits {
 
     pub fn of_member(&self, key: PublicKey) -> Option<&Handle> {
         self.face(self.members.get(&key)?, self.heard_keys.get(&key))
+    }
+
+    /// A animada, de quem está na chamada ou em um servidor comigo.
+    pub fn motion(&self, id: Option<PeerId>, key: Option<PublicKey>) -> Photo {
+        let here = id.and_then(|id| self.all.get(&Some(id)));
+        let there = || self.members.get(&key?);
+        here.and_then(|it| it.motion.clone()).or_else(|| there()?.motion.clone())
     }
 
     /// A foto de alguém. A de quem quis assim fica parada até a pessoa falar.
@@ -461,8 +475,32 @@ pub fn film(motion: &[u8]) -> Option<Film> {
     if is_quiet(motion) { None } else { read_frames(motion, Shape::Square) }
 }
 
+/// A foto animada, pequena, em GIF, para um aviso do sistema. A que só se mexe ao falar fica parada.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn moving_badge(motion: &[u8]) -> Option<Vec<u8>> {
+    use image::codecs::gif::{GifEncoder, Repeat};
+    let film = film(motion)?;
+    let (mut file, mut from) = (Vec::new(), Duration::ZERO);
+    let mut gif = GifEncoder::new_with_speed(&mut file, 10);
+    gif.set_repeat(Repeat::Infinite).ok()?;
+    for (handle, end) in film.frames().iter() {
+        let Handle::Rgba { width, height, pixels, .. } = handle else { return None };
+        let frame = RgbaImage::from_raw(*width, *height, pixels.to_vec())?;
+        let frame = image::DynamicImage::from(frame);
+        let mut frame = frame.resize_to_fill(BADGE, BADGE, FilterType::Triangle).to_rgba8();
+        round(&mut frame);
+        // Um GIF não tem meio transparente.
+        frame.pixels_mut().for_each(|it| it.0[3] = if it.0[3] > 127 { 255 } else { 0 });
+        let pace = image::Delay::from_saturating_duration(end.saturating_sub(from));
+        gif.encode_frame(image::Frame::from_parts(frame, 0, 0, pace)).ok()?;
+        from = *end;
+    }
+    drop(gif);
+    Some(file)
+}
+
 /// Os quadros em um arquivo só: quantos são e, de cada um, a duração, o tamanho e o JPEG.
-fn write_frames(frames: &[(Vec<u8>, Duration)]) -> Option<Vec<u8>> {
+pub fn write_frames(frames: &[(Vec<u8>, Duration)]) -> Option<Vec<u8>> {
     let mut file = MARK.to_vec();
     file.push(u8::try_from(frames.len()).ok()?);
     for (picture, pace) in frames {
@@ -786,6 +824,32 @@ mod tests {
         let made = image::load_from_memory(&made).unwrap();
         assert_eq!((made.width(), made.height()), (480, 192));
         assert!((Cut { y: 0.0, ..wide }.inside((400, 200)).y - 0.4).abs() < 0.001);
+    }
+
+    /// Para o aviso do Windows: os mesmos quadros e a mesma duração, em um GIF que não para.
+    #[test]
+    fn a_moving_photo_becomes_a_small_gif() {
+        use image::AnimationDecoder;
+        let jpeg = |color: [u8; 3]| {
+            let mut file = std::io::Cursor::new(Vec::new());
+            let picture = image::RgbImage::from_pixel(160, 160, image::Rgb(color));
+            picture.write_to(&mut file, image::ImageFormat::Jpeg).unwrap();
+            file.into_inner()
+        };
+        let pace = Duration::from_millis(400);
+        let motion = write_frames(&[(jpeg([250, 0, 0]), pace), (jpeg([0, 0, 250]), pace)]).unwrap();
+        let gif = moving_badge(&motion).unwrap();
+        let open = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&gif)).unwrap();
+        let frames = open.into_frames().collect_frames().unwrap();
+        assert_eq!(frames.len(), 2);
+        let color = |at: usize| frames[at].buffer().get_pixel(48, 48).0;
+        assert!(color(0)[0] > 200 && color(0)[2] < 60 && color(1)[2] > 200, "{:?}", color(1));
+        assert!(frames.iter().all(|it| Duration::from(it.delay()) == pace));
+        assert_eq!(frames[0].buffer().dimensions(), (BADGE, BADGE));
+        assert_eq!(frames[1].buffer().get_pixel(0, 0).0[3], 0, "o canto");
+        // Quem quis que ela só se mexa ao falar, e o que não é uma foto animada.
+        assert!(moving_badge(&when_talking(&motion, true)).is_none());
+        assert!(moving_badge(b"nada").is_none());
     }
 
     #[test]

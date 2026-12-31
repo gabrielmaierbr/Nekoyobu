@@ -153,4 +153,6 @@ begin
   if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#Name}', Line)
     and (Pos(Lowercase(ExpandConstant('{app}\')), Lowercase(Line)) > 0) then
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#Name}');
+  { O nome e o ícone com que os avisos aparecem. O programa os escreve de novo, se for aberto. }
+  RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\AppUserModelId\{#Name}');
 end;
