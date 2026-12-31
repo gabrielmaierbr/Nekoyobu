@@ -96,7 +96,7 @@ photo 3-convite-errado
 alive "com um convite errado"
 
 # Uma sala de verdade, aberta por esta máquina.
-target/release/examples/sala 360 > sala.txt 2>&1 &
+target/release/examples/sala 480 > sala.txt 2>&1 &
 for _ in $(seq 30); do grep -q ^convite sala.txt && break; sleep 1; done
 invite=$(sed -n 's/^convite //p' sala.txt)
 [ -n "$invite" ] || { echo "a sala não abriu"; exit 1; }
@@ -134,6 +134,30 @@ sleep 2
 photo 6-aviso-fixo
 "$adb" shell cmd statusbar collapse
 [ "$(service)" = 1 ] || { echo "sem o serviço à vista"; exit 1; }
+# Em outro app, a chamada segue, com o aviso dela. O microfone também: a sala conta o que ouve.
+hears() { grep "Lia" sala.txt | tail -1 | sed 's/.*ouvidos=//'; }
+call_notice() { "$adb" shell dumpsys notification --noredact | sed "/Notification[ _]*Archive\|mArchive/,\$d" | grep -c "channel=chamada\|mChannel.*chamada" || true; }
+"$adb" shell am start -W -a android.settings.SETTINGS > /dev/null
+sleep 3
+photo 6a-em-outro-app
+first=$(hears)
+sleep 30
+last=$(hears)
+echo "em outro app: a sala ouviu de $first a $last"
+[ "$last" -gt "$((first + 500))" ] || { echo "a chamada parou em outro app"; tail -5 sala.txt; exit 1; }
+[ "$(call_notice)" -gt 0 ] || { echo "sem o aviso da chamada em outro app"; "$adb" shell dumpsys notification | grep -A3 "$id" | head -40; exit 1; }
+# Pelo aviso: silenciar, e voltar.
+"$adb" shell cmd statusbar expand-notifications
+sleep 2
+photo 6a2-aviso-em-outro-app
+tap "(Mute|MUTE)"
+sleep 3
+grep "Lia" sala.txt | tail -1 | grep -q "mudo=true" || { echo "o aviso não silenciou"; tail -3 sala.txt; exit 1; }
+tap "(Unmute|UNMUTE)"
+sleep 2
+tap "Sala"
+sleep 3
+seen 'content-desc="Mute"' || { echo "a chamada não estava lá na volta"; photo nao-achei; exit 1; }
 # No ouvido, a tela apaga; longe dele, ou com o alto-falante, não. Mais de uma vez e com folga: o Android
 # esquece de quem é a chamada depois de alguns segundos.
 screen() {
@@ -372,6 +396,14 @@ photo 10c-na-voz
 seen "Reinicio hoje" || { echo "o aviso não apareceu na chamada"; exit 1; }
 alive "no canal de voz"
 [ "$(service)" = 2 ] || { echo "o canal de voz não abriu"; cat casa.txt; exit 1; }
+# Em outro app por mais tempo do que ele leva para cochilar: em chamada, não cochila.
+"$adb" shell am start -W -a android.settings.SETTINGS > /dev/null
+sleep 75
+[ "$(service)" = 2 ] && [ "$(call_notice)" -gt 0 ] || { echo "o canal de voz caiu em outro app"; exit 1; }
+"$adb" shell dumpsys power | grep -q "nekoyobu:chamada" || { echo "a chamada soltou o processador"; exit 1; }
+"$adb" shell am start -W -n $id/.MainActivity > /dev/null
+sleep 3
+seen 'content-desc="Leave"' || { echo "a chamada não estava lá na volta"; photo nao-achei; exit 1; }
 tap "Chat"
 sleep 2
 photo 10c2-conversa-da-voz

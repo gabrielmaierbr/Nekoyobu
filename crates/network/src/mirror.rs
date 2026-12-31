@@ -4,6 +4,8 @@
 //!
 //! Só um dispositivo da lista da conta conta algo a outro. Ver `Node::kin`.
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
@@ -27,6 +29,7 @@ const FRIEND: PeerId = PeerId(1);
 const MYSELF: PeerId = PeerId(2);
 /// As mensagens escritas em um espelho contam daqui, longe dos números das que saíram de quem atende.
 const FIRST: u32 = 1 << 24;
+const MOST_HEARD: usize = 200;
 
 /// O que dois dispositivos da mesma conta dizem um ao outro.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,8 +64,12 @@ pub enum Own {
     Speaks(Option<(PublicKey, String)>),
     /// Um pedaço da lista da conta, em hexadecimal: algo mudou nela agora.
     Note(String),
-    /// A quem atende: vou cochilar. O que houver, guarde para mim, e me acorde se for preciso. Desde a 0.36.3.
-    Dozing,
+    /// A quem atende: vou cochilar. O que houver, guarde para mim, e me acorde se for preciso. `heard`: quantos `Told`
+    /// desta ligação chegaram até aqui, e `missed`, os que chegaram com a conversa já fechada. Desde a 0.36.3.
+    Dozing {
+        heard: u32,
+        missed: Vec<u32>,
+    },
     /// A quem atende: faça isto na conversa com este amigo.
     Do(PublicKey, Act),
 }
@@ -81,6 +88,13 @@ pub enum Step {
     Kept,
     Refused,
     Cancelled,
+}
+
+impl Told {
+    /// Só vale na hora: não se guarda para depois.
+    pub const fn is_brief(&self) -> bool {
+        matches!(self, Self::Typing | Self::Ringing | Self::Declined)
+    }
 }
 
 impl Step {
@@ -250,6 +264,8 @@ pub fn face(person: &Person) -> String {
 pub struct Mirror {
     board: Board,
     key: PublicKey,
+    /// Os últimos `Told`, pelo número de cada um, e quanto já havia sido contado à tela antes dele.
+    heard: RefCell<VecDeque<(u32, u32)>>,
 }
 
 impl Mirror {
@@ -291,7 +307,7 @@ impl Mirror {
         });
         let room =
             Room::on(commands, view, board.clone(), Some(thread), Arc::new(AtomicU32::new(FIRST)));
-        (Self { board, key }, room)
+        (Self { board, key, heard: RefCell::default() }, room)
     }
 
     pub fn show(&self, seen: Seen) {
@@ -352,8 +368,20 @@ impl Mirror {
         });
     }
 
-    /// `me`: este dispositivo.
-    pub fn hear(&self, told: Told, me: Option<PublicKey>) {
+    /// Os `Told` que a tela não chegou a ler antes de fechar a conversa.
+    pub fn unread(&self) -> Vec<u32> {
+        let read = self.board.counts().1;
+        self.heard.borrow().iter().filter(|(_, before)| *before >= read).map(|it| it.0).collect()
+    }
+
+    /// `me`: este dispositivo. `number`: o do `Told` na ligação com quem atende.
+    pub fn hear(&self, number: u32, told: Told, me: Option<PublicKey>) {
+        let mut heard = self.heard.borrow_mut();
+        if heard.len() == MOST_HEARD {
+            heard.pop_front();
+        }
+        heard.push_back((number, self.board.counts().0));
+        drop(heard);
         self.board.tell(match told {
             Told::Said { number, text, proof } => {
                 Event::Said { from: FRIEND, number, text, private: true, proof }

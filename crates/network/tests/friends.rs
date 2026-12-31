@@ -189,8 +189,9 @@ impl Friend {
     /// Vai cochilar, como o celular com o app fora da tela.
     fn doze(&mut self) {
         if let Some((key, link, room)) = self.room.take() {
-            room.doze();
+            // Nesta ordem, como no app: o que chegar daqui em diante já não conta como ouvido.
             self.desk.as_ref().unwrap().ended(key, link, true, true);
+            room.doze();
         }
         self.nap.set(true);
         self.desk.as_ref().unwrap().doze(true);
@@ -213,7 +214,7 @@ fn until(all: &mut [&mut Friend], what: &str, done: impl Fn(&[&mut Friend]) -> b
         if done(all) {
             return;
         }
-        let state: Vec<_> = all.iter().map(|it| (it.name, it.links, &it.ends)).collect();
+        let state: Vec<_> = all.iter().map(|it| (it.name, it.links, &it.ends, &it.said)).collect();
         assert!(Instant::now() < limit, "não aconteceu: {what} {state:?}");
         thread::sleep(Duration::from_millis(10));
     }
@@ -503,6 +504,26 @@ fn a_napping_phone_hears_what_nobody_read_on_the_computer() {
     desk.quit(false);
     phone.wake();
     until(&mut [&mut phone, &mut leo], "assumir", together);
+}
+
+/// A mensagem sai enquanto o celular se despede para cochilar: quem atende ainda não sabia que ele ia.
+#[test]
+fn a_message_that_crosses_the_farewell_still_reaches_the_phone() {
+    let server = Server::start();
+    let (mut desk, mut phone, mut leo) = two_of_ana(&server);
+    let mut all: Vec<String> = Vec::new();
+    for turn in 0..8 {
+        let text = format!("cruzada {turn}");
+        leo.say(&text);
+        all.push(text);
+        // Cada vez um pouco mais tarde: a despedida passa antes, junto e depois da mensagem.
+        thread::sleep(Duration::from_micros(400 * turn));
+        phone.follow();
+        phone.doze();
+        until(&mut [&mut phone, &mut leo, &mut desk], "na mesa", |it| it[2].said == all);
+        phone.wake();
+        until(&mut [&mut phone, &mut leo, &mut desk], "no celular", |it| it[0].said == all);
+    }
 }
 
 /// Arquivos com um amigo, nos dois dispositivos: o que ele manda, o que mando de um e o que mando do outro.

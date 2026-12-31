@@ -1097,8 +1097,9 @@ impl App {
     fn look(&mut self) -> Shown {
         self.follow_bringing();
         self.follow_keeping();
-        self.follow_rest();
         self.follow_hubs();
+        // Só depois de ler tudo o que chegou: cochilar fecha as conversas.
+        self.follow_rest();
         self.remember_room(false);
         let shown = self.look_at_call();
         self.follow_sounds();

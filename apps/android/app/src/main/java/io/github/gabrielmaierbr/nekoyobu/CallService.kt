@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Person
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -11,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -26,6 +28,7 @@ class CallService : Service() {
 
     /** Apaga a tela com o celular no ouvido, como em uma ligação. Nem todo aparelho sabe fazer isso. */
     private var ear: PowerManager.WakeLock? = null
+    private var since = 0L
     private val sound by lazy { getSystemService(AudioManager::class.java) }
 
     @Volatile
@@ -45,6 +48,7 @@ class CallService : Service() {
     private fun begin() {
         if (isOn) return
         isOn = true
+        since = System.currentTimeMillis()
         val channel = NotificationChannel(
             CHANNEL, getString(R.string.call_channel), NotificationManager.IMPORTANCE_LOW,
         )
@@ -118,19 +122,19 @@ class CallService : Service() {
 
     private fun notice(shown: Shown): Notification {
         val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+            this, 0,
+            Intent(this, MainActivity::class.java).setData(Uri.fromParts("nekoyobu", "na-chamada", null))
+                .putExtra(HERE, true),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        fun act(action: String, label: Int) = Notification.Action.Builder(
-            null,
-            getString(label),
-            PendingIntent.getService(
-                this, 0, Intent(this, CallService::class.java).setAction(action),
-                PendingIntent.FLAG_IMMUTABLE,
-            ),
-        ).build()
-        return Notification.Builder(this, CHANNEL)
+        fun go(action: String) = PendingIntent.getService(
+            this, 0, Intent(this, CallService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE,
+        )
+        fun act(action: String, label: Int) = Notification.Action.Builder(null, getString(label), go(action)).build()
+        val room = shown.room.ifEmpty { getString(R.string.entering) }
+        val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.notice)
-            .setContentTitle(shown.room.ifEmpty { getString(R.string.entering) })
+            .setContentTitle(room)
             .setContentText(
                 if (shown.calling != null) getString(R.string.calling) else getString(R.string.in_call, shown.people.size),
             )
@@ -139,12 +143,25 @@ class CallService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
+            // Há quanto tempo estou nela.
+            .setWhen(since)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
             .addAction(act(MUTE, if (shown.muted) R.string.unmute else R.string.mute))
-            .addAction(act(LEAVE, R.string.leave))
-            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Como a de um telefonema: no alto da lista, na hora, e um deslize não a tira de lá.
+            val who = Person.Builder().setName(room).setImportant(true).build()
+            builder.setStyle(Notification.CallStyle.forOngoingCall(who, go(LEAVE)))
+                .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        } else {
+            builder.addAction(act(LEAVE, R.string.leave))
+        }
+        return builder.build()
     }
 
     companion object {
+        /** O aviso da chamada foi tocado. */
+        const val HERE = "na-chamada"
         private const val CHANNEL = "chamada"
         private const val ID = 1
         private const val MUTE = "silenciar"

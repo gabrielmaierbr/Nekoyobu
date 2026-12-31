@@ -8,7 +8,8 @@
 //! basta para nada: cada um assina quem é, e o que revela o endereço vai lacrado com um segredo
 //! que só os dois sabem calcular.
 
-use std::collections::{HashMap, HashSet};
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -495,6 +496,29 @@ struct Bed {
     knocked: Option<Instant>,
 }
 
+impl Bed {
+    fn keep(&mut self, own: Own) {
+        if let Own::Told(key, told) = &own {
+            let now = Instant::now();
+            match told {
+                Told::Called(..) => _ = self.wakes.entry(*key).or_insert(now),
+                Told::Said { .. } | Told::File { .. } => {
+                    self.wakes.entry(*key).or_insert(now + UNREAD);
+                }
+                // Quem responde já leu, e quem atendeu ou desistiu não precisa mais de ninguém.
+                Told::Mine { .. } | Told::MyFile { .. } | Told::Answered | Told::CallOff => {
+                    self.wakes.remove(key);
+                }
+                Told::Typing | Told::Ringing | Told::Declined => return,
+            }
+        }
+        if self.kept.len() == MOST_KEPT {
+            self.kept.remove(0);
+        }
+        self.kept.push(own);
+    }
+}
+
 /// A porta por onde um dispositivo desta conta é acordado pelos outros. Só eles a sabem calcular.
 fn bedside(me: &Identity, device: PublicKey) -> Option<String> {
     Some(format!("{}cama{device}", me.own_secret()?))
@@ -506,9 +530,40 @@ struct Kin {
     number: u64,
     /// Qual deles. `None` até provar que é.
     device: Option<PublicKey>,
+    /// Os últimos `Told` que lhe mandei: ele pode ir cochilar com algum ainda no caminho.
+    sent: RefCell<VecDeque<Own>>,
+    count: Cell<u32>,
+    /// Quantos ouvi dele, e quais chegaram com a conversa já fechada aqui.
+    heard: u32,
+    missed: Vec<u32>,
 }
 
 impl Kin {
+    fn note_sent(&self, own: &Own) {
+        if matches!(own, Own::Told(..)) {
+            self.count.set(self.count.get().wrapping_add(1));
+            let mut sent = self.sent.borrow_mut();
+            if sent.len() == MOST_KEPT {
+                sent.pop_front();
+            }
+            sent.push_back(own.clone());
+        }
+    }
+
+    /// O que ele não chegou a ouvir.
+    fn unheard(&self, heard: u32, missed: &[u32]) -> Vec<Own> {
+        let sent = self.sent.borrow();
+        let first = self.count.get().saturating_sub(u32::try_from(sent.len()).unwrap_or(u32::MAX));
+        let numbered = (first + 1..).zip(sent.iter());
+        let lost = numbered.filter(|(number, _)| *number > heard || missed.contains(number));
+        lost.map(|(_, own)| own.clone()).collect()
+    }
+
+    /// A despedida de quem vai cochilar.
+    fn farewell(&self) -> Own {
+        Own::Dozing { heard: self.heard, missed: self.missed.clone() }
+    }
+
     const fn is_ready(&self) -> bool {
         self.device.is_some()
     }
@@ -716,6 +771,10 @@ impl Desk {
                 }
                 // Os meus outros dispositivos também deixam de o ver, se ainda não souberam.
                 let gone = self.links.remove(&key);
+                let mirror = gone.as_ref().and_then(|link| link.mirror.as_ref());
+                if let Some((front, mirror)) = self.front.as_mut().zip(mirror) {
+                    front.missed.extend(mirror.unread());
+                }
                 let was_shown = gone.as_ref().is_some_and(|link| link.shown.is_some());
                 let is_asleep = self.asleep.contains(&key);
                 // Quem cochila continua online também para eles.
@@ -1114,7 +1173,15 @@ impl Desk {
                 let _ = asks.send(Ask::Kin(number, Box::new(event.clone())));
             }
         });
-        Kin { room, number, device: None }
+        Kin {
+            room,
+            number,
+            device: None,
+            sent: RefCell::default(),
+            count: Cell::new(0),
+            heard: 0,
+            missed: Vec::new(),
+        }
     }
 
     /// Liga para o dispositivo que atende pela minha conta. Falso se não dá nem para tentar.
@@ -1188,14 +1255,14 @@ impl Desk {
                 && kin.room.snapshot().people.iter().any(|it| it.connected && !it.on_phone)
         };
         if let Some(front) = self.front.take() {
-            self.send_kin(std::iter::once(&front), &Own::Dozing);
+            self.send_kin(std::iter::once(&front), &front.farewell());
             if self.speaker.as_ref().is_some_and(|(it, _)| Some(*it) == front.device) {
                 self.set_speaker(None);
             }
             self.leave_front(End::Closed);
             thread::spawn(move || front.room.leave());
         } else if let Some(at) = self.kin.iter().position(is_computer) {
-            self.send_kin(std::iter::once(&self.kin[at]), &Own::Dozing);
+            self.send_kin(std::iter::once(&self.kin[at]), &self.kin[at].farewell());
             self.meetings.clear();
             (self.reopen, self.swept) = (None, None);
             for kin in std::mem::take(&mut self.kin) {
@@ -1276,28 +1343,18 @@ impl Desk {
         ready.into_iter().for_each(|(device, key, act)| self.act_for(device, key, act));
     }
 
-    /// Conta a quem está ligado, e guarda para quem cochila. `wakes`: o amigo, e quando vale a pena acordar.
-    fn tell_all(&mut self, own: &Own, wakes: Option<(PublicKey, Instant)>) {
+    /// Conta a quem está ligado, e guarda para quem cochila.
+    fn tell_all(&mut self, own: &Own) {
         self.send_kin(self.kin.iter(), own);
-        for bed in self.beds.values_mut() {
-            // O que só vale na hora não se guarda.
-            let is_brief =
-                matches!(own, Own::Told(_, Told::Typing | Told::Ringing | Told::Declined));
-            if !is_brief {
-                if bed.kept.len() == MOST_KEPT {
-                    bed.kept.remove(0);
-                }
-                bed.kept.push(own.clone());
-            }
-            if let Some((key, at)) = wakes {
-                bed.wakes.entry(key).or_insert(at);
-            }
-        }
+        self.beds.values_mut().for_each(|bed| bed.keep(own.clone()));
     }
 
     fn send_kin<'a>(&self, all: impl Iterator<Item = &'a Kin>, own: &Own) {
         let Ok(words) = serde_json::to_string(own) else { return };
-        all.filter(|kin| kin.is_ready()).for_each(|kin| kin.room.tell_kin(words.clone()));
+        all.filter(|kin| kin.is_ready()).for_each(|kin| {
+            kin.note_sent(own);
+            kin.room.tell_kin(words.clone());
+        });
     }
 
     fn heard_kin(&mut self, number: u64, event: Event) {
@@ -1357,12 +1414,16 @@ impl Desk {
             }
             Event::Own(device, Some(words)) => match serde_json::from_str(&words) {
                 // Atendia por mim, e vai dormir: passo a atender aqui.
-                Ok(Own::Dozing) if is_front => {
+                Ok(Own::Dozing { .. }) if is_front => {
                     self.beds.insert(device, Bed::default());
                     self.take_over();
                 }
-                Ok(Own::Dozing) => {
-                    self.beds.insert(device, Bed::default());
+                Ok(Own::Dozing { heard, missed }) => {
+                    let mut bed = Bed::default();
+                    let from = self.kin.iter().find(|kin| kin.number == number);
+                    let lost = from.map(|kin| kin.unheard(heard, &missed)).unwrap_or_default();
+                    lost.into_iter().for_each(|own| bed.keep(own));
+                    self.beds.insert(device, bed);
                     self.kin.retain(|kin| kin.number != number);
                 }
                 Ok(Own::Do(key, act)) if !is_front => self.act_for(device, key, act),
@@ -1671,20 +1732,7 @@ impl Desk {
             let (name, size, group) = (name.clone(), *size, *group);
             link.tap.board.tell(Event::EchoedFile { id, name, size, group, path });
         }
-        let now = Instant::now();
-        let wakes = match &told {
-            Told::Called(..) => Some((key, now)),
-            Told::Said { .. } | Told::File { .. } => Some((key, now + UNREAD)),
-            _ => None,
-        };
-        // Quem responde já leu, e quem atendeu ou desistiu não precisa mais de ninguém.
-        if matches!(&told, Told::Mine { .. } | Told::MyFile { .. } | Told::Answered | Told::CallOff)
-        {
-            for bed in self.beds.values_mut() {
-                bed.wakes.remove(&key);
-            }
-        }
-        self.tell_all(&Own::Told(key, told), wakes);
+        self.tell_all(&Own::Told(key, told));
     }
 
     /// O dispositivo que atende contou isto.
@@ -1720,9 +1768,15 @@ impl Desk {
                 }
             }
             Own::Told(key, told) => {
+                let is_friend = self.is_friend(key);
                 let link = self.links.get(&key);
-                if let Some(mirror) = link.and_then(|link| link.mirror.as_ref()) {
-                    mirror.hear(told, me);
+                let mirror = link.and_then(|link| link.mirror.as_ref());
+                let Some(front) = &mut self.front else { return };
+                front.heard = front.heard.wrapping_add(1);
+                if let Some(mirror) = mirror {
+                    mirror.hear(front.heard, told, me);
+                } else if is_friend && !told.is_brief() {
+                    front.missed.push(front.heard);
                 }
             }
             Own::Coming { friend, number, mine, file } => {
@@ -1747,7 +1801,7 @@ impl Desk {
                 }
             }
             Own::Speaks(now) => self.set_speaker(now),
-            Own::Do(..) | Own::Note(_) | Own::Dozing => {}
+            Own::Do(..) | Own::Note(_) | Own::Dozing { .. } => {}
         }
     }
 

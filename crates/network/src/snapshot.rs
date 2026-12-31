@@ -4,6 +4,7 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -595,6 +596,9 @@ pub(crate) struct Board {
     events: Sender<Event>,
     /// Quem mais quer saber do que acontece.
     ears: Arc<Mutex<Vec<Ear>>>,
+    /// Quantos já contei, e quantos a tela já leu.
+    told: Arc<AtomicU32>,
+    read: Arc<AtomicU32>,
 }
 
 type Ear = Box<dyn Fn(&Event) + Send>;
@@ -603,14 +607,22 @@ type Ear = Box<dyn Fn(&Event) + Send>;
 pub(crate) struct View {
     snapshot: Arc<Mutex<Snapshot>>,
     events: Receiver<Event>,
+    read: Arc<AtomicU32>,
 }
 
 pub(crate) fn board() -> (Board, View) {
     let snapshot = Arc::new(Mutex::new(Snapshot::default()));
     let (sender, events) = channel();
+    let read = Arc::new(AtomicU32::new(0));
     (
-        Board { snapshot: snapshot.clone(), events: sender, ears: Arc::default() },
-        View { snapshot, events },
+        Board {
+            snapshot: snapshot.clone(),
+            events: sender,
+            ears: Arc::default(),
+            told: Arc::default(),
+            read: read.clone(),
+        },
+        View { snapshot, events, read },
     )
 }
 
@@ -632,7 +644,13 @@ impl Board {
         let ears = self.ears.lock().unwrap_or_else(PoisonError::into_inner);
         ears.iter().for_each(|ear| ear(&event));
         drop(ears);
+        self.told.fetch_add(1, Ordering::Relaxed);
         let _ = self.events.send(event);
+    }
+
+    /// Quantos já contei, e quantos a tela já leu.
+    pub fn counts(&self) -> (u32, u32) {
+        (self.told.load(Ordering::Relaxed), self.read.load(Ordering::Relaxed))
     }
 
     pub fn finish(&self, end: End) {
@@ -647,6 +665,8 @@ impl View {
     }
 
     pub fn poll(&self) -> Option<Event> {
-        self.events.try_recv().ok()
+        let event = self.events.try_recv().ok()?;
+        self.read.fetch_add(1, Ordering::Relaxed);
+        Some(event)
     }
 }

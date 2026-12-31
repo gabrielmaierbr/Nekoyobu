@@ -342,6 +342,7 @@ class MainActivity : ComponentActivity() {
         intent ?: return
         // Refeita a tela, o mesmo pedido não vale de novo.
         setIntent(Intent())
+        if (intent.getBooleanExtra(CallService.HERE, false)) isLarge = true
         val pick = intent.getStringExtra(WatchService.PICK)
         if (pick != null && intent.getStringExtra(WatchService.TOKEN) == WatchService.token) {
             switchTo { Native.pickUp(pick, true) }
@@ -428,7 +429,11 @@ class MainActivity : ComponentActivity() {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
-        if (hasMicrophone()) enter() else permissions.launch(wanted.toTypedArray())
+        // Sem os avisos, a chamada não apareceria fora do app. Só se pede uma vez: negar também vale.
+        val shows = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+        val asks = !shows && !saved.getBoolean("pediu na chamada", false)
+        if (asks) saved.edit().putBoolean("pediu na chamada", true).apply()
+        if (hasMicrophone() && !asks) enter() else permissions.launch(wanted.toTypedArray())
     }
 
     private fun enter() {
