@@ -64,6 +64,7 @@ pub mod screen;
 pub mod share;
 pub mod sheet;
 pub mod shell;
+mod shout;
 pub mod sieve;
 pub mod sketch;
 pub mod speech;

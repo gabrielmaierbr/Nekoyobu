@@ -6,7 +6,8 @@ use std::path::Path;
 use nekoyobu_hub::{
     Access, Attached, Category, Channel, Deed, Edit, Face, Grade, Invitation, Letter, Likeness,
     LinkPreview, Member, Mode, Named, Penalty, Poll, Post, Reaction, Record, Reply, Report, Rest,
-    Result, Role, Said, Sentence, Sieve, Sign, Smalls, Sort, Sound, Tally, VoiceChannel, line_up,
+    Result, Role, Said, Sentence, Shout, Sieve, Sign, Smalls, Sort, Sound, Tally, VoiceChannel,
+    line_up,
 };
 use nekoyobu_protocol::{Approach, PublicKey, Roster};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -115,6 +116,9 @@ CREATE TABLE IF NOT EXISTS reads (
     key TEXT NOT NULL REFERENCES members (key) ON DELETE CASCADE,
     channel INTEGER NOT NULL REFERENCES channels (id) ON DELETE CASCADE,
     last INTEGER NOT NULL, PRIMARY KEY (key, channel)) STRICT;
+CREATE TABLE IF NOT EXISTS heard (
+    key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE,
+    last INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS signs (
     kind INTEGER NOT NULL, target INTEGER NOT NULL,
     still TEXT NOT NULL REFERENCES files (sha256), motion TEXT REFERENCES files (sha256),
@@ -195,6 +199,7 @@ const RETIRED: &str = "bots-apagados";
 const ROOMS: &str = "ordem";
 const APART: &str = "cargos-separados";
 const REST: &str = "ausentes";
+const SHOUT: &str = "megafone";
 
 /// Quem lê: esta pessoa, com as mensagens que só ela vê, ou alguém que vê todas.
 #[derive(Debug, Clone, Copy)]
@@ -814,9 +819,12 @@ impl Store {
         self.0.query_row(query, [key.to_string()], read).optional()
     }
 
-    /// Até onde esta pessoa leu cada canal.
+    /// Até onde esta pessoa leu cada canal, e o último aviso do megafone que dispensou.
     pub fn reads(&self, key: PublicKey) -> Answer<Vec<(i64, i64)>> {
-        let mut query = self.0.prepare_cached("SELECT channel, last FROM reads WHERE key = ?")?;
+        let mut query = self.0.prepare_cached(
+            "SELECT channel, last FROM reads WHERE key = ?1 \
+            UNION ALL SELECT 0, last FROM heard WHERE key = ?1",
+        )?;
         query.query_map([key.to_string()], |row| Ok((row.get(0)?, row.get(1)?)))?.collect()
     }
 
@@ -825,6 +833,13 @@ impl Store {
         let query = "INSERT INTO reads VALUES (?1, ?2, ?3) \
             ON CONFLICT DO UPDATE SET last = ?3 WHERE last < ?3";
         Ok(self.0.execute(query, params![key.to_string(), channel, last])? > 0)
+    }
+
+    /// Dispensou este aviso do megafone. Também só anda para a frente.
+    pub fn set_heard(&self, key: PublicKey, last: i64) -> Answer<bool> {
+        let query = "INSERT INTO heard VALUES (?1, ?2) \
+            ON CONFLICT DO UPDATE SET last = ?2 WHERE last < ?2";
+        Ok(self.0.execute(query, params![key.to_string(), last])? > 0)
     }
 
     /// Devolve se era mais nova que a de antes.
@@ -1362,6 +1377,16 @@ impl Store {
     pub fn set_rest(&self, rest: Option<Rest>) -> Answer<()> {
         let text = rest.and_then(|rest| serde_json::to_string(&rest).ok());
         self.set_fact(REST, &text.unwrap_or_default())
+    }
+
+    /// O que está no megafone.
+    pub fn shout(&self) -> Answer<Option<Shout>> {
+        Ok(self.fact(SHOUT)?.and_then(|text| serde_json::from_str(&text).ok()))
+    }
+
+    pub fn set_shout(&self, shout: Option<&Shout>) -> Answer<()> {
+        let text = shout.and_then(|shout| serde_json::to_string(shout).ok());
+        self.set_fact(SHOUT, &text.unwrap_or_default())
     }
 
     /// Quem usa a segunda verificação.

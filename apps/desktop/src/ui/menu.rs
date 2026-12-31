@@ -21,9 +21,14 @@ use super::motion::unfold;
 use super::reach::{Press, reach};
 use super::stage::Owner;
 use super::theme::{self, Kind};
+use super::widgets::{fitted, long};
 use crate::app::{Message, ProfileMessage, Which};
 
 const WIDTH: f32 = 244.0;
+/// Um nome comprido o alarga até aqui. Daí em diante, reticências.
+const WIDEST: f32 = 380.0;
+/// Do nome de uma barra: as margens, e a porcentagem ao lado dele.
+const BESIDE: f32 = 2.0 * (PADDING + 10.0) + 6.0 + 53.0 + 4.0;
 const ITEM: f32 = 34.0;
 const SLIDER: f32 = 62.0;
 const TITLE: f32 = 26.0;
@@ -142,6 +147,13 @@ pub enum Item<'a> {
     /// Encerra algo.
     Danger(&'a str, Message),
     Slider(Element<'a, Message>),
+    /// Uma barra com o nome de alguém em cima: o menu se alarga para ele caber.
+    Volume(String, Element<'a, Message>),
+}
+
+/// O nome de uma barra como cabe no menu mais largo.
+pub fn roomy(name: &str) -> String {
+    fitted(name, (14.0, fonts::REGULAR), WIDEST - BESIDE)
 }
 
 /// Um clique fora fecha, e escolher também.
@@ -152,6 +164,12 @@ pub fn view<'a>(
     window: Size,
 ) -> Element<'a, Message> {
     let mut height = TITLE + 2.0 * PADDING;
+    let needs = items.iter().filter_map(|item| match item {
+        Item::Volume(name, _) => Some(long(&roomy(name), (14.0, fonts::REGULAR)) + BESIDE),
+        _ => None,
+    });
+    let most = WIDEST.min(window.width - 2.0 * MARGIN);
+    let width = needs.fold(WIDTH, f32::max).ceil().min(most);
     let profile = items.iter().find_map(|item| match item {
         Item::Profile(key) => Some(*key),
         _ => None,
@@ -189,15 +207,17 @@ pub fn view<'a>(
                 let open = Message::Menu(Some(Menu { target, at }));
                 (chosen(line.align_y(Center), open), ITEM)
             }
-            Item::Slider(bar) => (container(bar).padding([0, 10]).center_y(SLIDER).into(), SLIDER),
+            Item::Slider(bar) | Item::Volume(_, bar) => {
+                (container(bar).padding([0, 10]).center_y(SLIDER).into(), SLIDER)
+            }
         };
         list = list.push(view);
         height += tall + GAP;
     }
-    let menu = container(list).padding(PADDING).width(WIDTH).style(theme::panel);
-    let middle = Point::new((window.width - WIDTH) / 2.0, (window.height - height) / 2.0);
+    let menu = container(list).padding(PADDING).width(width).style(theme::panel);
+    let middle = Point::new((window.width - width) / 2.0, (window.height - height) / 2.0);
     let at = at.unwrap_or(middle);
-    let left = at.x.min(window.width - WIDTH - MARGIN).max(MARGIN);
+    let left = at.x.min(window.width - width - MARGIN).max(MARGIN);
     let top = at.y.min(window.height - height - MARGIN).max(MARGIN);
     // Abre do lado em que o mouse está: para cima, quando não cabe embaixo.
     let from = if height > 0.0 { (at.y - top) / height } else { 0.0 };

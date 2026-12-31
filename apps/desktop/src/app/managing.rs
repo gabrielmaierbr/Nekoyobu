@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 
 use iced::Task;
-use nekoyobu_hub::{Access, Ask, Channel, Phase, Power, Rest, Role, Sign};
+use iced::widget::text_editor;
+use nekoyobu_hub::{Access, Ask, Channel, Phase, Power, Rest, Role, Shout, Sign};
 use nekoyobu_network::PublicKey;
 
 use super::hubs::{HubDialog, HubMessage, Live};
@@ -13,6 +14,7 @@ use super::{App, Message};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Section {
     Overview,
+    Megaphone,
     Channels,
     Bots,
     Sounds,
@@ -79,6 +81,8 @@ pub struct Managing {
     pub duty: Duty,
     pub presence: Presence,
     pub plan: Option<Plan>,
+    /// O aviso que se escreve para o megafone.
+    pub shout: text_editor::Content,
 }
 
 impl Managing {
@@ -108,6 +112,10 @@ pub enum ManageMessage {
     Plan(Plan),
     /// O canal passa a ser como está escolhido.
     Save,
+    /// O que se escreve para o megafone, publicá-lo e tirá-lo.
+    Shout(text_editor::Action),
+    Cry,
+    Hush,
 }
 
 impl Live {
@@ -175,6 +183,23 @@ impl App {
             ManageMessage::Seek(text) => managing.seek = text,
             ManageMessage::Duty(duty) => managing.duty = duty,
             ManageMessage::Presence(presence) => managing.presence = presence,
+            ManageMessage::Shout(action) => {
+                managing.shout.perform(action);
+                // O que passa do limite não entra, venha de onde vier.
+                let written = managing.shout.text();
+                if written.trim().chars().count() > Shout::MOST {
+                    let fits: String = written.trim_start().chars().take(Shout::MOST).collect();
+                    managing.shout = text_editor::Content::with_text(&fits);
+                    managing
+                        .shout
+                        .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+                }
+            }
+            ManageMessage::Cry => {
+                let text = std::mem::take(&mut managing.shout).text();
+                self.hubs.lives[index].ask(Ask::Shout(Some(text)));
+            }
+            ManageMessage::Hush => self.hubs.lives[index].ask(Ask::Shout(None)),
             ManageMessage::Plan(plan) => managing.plan = Some(plan),
             ManageMessage::Save => {
                 if let Some(plan) = managing.plan.take() {

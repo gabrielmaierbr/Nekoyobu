@@ -63,6 +63,11 @@ pub enum Ask {
         #[serde(default)]
         plays: Vec<String>,
     },
+    /// Dispensei este aviso do megafone.
+    Heard {
+        hub: usize,
+        id: i64,
+    },
     /// Traz a conta com o que o computador mostra.
     Bring {
         code: String,
@@ -601,6 +606,11 @@ impl App {
                 }
             }
             Ask::PlaySound { id } => self.hubs.play(id),
+            Ask::Heard { hub, id } => {
+                if let Some(account) = &mut self.account {
+                    self.hubs.heard(account, hub, id);
+                }
+            }
             Ask::Small { on } => self.is_small = on,
             Ask::Chat { on } => self.chat.open(on),
             Ask::Tell { text, files } => {

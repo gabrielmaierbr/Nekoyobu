@@ -247,6 +247,8 @@ photo 10b-canais
 tap "geral"
 sleep 2
 photo 10b2-conversa
+# O megafone, na conversa.
+seen "Reinicio hoje" || { echo "o aviso não apareceu"; photo nao-achei; exit 1; }
 # A imagem de Bia abre inteira e vai para a galeria. De lá, volta como um arquivo meu.
 tap "faixa.jpg"
 sleep 3
@@ -348,11 +350,15 @@ tap "Microphone"
 tap "Join"
 sleep 8
 photo 10c-na-voz
+seen "Reinicio hoje" || { echo "o aviso não apareceu na chamada"; exit 1; }
 alive "no canal de voz"
 [ "$(service)" = 2 ] || { echo "o canal de voz não abriu"; cat casa.txt; exit 1; }
 tap "Chat"
 sleep 2
 photo 10c2-conversa-da-voz
+tap "Dismiss"
+sleep 2
+seen "Reinicio hoje" && { echo "o aviso não saiu"; exit 1; }
 tap "Message"
 "$adb" shell input text "na-voz"
 tap "Send"

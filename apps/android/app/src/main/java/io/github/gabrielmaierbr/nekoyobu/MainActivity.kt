@@ -502,7 +502,9 @@ class MainActivity : ComponentActivity() {
                         if (text != null && written != null) {
                             HubTalk(
                                 written,
+                                hub.shout,
                                 wrong,
+                                onHeard = { shown = Native.heard(at, it) },
                                 onSay = { words, files, reply -> shown = Native.post(words, files, reply) },
                                 onRewrite = { id, words -> shown = Native.rewrite(id, words) },
                                 onErase = { shown = Native.erase(it) },
@@ -643,7 +645,9 @@ class MainActivity : ComponentActivity() {
         if (chats && here?.talk != null && talk != null) {
             HubTalk(
                 talk,
+                call.hubs.getOrNull(here.hub)?.shout,
                 trouble(call.hubs.getOrNull(here.hub)?.trouble)?.let { stringResource(it) },
+                onHeard = { shown = Native.heard(here.hub, it) },
                 onSay = { words, files, reply -> shown = Native.post(words, files, reply) },
                 onRewrite = { id, words -> shown = Native.rewrite(id, words) },
                 onErase = { shown = Native.erase(it) },
@@ -725,6 +729,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Line()
+            here?.let { at -> call.hubs.getOrNull(at.hub)?.shout?.let { Band(it) { shown = Native.heard(at.hub, it.id) } } }
             if (watched != null && screen != null) {
                 Watched(watched, screen, { isWide = true }) { shown = Native.watch(watched.id, false) }
             }

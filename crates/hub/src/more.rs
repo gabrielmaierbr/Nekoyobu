@@ -45,6 +45,22 @@ impl Invitation {
     }
 }
 
+/// O megafone: um aviso da administração, à vista de todos até alguém o tirar. Desde a 0.35.0.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shout {
+    /// Milésimos desde 1970. O seguinte tem sempre um maior.
+    pub id: i64,
+    pub by: Named,
+    pub text: String,
+}
+
+impl Shout {
+    /// Em letras.
+    pub const MOST: usize = 300;
+    /// Entre os canais que já li, o lugar do último que dispensei. Nenhum canal tem este número.
+    pub const READ: i64 = 0;
+}
+
 /// Para onde vai quem fica parado em um canal de voz.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rest {

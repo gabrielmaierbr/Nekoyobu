@@ -15,8 +15,8 @@ use nekoyobu_hub::{
     Apart, Ask, Bell, Category, Channel, Circles, Deed, Doing, Edit, Face, Glimpse, Grade, Guard,
     Hello, Invitation, Letter, Likeness, Limits, LinkPreview, MOST_COUNTED, Mode, Music, Named,
     Penalty, Piece, Poll, Post, Power, Proposal, Reaction, Refusal, Report, Result, Role, Rules,
-    Said, Setup, Sign, Smalls, Sound, Space, Switch, Tell, Trouble, VoiceChannel, clean_title,
-    is_pin, sha256,
+    Said, Setup, Shout, Sign, Smalls, Sound, Space, Switch, Tell, Trouble, VoiceChannel,
+    clean_title, is_pin, sha256,
 };
 use nekoyobu_protocol::{
     Badge, Change, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text,
@@ -738,7 +738,8 @@ impl Hub {
                 Tell::Glimpses(_) | Tell::Glimpsed(_) | Tell::Punished(_) | Tell::Order(_)
             );
             let is_letter = matches!(tell, Tell::Letters(_) | Tell::MyLetters(_));
-            let is_known = (seat.level > 9 || !matches!(tell, Tell::Rooms(_)))
+            let is_known = (seat.level > 13 || !matches!(tell, Tell::Shout(_)))
+                && (seat.level > 9 || !matches!(tell, Tell::Rooms(_)))
                 && (seat.level > 7 || !is_letter)
                 && (seat.level > 8 || !is_glimpse)
                 && (seat.knows_voice || !is_new)
@@ -1877,6 +1878,15 @@ impl Hub {
                 }
                 let mut changed = Vec::new();
                 for (channel, last) in all {
+                    if channel == Shout::READ {
+                        let store = lock(&self.store);
+                        let now = store.shout().map_err(broken)?.map_or(0, |it| it.id);
+                        let last = last.min(now);
+                        if last > 0 && store.set_heard(key, last).map_err(broken)? {
+                            changed.push((channel, last));
+                        }
+                        continue;
+                    }
                     // De um canal que deixei de ver, não há o que guardar.
                     if sees(Kind::Text, channel).is_err() {
                         continue;
@@ -1974,6 +1984,35 @@ impl Hub {
                 let place = rest.map(|rest| self.voice_name(rest.voice));
                 self.note(key, &Deed::Rested { place });
                 self.show_rest(|_| true);
+            }
+            Ask::Shout(text) => {
+                needs(Role::Admin)?;
+                let text = text.map(|text| {
+                    clean_text(&text)
+                        .chars()
+                        .take(Shout::MOST)
+                        .collect::<String>()
+                        .trim()
+                        .to_owned()
+                });
+                let text = text.filter(|text| !text.is_empty());
+                let by = self.named(key);
+                let is_on;
+                {
+                    let store = lock(&self.store);
+                    let old = store.shout().map_err(broken)?;
+                    if text.is_none() && old.is_none() {
+                        return Ok(());
+                    }
+                    // Quem dispensou o anterior ainda vê este, mesmo com o relógio atrasado.
+                    let id = i64::try_from(now()).unwrap_or(i64::MAX);
+                    let id = old.map_or(id, |old| id.max(old.id + 1));
+                    let shout = text.map(|text| Shout { id, by, text });
+                    store.set_shout(shout.as_ref()).map_err(broken)?;
+                    is_on = shout.is_some();
+                }
+                self.note(key, &Deed::Shouted { on: is_on });
+                self.show_shout(|_| true);
             }
             Ask::NewBot { key: bot, name, grades } => {
                 needs(Role::Admin)?;
@@ -2524,6 +2563,7 @@ impl Hub {
     /// O que só os programas de nível 5 conhecem, a quem acabou de entrar.
     fn show_newest(&self, key: PublicKey) {
         self.show_rest(|other| other == key);
+        self.show_shout(|other| other == key);
         self.show_order(|other| other == key);
         self.show_sentences(key);
         self.show_musics(|other| other == key);
@@ -2598,6 +2638,13 @@ impl Hub {
         let rest = lock(&self.store).rest().unwrap_or_default();
         let inside: Vec<_> = self.inside().into_iter().map(|(key, _)| key).collect();
         self.tell(&Tell::Rest(rest), |key| wants(key) && inside.contains(&key));
+    }
+
+    fn show_shout(&self, wants: impl Fn(PublicKey) -> bool) {
+        let _turn = lock(&self.turn);
+        let shout = lock(&self.store).shout().unwrap_or_default();
+        let inside: Vec<_> = self.inside().into_iter().map(|(key, _)| key).collect();
+        self.tell(&Tell::Shout(shout), |key| wants(key) && inside.contains(&key));
     }
 
     /// Conta que alguém está escrevendo, só a quem vai poder ler. Quem está invisível não aparece.

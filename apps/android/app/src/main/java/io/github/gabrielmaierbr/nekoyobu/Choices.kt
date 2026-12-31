@@ -40,6 +40,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
+/** O megafone, no alto da conversa e da chamada. A cor cheia é para não passar despercebido. */
+@Composable
+fun Band(shout: Shout, onClose: () -> Unit) = Row(
+    Modifier
+        .padding(horizontal = 12.dp, vertical = 8.dp)
+        .fillMaxWidth()
+        .background(Dark.accent, RoundedCornerShape(12.dp))
+        .padding(start = 14.dp),
+    Arrangement.spacedBy(11.dp),
+    Alignment.CenterVertically,
+) {
+    Icon(Icons.megaphone, null, Modifier.size(22.dp), Dark.background)
+    Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+        Words(shout.text, weight = FontWeight.Bold, color = Dark.background)
+        Words(shout.by, size = 12, color = Dark.background, weight = FontWeight.SemiBold, lines = 1)
+    }
+    Mark(Icons.close, stringResource(R.string.dismiss), Dark.background, onClose)
+}
+
 /** Uma linha de uma folha de escolhas. */
 @Composable
 fun Choice(icon: ImageVector, label: String, color: Color = Dark.text, onPress: () -> Unit) = Row(

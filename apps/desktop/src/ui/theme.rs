@@ -550,6 +550,8 @@ pub enum Kind {
     Media,
     /// Minimizar e maximizar.
     Frame,
+    /// Em cima da cor cheia de um aviso.
+    Loud,
     /// Fechar a janela.
     Close,
 }
@@ -638,6 +640,10 @@ pub fn look(kind: Kind, touch: Touch, c: &Colors) -> Look {
         Kind::Frame => {
             let ink = when(hovered, c.text, c.secondary);
             (when(pressed, c.pressed, when(hovered, c.hover, none)), none, ink, ink)
+        }
+        Kind::Loud => {
+            let lit = c.on_accent.scale_alpha(if pressed { 0.28 } else { 0.16 });
+            (when(hovered, lit, none), none, c.on_accent, c.on_accent)
         }
         Kind::Close => {
             let ink = when(hovered, c.on_danger, c.secondary);
@@ -864,6 +870,16 @@ pub fn rule(theme: &Theme) -> container::Style {
 }
 
 /// Texto para copiar e área funda.
+/// Um aviso da administração: a cor cheia, para não passar despercebido.
+pub fn shout(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    container::Style {
+        border: border::rounded(RADIUS),
+        text_color: Some(c.on_accent),
+        ..container::background(c.accent)
+    }
+}
+
 pub fn inset(theme: &Theme) -> container::Style {
     let c = colors(theme);
     container::Style { border: frame(c.strong_edge), ..container::background(c.inset) }

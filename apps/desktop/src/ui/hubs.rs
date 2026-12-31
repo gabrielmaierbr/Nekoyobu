@@ -922,14 +922,17 @@ impl<'a> HubView<'a> {
         let locked = channel.filter(|it| it.locked == Some(true) && live.state.found.is_none());
         let age = channel.filter(|_| live.state.found.is_none());
         let age = age.and_then(|it| self.age_page(saved, live, Sign::Text(it.id)));
+        let index = self.servers.iter().position(|it| std::ptr::eq(it, saved));
+        let around = Padding::from([10, 14]).bottom(0);
+        let shout = index.map(|index| self.shout(index, around));
         let words = match age.or_else(|| locked.and_then(|it| self.pin_page(live, it.id))) {
-            Some(page) => block(column![].push(name).push(page)),
+            Some(page) => block(column![].push(name).push(shout).push(page)),
             None => {
                 // Trocar de canal troca só a conversa: o campo de escrever não se mexe.
                 let number = live.channel.unwrap_or(0).unsigned_abs() * 2;
                 let number = number + u64::from(live.state.found.is_some());
                 let messages = enter(number, self.messages(saved, live));
-                let words = column![].push(name).push(messages);
+                let words = column![].push(name).push(shout).push(messages);
                 block(words.push(self.compose(live)))
             }
         };

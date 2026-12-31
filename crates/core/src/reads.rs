@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
-use nekoyobu_hub::{Ask, Phase, State};
+use nekoyobu_hub::{Ask, Phase, Shout, State};
 
 /// Com a conversa aberta, cada mensagem nova é uma lida: contam-se juntas.
 const EVERY: Duration = Duration::from_secs(2);
@@ -33,7 +33,9 @@ impl Reads {
         let new = seen.iter().filter_map(|(channel, last)| {
             let channel = channel.parse().ok()?;
             let there = known.get(&channel).max(self.told.get(&channel)).copied();
-            let is_new = there.unwrap_or(0) < *last && state.channel(channel).is_some();
+            // O megafone não é um canal, mas dispensar um aviso também vale em todos.
+            let is_here = channel == Shout::READ || state.channel(channel).is_some();
+            let is_new = there.unwrap_or(0) < *last && is_here;
             is_new.then_some((channel, *last))
         });
         let new: Vec<_> = new.collect();
@@ -52,7 +54,8 @@ impl Reads {
 pub fn forget_gone(state: &State, seen: &mut BTreeMap<String, i64>) {
     let knows_all = !state.voices.is_empty() && state.voices.iter().all(|it| it.talk.is_some());
     if state.phase == Phase::Open && knows_all {
-        seen.retain(|id, _| id.parse().is_ok_and(|id| state.channel(id).is_some()));
+        let is_here = |id: i64| id == Shout::READ || state.channel(id).is_some();
+        seen.retain(|id, _| id.parse().is_ok_and(is_here));
     }
 }
 
@@ -87,6 +90,30 @@ mod tests {
         assert!(reads.follow(&state, &mut seen).is_none());
         state.phase = Phase::Open;
         assert!(reads.follow(&state, &mut seen).is_some());
+    }
+
+    #[test]
+    fn a_shout_i_closed_stays_closed_everywhere() {
+        let by =
+            nekoyobu_hub::Named { key: nekoyobu_network::PublicKey([1; 32]), name: "Ana".into() };
+        let shout = Some(Shout { id: 50, by, text: "oi".into() });
+        let reads = Some(HashMap::new());
+        let mut state = State { phase: Phase::Open, shout, reads, ..State::default() };
+        let mut seen = BTreeMap::new();
+        assert!(state.shouted(&seen).is_some());
+        seen.insert("0".into(), 50);
+        assert!(state.shouted(&seen).is_none());
+        forget_gone(&state, &mut seen);
+        let told = Reads::default().follow(&state, &mut seen);
+        assert!(matches!(told, Some(Ask::Read(all)) if all == [(0, 50)]));
+        // Em outro aparelho.
+        let mut other = BTreeMap::new();
+        state.reads = Some(HashMap::from([(0, 50)]));
+        Reads::default().follow(&state, &mut other);
+        assert!(state.shouted(&other).is_none());
+        // O seguinte aparece de novo.
+        state.shout.as_mut().unwrap().id = 51;
+        assert!(state.shouted(&other).is_some());
     }
 
     #[test]

@@ -100,6 +100,9 @@ object Native {
     fun musicVolume(percent: Int) = ask("music_volume") { put("percent", percent) }
 
     /** Toca um som do grupo para todos do canal de voz. */
+    /** Dispensa o aviso do megafone deste servidor. */
+    fun heard(hub: Int, id: Long) = ask("heard") { put("hub", hub).put("id", id) }
+
     fun playSound(id: Long) = ask("play_sound") { put("id", id) }
 
     /** A chamada virou a barra embaixo das outras telas, ou voltou a tomar a tela. */
@@ -310,6 +313,9 @@ data class TextTalk(
     val sending: Sending?,
 )
 
+/** O aviso da administração. */
+data class Shout(val id: Long, val text: String, val by: String)
+
 data class Hub(
     val name: String,
     val standing: String,
@@ -321,6 +327,7 @@ data class Hub(
     val groups: List<Group>,
     /** As regras, enquanto não as aceito. */
     val order: String?,
+    val shout: Shout?,
     val isMine: Boolean,
     val trouble: String?,
 ) {
@@ -375,6 +382,7 @@ private fun readHub(it: JSONObject) = Hub(
         )
     },
     order = it.word("order"),
+    shout = it.optJSONObject("shout")?.let { Shout(it.getLong("id"), it.getString("text"), it.getString("by")) },
     isMine = it.getBoolean("is_mine"),
     trouble = it.word("trouble"),
 )

@@ -134,6 +134,7 @@ object Icons {
     val check = drawn("check", "M4.500 12.500l5 5 10-11")
     val send = drawn("send", "M22 2 11 13M22 2l-7 20-4-9-9-4z")
     val trash = drawn("trash", "M3.500 6h17M8.500 6V3.500h7V6M5.500 6l1 14.500h11l1-14.500M10 10.500v6M14 10.500v6")
+    val megaphone = drawn("megaphone", "M3 11v2a1 1 0 0 0 1 1h3l9 5V5L7 10H4a1 1 0 0 0-1 1z", "M7 14l1.500 6h2.500l-1.200-4.500M19.500 9a4 4 0 0 1 0 6")
     val bell = drawn("bell", "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9", "M13.7 21a2 2 0 0 1-3.4 0")
     val text = drawn("text", "M4 9h16M4 15h16M10 3 8 21M16 3l-2 18")
     val devices = drawn("devices", "M4 4h13a1.500 1.500 0 0 1 1.500 1.500V8M14 17H2.500M4 4a1.500 1.500 0 0 0-1.500 1.500V17", "M16 11h4.500a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H16a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z")

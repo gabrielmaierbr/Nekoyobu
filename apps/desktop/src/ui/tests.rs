@@ -1812,6 +1812,7 @@ fn only_my_rooms_can_be_renamed() {
                     Some((label.to_owned(), message))
                 }
                 Item::Slider(_)
+                | Item::Volume(..)
                 | Item::Profile(_)
                 | Item::Named(..)
                 | Item::Check(..)
@@ -2772,6 +2773,23 @@ fn friends_open_beside_a_server() {
             assert_eq!(view(&hubs), [true, false]);
         }
     }
+}
+
+fn shout() -> nekoyobu_hub::Shout {
+    nekoyobu_hub::Shout {
+        id: 9,
+        by: nekoyobu_hub::Named { key: PublicKey([1; 32]), name: "Ana".into() },
+        text: "Hoje o servidor para às 20h para atualizar. Volta em dez minutos.".into(),
+    }
+}
+
+/// O nome de quem se ajusta cabe inteiro, sem passar por baixo do número, e o menu nunca sai da janela.
+#[test]
+fn the_menu_makes_room_for_a_long_name() {
+    use super::menu::roomy;
+    assert_eq!(roomy("Volume de Garçom Anônimo"), "Volume de Garçom Anônimo");
+    let long = roomy(&format!("Volume de {}", "Maximiliano ".repeat(9)));
+    assert!(long.ends_with('…') && long.chars().count() > 30, "{long}");
 }
 
 /// A barra de volume segue o mouse, e a porcentagem volta a 100% com um clique.
@@ -6463,6 +6481,19 @@ fn photos() {
     let voices = CallView { side: Some(Side::People), ..base(&channel) };
     photo("canal-voz", true, USUAL, voices.view());
     photo("canal-voz-so", true, USUAL, base(&alone).view());
+    // O megafone, na chamada e na conversa.
+    let (told_servers, mut told) = hub(nekoyobu_hub::Role::Member);
+    (told.lives[0].state.shout, told.lives[0].state.has_megaphone) = (Some(shout()), true);
+    for (name, dark, size, t) in
+        [("megafone", true, USUAL, pt), ("megafone-min-es", false, SMALLEST, es)]
+    {
+        let view = hub_view(t, &told_servers, &told).view(HubPage::Talk(0));
+        photo(&format!("{name}-conversa"), dark, size, view);
+        let home =
+            Home { servers: &told_servers, hubs: &told, mini: Some(mini(true)), dark, ..home(t) };
+        let view = CallView { server: Some(0), home, dark, ..call(t, &channel, &[]) };
+        photo(&format!("{name}-chamada"), dark, size, view.view());
+    }
     let telas = everyone_and(&tiles());
     photo("canal-voz-telas", true, USUAL, CallView { tiles: &telas, ..base(&channel) }.view());
     let (with_pictures, pictures) = hub_with_pictures();
@@ -6509,9 +6540,12 @@ fn photos() {
             (more.online, more.role) = (at % 3 == 0, nekoyobu_hub::Role::Member);
             state.members.push(more);
         }
+        state.has_megaphone = true;
+        state.shout = Some(shout());
         all.page = Some(HubPage::Manage(0));
         for (name, section) in [
             ("geral", Overview),
+            ("megafone", Megaphone),
             ("canais", Channels),
             ("bots", Bots),
             ("sons", Sounds),
@@ -6963,6 +6997,17 @@ fn photos() {
         ..call(pt, &some, &speaking)
     };
     photo("chamada-volume", true, USUAL, louder.view());
+    for (kind, name) in
+        [("nome", "Garçom Anônimo"), ("comprido", "Maximiliano da Silva Sauro Filho")]
+    {
+        let mut named = room(4);
+        named.people[0].name = name.into();
+        let named = CallView {
+            menu: menu(Target::Person(named.people[0].id), 700.0, 330.0),
+            ..call(pt, &named, &speaking)
+        };
+        photo(&format!("chamada-volume-{kind}"), true, USUAL, named.view());
+    }
     // Eu e a segunda pessoa com o áudio reduzido, e o menu que faz isso.
     let mut lower = room(4);
     lower.people[1].reduced = 75;

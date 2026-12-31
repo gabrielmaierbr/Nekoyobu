@@ -21,7 +21,7 @@ use crate::lines::{Borrowed, borrow};
 use crate::{
     Address, Ask, Attached, Bell, Channel, Doing, Edit, Face, Grade, Hello, Invitation, Key,
     Letter, Likeness, Limits, Line, Member, Music, Piece, Post, Power, Purpose, Record, Refusal,
-    Report, Rest, Result, Role, Rules, Said, Sign, Sound, Stream, Tell, Trouble, VERSION,
+    Report, Rest, Result, Role, Rules, Said, Shout, Sign, Sound, Stream, Tell, Trouble, VERSION,
     VoiceChannel, connect, sha256,
 };
 
@@ -150,6 +150,10 @@ pub struct State {
     pub invites: Vec<Invitation>,
     /// Para onde vai quem fica parado na voz.
     pub rest: Option<Rest>,
+    /// O que está no megafone.
+    pub shout: Option<Shout>,
+    /// O servidor tem um.
+    pub has_megaphone: bool,
     /// O que toca em cada canal de voz, e quando fiquei sabendo.
     pub musics: Vec<(Music, Instant)>,
     /// A última punição que recebi aqui.
@@ -180,6 +184,12 @@ pub struct State {
 }
 
 impl State {
+    /// O aviso do megafone, se ainda não o dispensei. `seen`: até onde li cada canal.
+    pub fn shouted(&self, seen: &std::collections::BTreeMap<String, i64>) -> Option<&Shout> {
+        let last = seen.get(&Shout::READ.to_string()).copied().unwrap_or(0);
+        self.shout.as_ref().filter(|it| it.id > last)
+    }
+
     /// Todos os canais que vejo, na ordem em que aparecem.
     pub fn line_up(&self) -> Vec<Sign> {
         let (texts, voices) = (self.channels.iter(), self.voices.iter());
@@ -591,7 +601,7 @@ impl Worker {
             let mut state = lock(&self.state);
             (state.keeps, state.kept, state.is_behind) = (false, None, false);
             state.reads = None;
-            state.is_newest = false;
+            (state.is_newest, state.has_megaphone) = (false, false);
             state.musics.clear();
             state.glimpses = None;
         }
@@ -792,6 +802,7 @@ impl Worker {
                 // Vem logo depois das boas-vindas, e só de quem conhece tudo isto.
                 (state.rest, state.is_newest) = (rest, true);
             }
+            Tell::Shout(shout) => (state.shout, state.has_megaphone) = (shout, true),
             Tell::Musics(all) => {
                 let now = Instant::now();
                 state.musics = all.into_iter().map(|music| (music, now)).collect();

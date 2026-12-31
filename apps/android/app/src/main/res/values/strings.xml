@@ -209,4 +209,5 @@
     <string name="speaking">%1$s is speaking</string>
     <string name="hide_camera">Hide camera</string>
     <string name="see_camera">Show camera</string>
+    <string name="dismiss">Dismiss</string>
 </resources>

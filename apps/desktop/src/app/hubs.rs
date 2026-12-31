@@ -10,8 +10,8 @@ use iced::Task;
 use nekoyobu_audio::Cue;
 use nekoyobu_hub::{
     Access, Ask, Attached, Channel, Client, Edit, Event, Face, Grade, Guard, Invitation, Key,
-    Likeness, Mood, Pages, Phase, Poll, Post, Role, Said, Setup, Sieve, Sign, Smalls, Sort, State,
-    Trouble, upload, upload_bytes,
+    Likeness, Mood, Pages, Phase, Poll, Post, Role, Said, Setup, Shout, Sieve, Sign, Smalls, Sort,
+    State, Trouble, upload, upload_bytes,
 };
 use nekoyobu_network::{
     FileId, PublicKey, Room, Snapshot, Tunnel, Way, clean_file_name, clean_name, clean_phrase,
@@ -162,6 +162,8 @@ pub enum HubMessage {
     },
     /// O que está à vista em Gerenciar.
     Manage(ManageMessage),
+    /// Dispensei este aviso do megafone.
+    Heard(usize, i64),
     NewCategory(String),
     AddCategory,
     CategoryName(String),
@@ -1625,6 +1627,13 @@ impl App {
             HubMessage::ChangeVoice { id, name, access } => {
                 ask(self, Ask::ChangeVoice { id, name, access });
             }
+            HubMessage::Heard(index, id) => {
+                if let Some(saved) = self.settings.servers.get_mut(index) {
+                    saved.seen.insert(Shout::READ.to_string(), id);
+                    self.hubs.lives[index].ask(Ask::Read(vec![(Shout::READ, id)]));
+                    self.persist();
+                }
+            }
             HubMessage::Manage(message) => return self.manage(message),
             HubMessage::NewCategory(name) => self.hubs.new_category = name,
             HubMessage::AddCategory => {
@@ -2288,6 +2297,48 @@ mod tests {
         let _ = ana.update(Message::Leave);
         assert!(matches!(ana.stage, Stage::Home) && ana.voice_place().is_none());
         assert_eq!(ana.hubs.page, None, "continua no início");
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// O aviso da administração aparece na conversa e na chamada, e quem o dispensa não o vê mais.
+    #[test]
+    fn the_megaphone_reaches_everyone_until_they_close_it() {
+        use super::super::ManageMessage;
+        use iced::widget::text_editor::{Action, Edit};
+        let (mut ana, mut leo, server, folder) = toca("megafone");
+        press(&mut ana, HubMessage::Go(Some(HubPage::Manage(0))));
+        let write = |ana: &mut App, words: String| {
+            let paste = Action::Edit(Edit::Paste(std::sync::Arc::new(words)));
+            press(ana, HubMessage::Manage(ManageMessage::Shout(paste)));
+        };
+        write(&mut ana, "a".repeat(900));
+        assert_eq!(ana.hubs.managing.shout.text().trim().chars().count(), Shout::MOST);
+        ana.hubs.managing.shout = iced::widget::text_editor::Content::new();
+        write(&mut ana, "Servidor parado às 20h".into());
+        press(&mut ana, HubMessage::Manage(ManageMessage::Cry));
+        assert!(ana.hubs.managing.shout.text().trim().is_empty());
+        let shown = |app: &App| {
+            let seen = &app.settings.servers[0].seen;
+            app.hubs.lives[0].state.shouted(seen).map(|it| (it.id, it.text.clone()))
+        };
+        until([&mut ana, &mut leo], "o aviso", |ana, leo| {
+            [ana, leo].iter().all(|it| shown(it).is_some_and(|it| it.1.ends_with("20h")))
+        });
+        let first = shown(&leo).unwrap().0;
+        press(&mut leo, HubMessage::Heard(0, first));
+        assert!(shown(&leo).is_none() && shown(&ana).is_some());
+        // O servidor fica sabendo, para os outros aparelhos dele.
+        until([&mut ana, &mut leo], "contar", |_, leo| {
+            leo.hubs.lives[0].state.reads.as_ref().is_some_and(|it| it.get(&0) == Some(&first))
+        });
+        write(&mut ana, "Voltou".into());
+        press(&mut ana, HubMessage::Manage(ManageMessage::Cry));
+        until([&mut ana, &mut leo], "o seguinte", |_, leo| shown(leo).is_some());
+        press(&mut ana, HubMessage::Manage(ManageMessage::Hush));
+        until([&mut ana, &mut leo], "tirar", |ana, leo| {
+            shown(leo).is_none() && shown(ana).is_none()
+        });
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
     }

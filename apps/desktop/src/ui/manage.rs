@@ -55,7 +55,7 @@ const MARK: f32 = 34.0;
 
 /// Os grupos do menu, na ordem.
 const GROUPS: [&[Section]; 3] = [
-    &[Section::Overview, Section::Channels, Section::Bots, Section::Sounds],
+    &[Section::Overview, Section::Megaphone, Section::Channels, Section::Bots, Section::Sounds],
     &[
         Section::Members,
         Section::Grades,
@@ -72,6 +72,7 @@ impl Section {
         let h = &t.hub;
         match self {
             Self::Overview => (Icon::Grid, h.overview),
+            Self::Megaphone => (Icon::Megaphone, h.megaphone),
             Self::Channels => (Icon::Hash, h.channels),
             Self::Bots => (Icon::Bot, h.bots),
             Self::Sounds => (Icon::Sound, h.sounds),
@@ -230,6 +231,7 @@ impl<'a> HubView<'a> {
         let has = |section: &Section| match section {
             Section::Overview | Section::Members => true,
             Section::Channels => state.can(self.me, Power::Channels),
+            Section::Megaphone => is_admin && state.has_megaphone,
             Section::Bots => is_admin && state.is_newest,
             Section::Sounds => state.role == Role::Owner && talks(&state.running),
             Section::Grades => is_admin && has_grades(&state.running),
@@ -271,6 +273,9 @@ impl<'a> HubView<'a> {
             let page = match now {
                 Section::Overview => self.overview(index, saved, live, room),
                 Section::Channels => self.channel_page(live, room),
+                Section::Megaphone => {
+                    self.page(room, now, None, vec![], Some(self.megaphone_page(live)).into())
+                }
                 Section::Bots => self.bot_page(live, room),
                 Section::Sounds => self.sound_page(live, room),
                 Section::Members => self.member_page(index, live, room, has_more),

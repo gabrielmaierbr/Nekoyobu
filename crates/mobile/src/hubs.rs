@@ -13,8 +13,8 @@ use nekoyobu_core::same_servers::read_place;
 use nekoyobu_core::{adult, looks, marks, mention};
 use nekoyobu_hub::{
     Address, Ask, Attached, Channel, Client, Doing, Edit, Event, Face, Invitation, Mode, Phase,
-    Post, Power, Role, Said, Sign, Smalls, Sound, State, Stream, VoiceChannel, is_pin, upload,
-    upload_bytes, version,
+    Post, Power, Role, Said, Shout, Sign, Smalls, Sound, State, Stream, VoiceChannel, is_pin,
+    upload, upload_bytes, version,
 };
 use nekoyobu_network::{
     About, Friends, Invite, Keeping, Key as RoomKey, Mood, Network, PublicKey, RelayPass, Roster,
@@ -139,6 +139,14 @@ pub struct Quote {
     pub text: String,
 }
 
+/// O aviso da administração que ainda não dispensei.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Shouted {
+    pub id: i64,
+    pub text: String,
+    pub by: String,
+}
+
 /// Um som do grupo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Jingle {
@@ -194,6 +202,8 @@ pub struct Shown {
     pub groups: Vec<Group>,
     /// As regras dele, enquanto não as aceito.
     pub order: Option<String>,
+    /// O que está no megafone.
+    pub shout: Option<Shouted>,
     /// Quem o criou não sai dele.
     pub is_mine: bool,
     /// O último pedido não deu certo.
@@ -982,6 +992,11 @@ impl Hubs {
             let order = hub.state.order.as_ref().filter(|it| is_open && !it.agreed);
             Shown {
                 order: order.map(|it| it.text.clone()).filter(|text| !text.is_empty()),
+                shout: hub.state.shouted(&saved.seen).map(|it| Shouted {
+                    id: it.id,
+                    text: it.text.clone(),
+                    by: it.by.name.clone(),
+                }),
                 is_mine: hub.state.role == Role::Owner,
                 name: saved.name.clone(),
                 standing: hub.standing(),
@@ -1239,6 +1254,15 @@ impl Hubs {
         let played = played.into_iter().filter(|(_, by)| is_heard(*by));
         let all = self.sounds();
         played.filter_map(|(id, _)| all.iter().find(|it| it.id == id).cloned()).collect()
+    }
+
+    /// Dispensa o aviso do megafone, em todos os meus aparelhos.
+    pub fn heard(&self, account: &mut Account, index: usize, id: i64) {
+        let mut servers = account.settings.servers.iter_mut().filter(|it| !it.here);
+        let Some((saved, hub)) = servers.nth(index).zip(self.all.get(index)) else { return };
+        saved.seen.insert(Shout::READ.to_string(), id);
+        hub.ask(Ask::Read(vec![(Shout::READ, id)]));
+        account.save();
     }
 
     /// Toca este para todos do canal. Volta do servidor para mim também.

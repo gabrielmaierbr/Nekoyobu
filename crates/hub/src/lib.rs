@@ -37,7 +37,7 @@ pub use message::{
 };
 
 pub use more::{
-    BotKey, Invitation, Music, Piece, RadioAct, RadioRules, Rest, Sleeve, Stream, Verse,
+    BotKey, Invitation, Music, Piece, RadioAct, RadioRules, Rest, Shout, Sleeve, Stream, Verse,
 };
 pub use nekoyobu_protocol::Mood;
 pub use setup::Setup;

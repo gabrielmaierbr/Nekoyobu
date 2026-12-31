@@ -303,7 +303,12 @@ impl<'a> CallView<'a> {
         let small = hint(small, self.t.room.minimize, hint::Side::Below);
         // Na margem da direita, que existe dos dois lados para nada ficar embaixo dele.
         let small = container(small).padding(MINIMIZE_EDGE).align_right(Fill);
-        let middle = iced::widget::hover(container(middle).padding([0.0, MARGIN]), small);
+        // O aviso do servidor deste canal, à esquerda dele.
+        let shout = self.server.map(|index| {
+            self.home.hub().shout(index, Padding::ZERO.top(8).bottom(8).left(MARGIN).right(56))
+        });
+        let middle = column![].push(shout).push(container(middle).padding([0.0, MARGIN]));
+        let middle = iced::widget::hover(middle, small);
         // Sem espaço ao lado, o painel passa por cima do palco. O que abre e fecha entra sempre
         // depois do que já estava: se a árvore mudasse de forma, o palco inteiro piscaria.
         let is_narrow = size.width < NARROW;
@@ -515,13 +520,13 @@ impl<'a> CallView<'a> {
     /// O volume desta pessoa, e silenciá-la sem perder o que foi escolhido.
     fn person_sound(self, person: &'a Person) -> [Item<'a>; 2] {
         let (id, now) = (person.id, volume_of(self.known, self.audio, person));
-        let label = (self.t.room.person_volume)(&widgets::shorten(&person.name, 14));
-        let bar = widgets::volume(label, now, self.audio.limit(), move |percent| {
+        let name = (self.t.room.person_volume)(&person.name);
+        let bar = widgets::volume(menu::roomy(&name), now, self.audio.limit(), move |percent| {
             Message::PersonVolume(id, percent)
         });
         let t = &self.t.room;
         let label = if now == 0 { t.unsilence } else { t.silence };
-        [Item::Slider(bar), Item::Action(label, Message::Silence(id, now > 0))]
+        [Item::Volume(name, bar), Item::Action(label, Message::Silence(id, now > 0))]
     }
 
     fn person_options(self, person: &'a Person) -> Vec<Item<'a>> {

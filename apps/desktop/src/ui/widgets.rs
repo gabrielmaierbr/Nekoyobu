@@ -274,7 +274,8 @@ pub fn measured<'a>(
     bar: Element<'a, crate::app::Message>,
 ) -> Element<'a, crate::app::Message> {
     let label = text(label).size(14).style(theme::tinted(|c| c.secondary)).width(Fill);
-    let label = label.wrapping(text::Wrapping::None);
+    // Um nome que não coube nunca passa por baixo do número.
+    let label = container(label.wrapping(text::Wrapping::None)).width(Fill).clip(true);
     let head = row![label, worth(value, width, usual)].spacing(6).align_y(Center);
     column![head, bar].spacing(2).into()
 }
@@ -454,24 +455,27 @@ pub fn scroll_list<'a, Message: 'a>(
     super::motion::glide(bar.width(Fill).height(Fill))
 }
 
-/// O texto que cabe nesta largura, medido com a letra de verdade, com reticências se faltar lugar.
-pub fn fitted(words: &str, (size, font): (f32, iced::Font), width: f32) -> String {
+/// Que largura este texto toma em uma linha, medido com a letra de verdade.
+pub fn long(words: &str, (size, font): (f32, iced::Font)) -> f32 {
     use iced::advanced::text::{self, Paragraph as _};
     type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
-    let long = |words: &str| {
-        let line = Paragraph::with_text(text::Text {
-            content: words,
-            bounds: iced::Size::INFINITE,
-            size: size.into(),
-            line_height: text::LineHeight::default(),
-            font,
-            align_x: text::Alignment::Left,
-            align_y: iced::alignment::Vertical::Top,
-            shaping: text::Shaping::default(),
-            wrapping: Wrapping::None,
-        });
-        line.min_bounds().width
-    };
+    let line = Paragraph::with_text(text::Text {
+        content: words,
+        bounds: iced::Size::INFINITE,
+        size: size.into(),
+        line_height: text::LineHeight::default(),
+        font,
+        align_x: text::Alignment::Left,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: text::Shaping::default(),
+        wrapping: Wrapping::None,
+    });
+    line.min_bounds().width
+}
+
+/// O texto que cabe nesta largura, com reticências se faltar lugar.
+pub fn fitted(words: &str, face: (f32, iced::Font), width: f32) -> String {
+    let long = |words: &str| long(words, face);
     if long(words) <= width {
         return words.to_owned();
     }

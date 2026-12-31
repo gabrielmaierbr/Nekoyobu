@@ -120,6 +120,7 @@ fn deed(t: &Texts, deed: &Deed) -> String {
         Deed::BotGone { who } => (d.bot_gone)(&name(who)),
         Deed::Rested { place: Some(place) } => (d.rested)(place),
         Deed::Rested { place: None } => d.unrested.to_owned(),
+        Deed::Shouted { on } => (if *on { d.shouted } else { d.unshouted }).to_owned(),
         Deed::RadioRoom { place: Some(place) } => (d.radio_in)(place),
         Deed::RadioRoom { place: None } => d.radio_free.to_owned(),
         Deed::Adult { place: Some(place), on: true } => (d.adult_on)(place),

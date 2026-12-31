@@ -5,7 +5,7 @@ use base64::engine::general_purpose::STANDARD;
 use nekoyobu_protocol::{Approach, Badge, Change, Mood, PublicKey, Roster};
 use serde::{Deserialize, Serialize};
 
-use crate::more::{Invitation, Music, RadioAct, RadioRules, Rest};
+use crate::more::{Invitation, Music, RadioAct, RadioRules, Rest, Shout};
 
 use crate::doors::Circles;
 use crate::extra::Category;
@@ -93,6 +93,7 @@ impl Letter {
 }
 
 impl Hello {
+    /// 14: o megafone. Desde a 0.35.0.
     /// 13: o que cada um já leu, igual em todos os dispositivos. Desde a 0.34.0.
     /// 12: vários dispositivos da mesma conta juntos, com a voz em um só. Desde a 0.34.0.
     /// 11: guardiã nova para uma conta. Desde a 0.32.0.
@@ -106,7 +107,7 @@ impl Hello {
     /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.18.0.
     /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
-    pub const LEVEL: u32 = 13;
+    pub const LEVEL: u32 = 14;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -935,6 +936,10 @@ pub enum Deed {
     RadioRules,
     /// Mudou as regras do servidor.
     Ordered,
+    /// Pôs um aviso no megafone, ou o tirou.
+    Shouted {
+        on: bool,
+    },
     /// De um servidor mais novo que este programa.
     #[serde(other)]
     Unknown,
@@ -1291,6 +1296,8 @@ pub enum Ask {
         color: Option<u8>,
     },
     Rest(Option<Rest>),
+    /// Põe um aviso no megafone, ou o tira. Só depois de o servidor mandar [`Tell::Shout`].
+    Shout(Option<String>),
     /// A chave pública de um bot novo. O segredo dela fica com quem o criou.
     NewBot {
         key: PublicKey,
@@ -1438,6 +1445,8 @@ pub enum Tell {
         who: PublicKey,
     },
     Rest(Option<Rest>),
+    /// O que está no megafone. Só para programas de nível 14.
+    Shout(Option<Shout>),
     /// O que toca em cada canal de voz que a pessoa vê.
     Musics(Vec<Music>),
     /// O cartão que se pediu. Quem recebe confere a assinatura.

@@ -1173,6 +1173,9 @@ impl App {
                     Item::Named(label, message) => Item::Named(label, to_other(other, message)),
                     Item::Profile(key) => Item::Profile(key),
                     Item::More(label, target) => Item::More(label, target),
+                    Item::Volume(name, bar) => {
+                        Item::Volume(name, bar.map(move |message| to_other(other, message)))
+                    }
                     Item::Slider(bar) => {
                         Item::Slider(bar.map(move |message| to_other(other, message)))
                     }

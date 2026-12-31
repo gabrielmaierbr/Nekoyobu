@@ -44,7 +44,9 @@ private const val TOGETHER = 420L
 @Composable
 fun HubTalk(
     talk: TextTalk,
+    shout: Shout?,
     trouble: String?,
+    onHeard: (Long) -> Unit,
     onSay: (String, List<Picked>, Long?) -> Unit,
     onRewrite: (Long, String) -> Unit,
     onErase: (Long) -> Unit,
@@ -69,6 +71,7 @@ fun HubTalk(
     val messages = remember(talk.messages) { talk.messages.asReversed() }
     Column(Modifier.fillMaxSize().imePadding()) {
         Top("# ${talk.name}", onBack)
+        shout?.let { Band(it) { onHeard(it.id) } }
         if (talk.asksAge) return@Column Box(Modifier.fillMaxSize().padding(22.dp), Alignment.Center) { Grown(onGrow) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
