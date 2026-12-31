@@ -7098,6 +7098,76 @@ pub mod tests {
         }
     }
 
+    /// Uma transmissão em dois programas, para medir de fora quanto cada um gasta. `NEKO_PAPEL=ana` transmite o jogo
+    /// simulado, e `leo` só assiste. O convite passa pelo arquivo em `NEKO_CONVITE`. `NEKO_TEMPO`: quantos segundos.
+    #[test]
+    #[ignore = "usa a placa de vídeo, a internet e o jogo simulado"]
+    fn one_shares_and_another_program_watches() {
+        crate::graphics::prefer_direct3d12();
+        nekoyobu_video::Screen::set_window_adapter(nekoyobu_video::preferred_adapter().unwrap());
+        let number = |name, usual| {
+            std::env::var(name).ok().and_then(|it| it.parse::<u32>().ok()).unwrap_or(usual)
+        };
+        let is_ana = std::env::var("NEKO_PAPEL").is_ok_and(|it| it == "ana");
+        let place = std::path::PathBuf::from(std::env::var("NEKO_CONVITE").unwrap());
+        let mut app = app(if is_ana { "Ana" } else { "Leo" });
+        app.servers = nekoyobu_network::MEETING_POINTS.map(str::to_owned).to_vec();
+        let video = &mut app.settings.video;
+        (video.height, video.bitrate) = (number("NEKO_LINHAS", 1440), number("NEKO_TAXA", 8000));
+        let run = |app: &mut App, what: &str, limit: u32, done: &dyn Fn(&App) -> bool| {
+            let start = Instant::now();
+            while !done(app) && start.elapsed().as_secs() < limit.into() {
+                std::thread::sleep(TICK);
+                let _ = app.update(Message::Tick);
+            }
+            println!("{what}: {}", done(app));
+        };
+        if is_ana {
+            let _ = app.update(Message::PrepareRoom);
+            let _ = app.update(Message::Enter);
+            run(&mut app, "convite", 20, &|app| call(app).snapshot.invite.is_some());
+            std::fs::write(&place, call(&app).snapshot.invite.clone().unwrap().to_string())
+                .unwrap();
+        } else {
+            let invite = std::fs::read_to_string(&place).unwrap();
+            let _ = app.update(Message::Pasted(Some(invite)));
+            let _ = app.update(Message::PrepareJoin);
+            let _ = app.update(Message::Enter);
+        }
+        let _ = app.update(Message::ToggleDeafen);
+        let met = |app: &App| call(app).snapshot.people.iter().any(|it| it.connected);
+        run(&mut app, "conexão", 60, &met);
+        if is_ana {
+            let found = share::find();
+            let game = found.sources.iter().find(|it| it.source.name.contains("simulado"));
+            let game = game.expect("abra o jogo simulado antes").source.clone();
+            for message in [
+                ShareMessage::Open,
+                ShareMessage::Found(found.clone()),
+                ShareMessage::Pick(game.id),
+                ShareMessage::Start,
+            ] {
+                let _ = app.update(Message::Share(message));
+            }
+            run(&mut app, "fim", number("NEKO_TEMPO", 60) + 20, &|app| !met(app));
+            return;
+        }
+        let owner = |app: &App| {
+            call(app).snapshot.people.iter().find(|it| it.stream.screen.is_some()).map(|it| it.id)
+        };
+        run(&mut app, "transmissão", 30, &|app| owner(app).is_some());
+        // Um tempo antes, para saber quanto o programa gasta sem assistir.
+        run(&mut app, "parado", 6, &|_| false);
+        let ana = owner(&app).unwrap();
+        println!("ASSISTE");
+        let _ = app.update(Message::Stage(StageMessage::Watch(Feed::Screen, ana, true)));
+        run(&mut app, "assistindo", number("NEKO_TEMPO", 60), &|_| false);
+        println!("{:?}", call(&app).screen(Feed::Screen, ana).map(|it| it.stats()));
+        println!("PARA");
+        let _ = app.update(Message::Stage(StageMessage::Watch(Feed::Screen, ana, false)));
+        run(&mut app, "depois", 8, &|_| false);
+    }
+
     /// Leo pede a tela em 720p e 30 quadros, e Bia continua vendo a inteira. Antes, abrir o jogo simulado em 1440p.
     #[test]
     #[ignore = "usa a placa de vídeo, o microfone e o jogo simulado"]

@@ -17,10 +17,14 @@ pub use film::write;
 /// quadros a pular, muitos programas o abririam no meio, com o som adiantado.
 pub const LENGTH: Duration = Duration::from_secs(30);
 const SPAN: u64 = LENGTH.as_nanos() as u64;
-/// Memória que os quadros podem ocupar. Além disto, só o que veio desde a última imagem completa.
-const MOST: usize = 160 << 20;
+/// Quanto o trecho pode ser mais curto ou mais comprido, para começar em uma imagem completa.
+const LOOSE: u64 = 5_000_000_000;
+/// Memória que os quadros de todas as telas podem ocupar juntos. Com uma taxa muito alta, o trecho fica mais curto.
+pub const MOST: usize = 64 << 20;
+/// Mesmo com muitas telas, cada uma guarda alguns segundos.
+const LEAST: usize = 16 << 20;
 /// Um vídeo só começa em uma imagem completa. Com tanto desde a última, vale pedir outra.
-const HEAVY: usize = 56 << 20;
+const HEAVY: usize = 24 << 20;
 const BETWEEN_ASKS: u64 = 5_000_000_000;
 /// Sem nenhuma, nada se salva: insiste mais.
 const BETWEEN_FIRST: u64 = 3_000_000_000;
@@ -49,6 +53,8 @@ pub struct Recent {
     asked_at: u64,
     /// O último cabeçalho visto, com as marcas dele.
     opening: Vec<u8>,
+    /// Quantas telas dividem a memória com esta, contando com ela.
+    sharing: usize,
 }
 
 /// O trecho escolhido, ainda sem o som.
@@ -63,6 +69,15 @@ pub struct Cut {
 }
 
 impl Recent {
+    /// Quantas telas se assistem agora: a memória é uma só para todas.
+    pub const fn share(&mut self, screens: usize) {
+        self.sharing = screens;
+    }
+
+    fn most(&self) -> usize {
+        (MOST / self.sharing.max(1)).max(LEAST)
+    }
+
     /// Guarda um quadro. Verdadeiro quando é hora de pedir uma imagem completa a quem transmite.
     pub fn push(
         &mut self,
@@ -75,8 +90,8 @@ impl Recent {
         let goes_back = last.saturating_sub(captured_at) > ANOTHER;
         // Outra transmissão começou.
         if self.codec != Some(codec) || goes_back {
-            let asked_at = self.asked_at;
-            *self = Self { codec: Some(codec), asked_at, ..Self::default() };
+            let (asked_at, sharing) = (self.asked_at, self.sharing);
+            *self = Self { codec: Some(codec), asked_at, sharing, ..Self::default() };
         } else {
             captured_at = captured_at.max(last);
         }
@@ -101,8 +116,8 @@ impl Recent {
         self.trim(now);
         let last_key = self.pictures.iter().rev().find(|it| it.is_keyframe);
         let is_old = last_key.is_some_and(|it| now.saturating_sub(it.came_at) > OLD);
-        let wants =
-            (is_old || self.since_key > HEAVY) && now.saturating_sub(self.asked_at) > BETWEEN_ASKS;
+        let wants = (is_old || self.since_key > HEAVY.min(self.most() / 2))
+            && now.saturating_sub(self.asked_at) > BETWEEN_ASKS;
         if wants {
             self.asked_at = now;
         }
@@ -111,18 +126,21 @@ impl Recent {
 
     /// Tira do começo o que já não serve: tudo antes da imagem completa que ainda cobre o trecho.
     fn trim(&mut self, now: u64) {
-        let oldest = now.saturating_sub(SPAN);
+        let oldest = now.saturating_sub(SPAN - LOOSE);
+        let most = self.most();
         loop {
             let next = self.pictures.iter().skip(1).position(|it| it.is_keyframe);
             let Some(next) = next.map(|at| at + 1) else {
-                // Nem uma imagem completa a mais: sem ela, o resto não abriria.
-                if self.size > 2 * MOST {
-                    let (codec, opening) = (self.codec, std::mem::take(&mut self.opening));
-                    *self = Self { codec, opening, ..Self::default() };
+                // Nem uma imagem completa a mais: sem ela, o resto não abriria. Quem transmite as ignora, ou a rede as
+                // perde: melhor ficar sem o trecho do que tomar a memória da pessoa.
+                if self.size > most + most / 2 {
+                    let opening = std::mem::take(&mut self.opening);
+                    let (codec, sharing) = (self.codec, self.sharing);
+                    *self = Self { codec, opening, sharing, ..Self::default() };
                 }
                 return;
             };
-            if self.pictures[next].came_at > oldest && self.size <= MOST {
+            if self.pictures[next].came_at > oldest && self.size <= most {
                 return;
             }
             self.size -= self.pictures.drain(..next).map(|it| it.data.len()).sum::<usize>();
@@ -249,6 +267,26 @@ mod tests {
         }
         let cut = recent.cut(150 * SECOND).expect("não há o que salvar");
         assert!(cut.length >= LENGTH && film::head(Codec::H264, &cut.pictures[0].0).is_some());
+    }
+
+    /// Uma placa que nunca manda outra imagem completa, em uma taxa alta, e várias telas ao mesmo tempo.
+    #[test]
+    fn nobody_loses_their_memory_to_a_clip() {
+        for (screens, most) in [(1, MOST), (3, MOST / 3), (9, LEAST)] {
+            let mut recent = Recent::default();
+            recent.share(screens);
+            let (mut biggest, mut asked) = (0, 0);
+            for step in 0..60 * 120_u64 {
+                let at = 100 * SECOND + step * SECOND / 60;
+                let (mut data, _) = (h264(step == 0, 1, 40).0.to_vec(), ());
+                // 20 Mbps, a 60 quadros por segundo.
+                data.resize(41_600, 1);
+                asked += u32::from(recent.push(Codec::H264, (data.into(), step == 0), at, at));
+                biggest = biggest.max(recent.size);
+            }
+            assert!(biggest <= most + most / 2 + 41_600, "{screens}: {} MB", biggest >> 20);
+            assert!((10..=45).contains(&asked), "{asked}");
+        }
     }
 
     #[test]

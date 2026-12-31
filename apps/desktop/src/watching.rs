@@ -136,6 +136,9 @@ impl Screens {
 
     pub fn show(&self, feed: Feed, person: PeerId, picture: Picture) {
         let mut all = self.lock();
+        let is_screen =
+            |((feed, _), it): (&(Feed, PeerId), &Watched)| *feed == Feed::Screen && it.active;
+        let screens = all.iter().filter(|it| is_screen(*it)).count();
         // O que chega depois de parar de assistir já não interessa.
         let Some(watched) = all.get_mut(&(feed, person)).filter(|watched| watched.active) else {
             return;
@@ -143,6 +146,7 @@ impl Screens {
         if feed == Feed::Screen {
             let data = (picture.data.clone(), picture.is_keyframe);
             let (at, now) = (picture.captured_at, nekoyobu_clock::now());
+            watched.recent.share(screens);
             let wants = watched.recent.push(picture.codec, data, at, now);
             // Quem está em outra janela também pode querer guardar o que perdeu.
             if let Some(media) = self.media.get().filter(|_| wants) {
