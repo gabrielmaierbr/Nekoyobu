@@ -475,8 +475,10 @@ impl<'a> ChatView<'a> {
                 .content_fit(ContentFit::Cover)
                 .border_radius(theme::SMALL_RADIUS)
         });
+        // Um nome comprido, sem espaços, também quebra: atravessaria a borda do cartão.
+        let whole = text::Wrapping::WordOrGlyph;
         let title = text(widgets::shorten(&card.title, 90)).size(13).font(fonts::SEMIBOLD);
-        let words = column![caption(&card.site), title].spacing(2);
+        let words = column![caption(&card.site).wrapping(whole), title.wrapping(whole)].spacing(2);
         let card_view = container(column![].push(picture).push(container(words).padding([8, 10])))
             .width(Fill)
             .max_width(self.width.max(files::WIDTH * 1.2))

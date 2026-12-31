@@ -99,7 +99,11 @@ pub fn parts(words: &str) -> (&str, &str) {
 /// Uma linha do corpo. O ID aparece mais forte que o resto.
 fn line<'a>(words: &str, color: Pick) -> Element<'a, Message> {
     let write = |words: String, font, color: Pick| {
-        text(words).size(13).font(font).style(theme::tinted(color))
+        text(words)
+            .size(13)
+            .font(font)
+            .wrapping(text::Wrapping::WordOrGlyph)
+            .style(theme::tinted(color))
     };
     if words.matches('`').count() != 2 {
         let font = if words.starts_with("ID · ") { fonts::BOLD } else { fonts::MEDIUM };

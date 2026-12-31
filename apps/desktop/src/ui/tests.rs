@@ -7937,6 +7937,16 @@ fn photos() {
     photo("tela-janelas-min-es", false, SMALLEST, share(es, &page).view());
     let small = Size::new(1428.0, 753.0);
     let whole = iced::widget::stack![share(pt, &page).view(), super::frame::around(false)];
+    // Um nome sem espaços, mais comprido que o cartão.
+    let mut long = linked_chat();
+    if let Some(card) = &mut long.lines[0].preview {
+        card.title =
+            "Tem Um Moleque Que É Autista Todo Dia (@tem.um.moleque.que.e.autista.todo.dia) \
+                      • Instagram reel"
+                .into();
+    }
+    let open = CallView { side: Some(Side::Chat), chat: &long, ..call(pt, &some, &[]) };
+    photo("link-comprido", true, Size::new(840.0, 1100.0), open.view());
     photo("tela-janelas-baixa", true, small, whole.into());
     let mut page = share_page(Kinds::Region, Some(SourceId::Monitor(1)));
     page.update(ShareMessage::Region(Region { x: 0.2, y: 0.3, width: 0.5, height: 0.4 }));
