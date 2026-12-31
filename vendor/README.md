@@ -51,7 +51,7 @@ isto, texto claro em fundo escuro sai fino e parece serrilhado. Para ver: teste
 `photo_of_the_letters`, em `apps/desktop/src/ui/tests.rs`, que amplia as letras.
 
 `str0m` é a 0.26.0 de [algesten](https://github.com/algesten/str0m), com licença MIT ou Apache 2.0, sem os
-exemplos e testes dela, e seis mudanças em `src`:
+exemplos e testes dela, e sete mudanças em `src`:
 
 - `streams/register_nack.rs`: um pacote reenviado é aceito entre os 2048 últimos, e não os 100. Uma tela manda
   mais de mil por segundo: o de um amigo longe chegava sempre tarde demais, e a imagem parava.
@@ -66,10 +66,13 @@ exemplos e testes dela, e seis mudanças em `src`:
   `set_window`.
 - `session.rs` e `bwe/mod.rs`: só enche a rede para a medir enquanto alguém quer uma imagem. Antes eram 65 pacotes por
   segundo a cada pessoa da chamada, até o fim dela. Teste: `crates/network/tests/crowd.rs`.
+- `streams/send.rs` e `streams/receive.rs`: o relatório de envio só sai se algo foi enviado desde o último, e o de
+  recebimento, se algo já chegou. Uma conversa sem chamada mandava
+  dois por segundo, sobre som e imagem que não existiam.
 
 Para medir: teste `a_friend_far_away_still_sees_the_screen_move` e
 `the_delay_does_not_grow_with_the_distance`, em `band.rs`. Ao atualizar, refazer as
-seis; procurar por “Nekoyobu” no código.
+sete; procurar por “Nekoyobu” no código.
 
 `mundy` é a 0.2.3 de [tautropfli](https://github.com/tautropfli/mundy), com licença Apache 2.0, e uma
 mudança só: usa o `zbus` 6.9, sem a falha RUSTSEC-2026-0724. Só existe no Linux, para seguir o tema

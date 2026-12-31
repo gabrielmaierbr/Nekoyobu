@@ -229,6 +229,13 @@ impl App {
         let Some(invite) = snapshot.invite.as_ref().filter(|_| self.voice.is_none()) else {
             return;
         };
+        // O celular dele cochila: a chamada vai assim que ele acordar.
+        if self.circle.lives.get(&key).is_some_and(|live| live.asleep.is_some()) {
+            if !self.rings.next.contains(&key) {
+                self.rings.next.push(key);
+            }
+            return self.rouse(key);
+        }
         if let Some((Some(room), _)) = self.circle.line(key) {
             room.call(invite, &snapshot.room);
             self.invited |= !self.rings.is_private;

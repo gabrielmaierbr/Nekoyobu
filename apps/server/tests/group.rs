@@ -1458,6 +1458,48 @@ fn who_leaves_can_take_the_words_along() {
     until(&ana, "esquecer", |it| texts(it, 1).is_empty() && it.members.len() == 1);
 }
 
+/// Um celular que cochila só recebe o que pode virar um aviso, e o que chega o acorda. Ao voltar, sabe de tudo.
+#[test]
+fn a_napping_phone_hears_only_what_matters() {
+    let place = Place::new("cochilo");
+    let (_server, [ana, bia, leo]) = three(&place);
+    ana.ask(Ask::NewChannel { name: "barulho".into() });
+    until(&leo, "o segundo canal", |it| it.channels.len() == 2);
+    let noisy = leo.with(|it| it.channels.iter().map(|it| it.id).find(|it| *it != 1).unwrap());
+    leo.nap(vec![noisy]);
+    leo.beat();
+    thread::sleep(Duration::from_millis(700));
+    nekoyobu_clock::await_stir(Duration::ZERO);
+    let version = || leo.with(|it| it.version);
+    let before = version();
+    ana.set_name("Ana Lu");
+    bia.set_mood(Mood::Busy);
+    bia.ask(Ask::Typing { channel: 1 });
+    let post = write(&ana, 1, noisy, "silenciado", Vec::new());
+    ana.ask(Ask::Say { ticket: 1, post });
+    until(&bia, "o que Leo não ouve", |it| {
+        it.members.iter().any(|it| it.name == "Ana Lu")
+            && it.channels.iter().any(|it| it.id == noisy && it.last > 0)
+    });
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(version(), before, "chegou o que não importa");
+    assert!(!nekoyobu_clock::await_stir(Duration::ZERO));
+    say(&bia, 2, 2, "importa");
+    assert!(nekoyobu_clock::await_stir(Duration::from_secs(10)), "não acordou");
+    find(&leo, "importa");
+
+    leo.wake();
+    until(&leo, "tudo o que perdeu", |it| {
+        it.phase == Phase::Open
+            && it.members.iter().any(|it| it.name == "Ana Lu")
+            && it.members.iter().any(|it| it.mood == Mood::Busy)
+            && it.channels.iter().any(|it| it.id == noisy && it.last > 0)
+    });
+    // De novo acordado, ouve tudo.
+    ana.set_name("Ana");
+    until(&leo, "o nome", |it| it.members.iter().any(|it| it.name == "Ana"));
+}
+
 #[test]
 fn voice_channels_show_who_is_there_and_shut_out_who_left() {
     let place = Place::new("voz");
@@ -2531,6 +2573,20 @@ fn live_sound_reaches_only_who_is_in_the_channel() {
     assert!(heard(&leo)[50..].iter().all(|it| *it == [2; 160]));
     assert_eq!(leo.with(|it| it.version), version, "o som não redesenha a tela");
     assert!(heard(&ana).is_empty(), "ela não está no canal");
+    // Quem desligou o áudio nem recebe, e volta a receber quando o liga.
+    for (deaf, of, len) in [(true, 3, 100), (false, 4, 150)] {
+        let doing = Doing { deaf, ..Doing::default() };
+        leo.ask(Ask::Voice { channel: Some(voice), ticket: String::new(), doing });
+        until(&ana, "o áudio", |it| {
+            it.voices[0].doing.iter().any(|(_, doing)| doing.deaf) == deaf
+        });
+        radio.ask(piece(of));
+        // A queixa vem depois de o pedaço ter passado.
+        radio.ask(Ask::Sound { voice, piece: "A".repeat(Piece::BIGGEST + 4) });
+        assert_eq!(trouble(&radio), Trouble::TooBig);
+        until(&leo, "ouvir", |it| it.streams[&voice].lock().unwrap().len() == len);
+    }
+    assert!(heard(&leo).iter().all(|it| *it != [3; 160]));
     let big = "A".repeat(Piece::BIGGEST + 4);
     radio.ask(Ask::Sound { voice, piece: big });
     assert_eq!(trouble(&radio), Trouble::TooBig);

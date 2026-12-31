@@ -978,6 +978,74 @@ mod tests {
         }
     }
 
+    /// Com o app fora da tela, o celular cochila: Leo o vê online sem nenhuma ligação, e o que ele escreve ou a
+    /// chamada dele chegam como um aviso.
+    #[test]
+    fn a_napping_phone_still_gets_messages_and_calls() {
+        use nekoyobu_mobile::{App as Phone, Ask as Tap, Shown};
+        nekoyobu_audio::silence();
+        let folder = place("cochilo");
+        let mut leo = someone("Leo", &folder.join("leo"));
+        let mut bia = someone("Bia", &folder.join("bia"));
+        let store = Store::at(&folder.join("app"));
+        store.adopt(&PublicKey([177; 32]).to_string()).unwrap();
+        let mut settings = nekoyobu_storage::Settings::default();
+        settings.interface.nickname = "Cel".into();
+        store.save(&settings).unwrap();
+        let mut phone = Phone::at(leo.servers[0].clone());
+        phone.is_hasty = true;
+        let path = folder.join("app").to_str().unwrap().to_owned();
+        phone.answer(Tap::Open { folder: path, plays: Vec::new(), key: String::new() });
+        phone.answer(Tap::Befriend { code: leo.code.clone().unwrap() });
+        let me = Identity::from_seed(&[177; 32]).unwrap().key();
+        let phone = std::cell::RefCell::new(phone);
+        // Como o serviço do Android: dormindo, só acorda com o que chega.
+        let rests = std::cell::Cell::new(false);
+        let service = || -> Shown {
+            if rests.get() && !nekoyobu_clock::await_stir(std::time::Duration::ZERO) {
+                return Shown::default();
+            }
+            let tap = if rests.get() { Tap::Stir } else { Tap::Look };
+            let shown = phone.borrow_mut().answer(tap);
+            rests.set(shown.rests.is_some());
+            shown
+        };
+        until([&mut leo, &mut bia], "pedido", |leo, _| {
+            service();
+            leo.settings.friends.iter().any(|it| it.bond == Bond::Wants)
+        });
+        let _ = leo.update(Message::Friends(Said::Answer(nekoyobu_network::code(me), true)));
+        until([&mut leo, &mut bia], "ligar", |leo, _| {
+            service();
+            leo.circle.lives.get(&me).is_some_and(|it| it.is_online())
+        });
+        phone.borrow_mut().answer(Tap::Away { on: true, listens: true });
+        let sleeps = |leo: &App| {
+            let live = &leo.circle.lives[&me];
+            live.link.is_none() && live.is_online() && live.on_phone()
+        };
+        until([&mut leo, &mut bia], "cochilar", |leo, _| {
+            service();
+            rests.get() && sleeps(leo)
+        });
+        // Leo escreve sem saber de nada disso.
+        for message in [ChatMessage::Draft("acorda".into()), ChatMessage::Send] {
+            let _ = leo.update(Message::Friend(me, message));
+        }
+        until([&mut leo, &mut bia], "o aviso", |_, _| {
+            service().alerts.iter().any(|it| it.text == "acorda")
+        });
+        until([&mut leo, &mut bia], "de novo", |leo, _| {
+            service();
+            rests.get() && sleeps(leo)
+        });
+        // Uma chamada também.
+        leo.ring_friend(me);
+        until([&mut leo, &mut bia], "tocar", |_, _| service().rings.len() == 1);
+        drop((phone, leo, bia));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     /// Depois de duas semanas, o celular também vincula e desvincula, e o computador fica sabendo.
     #[test]
     fn the_phone_manages_devices_after_two_weeks() {

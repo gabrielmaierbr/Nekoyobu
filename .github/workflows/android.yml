@@ -69,6 +69,10 @@ jobs:
       fail-fast: false
       matrix:
         phone: [29, 36]
+        kind: [comum]
+        include:
+          - phone: 29
+            kind: fraco
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: rustup toolchain install stable --profile minimal -c clippy -t aarch64-linux-android -t x86_64-linux-android && rustup default stable
@@ -87,16 +91,20 @@ jobs:
       - name: Uma sala para ele entrar, e um perfil para ele trazer
         run: cargo build --release --locked -p nekoyobu-network -p nekoyobu-core -p nekoyobu-server --example sala --example perfil --example casa
       - name: Liga o celular
-        run: tools/android-emulator.sh ${{ matrix.phone }}
+        run: tools/android-emulator.sh ${{ matrix.phone }} ${{ matrix.kind }}
       - name: Abre
+        if: matrix.kind == 'comum'
         run: tools/android-open.sh
+      - name: Abre em um celular bem fraco
+        if: matrix.kind == 'fraco'
+        run: tools/android-slow.sh
       # Quem assina é o dono do projeto, no computador dele, com a ferramenta que o Google fez para isso.
       - run: mkdir -p assina && cp "$(ls -d "$ANDROID_HOME"/build-tools/*/lib/apksigner.jar | sort -V | tail -1)" assina/
         if: always()
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: android-${{ matrix.phone }}-${{ github.sha }}
+          name: android-${{ matrix.phone }}-${{ matrix.kind }}-${{ github.sha }}
           path: |
             apps/android/app/build/outputs/apk/release/*arm64*.apk
             sala.txt

@@ -3,6 +3,7 @@
 //! Serve para quando ninguém consegue bater direto à porta do anfitrião. Os dois lados ligam
 //! para fora, que toda rede permite. Voz e tela nunca passam por ele.
 
+use nekoyobu_clock::{Nap, stir};
 use std::collections::HashMap;
 use std::io::{self, ErrorKind};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -37,6 +38,12 @@ type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// Intervalo entre olhar o que chegou e o que há para mandar.
 const TURN: Duration = Duration::from_millis(50);
+/// O mesmo com o celular cochilando. Quem bate é lido na hora; só o que sai daqui espera.
+const NAP_TURN: Duration = Duration::from_secs(3);
+/// Logo depois de alguém bater, a resposta sai na hora.
+const NAP_BUSY: Duration = Duration::from_secs(10);
+/// Quanto a resposta a um sinal de vida pode demorar, então.
+const NAP_ANSWER: Duration = Duration::from_secs(6);
 const PING_EVERY: Duration = Duration::from_secs(25);
 /// Sem resposta aos sinais, a conexão morreu sem avisar.
 const SILENCE_LIMIT: Duration = Duration::from_secs(60);
@@ -258,6 +265,7 @@ impl Meeting {
         pass: &str,
         shared: bool,
         epoch: u64,
+        nap: &Nap,
         commands: Sender<Command>,
     ) -> Option<Self> {
         let seal = Seal::new(&secret)?;
@@ -266,8 +274,17 @@ impl Meeting {
         let proof = if shared { pass.to_owned() } else { format!("{pass}{secret}") };
         let owner = Seal::new(&proof)?.owner()?;
         let closed = Arc::new(AtomicBool::new(false));
-        let attendant =
-            Attendant { place, server, room: seal.room()?, owner, epoch, seal, commands, shared };
+        let attendant = Attendant {
+            place,
+            server,
+            room: seal.room()?,
+            owner,
+            epoch,
+            seal,
+            commands,
+            shared,
+            nap: nap.clone(),
+        };
         let is_closed = closed.clone();
         thread::spawn(move || attendant.run(&is_closed));
         Some(Self { secret, closed })
@@ -283,6 +300,7 @@ struct Attendant {
     seal: Seal,
     commands: Sender<Command>,
     shared: bool,
+    nap: Nap,
 }
 
 impl Attendant {
@@ -295,6 +313,10 @@ impl Attendant {
                     failures = 0;
                     self.report(Status::Online);
                     let replaced = self.attend(&mut socket, closed);
+                    if self.nap.is_on() && !closed.load(Ordering::Relaxed) {
+                        // Religar precisa do processador acordado.
+                        stir();
+                    }
                     let _ = socket.close(None);
                     let _ = socket.flush();
                     // Quem fechou esta porta já abriu outra no lugar.
@@ -315,7 +337,10 @@ impl Attendant {
             let wait = if trouble == Status::Full { FULL } else { wait };
             failures += 1;
             let until = Instant::now() + wait;
-            while Instant::now() < until && !closed.load(Ordering::Relaxed) {
+            // Um sinal de vida pedido aqui é também a hora de tentar de novo, menos sem cota.
+            let beats = self.nap.beats();
+            let is_early = || trouble != Status::Full && self.nap.beats() != beats;
+            while Instant::now() < until && !closed.load(Ordering::Relaxed) && !is_early() {
                 thread::sleep(TURN);
             }
         }
@@ -332,27 +357,46 @@ impl Attendant {
     fn attend(&self, socket: &mut Socket, closed: &AtomicBool) -> bool {
         let (outgoing, to_send) = channel::<Outgoing>();
         let mut guests: HashMap<u32, Arc<AtomicBool>> = HashMap::new();
-        let (mut heard, mut pinged) = (Instant::now(), Instant::now());
+        // O mesmo instante: ainda não há sinal sem resposta.
+        let now = Instant::now();
+        let (mut heard, mut pinged) = (now, now);
+        let (mut beats, mut knocked) = (self.nap.beats(), None);
         while !closed.load(Ordering::Relaxed) {
+            let naps = self.nap.is_on();
             if self.deliver(socket, &to_send).is_err() {
                 break;
             }
-            if pinged.elapsed() > PING_EVERY {
-                pinged = Instant::now();
+            // Cochilando, a porta não expira, e quem diz quando dar sinal é o despertador do celular.
+            let is_due = beats != self.nap.beats() || (!naps && pinged.elapsed() > PING_EVERY);
+            if is_due {
+                (pinged, beats) = (Instant::now(), self.nap.beats());
                 if socket.send(Message::text("ping")).is_err() {
                     break;
                 }
             }
-            match read(socket) {
+            let is_waiting = heard < pinged;
+            let is_busy = knocked.is_some_and(|at: Instant| at.elapsed() < NAP_BUSY);
+            let turn = if naps && !is_waiting && !is_busy { NAP_TURN } else { TURN };
+            // O tempo só passa aqui com o processador acordado: sem resposta ao sinal, a ligação morreu.
+            let is_dead = if naps {
+                is_waiting && pinged.elapsed() > NAP_ANSWER
+            } else {
+                heard.elapsed() >= SILENCE_LIMIT
+            };
+            match nekoyobu_patience::read(socket, tcp, turn) {
                 Ok(Some(Message::Binary(data))) => {
                     heard = Instant::now();
+                    knocked = Some(heard);
+                    if naps {
+                        stir();
+                    }
                     self.receive(&data, &mut guests, &outgoing);
                 }
                 Ok(Some(Message::Close(frame))) => {
                     return frame.is_some_and(|frame| frame.code == CloseCode::from(REPLACED));
                 }
                 Ok(Some(_)) => heard = Instant::now(),
-                Ok(None) if heard.elapsed() < SILENCE_LIMIT => {}
+                Ok(None) if !is_dead => {}
                 Ok(None) | Err(_) => break,
             }
         }

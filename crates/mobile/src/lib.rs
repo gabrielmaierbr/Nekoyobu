@@ -13,6 +13,7 @@ mod hubs;
 mod keeping;
 mod paint;
 mod pictures;
+mod rest;
 mod rooms;
 mod screens;
 mod sound;
@@ -48,6 +49,7 @@ pub use keeping::{Paper, PaperKind};
 use nekoyobu_hub::Sign;
 pub use paint::Window;
 use pictures::Pictures;
+use rest::Rest;
 pub use rooms::Place;
 pub use screens::Screens;
 pub use sound::Tune;
@@ -158,6 +160,10 @@ pub enum Ask {
         #[serde(default)]
         listens: bool,
     },
+    /// Chegou algo pela rede enquanto o celular cochilava.
+    Stir,
+    /// O despertador tocou: dá sinal de vida aos servidores.
+    Beat,
     /// Entra em um canal de voz. `hub` é o lugar do servidor na lista.
     Sit {
         hub: usize,
@@ -368,6 +374,8 @@ pub struct Shown {
     pub is_locked: bool,
     /// Erros demais: quantos segundos esperar.
     pub pin_wait: Option<u64>,
+    /// O celular pode dormir: o próximo sinal de vida é daqui a tantos segundos.
+    pub rests: Option<u64>,
     /// Um código para a pessoa salvar ou levar a outro dispositivo.
     pub paper: Option<Paper>,
     /// Preparando o que vincula outro dispositivo.
@@ -527,6 +535,7 @@ pub struct App {
     is_away: bool,
     /// Fora da tela, e sem avisar de nada: só a chamada fica ligada.
     is_deaf: bool,
+    rest: Rest,
     /// Como já contei que apareço: o nome, a frase, o status e a foto.
     told: Option<(Me, Look)>,
 }
@@ -622,6 +631,8 @@ impl App {
                 self.leave_screen(on);
                 self.hubs.set_away(on, self.is_deaf);
             }
+            Ask::Stir => self.stir(),
+            Ask::Beat => self.beat(),
             Ask::Talk { code } => {
                 if let Some(account) = &self.account {
                     self.circle.talk(account, &code);
@@ -1086,6 +1097,7 @@ impl App {
     fn look(&mut self) -> Shown {
         self.follow_bringing();
         self.follow_keeping();
+        self.follow_rest();
         self.follow_hubs();
         self.remember_room(false);
         let shown = self.look_at_call();
@@ -1106,6 +1118,7 @@ impl App {
             is_locked: self.is_locked(),
             pin_wait: self.pin_wait(),
             paper: self.care.paper(),
+            rests: self.rests(),
             is_lending: self.care.is_lending(),
             hubs,
             alerts: account
@@ -1540,7 +1553,7 @@ mod tests {
         let shown = call(r#"{"do":"join","invite":"x","name":"Lia"}"#);
         assert_eq!(
             shown,
-            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"is_locked":false,"pin_wait":null,"paper":null,"is_lending":false,"hubs":[],"desk":null,"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[],"elsewhere":null,"rooms":[],"entered":null,"here":null,"calling":null,"chat":null,"tune":null,"blocked":[],"camera":null}"#
+            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"is_locked":false,"pin_wait":null,"rests":null,"paper":null,"is_lending":false,"hubs":[],"desk":null,"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[],"elsewhere":null,"rooms":[],"entered":null,"here":null,"calling":null,"chat":null,"tune":null,"blocked":[],"camera":null}"#
         );
         assert_eq!(call(r#"{"do":"algo novo"}"#), shown);
     }

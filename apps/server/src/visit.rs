@@ -26,6 +26,9 @@ const IDLE: Duration = Duration::from_secs(10);
 const GREETING: Duration = Duration::from_secs(10);
 /// O programa dá sinal a cada vinte segundos.
 const SILENCE: Duration = Duration::from_secs(60);
+/// O mesmo, de um celular que cochila: ele dá sinal a cada poucos minutos.
+const NAPS: Duration = Duration::from_secs(20 * 60);
+const MOST_HUSHED: usize = 1000;
 /// Ligações de um mesmo endereço. Ao todo, quantas quem hospeda quiser.
 const MOST_EACH: usize = 20;
 /// Avisos à espera de quem está com a rede lenta.
@@ -276,9 +279,12 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
     }
     let result = (|| {
         let (mut heard, mut left, mut counted) = (Instant::now(), BURST, Instant::now());
+        // Os canais que não avisam um celular que cochila. `None`: acordado.
+        let mut nap: Option<Vec<i64>> = None;
         while !hub.closing() {
             loop {
                 match waiting.try_recv() {
+                    Ok(tell) if nap.as_ref().is_some_and(|it| !tell.wakes(it)) => {}
                     Ok(tell) => line.send(&tell)?,
                     Err(TryRecvError::Empty) => break,
                     // Tiraram o lugar desta pessoa.
@@ -286,13 +292,17 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
                 }
             }
             let Some(packet) = line.receive::<Ask>(IDLE)? else {
-                if heard.elapsed() > SILENCE {
+                if heard.elapsed() > if nap.is_some() { NAPS } else { SILENCE } {
                     return Err("sumiu".into());
                 }
                 continue;
             };
             heard = Instant::now();
             let Packet::Message(ask) = packet else { continue };
+            if let Ask::Nap { hushed } = ask {
+                nap = Some(hushed.into_iter().take(MOST_HUSHED).collect());
+                continue;
+            }
             left = (left + counted.elapsed().as_secs_f64() * EACH_SECOND).min(BURST) - 1.0;
             counted = Instant::now();
             let ticket = if let Ask::Say { ticket, .. } = ask { Some(ticket) } else { None };

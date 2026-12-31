@@ -38,6 +38,9 @@ struct Friend {
     /// O que um servidor de grupo levaria.
     mail: Vec<(PublicKey, Vec<u8>)>,
     is_full: bool,
+    nap: nekoyobu_network::Nap,
+    /// O amigo cochila, em um celular.
+    asleep: bool,
 }
 
 impl Friend {
@@ -71,6 +74,8 @@ impl Friend {
             ringing: false,
             mail: Vec::new(),
             is_full: false,
+            nap: nekoyobu_network::Nap::default(),
+            asleep: false,
         };
         friend.open();
         friend
@@ -82,6 +87,7 @@ impl Friend {
             linked: self.linked.clone(),
             rosters: self.rosters.clone(),
             meeting: self.servers.clone(),
+            nap: self.nap.clone(),
             ..Network::default()
         };
         self.desk = Friends::open(self.name, network, self.book.clone());
@@ -119,6 +125,7 @@ impl Friend {
                 FriendEvent::Elsewhere(on) => self.elsewhere = on,
                 FriendEvent::Carry { to, data } => self.mail.push((to, data)),
                 FriendEvent::Full(on) => self.is_full = on,
+                FriendEvent::Vanished(_) => self.asleep = false,
                 FriendEvent::Medals(_)
                 | FriendEvent::Changing(_)
                 | FriendEvent::Note(_)
@@ -128,6 +135,7 @@ impl Friend {
                 FriendEvent::Unlinked(roster) => self.unlinked = Some(*roster),
                 FriendEvent::Linked { key, link, room } => {
                     self.links += 1;
+                    self.asleep = false;
                     self.room = Some((key, link, room));
                 }
             }
@@ -140,6 +148,10 @@ impl Friend {
                 }
                 Some(Event::Called { invite, room }) => self.called = Some((invite, room)),
                 Some(Event::Ringing) => self.ringing = true,
+                Some(Event::Dozing) => {
+                    self.asleep = true;
+                    self.desk.as_ref().unwrap().slept(*key);
+                }
                 Some(Event::Echoed { text, .. }) => self.echoed.push(text),
                 Some(Event::Answered) => self.answered = true,
                 Some(Event::FileOffered { id, name, size, .. }) => {
@@ -172,6 +184,21 @@ impl Friend {
             let people = room.snapshot().people;
             people.iter().any(|it| it.connected && it.identity == Some(other.identity.key()))
         })
+    }
+
+    /// Vai cochilar, como o celular com o app fora da tela.
+    fn doze(&mut self) {
+        if let Some((key, link, room)) = self.room.take() {
+            room.doze();
+            self.desk.as_ref().unwrap().ended(key, link, true, true);
+        }
+        self.nap.set(true);
+        self.desk.as_ref().unwrap().doze(true);
+    }
+
+    fn wake(&mut self) {
+        self.nap.set(false);
+        self.desk.as_ref().unwrap().doze(false);
     }
 
     fn say(&self, text: &str) {
@@ -407,6 +434,75 @@ fn two_devices_share_the_friends() {
         it[1].said.last().is_some_and(|it| it == "voltei")
             && it[2].echoed.last().is_some_and(|it| it == "voltei")
     });
+}
+
+/// O celular cochila sem ligação nenhuma com o amigo, que continua a vê-lo. Quem escreve o acorda, e quem some
+/// de vez é notado.
+#[test]
+fn a_phone_that_naps_is_woken_by_a_friend() {
+    let server = Server::start();
+    let (mut phone, mut leo) = pair(&[&server]);
+    for turn in 1..=2 {
+        phone.doze();
+        until(&mut [&mut phone, &mut leo], "cochilar", |it| it[1].asleep && it[1].room.is_none());
+        // Ninguém o procura à toa.
+        let links = leo.links;
+        let quiet = Instant::now();
+        while quiet.elapsed() < Duration::from_secs(3) {
+            phone.follow();
+            leo.follow();
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(leo.asleep && leo.links == links && phone.room.is_none());
+        let start = Instant::now();
+        leo.desk.as_ref().unwrap().rouse(phone.identity.key());
+        until(&mut [&mut phone, &mut leo], "acordar", together);
+        println!("acordou em {:?}", start.elapsed());
+        leo.say("oi");
+        until(&mut [&mut phone, &mut leo], "ler", |it| it[0].said.len() == turn);
+    }
+    // Acordado pela pessoa, também procura quem não cochila.
+    phone.doze();
+    until(&mut [&mut phone, &mut leo], "de novo", |it| it[1].asleep && it[1].room.is_none());
+    phone.wake();
+    until(&mut [&mut phone, &mut leo], "voltar sozinho", together);
+    // Desligado enquanto cochilava: a próxima vez que alguém bate, isso aparece.
+    phone.doze();
+    until(&mut [&mut phone, &mut leo], "a última", |it| it[1].asleep && it[1].room.is_none());
+    phone.desk = None;
+    thread::sleep(Duration::from_millis(4000));
+    leo.desk.as_ref().unwrap().rouse(phone.identity.key());
+    until(&mut [&mut phone, &mut leo], "sumir", |it| !it[1].asleep);
+}
+
+/// Com o computador aberto, é ele que atende enquanto o celular cochila. O que ninguém lê lá acorda o celular, que
+/// recebe tudo o que perdeu.
+#[test]
+fn a_napping_phone_hears_what_nobody_read_on_the_computer() {
+    let server = Server::start();
+    let (mut desk, mut phone, mut leo) = two_of_ana(&server);
+    phone.doze();
+    until(&mut [&mut phone, &mut leo, &mut desk], "cochilar", |it| it[0].room.is_none());
+    leo.say("lido na mesa");
+    until(&mut [&mut phone, &mut leo, &mut desk], "na mesa", |it| it[2].said.len() == 1);
+    desk.desk.as_ref().unwrap().read(leo.identity.key());
+    let quiet = Instant::now();
+    while quiet.elapsed() < Duration::from_secs(11) {
+        [&mut phone, &mut leo, &mut desk].into_iter().for_each(Friend::follow);
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(phone.room.is_none() && phone.said.is_empty(), "acordou por algo já lido");
+    leo.say("ninguém leu");
+    until(&mut [&mut phone, &mut leo, &mut desk], "acordar o celular", |it| {
+        it[0].said == ["lido na mesa", "ninguém leu"]
+    });
+    assert_eq!(leo.links, 1, "para Leo, nada mudou");
+    // O computador fecha, e o celular volta a atender.
+    phone.doze();
+    until(&mut [&mut phone, &mut leo, &mut desk], "de novo", |it| it[0].room.is_none());
+    desk.quit(false);
+    phone.wake();
+    until(&mut [&mut phone, &mut leo], "assumir", together);
 }
 
 /// Arquivos com um amigo, nos dois dispositivos: o que ele manda, o que mando de um e o que mando do outro.

@@ -149,6 +149,8 @@ pub enum Command {
     /// Recusa a chamada dele, ou desiste da minha.
     Decline,
     CallOff,
+    /// Diz ao amigo desta conversa que vou cochilar.
+    Doze,
     /// Respondi a chamada dele: para de tocar nos meus outros dispositivos.
     Answered,
     /// Aos meus outros dispositivos. Ver [`crate::mirror`].
@@ -356,8 +358,10 @@ impl Node {
     }
 
     fn tick(&mut self, now: Instant) -> Option<End> {
+        // Entre dois amigos não há chamada nesta ligação, só a conversa.
+        let is_calm = self.network.pair && !self.files.is_sending();
         for peer in &mut self.peers {
-            peer.ping();
+            peer.ping_in_turn(is_calm);
         }
         self.follow_network(now);
         self.introduce_myself();
@@ -608,6 +612,10 @@ impl Node {
                 }
                 Control::Declined => {
                     self.board.tell(Event::Declined);
+                    return None;
+                }
+                Control::Dozing => {
+                    self.board.tell(Event::Dozing);
                     return None;
                 }
                 Control::CallOff => {
@@ -1161,6 +1169,7 @@ impl Node {
                 }
             }
             Command::CallOff if self.network.pair => self.broadcast(&Control::CallOff),
+            Command::Doze if self.network.pair => self.broadcast(&Control::Dozing),
             Command::Unplug(out) => self.sockets.unplugged = out,
             Command::Cut => self.sockets.cut(),
             Command::Moved(sockets) => self.moved(sockets),

@@ -361,6 +361,9 @@ pub enum Control {
         epoch: u64,
         addresses: Vec<SocketAddr>,
     },
+    /// Sou um celular, e vou cochilar: a ligação acaba, e quem bater na minha porta me acorda. Até lá, continuo
+    /// online. Desde a 0.36.3; antes, quem ouve só vê a despedida.
+    Dozing,
 }
 
 impl Control {
@@ -425,6 +428,7 @@ mod tests {
             Control::Ringing,
             Control::Declined,
             Control::CallOff,
+            Control::Dozing,
             Control::Presence(Presence::default()),
             Control::Phrase("Já volto".into()),
             Control::Medals(Tidings::default()),

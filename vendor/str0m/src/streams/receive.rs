@@ -15,7 +15,7 @@ use crate::rtp_::{RtcpFb, RtpHeader, SenderInfo, SeqNo};
 use crate::rtp_::{SdesType, Ssrc};
 use crate::stats::{MediaIngressStats, RemoteEgressStats, StatsSnapshot};
 use crate::util::{InstantExt, SystemTimeExt};
-use crate::util::{already_happened, calculate_rtt};
+use crate::util::{already_happened, calculate_rtt, not_happening};
 
 use super::RtpPacket;
 use super::StreamPaused;
@@ -262,6 +262,10 @@ impl StreamRx {
     }
 
     pub(crate) fn receiver_report_at(&self, intervals: RtcpReportIntervals) -> Instant {
+        // Nekoyobu: de quem nunca mandou nada, não há o que relatar.
+        if self.stats.packets == 0 {
+            return not_happening();
+        }
         self.last_receiver_report + intervals.for_audio(self.is_audio())
     }
 

@@ -34,6 +34,16 @@ use crate::{Content, Identity, Linked, Look, Network, Room, Rosters, Standing};
 
 /// Tempo entre as voltas, quando nada acontece.
 const TICK: Duration = Duration::from_millis(500);
+/// O mesmo, com este celular cochilando.
+const NAP_TICK: Duration = Duration::from_secs(10);
+/// De quanto em quanto tempo se olha se um celular que cochila continua lá. Só olhar não o acorda.
+const PEEK: Duration = Duration::from_secs(30 * 60);
+/// Uma mensagem que ninguém leu no computador neste tempo acorda o celular da mesma conta.
+const UNREAD: Duration = Duration::from_secs(8);
+/// De quanto em quanto tempo um celular que cochila confere se outro dispositivo da conta ainda atende por ele.
+const CHECK_FRONT: Duration = Duration::from_secs(12 * 60);
+/// O que se conta depois a um dispositivo que cochila.
+const MOST_KEPT: usize = 200;
 /// O servidor aceita sessenta ligações por minuto de cada endereço. Aqui vão menos, para sobrar
 /// para as salas.
 const BURST: f32 = 24.0;
@@ -47,6 +57,8 @@ const LOOK_AGAIN: Duration = Duration::from_secs(2 * 60 * 60);
 const ASK_AGAIN: Duration = Duration::from_secs(3 * 60);
 /// Quanto esperar por um servidor de grupo antes de gastar o ponto de encontro.
 const EXPECTS: Duration = Duration::from_secs(4);
+/// Quanto se espera pela porta de quem cochila, se ela não estiver aberta.
+const BACK_SOON: Duration = Duration::from_secs(3);
 /// Depois de quedas seguidas.
 const AFTER_FALL: [u64; 5] = [3, 10, 60, 600, 1800];
 /// Os dois podem ter aberto o programa juntos: uma ligação mais nova que isto não é trocada por
@@ -77,6 +89,8 @@ pub enum FriendEvent {
     Elsewhere(bool),
     /// Um recado fechado, para um servidor em que estamos os dois levar.
     Carry { to: PublicKey, data: Vec<u8> },
+    /// O celular deste amigo cochilava, e não está mais lá.
+    Vanished(PublicKey),
     /// Outro dispositivo meu diz que este não está mais na lista da conta.
     Unlinked(Box<Roster>),
     /// Ou que pediram uma guardiã nova, ou desistiram.
@@ -123,6 +137,12 @@ enum Ask {
     Reach(HashSet<PublicKey>, bool),
     /// O servidor trouxe um recado desta pessoa.
     Carried(PublicKey, Vec<u8>),
+    Doze(bool),
+    Slept(PublicKey),
+    Rouse(PublicKey),
+    Read(PublicKey),
+    /// Bateram à cabeceira: outro dispositivo da conta me acorda, ou deixou de atender.
+    Bedside,
     /// A conversa acabou. Verdadeiro quando chegou a existir, e quando a pessoa se despediu.
     Ended {
         key: PublicKey,
@@ -155,6 +175,8 @@ enum Outcome {
     /// Não está, e o pedido espera por ela.
     Left,
     Absent,
+    /// O celular dela cochila, e continua lá.
+    Asleep,
     /// A pergunta se perdeu: não se sabe se ela está. Vale tentar logo.
     Lost,
 }
@@ -314,6 +336,13 @@ impl Friends {
         let courier = Arc::new(Courier::new(sender.clone()));
         let desk = Desk {
             courier,
+            naps: false,
+            bedside: Vec::new(),
+            checked: Instant::now(),
+            asleep: HashSet::new(),
+            roused: HashSet::new(),
+            held: Vec::new(),
+            beds: HashMap::new(),
             expects: false,
             is_full: false,
             code: code(me.key()),
@@ -404,6 +433,27 @@ impl Friends {
         let _ = self.asks.send(Ask::Note(page));
     }
 
+    /// Este celular vai cochilar, ou acordou para a pessoa. As conversas são de quem as recebeu: antes, cada uma
+    /// se despede com [`Room::doze`].
+    pub fn doze(&self, on: bool) {
+        let _ = self.asks.send(Ask::Doze(on));
+    }
+
+    /// O celular deste amigo foi cochilar: continua online, e não se bate na porta dele à toa.
+    pub fn slept(&self, key: PublicKey) {
+        let _ = self.asks.send(Ask::Slept(key));
+    }
+
+    /// Tenho algo para este amigo que cochila: acorda o celular dele.
+    pub fn rouse(&self, key: PublicKey) {
+        let _ = self.asks.send(Ask::Rouse(key));
+    }
+
+    /// Li a conversa com este amigo aqui: não é preciso acordar o celular desta conta por causa dela.
+    pub fn read(&self, key: PublicKey) {
+        let _ = self.asks.send(Ask::Read(key));
+    }
+
     /// As insígnias, para as próximas ligações.
     pub fn set_medals(&self, medals: &nekoyobu_protocol::Medals) {
         let _ = self.asks.send(Ask::Medals(medals.clone()));
@@ -433,6 +483,21 @@ struct Link {
     face: Option<String>,
     /// De que dispositivo veio cada mensagem minha, e o número que ela tem nele.
     origins: HashMap<u32, (PublicKey, u32)>,
+}
+
+/// Um dispositivo da minha conta que cochila.
+#[derive(Default)]
+struct Bed {
+    /// O que lhe contar quando acordar.
+    kept: Vec<Own>,
+    /// Os amigos com algo por ler, e quando vale a pena acordá-lo por isso.
+    wakes: HashMap<PublicKey, Instant>,
+    knocked: Option<Instant>,
+}
+
+/// A porta por onde um dispositivo desta conta é acordado pelos outros. Só eles a sabem calcular.
+fn bedside(me: &Identity, device: PublicKey) -> Option<String> {
+    Some(format!("{}cama{device}", me.own_secret()?))
 }
 
 /// A ligação com outro dispositivo da minha conta.
@@ -483,6 +548,20 @@ struct Desk {
     wanted: Vec<PublicKey>,
     meetings: Vec<Meeting>,
     courier: Arc<Courier>,
+    /// Este celular está cochilando.
+    naps: bool,
+    /// Por onde o dispositivo que atende me acorda, se não sou eu.
+    bedside: Vec<Meeting>,
+    /// Quando conferir se ele ainda atende, em sinais de vida do celular.
+    checked: Instant,
+    /// Os amigos em um celular que cochila.
+    asleep: HashSet<PublicKey>,
+    /// Destes, os que é para acordar.
+    roused: HashSet<PublicKey>,
+    /// O que outro dispositivo meu mandou a um amigo que cochila, até ele acordar.
+    held: Vec<(PublicKey, PublicKey, Act)>,
+    /// Os dispositivos desta conta que cochilam, e o que lhes contar depois.
+    beds: HashMap<PublicKey, Bed>,
     /// Algum servidor de grupo ainda está ligando: por ele, talvez nem precise do ponto de encontro.
     expects: bool,
     is_full: bool,
@@ -510,7 +589,7 @@ impl Desk {
         self.set_book(book);
         self.attend();
         while !closed.load(Ordering::Relaxed) {
-            match received.recv_timeout(TICK) {
+            match received.recv_timeout(if self.network.nap.is_on() { NAP_TICK } else { TICK }) {
                 Ok(ask) => self.handle(ask),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -533,7 +612,9 @@ impl Desk {
         let pass = self.me.door_pass();
         for server in self.network.meeting.iter().cloned().enumerate() {
             let code = self.code.clone();
-            let door = Meeting::open(server, code, &pass, false, self.epoch, self.door.clone());
+            let nap = &self.network.nap;
+            let door =
+                Meeting::open(server, code, &pass, false, self.epoch, nap, self.door.clone());
             self.meetings.extend(door);
         }
     }
@@ -571,6 +652,30 @@ impl Desk {
                 }
             }
             Ask::Heard(key, link, event) => self.heard_friend(key, link, &event),
+            Ask::Doze(on) => self.doze(on),
+            Ask::Slept(key) => {
+                self.asleep.insert(key);
+                self.due.insert(Target::Friend(key), now + PEEK);
+            }
+            Ask::Rouse(key) => {
+                if !self.links.contains_key(&key) {
+                    self.roused.insert(key);
+                    self.falls.remove(&key);
+                    self.due.insert(Target::Friend(key), now);
+                }
+            }
+            Ask::Read(key) => {
+                for bed in self.beds.values_mut() {
+                    bed.wakes.remove(&key);
+                }
+            }
+            Ask::Bedside => {
+                // Outro dispositivo meu me acorda. Ele atende: é com ele que me ligo.
+                if self.naps && self.front.is_none() {
+                    self.bedside.clear();
+                    self.attend();
+                }
+            }
             Ask::Do(key, deed) => self.pass_on(key, deed),
             Ask::Kin(number, event) => self.heard_kin(number, *event),
             Ask::Reach(keys, expects) => {
@@ -612,7 +717,9 @@ impl Desk {
                 // Os meus outros dispositivos também deixam de o ver, se ainda não souberam.
                 let gone = self.links.remove(&key);
                 let was_shown = gone.as_ref().is_some_and(|link| link.shown.is_some());
-                if was_shown {
+                let is_asleep = self.asleep.contains(&key);
+                // Quem cochila continua online também para eles.
+                if was_shown && !is_asleep {
                     self.send_kin(self.kin.iter(), &Own::Gone(key));
                 }
                 // Com dois dispositivos meus chegando juntos, o amigo pode ter ficado com a ligação do outro, que
@@ -623,12 +730,14 @@ impl Desk {
                     self.falls.remove(&key);
                 }
                 let wait = match farewell {
+                    true if is_asleep => PEEK,
                     true if link <= self.stale => Duration::ZERO,
                     true if is_mixed => self.fall(key),
                     true => LOOK_AGAIN,
                     false => self.fall(key),
                 };
-                if self.is_friend(key) {
+                // Cochilando, quem procura é o outro.
+                if self.is_friend(key) && !self.naps {
                     self.due.insert(Target::Friend(key), now + wait);
                 }
             }
@@ -678,14 +787,33 @@ impl Desk {
             Ask::Door(_) => {}
             Ask::Answered(target, outcome) => {
                 self.asking -= 1;
+                let mut is_back_soon = false;
                 if let Target::Friend(key) = target {
                     match outcome {
-                        Outcome::Absent => *self.absent.entry(key).or_default() += 1,
-                        Outcome::Lost => {}
+                        // Tenho algo para quem cochila, e a porta dele pode só estar voltando de uma troca de
+                        // rede: insisto um pouco antes de o dar por ausente.
+                        Outcome::Absent
+                            if self.asleep.contains(&key)
+                                && self.roused.contains(&key)
+                                && self.absent.get(&key).is_none_or(|times| *times < 3) =>
+                        {
+                            *self.absent.entry(key).or_default() += 1;
+                            is_back_soon = true;
+                        }
+                        Outcome::Absent => {
+                            *self.absent.entry(key).or_default() += 1;
+                            self.roused.remove(&key);
+                            if self.asleep.remove(&key) {
+                                self.send_kin(self.kin.iter(), &Own::Gone(key));
+                                let _ = self.events.send(FriendEvent::Vanished(key));
+                            }
+                        }
+                        Outcome::Lost | Outcome::Asleep => {}
                         _ => _ = self.absent.remove(&key),
                     }
                 }
                 let wait = match (&target, outcome) {
+                    _ if is_back_soon => BACK_SOON,
                     (Target::Friend(key), Outcome::Noted) => {
                         self.start(*key);
                         // Quem começa é ele. Se a ligação não vier, o aviso se perdeu ou chegou cedo
@@ -696,9 +824,12 @@ impl Desk {
                         let _ = self.events.send(FriendEvent::Delivered(code.clone()));
                         LOOK_AGAIN
                     }
+                    (Target::Friend(_), Outcome::Asleep) => PEEK,
                     (Target::Friend(key), Outcome::Lost) => self.fall(*key),
                     (Target::Friend(_), Outcome::Absent | Outcome::Left) => LOOK_AGAIN,
-                    (Target::Asked(_), Outcome::Absent | Outcome::Lost) => ASK_AGAIN,
+                    (Target::Asked(_), Outcome::Absent | Outcome::Lost | Outcome::Asleep) => {
+                        ASK_AGAIN
+                    }
                 };
                 // Pode ter saído da lista, ou já ser hora de procurar de novo.
                 if let Some(at) = self.due.get_mut(&target).filter(|at| **at > now) {
@@ -763,12 +894,15 @@ impl Desk {
 
     /// Procura quem está na hora.
     fn review(&mut self, now: Instant) {
-        if self.reopen.is_some_and(|at| at <= now) {
+        if !self.naps && self.reopen.is_some_and(|at| at <= now) {
             self.reopen = None;
             self.attend();
         }
         self.look_beside();
+        self.look_at_front(now);
         self.show_friends();
+        self.wake_beds(now);
+        self.hand_over();
         self.carry_files();
         // Quem procura os amigos é quem atende.
         if self.front.is_some() {
@@ -811,6 +945,19 @@ impl Desk {
             Target::Asked(_) => None,
         };
         let (me, asks) = (self.me.clone(), self.asks.clone());
+        let peeks = matches!(&target, Target::Friend(key)
+            if self.asleep.contains(key) && !self.roused.contains(key));
+        if let Some(door) = door.clone().filter(|_| peeks) {
+            thread::spawn(move || {
+                let outcome = match meeting::is_open(&servers, &door.code) {
+                    Some(true) => Outcome::Asleep,
+                    Some(false) => Outcome::Absent,
+                    None => Outcome::Lost,
+                };
+                let _ = asks.send(Ask::Answered(target, outcome));
+            });
+            return;
+        }
         thread::spawn(move || {
             let answer = match (&target, door) {
                 (Target::Asked(code), _) => knock(&servers, code, me.approach(code), &name),
@@ -873,6 +1020,8 @@ impl Desk {
     }
 
     fn add_with(&mut self, key: PublicKey, room: Room, mirror: Option<Mirror>) {
+        self.asleep.remove(&key);
+        self.roused.remove(&key);
         self.last_link += 1;
         let (number, tap) = (self.last_link, room.tap());
         if mirror.is_none() {
@@ -1016,6 +1165,139 @@ impl Desk {
         }
     }
 
+    /// Vou cochilar, ou acordei para a pessoa.
+    fn doze(&mut self, on: bool) {
+        self.naps = on;
+        if !on {
+            self.bedside.clear();
+            if self.front.is_some() {
+                return;
+            }
+            if self.meetings.is_empty() {
+                return self.attend();
+            }
+            // Quem cochila também não é acordado só para eu saber que está lá.
+            let now = Instant::now();
+            for target in self.targets() {
+                self.due.insert(target, now);
+            }
+            return;
+        }
+        // Quem procura os amigos, daqui em diante, são eles.
+        self.due.clear();
+        // Quem me ouve de um computador passa a atender no meu lugar: ele não gasta bateria.
+        let is_computer = |kin: &Kin| {
+            kin.is_ready()
+                && kin.room.snapshot().people.iter().any(|it| it.connected && !it.on_phone)
+        };
+        if let Some(front) = self.front.take() {
+            self.send_kin(std::iter::once(&front), &Own::Dozing);
+            if self.speaker.as_ref().is_some_and(|(it, _)| Some(*it) == front.device) {
+                self.set_speaker(None);
+            }
+            self.leave_front(End::Closed);
+            thread::spawn(move || front.room.leave());
+        } else if let Some(at) = self.kin.iter().position(is_computer) {
+            self.send_kin(std::iter::once(&self.kin[at]), &Own::Dozing);
+            self.meetings.clear();
+            (self.reopen, self.swept) = (None, None);
+            for kin in std::mem::take(&mut self.kin) {
+                thread::spawn(move || kin.room.leave());
+            }
+        } else {
+            return;
+        }
+        self.checked = Instant::now();
+        let Some(secret) = self.my_device().and_then(|me| bedside(&self.me, me)) else { return };
+        let (door, at_door) = channel();
+        let asks = self.asks.clone();
+        thread::spawn(move || {
+            for command in at_door {
+                if let Command::Knock(knock) = command {
+                    let _ = knock.note();
+                    let _ = asks.send(Ask::Bedside);
+                }
+            }
+        });
+        let pass = self.me.door_pass();
+        for server in self.network.meeting.iter().cloned().enumerate() {
+            let (secret, nap) = (secret.clone(), &self.network.nap);
+            let place =
+                Meeting::open(server, secret, &pass, true, newest_epoch(), nap, door.clone());
+            self.bedside.extend(place);
+        }
+    }
+
+    /// Cochilando, com outro dispositivo atendendo por mim: se ele fechou, a porta dos amigos passa a ser minha.
+    fn look_at_front(&mut self, now: Instant) {
+        if self.bedside.is_empty() || now.duration_since(self.checked) < CHECK_FRONT {
+            return;
+        }
+        self.checked = now;
+        let (servers, code, asks) =
+            (self.network.meeting.clone(), self.code.clone(), self.asks.clone());
+        thread::spawn(move || {
+            if meeting::is_open(&servers, &code) == Some(false) {
+                let _ = asks.send(Ask::Bedside);
+            }
+        });
+    }
+
+    /// Acorda os dispositivos desta conta que têm algo por ler que ninguém leu aqui.
+    fn wake_beds(&mut self, now: Instant) {
+        if self.beds.is_empty() || self.front.is_some() {
+            return;
+        }
+        for (device, bed) in &mut self.beds {
+            let is_due = bed.wakes.values().any(|at| *at <= now);
+            if !is_due || bed.knocked.is_some_and(|at| now.duration_since(at) < REOPEN) {
+                continue;
+            }
+            bed.knocked = Some(now);
+            let Some(secret) = bedside(&self.me, *device) else { continue };
+            let servers = self.network.meeting.clone();
+            thread::spawn(move || {
+                let _ = meeting::knock(&servers, &secret, &empty(&secret, ""), || {});
+            });
+        }
+    }
+
+    /// O amigo acordou: vai o que esperava por ele.
+    fn hand_over(&mut self) {
+        if self.held.is_empty() {
+            return;
+        }
+        let is_here = |links: &HashMap<PublicKey, Link>, key: &PublicKey| {
+            let person = links.get(key).and_then(|link| link.tap.person());
+            person.is_some_and(|it| it.connected && it.identity == Some(*key))
+        };
+        let (ready, rest) = std::mem::take(&mut self.held)
+            .into_iter()
+            .partition(|(_, key, _)| is_here(&self.links, key));
+        self.held = rest;
+        let ready: Vec<_> = ready;
+        ready.into_iter().for_each(|(device, key, act)| self.act_for(device, key, act));
+    }
+
+    /// Conta a quem está ligado, e guarda para quem cochila. `wakes`: o amigo, e quando vale a pena acordar.
+    fn tell_all(&mut self, own: &Own, wakes: Option<(PublicKey, Instant)>) {
+        self.send_kin(self.kin.iter(), own);
+        for bed in self.beds.values_mut() {
+            // O que só vale na hora não se guarda.
+            let is_brief =
+                matches!(own, Own::Told(_, Told::Typing | Told::Ringing | Told::Declined));
+            if !is_brief {
+                if bed.kept.len() == MOST_KEPT {
+                    bed.kept.remove(0);
+                }
+                bed.kept.push(own.clone());
+            }
+            if let Some((key, at)) = wakes {
+                bed.wakes.entry(key).or_insert(at);
+            }
+        }
+    }
+
     fn send_kin<'a>(&self, all: impl Iterator<Item = &'a Kin>, own: &Own) {
         let Ok(words) = serde_json::to_string(own) else { return };
         all.filter(|kin| kin.is_ready()).for_each(|kin| kin.room.tell_kin(words.clone()));
@@ -1069,8 +1351,23 @@ impl Desk {
                 }
                 self.show_friends();
                 self.send_kin(self.kin.iter(), &Own::Speaks(self.speaker.clone()));
+                // O que houve enquanto ele cochilava, na ordem.
+                if let Some(bed) = self.beds.remove(&device) {
+                    let new = self.kin.iter().filter(|kin| kin.number == number);
+                    let new: Vec<_> = new.collect();
+                    bed.kept.iter().for_each(|own| self.send_kin(new.iter().copied(), own));
+                }
             }
             Event::Own(device, Some(words)) => match serde_json::from_str(&words) {
+                // Atendia por mim, e vai dormir: passo a atender aqui.
+                Ok(Own::Dozing) if is_front => {
+                    self.beds.insert(device, Bed::default());
+                    self.take_over();
+                }
+                Ok(Own::Dozing) => {
+                    self.beds.insert(device, Bed::default());
+                    self.kin.retain(|kin| kin.number != number);
+                }
                 Ok(Own::Do(key, act)) if !is_front => self.act_for(device, key, act),
                 Ok(Own::Speaks(now)) if !is_front => self.heard_speaker(device, now),
                 Ok(Own::Note(page)) => {
@@ -1092,6 +1389,14 @@ impl Desk {
 
     /// Outro dispositivo meu quer isto na conversa com este amigo.
     fn act_for(&mut self, device: PublicKey, key: PublicKey, act: Act) {
+        if !self.links.contains_key(&key) && self.asleep.contains(&key) {
+            if self.held.len() < MOST_KEPT && matches!(act, Act::Say(..) | Act::Call(..)) {
+                self.held.push((device, key, act));
+                self.roused.insert(key);
+                self.due.insert(Target::Friend(key), Instant::now());
+            }
+            return;
+        }
         let Some(link) = self.links.get_mut(&key).filter(|link| link.mirror.is_none()) else {
             return;
         };
@@ -1369,7 +1674,20 @@ impl Desk {
             let (name, size, group) = (name.clone(), *size, *group);
             link.tap.board.tell(Event::EchoedFile { id, name, size, group, path });
         }
-        self.send_kin(self.kin.iter(), &Own::Told(key, told));
+        let now = Instant::now();
+        let wakes = match &told {
+            Told::Called(..) => Some((key, now)),
+            Told::Said { .. } | Told::File { .. } => Some((key, now + UNREAD)),
+            _ => None,
+        };
+        // Quem responde já leu, e quem atendeu ou desistiu não precisa mais de ninguém.
+        if matches!(&told, Told::Mine { .. } | Told::MyFile { .. } | Told::Answered | Told::CallOff)
+        {
+            for bed in self.beds.values_mut() {
+                bed.wakes.remove(&key);
+            }
+        }
+        self.tell_all(&Own::Told(key, told), wakes);
     }
 
     /// O dispositivo que atende contou isto.
@@ -1432,7 +1750,7 @@ impl Desk {
                 }
             }
             Own::Speaks(now) => self.set_speaker(now),
-            Own::Do(..) | Own::Note(_) => {}
+            Own::Do(..) | Own::Note(_) | Own::Dozing => {}
         }
     }
 

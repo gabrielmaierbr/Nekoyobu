@@ -1,5 +1,6 @@
 package io.github.gabrielmaierbr.nekoyobu
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
@@ -32,6 +33,19 @@ import kotlinx.coroutines.withContext
 object Pictures {
     /** Nada na tela precisa de mais que isto. */
     private const val SIDE = 1080
+
+    /** Um celular com pouca memória ou poucos núcleos: menos imagens à mão e menos pressa. */
+    var isSmall = false
+        private set
+
+    fun measure(context: Context) {
+        val memory = ActivityManager.MemoryInfo()
+        val system = context.getSystemService(ActivityManager::class.java)
+        system.getMemoryInfo(memory)
+        isSmall = system.isLowRamDevice || memory.totalMem < 3L shl 30 || Runtime.getRuntime().availableProcessors() < 4
+        if (isSmall) ready.resize(10 shl 20)
+    }
+
     private val ready = object : LruCache<String, Bitmap>(24 shl 20) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
@@ -40,7 +54,7 @@ object Pictures {
 
     /** Lê do armazenamento: não chamar da tela. */
     fun read(context: Context, hash: String): Bitmap? = kept(hash) ?: runCatching {
-        open(if ('/' in hash) File(hash) else File(context.noBackupFilesDir, "Data/Cache/$hash"), SIDE * 2)
+        open(if ('/' in hash) File(hash) else File(context.noBackupFilesDir, "Data/Cache/$hash"), if (isSmall) SIDE else SIDE * 2)
     }.getOrNull()?.also { ready.put(hash, it) }
 
     /** Já de pé: as fotos de uma câmera dizem no arquivo para que lado são. `most`: o maior lado, por alto. */

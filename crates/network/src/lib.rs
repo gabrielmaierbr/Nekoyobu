@@ -48,6 +48,7 @@ pub use letter::{Mailbox, close_letter, open_letter, sign_letter};
 pub use lock::{pin_fits, seal_pin};
 pub use luggage::{new_code, open_own, pack, seal_own, unpack};
 pub use meeting::{Online, check as check_meeting, gather_notes, is_open, leave_notes};
+pub use nekoyobu_clock::Nap;
 pub use nekoyobu_domain::{Action, Role};
 pub use nekoyobu_protocol::{
     Approach, Award, CHANGE_WAIT, Change, Codec, GAME_ICON, Ink, Invite, Keeping, Lent, License,
@@ -157,6 +158,8 @@ pub struct Network {
     pub approval: bool,
     /// Volto a uma sala: só fico se quem a abriu for conhecido. Senão, [`End::Stranger`].
     pub wary: bool,
+    /// Sou um celular, e posso estar cochilando: as portas dos amigos esperam sem gastar.
+    pub nap: Nap,
     /// A minha foto, já pequena. Veja [`MOST_PHOTO`].
     pub photo: Photo,
     /// A versão animada dela, se houver. Quem a monta e abre é o aplicativo.

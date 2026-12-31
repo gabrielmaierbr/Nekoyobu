@@ -12,7 +12,7 @@ use nekoyobu_core::same_list::{Account as State, News, SameList};
 use nekoyobu_core::{looks, same_more, same_servers};
 use nekoyobu_hub::{Face, Key, sha256};
 use nekoyobu_network::{
-    Award, Found, Identity, Linked, Look, Medals, Mood, Network, PublicKey, Roster, Rosters,
+    Award, Found, Identity, Linked, Look, Medals, Mood, Nap, Network, PublicKey, Roster, Rosters,
     Standing, Tidings, Vault, clean_name, clean_phrase, shown_id,
 };
 use nekoyobu_storage::{Bond, KnownRoster, Links, Record, Settings, Stamp, Store, pin};
@@ -78,6 +78,8 @@ pub struct Account {
     links: Option<Links>,
     /// A lista de dispositivos mudou em outro, e as ligações abertas ainda mostram a de antes.
     pub has_news: bool,
+    /// O que as ligações olham para saber se poupam o aparelho.
+    pub nap: Nap,
     /// Outro me tirou dela.
     pub is_unlinked: bool,
     /// A lista de amigos, igual em todos os dispositivos.
@@ -131,6 +133,7 @@ impl Account {
             linked,
             links,
             has_news: false,
+            nap: Nap::default(),
             is_unlinked: false,
             list: SameList::default(),
             medals,
@@ -465,6 +468,7 @@ impl Account {
             phrase: self.settings.interface.phrase.clone(),
             presence: self.standing(),
             is_phone: true,
+            nap: self.nap.clone(),
             rosters: self.rosters(),
             ..network
         }

@@ -10,8 +10,8 @@ use nekoyobu_core::past::{entries, partner};
 use nekoyobu_i18n::Language;
 use nekoyobu_network::{
     Book, Contact, Content, End, Event, FileId, FriendEvent, Friends, Invite, Look, Mood, Network,
-    PeerId, PublicKey, Room, Snapshot, Transfer, TransferState, clean_name, clean_text, code,
-    read_code, shown_code,
+    PeerId, Person, PublicKey, Room, Snapshot, Transfer, TransferState, clean_name, clean_text,
+    code, read_code, shown_code,
 };
 use nekoyobu_storage::{Bond, Friend};
 use serde::Serialize;
@@ -29,6 +29,10 @@ const MOST: usize = 200;
 const MOST_WANTS: usize = 50;
 /// Os arquivos de amigos se chamam assim. Os de servidores, pelo resumo.
 pub const MINE: &str = "a:";
+/// Quanto se leva para achar de novo os amigos, ao acordar.
+const WAKES: Duration = Duration::from_secs(15);
+/// De quanto em quanto se insiste com quem cochila.
+const PRESSES: Duration = Duration::from_secs(15);
 /// Quanto tempo uma chamada toca.
 const RINGS: Duration = Duration::from_secs(45);
 
@@ -158,6 +162,10 @@ struct Live {
     link: Option<(u64, Room)>,
     /// Só com ela, e só depois de provar quem é.
     snapshot: Snapshot,
+    /// Como aparecia por último, se o celular dela cochila ou se é este que acaba de acordar.
+    asleep: Option<Person>,
+    /// Quando pedi que acordasse.
+    roused: Option<Instant>,
     peer: Option<PeerId>,
     /// A foto, desde que ela chegou.
     face: Option<String>,
@@ -170,8 +178,12 @@ struct Live {
 
 impl Live {
     fn mood(&self) -> Option<Mood> {
-        let person = self.snapshot.people.iter().find(|person| person.connected)?;
-        Some(person.mood).filter(|mood| mood.is_visible())
+        Some(self.person()?.mood).filter(|mood| mood.is_visible())
+    }
+
+    fn person(&self) -> Option<&Person> {
+        let here = self.snapshot.people.iter().find(|person| person.connected);
+        here.or(self.asleep.as_ref())
     }
 
     fn add(&mut self, line: Line) {
@@ -210,6 +222,10 @@ struct Called {
 pub struct Circle {
     /// Outro dispositivo da conta está aberto, em um computador.
     is_beside: bool,
+    /// Quando este celular acordou: até acharem de novo quem estava online, aparecem como antes.
+    woke: Option<Instant>,
+    /// Alguém acaba de se ligar a mim: ainda não é hora de dormir.
+    pub has_stirred: bool,
     desk: Option<Friends>,
     lives: HashMap<PublicKey, Live>,
     /// A conversa à vista.
@@ -339,12 +355,20 @@ impl Circle {
         let keys: Vec<_> = self.lives.keys().copied().collect();
         for key in keys {
             self.follow_friend(key, account, pictures, is_away);
+            self.press(key);
             if let Some(live) = self.lives.get_mut(&key) {
                 let photo = live.snapshot.people.first().and_then(|it| it.photo.clone());
                 live.face = photo.and_then(|it| pictures.keep(&it)).or(live.face.take());
             }
         }
         self.called.retain(|called| called.at.elapsed() < RINGS);
+        if self.woke.is_some_and(|at| at.elapsed() > WAKES) {
+            self.woke = None;
+            // Quem não se achou de novo, e não é um celular que cochila, saiu nesse meio-tempo.
+            for live in self.lives.values_mut().filter(|live| live.link.is_none()) {
+                live.asleep.take_if(|it| !it.on_phone);
+            }
+        }
         if std::mem::take(&mut self.has_changed) {
             account.save();
             self.sync(account);
@@ -385,10 +409,16 @@ impl Circle {
             FriendEvent::Note(page) => self.has_changed |= account.hear_note(page),
             FriendEvent::Met => account.meet(),
             FriendEvent::Unlinked(roster) => self.is_unlinked |= account.is_out(&roster),
+            FriendEvent::Vanished(key) => {
+                if let Some(live) = self.lives.get_mut(&key) {
+                    live.asleep = None;
+                }
+            }
             FriendEvent::Linked { key, link, room } => match self.lives.get_mut(&key) {
                 Some(live) => {
                     Self::unlink(live);
                     live.link = Some((link, room));
+                    self.has_stirred = true;
                 }
                 None => drop(room),
             },
@@ -509,6 +539,7 @@ impl Circle {
             && live.peer != Some(person.id)
         {
             live.peer = Some(person.id);
+            live.asleep = None;
             // O que ficou pelo caminho na ligação anterior.
             for line in live.lines.iter_mut().filter(|line| line.is_waiting) {
                 line.is_waiting = false;
@@ -569,6 +600,12 @@ impl Circle {
                 Event::FileProven { proof, .. } => {
                     live.journal.note(place(), What::Proven(proof));
                 }
+                Event::Dozing => {
+                    live.asleep = live.snapshot.people.first().cloned();
+                    if let Some(desk) = &self.desk {
+                        desk.slept(key);
+                    }
+                }
                 Event::Ringing => {
                     if let Some(dialed) = self.dialed.as_mut().filter(|it| it.key == key) {
                         dialed.is_ringing = true;
@@ -625,8 +662,7 @@ impl Circle {
                 };
                 let live = key_of(friend).and_then(|key| self.lives.get(&key));
                 let mood = live.and_then(Live::mood);
-                let person =
-                    live.and_then(|it| it.snapshot.people.first()).filter(|_| mood.is_some());
+                let person = live.and_then(Live::person).filter(|_| mood.is_some());
                 let about = person.map(|it| match &it.playing {
                     Some(playing) => playing.name.clone(),
                     None => it.phrase.clone(),
@@ -726,7 +762,53 @@ impl Circle {
         self.open = Self::key(account, id);
         if let Some(live) = self.open.and_then(|key| self.lives.get_mut(&key)) {
             live.unread = 0;
+            // Quem abre a conversa quase sempre tem algo a dizer.
+            if live.asleep.is_some()
+                && let Some((desk, key)) = self.desk.as_ref().zip(self.open)
+            {
+                desk.rouse(key);
+            }
         }
+    }
+
+    /// Há algo no meio do caminho: este celular não pode cochilar agora.
+    pub fn is_busy(&self) -> bool {
+        // Uma ligação que ainda se forma traz o que me acordou.
+        let goes = |live: &Live| {
+            live.link.is_some() && (live.peer.is_none() || live.lines.iter().any(Line::is_going))
+        };
+        !self.called.is_empty() || self.dialed.is_some() || self.lives.values().any(goes)
+    }
+
+    /// Algo espera por quem cochila: o celular dela pode ter dormido de novo antes de receber.
+    fn press(&mut self, key: PublicKey) {
+        let Some((live, desk)) = self.lives.get_mut(&key).zip(self.desk.as_ref()) else { return };
+        if live.asleep.is_none() || live.link.is_some() {
+            live.roused = None;
+        } else if live.lines.iter().any(|line| line.is_waiting)
+            && live.roused.is_none_or(|at| at.elapsed() > PRESSES)
+        {
+            live.roused = Some(Instant::now());
+            desk.rouse(key);
+        }
+    }
+
+    /// Vou cochilar, ou acordei para a pessoa.
+    pub fn doze(&mut self, on: bool) {
+        self.woke = (!on).then(Instant::now);
+        let Some(desk) = &self.desk else { return };
+        if on {
+            for (key, live) in &mut self.lives {
+                let Some((link, room)) = live.link.take() else { continue };
+                let (was_here, person) = (live.peer.is_some(), live.snapshot.people.first());
+                live.asleep = person.filter(|it| it.connected).cloned().or(live.asleep.take());
+                Self::unlink(live);
+                desk.ended(*key, link, was_here, true);
+                // A despedida leva um instante.
+                std::thread::spawn(move || room.doze());
+            }
+        }
+        desk.doze(on);
     }
 
     /// Escreve na conversa aberta. Com a pessoa fora, o texto espera por ela. Os arquivos vão direto de um para
@@ -756,6 +838,11 @@ impl Circle {
                 let friend = friend.filter(|it| it.waiting.len() < Friend::MOST_WAITING);
                 friend.ok_or(Trouble::NotSent)?.waiting.push(text.clone());
                 account.save();
+                if live.asleep.is_some()
+                    && let Some((desk, key)) = self.desk.as_ref().zip(self.open)
+                {
+                    desk.rouse(key);
+                }
             }
             live.add(Line { is_waiting, number: group, ..Line::new(true, text, seconds()) });
         }
@@ -790,9 +877,15 @@ impl Circle {
     pub fn dial(&mut self, account: &Account, id: &str) -> bool {
         let key = Self::key(account, id);
         let is_here = |key: &PublicKey| {
-            self.lives.get(key).is_some_and(|live| live.link.is_some() && live.peer.is_some())
+            self.lives.get(key).is_some_and(|live| {
+                live.asleep.is_some() || (live.link.is_some() && live.peer.is_some())
+            })
         };
         let key = key.filter(is_here);
+        if let Some((desk, key)) = self.desk.as_ref().zip(key) {
+            // Sem efeito em quem já está ligado.
+            desk.rouse(key);
+        }
         self.dialed = key.map(|key| Dialed {
             key,
             at: Instant::now(),
@@ -810,7 +903,8 @@ impl Circle {
             self.dialed = None;
             return Ok(());
         }
-        let line = self.lives.get(&dialed.key).and_then(|live| live.link.as_ref());
+        let live = self.lives.get(&dialed.key).filter(|live| live.peer.is_some());
+        let line = live.and_then(|live| live.link.as_ref());
         if let (false, Some(invite), Some((_, line))) = (dialed.is_sent, &room.invite, line) {
             line.call(invite, &room.room);
             dialed.is_sent = true;

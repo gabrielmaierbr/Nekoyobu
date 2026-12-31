@@ -1,5 +1,6 @@
 //! O lado de quem entra: mantém a ligação, junta o que chega e insiste quando ela cai.
 
+use nekoyobu_clock::stir;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -30,9 +31,12 @@ const RETRY: [u64; 5] = [1, 2, 5, 10, 30];
 /// De quanto em quanto tempo confere os prazos, sem nada para fazer.
 const TURN: Duration = Duration::from_secs(5);
 const PING: Duration = Duration::from_secs(20);
+/// Cochilando, quem diz quando dar sinal é o despertador do celular.
+const NAPS: Duration = Duration::from_secs(5 * 60);
+const NAP_TURN: Duration = Duration::from_secs(60);
 /// Sem ouvir nada por este tempo, a ligação caiu sem avisar.
 const SILENCE: Duration = Duration::from_secs(50);
-const ANSWER: Duration = Duration::from_secs(20);
+const ANSWER: Duration = Duration::from_secs(6);
 /// Quem parou de escrever some depois disto. O programa dela avisa de novo a cada [`TYPING`] / 2.
 pub const TYPING: Duration = Duration::from_secs(6);
 /// Pedaço de um arquivo.
@@ -184,6 +188,11 @@ pub struct State {
 }
 
 impl State {
+    /// O servidor sabe esperar por um celular que cochila. Desde a 0.36.3.
+    pub fn knows_naps(&self) -> bool {
+        crate::version(&self.running) >= [0, 36, 3]
+    }
+
     /// O aviso do megafone, se ainda não o dispensei. `seen`: até onde li cada canal.
     pub fn shouted(&self, seen: &std::collections::BTreeMap<String, i64>) -> Option<&Shout> {
         let last = seen.get(&Shout::READ.to_string()).copied().unwrap_or(0);
@@ -343,6 +352,18 @@ pub struct Client {
     linked: Arc<Mutex<Option<Arc<Linked>>>>,
     look: Arc<AtomicU64>,
     name: Arc<Mutex<String>>,
+    nap: Arc<Mutex<Napping>>,
+}
+
+/// Como o celular cochila nesta ligação.
+#[derive(Debug, Clone, Default)]
+struct Napping {
+    /// Os canais que não avisam. `None`: acordado.
+    hushed: Option<Vec<i64>>,
+    /// Quantos sinais de vida já foram pedidos.
+    beats: u64,
+    /// Voltou: a ligação é refeita, para saber de tudo o que mudou.
+    renews: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -373,6 +394,7 @@ impl Client {
         let (mood, phrase, linked) = (me.mood().clone(), me.phrase().clone(), me.linked().clone());
         let (look, name) = (me.look().clone(), Arc::new(Mutex::new(name)));
         let mine = name.clone();
+        let nap = Arc::<Mutex<Napping>>::default();
         let mut worker = Worker {
             address,
             me,
@@ -384,6 +406,7 @@ impl Client {
             state: state.clone(),
             closed: closed.clone(),
             bell: bell.clone(),
+            nap: nap.clone(),
         };
         thread::spawn(move || worker.run());
         Self {
@@ -397,7 +420,40 @@ impl Client {
             linked,
             look,
             name: mine,
+            nap,
         }
+    }
+
+    /// O app saiu da tela, e o aparelho vai dormir. Chega só o que pode virar um aviso.
+    pub fn nap(&self, hushed: Vec<i64>) {
+        let mut nap = lock(&self.nap);
+        if nap.hushed.as_ref() != Some(&hushed) {
+            nap.hushed = Some(hushed);
+            drop(nap);
+            self.ring();
+        }
+    }
+
+    /// A pessoa voltou.
+    pub fn wake(&self) {
+        let mut nap = lock(&self.nap);
+        if nap.hushed.take().is_some() {
+            nap.renews = true;
+            drop(nap);
+            self.ring();
+        }
+    }
+
+    /// Dá sinal de vida agora: cochilando, o relógio desta ligação para.
+    pub fn beat(&self) {
+        lock(&self.nap).beats += 1;
+        self.ring();
+    }
+
+    /// Quanto o servidor espera por um sinal de quem cochila.
+    pub fn patience(&self) -> Duration {
+        let is_patient = self.with(|it| it.phase != Phase::Open || it.knows_naps());
+        if is_patient { NAPS } else { PING * 2 }
     }
 
     fn ring(&self) {
@@ -536,6 +592,7 @@ struct Worker {
     state: Arc<Mutex<State>>,
     closed: Arc<AtomicBool>,
     bell: Arc<Mutex<Option<Bell>>>,
+    nap: Arc<Mutex<Napping>>,
 }
 
 impl Worker {
@@ -547,8 +604,15 @@ impl Worker {
         let mut tries = 0;
         while !self.is_closed() {
             let was_open = self.visit().unwrap_or_else(|_| self.was_open());
+            if std::mem::take(&mut lock(&self.nap).renews) {
+                continue;
+            }
             if lock(&self.state).phase.is_over() {
                 return;
+            }
+            if was_open && lock(&self.nap).hushed.is_some() {
+                // Religar precisa do processador acordado.
+                stir();
             }
             tries = if was_open { 0 } else { tries + 1 };
             {
@@ -562,7 +626,9 @@ impl Worker {
                 state.streams.clear();
             }
             let until = Instant::now() + Duration::from_secs(RETRY[tries.min(RETRY.len() - 1)]);
-            while Instant::now() < until && !self.is_closed() {
+            // Um sinal de vida pedido aqui é também a hora de tentar de novo.
+            let beats = lock(&self.nap).beats;
+            while Instant::now() < until && !self.is_closed() && lock(&self.nap).beats == beats {
                 thread::sleep(Duration::from_millis(100));
             }
         }
@@ -606,10 +672,24 @@ impl Worker {
             state.glimpses = None;
         }
         line.send(&hello)?;
-        let (mut heard, mut pinged) = (Instant::now(), Instant::now());
+        let now = Instant::now();
+        let (mut heard, mut pinged) = (now, now);
         // Como apareço, se mudou depois da apresentação e antes de o servidor responder.
         let mut later = Vec::new();
+        let (mut told, mut beats) = (None, lock(&self.nap).beats);
         while !self.is_closed() {
+            let nap = lock(&self.nap).clone();
+            if nap.renews {
+                // Voltar a se ligar traz tudo o que não veio. A tela continua com o que já sabia.
+                break;
+            }
+            let naps = nap.hushed.is_some();
+            if naps && told != nap.hushed && self.was_open() {
+                if lock(&self.state).knows_naps() {
+                    line.send(&Ask::Nap { hushed: nap.hushed.clone().unwrap_or_default() })?;
+                }
+                told.clone_from(&nap.hushed);
+            }
             if self.was_open() {
                 for ask in later.drain(..) {
                     line.send(&ask)?;
@@ -625,20 +705,27 @@ impl Worker {
                     Err(TryRecvError::Disconnected) => return Ok(true),
                 }
             }
-            match line.receive::<Tell>(TURN)? {
+            let is_waiting = heard < pinged;
+            match line.receive::<Tell>(if naps && !is_waiting { NAP_TURN } else { TURN })? {
                 Some(Packet::Message(tell)) => {
                     heard = Instant::now();
+                    if naps && !matches!(tell, Tell::Pong) {
+                        stir();
+                    }
                     self.hear(tell, &mut line)?;
                     if lock(&self.state).phase.is_over() {
                         break;
                     }
                 }
                 Some(Packet::Data(_)) => {}
-                None if heard.elapsed() > SILENCE => return Err("o servidor sumiu".into()),
+                // O tempo só passa aqui com o processador acordado: sem resposta ao sinal, a ligação morreu.
+                None if naps && !(is_waiting && pinged.elapsed() > ANSWER) => {}
+                None if naps || heard.elapsed() > SILENCE => return Err("o servidor sumiu".into()),
                 None => {}
             }
-            if pinged.elapsed() > PING {
-                pinged = Instant::now();
+            let asked = lock(&self.nap).beats;
+            if beats != asked || (!naps && pinged.elapsed() > PING) {
+                (pinged, beats) = (Instant::now(), asked);
                 line.send(&Ask::Ping)?;
             }
         }

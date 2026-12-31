@@ -61,6 +61,8 @@ pub enum Own {
     Speaks(Option<(PublicKey, String)>),
     /// Um pedaço da lista da conta, em hexadecimal: algo mudou nela agora.
     Note(String),
+    /// A quem atende: vou cochilar. O que houver, guarde para mim, e me acorde se for preciso. Desde a 0.36.3.
+    Dozing,
     /// A quem atende: faça isto na conversa com este amigo.
     Do(PublicKey, Act),
 }

@@ -1,10 +1,14 @@
 //! Relógio único da chamada, o mesmo que o áudio do sistema usa.
 #![allow(unsafe_code)] // Leitura do contador de desempenho do Windows.
 
+mod nap;
+
 use std::sync::OnceLock;
 use std::time::Duration;
 #[cfg(not(windows))]
 use std::time::Instant;
+
+pub use nap::{Nap, await_stir, stir};
 
 /// Nanossegundos desde que o computador ligou.
 #[cfg(windows)]

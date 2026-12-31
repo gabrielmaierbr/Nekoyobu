@@ -329,8 +329,14 @@ last() { "$adb" shell dumpsys notification --noredact | grep -o "recado [0-9]*" 
 "$adb" shell dumpsys battery unplug
 "$adb" shell dumpsys deviceidle force-idle || true
 first=$(last)
-sleep 30
+sleep 75
 second=$(last)
+# O programa só pode segurar o processador por instantes.
+holds() { "$adb" shell dumpsys power | sed -n '/Wake Locks:/,/^$/p' | grep -c "nekoyobu:" || true; }
+free=0
+for _ in $(seq 40); do [ "$(holds)" = 0 ] && free=$((free + 1)); sleep 1; done
+echo "processador solto em $free de 40 segundos"
+"$adb" shell dumpsys alarm | grep -m2 "$id" || echo "AVISO: sem despertador"
 "$adb" shell dumpsys deviceidle unforce > /dev/null || true
 "$adb" shell dumpsys battery reset
 "$adb" shell input keyevent KEYCODE_WAKEUP

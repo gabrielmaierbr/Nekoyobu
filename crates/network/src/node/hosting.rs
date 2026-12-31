@@ -1,5 +1,6 @@
 //! O que só o anfitrião faz: receber, apresentar, aprovar e tirar pessoas.
 
+use nekoyobu_clock::Nap;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
@@ -88,7 +89,15 @@ impl Hosting {
                     self.conflict = None;
                 }
                 let (server, secret) = ((place, server.clone()), secret.to_owned());
-                *meeting = Meeting::open(server, secret, pass, shared, epoch, commands.clone());
+                *meeting = Meeting::open(
+                    server,
+                    secret,
+                    pass,
+                    shared,
+                    epoch,
+                    &Nap::default(),
+                    commands.clone(),
+                );
             }
         }
     }

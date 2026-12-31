@@ -2521,7 +2521,7 @@ impl Hub {
             Ask::Code(_) => {}
             Ask::Preview { of, preview } => self.preview(key, &of, preview)?,
             // Já respondido, e o que é de uma ligação de arquivos.
-            Ask::Ping | Ask::Next(_) => {}
+            Ask::Ping | Ask::Nap { .. } | Ask::Next(_) => {}
         }
         Ok(())
     }
@@ -2786,9 +2786,10 @@ impl Hub {
         }
         let tell = Tell::Heard { voice, piece };
         for seat in lock(&self.seats).values() {
-            // Quem não acompanha perde o pedaço, e não a ligação.
+            // Quem não acompanha perde o pedaço, e não a ligação. Quem desligou o áudio nem recebe.
             if seat.level > 6
                 && seat.voice == Some(voice)
+                && !seat.doing.deaf
                 && seat.out.try_send(tell.clone()).is_ok()
             {
                 seat.bell.ring();

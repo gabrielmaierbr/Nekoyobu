@@ -98,6 +98,7 @@ impl Letter {
 }
 
 impl Hello {
+    /// 15: um celular que cochila. Desde a 0.36.3.
     /// 14: o megafone. Desde a 0.35.0.
     /// 13: o que cada um já leu, igual em todos os dispositivos. Desde a 0.34.0.
     /// 12: vários dispositivos da mesma conta juntos, com a voz em um só. Desde a 0.34.0.
@@ -112,7 +113,7 @@ impl Hello {
     /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.18.0.
     /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
-    pub const LEVEL: u32 = 14;
+    pub const LEVEL: u32 = 15;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1361,6 +1362,11 @@ pub enum Ask {
     /// O cartão desta pessoa.
     CardOf(PublicKey),
     Ping,
+    /// Sou um celular com o app fora da tela: até eu voltar a me ligar, mande só o que pode virar um aviso, e não
+    /// estranhe o meu silêncio. `hushed`: os canais que não me avisam. Só para servidores de nível 15.
+    Nap {
+        hushed: Vec<i64>,
+    },
     /// Outro arquivo, na ligação em que acabou de passar um.
     Next(Purpose),
 }
@@ -1596,6 +1602,29 @@ pub enum Tell {
     },
     Done,
     Pong,
+}
+
+impl Tell {
+    /// Interessa a um celular que cochila. O resto ele fica sabendo ao voltar.
+    pub fn wakes(&self, hushed: &[i64]) -> bool {
+        match self {
+            Self::Said { said, .. } => !hushed.contains(&said.post.channel),
+            Self::Reads(_)
+            | Self::Whispered { .. }
+            | Self::Letters(_)
+            | Self::MyLetters(_)
+            | Self::Shout(_)
+            | Self::Pong
+            | Self::Refused(_)
+            | Self::Unlinked(_)
+            | Self::Changing(_)
+            | Self::Elsewhere
+            | Self::Channels(_)
+            | Self::Sorry { .. }
+            | Self::Deleted { .. } => true,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

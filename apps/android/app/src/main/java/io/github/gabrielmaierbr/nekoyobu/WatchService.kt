@@ -1,5 +1,6 @@
 package io.github.gabrielmaierbr.nekoyobu
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,10 +13,13 @@ import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.media.RingtoneManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import java.util.UUID
 import kotlin.concurrent.thread
@@ -68,23 +72,47 @@ class WatchService : Service() {
         // Aberto pelo Android, sem nenhuma tela antes.
         if (Native.open(this).me == null) return stopSelf()
         if (!isVisible) Native.away(true, true)
-        val awake = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nekoyobu:avisos")
-        awake.setReferenceCounted(false)
+        val awake = holder(this, "avisos")
+        val net = getSystemService(ConnectivityManager::class.java)
+        net.registerDefaultNetworkCallback(paths)
+        var hasStirred = false
         try {
             while (isOn && isWanted(this)) {
-                val now = Native.look()
+                val now = if (hasStirred) Native.stir() else Native.look()
+                hasStirred = false
                 if (now.me == null) break
-                if (!isVisible) awake.acquire(AWAKE)
                 follow(now.alerts)
                 ring(now.rings)
-                Thread.sleep(PAUSE)
+                val rests = now.rests
+                if (isVisible || rests == null) {
+                    if (!isVisible) awake.acquire(AWAKE)
+                    Thread.sleep(PAUSE)
+                    continue
+                }
+                // Nada acontecendo: o celular dorme até algo chegar, ou o despertador tocar.
+                Alarm.set(this, rests)
+                if (awake.isHeld) awake.release()
+                while (isOn && !hasStirred) hasStirred = Native.rest(CHECK)
+                awake.acquire(AWAKE)
             }
         } finally {
             if (awake.isHeld) awake.release()
+            net.unregisterNetworkCallback(paths)
+            Alarm.cancel(this)
         }
         (known.keys + ringing).forEach { notices.cancel(it, ALERT) }
         stopSelf()
+    }
+
+    /** Trocar de rede derruba as ligações sem avisar ninguém. */
+    private val paths = object : ConnectivityManager.NetworkCallback() {
+        private var last: Network? = null
+
+        override fun onAvailable(network: Network) {
+            val isOther = last != null && last != network
+            last = network
+            if (isOther && !isVisible) Alarm.beat(this@WatchService)
+        }
     }
 
     override fun onDestroy() {
@@ -237,6 +265,7 @@ class WatchService : Service() {
         private const val ID = 2
         private const val ALERT = 3
         private const val PAUSE = 1000L
+        private const val CHECK = 60_000L
         private const val AWAKE = 60_000L
         private const val RINGS = "chamadas"
         private const val FRIENDS = "amigos"
@@ -245,6 +274,12 @@ class WatchService : Service() {
         private const val WANTS = "pedidos"
         private const val FIXED = "ligado"
         private const val WANTED = "avisos"
+
+        /** Segura o processador acordado, por um tempo. */
+        fun holder(context: Context, name: String): PowerManager.WakeLock =
+            context.getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nekoyobu:$name")
+                .apply { setReferenceCounted(false) }
 
         private fun saved(context: Context) = context.getSharedPreferences("telas", MODE_PRIVATE)
 
@@ -267,6 +302,61 @@ class Starter : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             WatchService.start(context)
+        }
+    }
+}
+
+/** De tempos em tempos, com o celular dormindo, mostra aos servidores que ele ainda está aqui. */
+class Alarm : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        next = 0
+        if (!WatchService.isVisible) beat(context)
+    }
+
+    companion object {
+        /** Quanto a resposta dos servidores pode demorar. */
+        private const val ANSWER = 8000L
+
+        /** Quando toca, no relógio que não para. */
+        @Volatile
+        private var next = 0L
+
+        @Volatile
+        private var holder: PowerManager.WakeLock? = null
+
+        private fun ring(context: Context) = PendingIntent.getBroadcast(
+            context, 0, Intent(context, Alarm::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        /** Já marcado para antes, fica como está. */
+        @Synchronized
+        fun set(context: Context, seconds: Long) {
+            val now = SystemClock.elapsedRealtime()
+            val at = now + seconds * 1000
+            if (next in now..at) return
+            next = at
+            val clock = context.getSystemService(AlarmManager::class.java)
+            val kind = AlarmManager.ELAPSED_REALTIME_WAKEUP
+            // Quem deixou o app fora da economia de bateria pode marcar a hora certa.
+            val isExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || clock.canScheduleExactAlarms()
+            if (isExact) {
+                clock.setExactAndAllowWhileIdle(kind, at, ring(context))
+            } else {
+                clock.setAndAllowWhileIdle(kind, at, ring(context))
+            }
+        }
+
+        @Synchronized
+        fun cancel(context: Context) {
+            next = 0
+            context.getSystemService(AlarmManager::class.java).cancel(ring(context))
+        }
+
+        fun beat(context: Context) {
+            val app = context.applicationContext
+            val awake = holder ?: WatchService.holder(app, "sinal").also { holder = it }
+            awake.acquire(ANSWER)
+            thread { Native.beat().rests?.let { set(app, it) } }
         }
     }
 }

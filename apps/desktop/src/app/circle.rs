@@ -340,6 +340,13 @@ impl App {
                 FriendEvent::Unlinked(roster) => self.heard_unlinked(&roster),
                 FriendEvent::Changing(change) => self.heard_change(&change),
                 FriendEvent::Full(on) => self.meeting_is_full(on),
+                FriendEvent::Vanished(key) => {
+                    let was_here = self.circle.lives.get(&key).is_some_and(Live::is_online);
+                    if let Some(live) = self.circle.lives.get_mut(&key) {
+                        live.asleep = None;
+                    }
+                    self.tell_online(key, was_here);
+                }
                 FriendEvent::Linked { key, link, room } => {
                     let name = self.name_of(key);
                     if let Some(live) = self.circle.lives.get_mut(&key) {
@@ -354,6 +361,8 @@ impl App {
         let mut tasks = Vec::new();
         for key in keys {
             self.follow_friend(key);
+            self.follow_unread(key);
+            self.press(key);
             if self.circle.talk(key).is_some_and(Talk::is_busy) {
                 let task = self
                     .with_friend(key, |app| Task::batch([app.follow_files(), app.open_pictures()]));
@@ -390,6 +399,8 @@ impl App {
         let person = live.snapshot.people.first().cloned();
         if let Some(person) = person.filter(|person| live.peer != Some(person.id)) {
             (live.peer, live.met) = (Some(person.id), Some(Instant::now()));
+            live.roused = None;
+            live.asleep = None;
             self.met_friend(key, &person);
         }
         let peer = self.circle.lives.get(&key).and_then(|live| live.peer);
@@ -406,6 +417,15 @@ impl App {
                 }
                 Event::Medals(medals) => {
                     self.hear_medals(medals);
+                    continue;
+                }
+                Event::Dozing => {
+                    if let Some(live) = self.circle.lives.get_mut(&key) {
+                        live.asleep = live.snapshot.people.first().cloned();
+                    }
+                    if let Some(desk) = &self.circle.desk {
+                        desk.slept(key);
+                    }
                     continue;
                 }
                 Event::Ringing => {
@@ -465,7 +485,46 @@ impl App {
                     }
                     app.hear(event);
                 });
+                let live = self.circle.lives.get(&key);
+                if is_talk
+                    && live.is_some_and(|live| live.talk.chat.unread == 0)
+                    && let Some(desk) = &self.circle.desk
+                {
+                    desk.read(key);
+                }
             }
+        }
+    }
+
+    /// Algo espera por quem cochila: o celular dele pode ter dormido de novo antes de receber.
+    fn press(&mut self, key: PublicKey) {
+        let hex = key.to_string();
+        let waits = self.settings.friends.iter().any(|it| it.key == hex && !it.waiting.is_empty());
+        let is_late = |live: &Live| {
+            let mut all = live.talk.chat.lines.iter();
+            all.any(|line| line.waits_for.is_some() && line.letter.is_none())
+        };
+        let live = self.circle.lives.get(&key).filter(|live| live.asleep.is_some());
+        if live.is_some_and(|live| waits || is_late(live)) {
+            self.rouse(key);
+        }
+    }
+
+    /// O que se leu aqui não precisa acordar o meu celular.
+    fn follow_unread(&mut self, key: PublicKey) {
+        let Some(live) = self.circle.lives.get_mut(&key) else { return };
+        let has_unread = live.talk.chat.unread > 0;
+        let was_read = std::mem::replace(&mut live.had_unread, has_unread) && !has_unread;
+        if let Some(desk) = self.circle.desk.as_ref().filter(|_| was_read) {
+            desk.read(key);
+        }
+    }
+
+    /// Acorda o celular deste amigo, se ele cochila.
+    pub(super) fn rouse(&mut self, key: PublicKey) {
+        let live = self.circle.lives.get_mut(&key);
+        if let Some((live, desk)) = live.zip(self.circle.desk.as_ref()) {
+            live.rouse(desk, key);
         }
     }
 
@@ -536,6 +595,7 @@ impl App {
         self.talk.chat.add(line);
         self.talk.chat.draft.clear();
         self.persist();
+        self.rouse(key);
         operation::focus(TO_FRIEND)
     }
 
@@ -782,6 +842,8 @@ impl App {
                 if let Some(live) = self.circle.lives.get_mut(&key) {
                     live.talk.chat.read();
                 }
+                // Quem abre a conversa quase sempre tem algo a dizer.
+                self.rouse(key);
                 return operation::focus(TO_FRIEND);
             }
             FriendsMessage::Expand(key) => {

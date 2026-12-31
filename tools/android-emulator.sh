@@ -1,6 +1,7 @@
 #!/bin/sh
 # Cria e liga um celular simulado, sem tela, com as ferramentas que a máquina do GitHub já tem.
-# Uso: tools/android-emulator.sh <nível do Android>
+# Uso: tools/android-emulator.sh <nível do Android> [fraco]
+# Fraco: pouca memória, dois núcleos e, depois de ligar, só uma parte do tempo deles.
 set -eu
 image="system-images;android-$1;default;x86_64"
 tools="$ANDROID_HOME/cmdline-tools/latest/bin"
@@ -18,9 +19,12 @@ yes | "$tools/sdkmanager" --licenses > /dev/null 2>&1 || true
     "$tools/sdkmanager" "$image" > /dev/null
 }
 echo no | "$tools/avdmanager" create avd --force --name prova --package "$image" --device pixel_5
+size="-memory 3072"
+[ "${2:-}" = fraco ] && size="-memory 1536 -cores 2 -lowram"
+# shellcheck disable=SC2086
 nohup "$ANDROID_HOME/emulator/emulator" -avd prova -no-window -no-audio -no-boot-anim -no-snapshot \
     -camera-front emulated -camera-back emulated \
-    -gpu swiftshader_indirect -memory 3072 -partition-size 4096 > emulador.txt 2>&1 &
+    -gpu swiftshader_indirect $size -partition-size 4096 > emulador.txt 2>&1 &
 adb="$ANDROID_HOME/platform-tools/adb"
 for _ in $(seq 90); do
     [ "$("$adb" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ] && break

@@ -160,6 +160,9 @@ pub struct StreamTx {
     /// Last time we produced a SR.
     last_sender_report: Instant,
 
+    /// Nekoyobu: quantos pacotes o último relatório contou. Sem nenhum novo, não há o que relatar.
+    reported_packets: u64,
+
     /// If we have a pending incoming keyframe request.
     pending_request_keyframe: Option<KeyframeRequestKind>,
 
@@ -393,6 +396,7 @@ impl StreamTx {
             rtx_cache: RtxCache::new(2000, DEFAULT_RTX_CACHE_DURATION),
             rtx_ratio_cap: DEFAULT_RTX_RATIO_CAP,
             last_sender_report: already_happened(),
+            reported_packets: 0,
             pending_request_keyframe: None,
             pending_request_remb: None,
             stats: StreamTxStats::new(enable_stats),
@@ -1067,6 +1071,9 @@ impl StreamTx {
             // First handle_timeout sets the kind. No sender report until then.
             return not_happening();
         }
+        if self.stats.packets == self.reported_packets {
+            return not_happening();
+        }
         self.last_sender_report + intervals.for_audio(self.is_audio())
     }
 
@@ -1170,6 +1177,7 @@ impl StreamTx {
 
         // Update timestamp to move time when next is created.
         self.last_sender_report = now;
+        self.reported_packets = self.stats.packets;
     }
 
     fn create_sender_report(&self, now: Instant) -> SenderReport {
@@ -1421,6 +1429,7 @@ impl StreamTx {
         self.last_used = already_happened();
         self.rtp_and_wallclock = None;
         self.last_sender_report = already_happened();
+        self.reported_packets = 0;
 
         // Reset blank packet's SSRC
         self.blank_packet.header.ssrc = new_ssrc;

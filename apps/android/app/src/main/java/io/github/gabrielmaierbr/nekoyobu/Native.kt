@@ -4,6 +4,9 @@ import android.content.Context
 import android.system.Os
 import android.view.Surface
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -28,10 +31,38 @@ object Native {
 
     fun picture(data: ByteArray) = frame(data)
 
-    private fun ask(what: String, fill: JSONObject.() -> Unit = {}) =
-        Shown.read(call(JSONObject().put("do", what).apply(fill).toString()))
+    private fun ask(what: String, fill: JSONObject.() -> Unit = {}): Shown {
+        val words = call(JSONObject().put("do", what).apply(fill).toString())
+        turns.incrementAndGet()
+        // Parado, quase sempre volta o mesmo: não há o que montar nem desenhar.
+        last?.let { (old, shown) -> if (old == words) return shown }
+        return Shown.read(words).also { last = words to it }
+    }
+
+    /** O último que veio, como veio. */
+    @Volatile
+    private var last: Pair<String, Shown>? = null
+
+    /** Quantos pedidos já voltaram: um retrato mais velho que o de um toque não pode ficar por cima dele. */
+    private val turns = AtomicInteger()
+
+    /** Olha sem segurar a tela. Nada, se alguém pediu algo enquanto isso. */
+    suspend fun glance(): Shown? = withContext(Dispatchers.Default) {
+        val before = turns.get()
+        look().takeIf { turns.get() == before + 1 }
+    }
 
     fun look() = ask("look")
+
+    /** Espera algo chegar pela rede, até tantos milésimos. O celular pode dormir enquanto isso. */
+    @JvmStatic
+    external fun rest(limit: Long): Boolean
+
+    /** Chegou algo enquanto ele dormia. */
+    fun stir() = ask("stir")
+
+    /** Dá sinal de vida aos servidores. */
+    fun beat() = ask("beat")
 
     /** A conta fica na pasta do app, fora das cópias de segurança. */
     fun open(context: Context): Shown {
@@ -741,6 +772,8 @@ data class Shown(
     val isLocked: Boolean = false,
     /** Quantos segundos esperar para tentar o PIN de novo. */
     val pinWait: Int? = null,
+    /** O celular pode dormir: o próximo sinal de vida é daqui a tantos segundos. */
+    val rests: Long? = null,
     val paper: Paper? = null,
     val isLending: Boolean = false,
     val hubs: List<Hub> = emptyList(),
@@ -826,6 +859,7 @@ data class Shown(
                 isBringing = it.getBoolean("is_bringing"),
                 isLocked = it.getBoolean("is_locked"),
                 pinWait = it.number("pin_wait")?.toInt(),
+                rests = it.number("rests"),
                 paper = it.optJSONObject("paper")?.let { one ->
                     Paper(one.getString("kind"), one.getString("code"), one.word("squares"))
                 },

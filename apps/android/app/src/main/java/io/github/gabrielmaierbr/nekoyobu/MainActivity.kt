@@ -216,6 +216,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val clear = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(clear, clear)
+        Pictures.measure(this)
         thread { Outbox.clean(applicationContext) }
         Native.open(this)
         taste = saved.getInt("linhas", 0) to saved.getInt("quadros", 0)
@@ -229,9 +230,10 @@ class MainActivity : ComponentActivity() {
                     // Com a tela apagada, quem acompanha é o serviço.
                     life.repeatOnLifecycle(Lifecycle.State.STARTED) {
                         while (true) {
-                            shown = Native.look()
+                            Native.glance()?.let { shown = it }
                             // A conversa por cima da chamada não precisa de tanta pressa.
-                            delay(if (shown.isHome) 500 else if (shown.talk != null || !isLarge) 250 else 100)
+                            val wait = if (shown.isHome) 500L else if (shown.talk != null || !isLarge) 250 else 100
+                            delay(if (Pictures.isSmall) wait * 3 / 2 else wait)
                         }
                     }
                 }

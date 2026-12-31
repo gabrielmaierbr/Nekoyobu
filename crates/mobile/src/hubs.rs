@@ -223,6 +223,8 @@ pub struct Shown {
 struct Hub {
     /// Como está salvo. Muda se a conta mudar.
     address: String,
+    /// Cochilando, até quando fico ligado a ele, se ele está na casa de alguém: esse caminho não espera parado.
+    peeks: Option<Instant>,
     /// O caminho até um servidor que fica no computador de alguém.
     tunnel: Option<Tunnel>,
     client: Option<Client>,
@@ -773,6 +775,7 @@ pub struct Hubs {
     is_away: bool,
     /// Só fica o servidor da chamada.
     is_deaf: bool,
+    naps: bool,
     /// O servidor que está na tela, e o canal de texto aberto nele.
     page: Option<String>,
     text: Option<i64>,
@@ -793,7 +796,63 @@ fn relay_address(Address { host, port }: &Address) -> String {
     if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") }
 }
 
+/// Quanto dura uma olhada em um servidor na casa de alguém, com o celular cochilando.
+const PEEK: Duration = Duration::from_secs(20);
+/// E a cada quantos sinais de vida.
+const PEEK_EVERY: u64 = 2;
+
+impl Hub {
+    fn is_home(&self) -> bool {
+        read_code(&self.address).is_some()
+    }
+}
+
 impl Hubs {
+    /// O aparelho vai dormir, ou acordou para a pessoa.
+    pub fn doze(&mut self, account: &Account, on: bool) {
+        self.naps = on;
+        let saved = account.settings.servers.iter().filter(|it| !it.here);
+        for (hub, saved) in self.all.iter_mut().zip(saved) {
+            hub.peeks = None;
+            let Some(client) = &hub.client else { continue };
+            if !on {
+                client.wake();
+                continue;
+            }
+            // O que não vira aviso não precisa acordar ninguém.
+            let is_out = |it: &&Channel| {
+                is_hushed(saved, &it.id.to_string()) || hub.asks_age(saved, Sign::Text(it.id))
+            };
+            client.nap(hub.state.channels.iter().filter(is_out).map(|it| it.id).collect());
+        }
+    }
+
+    /// O despertador tocou: mostra que ainda estou aqui.
+    pub fn beat(&mut self, count: u64) {
+        for hub in &mut self.all {
+            if let Some(client) = &hub.client {
+                client.beat();
+            }
+            if hub.is_home() && count.is_multiple_of(PEEK_EVERY) {
+                hub.peeks = Some(Instant::now() + PEEK);
+            }
+        }
+    }
+
+    /// De quanto em quanto tempo é preciso dar sinal, pelo servidor menos paciente.
+    pub fn patience(&self) -> Option<Duration> {
+        self.all.iter().filter_map(|hub| hub.client.as_ref()).map(Client::patience).min()
+    }
+
+    /// Há uma mensagem saindo, ou uma olhada no meio.
+    pub fn is_busy(&self) -> bool {
+        self.all.iter().any(|hub| {
+            hub.sending.is_some()
+                || !hub.state.unsent.is_empty()
+                || (self.naps && hub.peeks.is_some())
+        })
+    }
+
     pub const fn set_away(&mut self, on: bool, is_deaf: bool) {
         (self.is_away, self.is_deaf) = (on, is_deaf);
     }
@@ -854,6 +913,10 @@ impl Hubs {
             if self.is_deaf && seat.as_ref() != Some(&hub.address) {
                 // O que já se sabia continua na tela.
                 (hub.client, hub.tunnel) = (None, None);
+                continue;
+            }
+            if self.naps && hub.is_home() && hub.peeks.is_none_or(|until| until <= Instant::now()) {
+                (hub.client, hub.tunnel, hub.peeks) = (None, None, None);
                 continue;
             }
             if hub.tunnel.is_none()

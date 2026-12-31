@@ -518,6 +518,8 @@ pub enum Event {
     Declined,
     /// O amigo que me chamou desistiu.
     CallOff,
+    /// O amigo desta conversa está em um celular que vai cochilar: a ligação acaba, e ele continua online.
+    Dozing,
     /// Respondi a chamada dele, aqui ou em outro dispositivo.
     Answered,
     /// Fiquei sabendo quais computadores podem usar esta conta.

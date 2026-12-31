@@ -6,7 +6,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use nekoyobu_network::{
-    FileId, Friends, Listening, Look, Mood, PeerId, Playing, PublicKey, Room, Snapshot,
+    FileId, Friends, Listening, Look, Mood, PeerId, Person, Playing, PublicKey, Room, Snapshot,
 };
 
 use crate::chat::{Author, Chat};
@@ -111,6 +111,11 @@ pub struct Live {
     pub link: Option<(u64, Room)>,
     /// Só com ele, e só depois de provar quem é.
     pub snapshot: Snapshot,
+    /// O celular dele cochila: como aparecia por último, e quando pedi que acordasse.
+    pub asleep: Option<Person>,
+    pub roused: Option<Instant>,
+    /// Havia algo por ler, da última vez que olhei.
+    pub had_unread: bool,
     /// Quem ele é nesta ligação.
     pub peer: Option<PeerId>,
     /// Desde quando.
@@ -125,28 +130,44 @@ impl Live {
 
     /// Como aparece agora. `None` sem ligação.
     pub fn mood(&self) -> Option<Mood> {
-        self.snapshot.people.iter().find(|person| person.connected).map(|person| person.mood)
+        self.person().map(|person| person.mood)
+    }
+
+    /// Ele agora ou, com o celular dele cochilando, como estava.
+    fn person(&self) -> Option<&Person> {
+        let here = self.snapshot.people.iter().find(|person| person.connected);
+        here.or(self.asleep.as_ref())
+    }
+
+    /// Tenho algo para ele: acorda o celular, se for preciso. Uma vez a cada tanto.
+    pub fn rouse(&mut self, desk: &Friends, key: PublicKey) {
+        const AGAIN: Duration = Duration::from_secs(15);
+        let is_due = self.roused.is_none_or(|at| at.elapsed() > AGAIN);
+        if self.asleep.is_some() && self.link.is_none() && is_due {
+            self.roused = Some(Instant::now());
+            desk.rouse(key);
+        }
     }
 
     /// Só pelo celular.
     pub fn on_phone(&self) -> bool {
-        self.snapshot.people.first().is_some_and(|person| person.on_phone)
+        self.person().is_some_and(|person| person.on_phone)
     }
 
     pub fn playing(&self) -> Option<&Playing> {
-        let person = self.snapshot.people.first()?;
+        let person = self.person()?;
         person.playing.as_ref().filter(|_| self.is_online())
     }
 
     /// O que ele ouve no Spotify.
     pub fn listening(&self) -> Option<&Listening> {
-        let person = self.snapshot.people.first()?;
+        let person = self.person()?;
         person.listening.as_ref().filter(|_| self.is_online())
     }
 
     /// A frase do perfil dele. De quem está invisível, contaria que está aqui.
     pub fn phrase(&self) -> Option<&str> {
-        let person = self.snapshot.people.first().filter(|_| self.is_online())?;
+        let person = self.person().filter(|_| self.is_online())?;
         Some(person.phrase.as_str()).filter(|phrase| !phrase.is_empty())
     }
 

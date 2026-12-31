@@ -3807,6 +3807,7 @@ impl App {
     fn network(&self) -> Network {
         let (photo, motion) = self.portraits.mine();
         Network {
+            nap: Default::default(),
             identity: self.identity.clone(),
             gateway: None,
             pin: String::new(),

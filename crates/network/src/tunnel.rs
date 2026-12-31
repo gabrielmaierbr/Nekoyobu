@@ -528,7 +528,15 @@ impl Keeper {
         let (pass, epoch) = (self.me.door_pass(), newest_epoch());
         let servers = self.network.meeting.iter().cloned().enumerate();
         let open = |server| {
-            Meeting::open(server, self.code.clone(), &pass, false, epoch, commands.clone())
+            Meeting::open(
+                server,
+                self.code.clone(),
+                &pass,
+                false,
+                epoch,
+                &nekoyobu_clock::Nap::default(),
+                commands.clone(),
+            )
         };
         servers.filter_map(open).collect()
     }

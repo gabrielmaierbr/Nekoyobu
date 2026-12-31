@@ -265,6 +265,8 @@ pub struct Peer {
     files: Option<ChannelId>,
     pace: Pace,
     pinged: Instant,
+    /// Só uma conversa escrita, sem nada passando: basta saber de vez em quando se a pessoa está aí.
+    pub is_calm: bool,
     offset: Offset,
     sink: Box<dyn Sink>,
     created: Instant,
@@ -285,6 +287,10 @@ pub enum Notice {
     /// Caiu, ou não chegou a se formar.
     Gone,
 }
+
+/// Em calma, de quanto em quanto tempo pergunto se a pessoa está aí, e quanto silêncio aguento.
+const PING_CALM: Duration = Duration::from_secs(5);
+const CALM_SILENCE: Duration = Duration::from_secs(14);
 
 impl Peer {
     fn new(member: Member, sink: Box<dyn Sink>, sockets: &Sockets) -> Result<Self> {
@@ -380,6 +386,7 @@ impl Peer {
             files: None,
             pace: Pace::new(now),
             pinged: now,
+            is_calm: false,
             offset: Offset::default(),
             sink,
             created: now,
@@ -542,7 +549,9 @@ impl Peer {
 
     fn is_silent(&self, now: Instant) -> bool {
         if self.connected {
-            now.duration_since(self.last_heard) > SILENCE_LIMIT
+            // Em calma, o próximo sinal ainda pode estar por vir.
+            let limit = if self.is_calm { CALM_SILENCE } else { SILENCE_LIMIT };
+            now.duration_since(self.last_heard) > limit
         } else {
             let limit = if self.dig.is_some() { SEARCH_LIMIT } else { CONNECT_LIMIT };
             now.duration_since(self.created) > limit
@@ -880,13 +889,13 @@ impl Peer {
         }
     }
 
-    /// Um pedaço de som só vai a quem está dando conta. O resto não se perde.
+    /// Um pedaço de som só vai a quem está ouvindo e dando conta. O resto não se perde.
     pub fn radio(&mut self, message: &Control) {
         const MOST_QUEUED: usize = 96 * 1024;
         let is_sound = matches!(message, Control::Radio(RadioNote::Sound(_)));
         let queued = self.channel.and_then(|id| self.rtc.channel(id));
         let queued = queued.map_or(0, |mut channel| channel.buffered_amount());
-        if self.connected && (!is_sound || queued < MOST_QUEUED) {
+        if self.connected && (!is_sound || (!self.deafened && queued < MOST_QUEUED)) {
             self.send(message);
         }
     }
@@ -981,6 +990,13 @@ impl Peer {
         if self.pinged.elapsed() >= interval {
             self.ping();
         }
+    }
+
+    /// Uma vez a cada tanto, ou bem menos em uma conversa parada.
+    pub fn ping_in_turn(&mut self, is_calm: bool) {
+        // Recém-ligados, a medida do caminho ainda precisa se firmar.
+        self.is_calm = is_calm && self.connected && self.created.elapsed() > PING_CALM * 2;
+        self.ping_every(if self.is_calm { PING_CALM } else { Duration::ZERO });
     }
 
     pub fn ping(&mut self) {

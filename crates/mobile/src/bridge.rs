@@ -56,3 +56,14 @@ pub extern "system" fn Java_io_github_gabrielmaierbr_nekoyobu_Native_frame<'loca
     })
     .resolve::<ThrowRuntimeExAndDefault>();
 }
+
+/// `Native.rest`: espera algo chegar pela rede, até tantos milésimos. Não segura o app enquanto isso.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_gabrielmaierbr_nekoyobu_Native_rest<'local>(
+    _: EnvUnowned<'local>,
+    _: JClass<'local>,
+    limit: jlong,
+) -> jboolean {
+    let limit = std::time::Duration::from_millis(u64::try_from(limit).unwrap_or(0));
+    nekoyobu_clock::await_stir(limit)
+}

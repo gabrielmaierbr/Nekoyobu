@@ -356,6 +356,12 @@ impl Room {
         self.command(Command::CallOff);
     }
 
+    /// Conta ao amigo desta conversa que vou cochilar, e sai.
+    pub fn doze(self) {
+        self.command(Command::Doze);
+        self.leave();
+    }
+
     /// Conta ao amigo desta conversa como apareço, e o que estou jogando.
     pub fn set_presence(&self, presence: Standing) {
         self.command(Command::Presence(presence));
@@ -866,7 +872,16 @@ mod shy {
         let secret = nekoyobu_protocol::random_secret().unwrap();
         let (commands, heard) = channel();
         let place = (0, server.address.clone());
-        let _host = Meeting::open(place, secret.clone(), "senha", false, 1, commands).unwrap();
+        let _host = Meeting::open(
+            place,
+            secret.clone(),
+            "senha",
+            false,
+            1,
+            &nekoyobu_clock::Nap::default(),
+            commands,
+        )
+        .unwrap();
         let next = || loop {
             let command = heard.recv_timeout(Duration::from_secs(10)).expect("ninguém bateu");
             if let Command::Knock(knock) = command {
