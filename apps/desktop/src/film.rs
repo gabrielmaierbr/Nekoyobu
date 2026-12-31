@@ -6,7 +6,7 @@ use std::time::Duration;
 use nekoyobu_audio::note::{self, Recorder};
 use nekoyobu_audio::{Clip, ClipFeed};
 use nekoyobu_network::FileId;
-use nekoyobu_video::{Film, Playback, Player, Screen, Sound};
+use nekoyobu_video::{Film, Manner, Playback, Player, Screen, Sound};
 
 /// Só tipos que nenhum sistema executa: alguns abrem em outro programa.
 pub const KINDS: [&str; 8] = ["mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "3gp"];
@@ -96,9 +96,15 @@ enum Media {
 }
 
 impl Showing {
-    pub fn start(id: FileId, film: Film, output: Option<String>, volume: u16) -> Self {
+    pub fn start(
+        id: FileId,
+        film: Film,
+        output: Option<String>,
+        volume: u16,
+        manner: Manner,
+    ) -> Self {
         let (clip, feed) = Clip::open(output, percent(volume));
-        Self { id, media: Media::Film(Player::open(film, Box::new(Speaker(feed))), clip) }
+        Self { id, media: Media::Film(Player::open(film, Box::new(Speaker(feed)), manner), clip) }
     }
 
     pub fn start_audio(
@@ -132,6 +138,19 @@ impl Showing {
         match &self.media {
             Media::Film(player, _) => player.pause(!player.state().paused),
             Media::Audio(player) => player.toggle(),
+        }
+    }
+
+    /// Qual legenda aparece. `None` tira todas.
+    pub fn choose_words(&self, stream: Option<i32>) {
+        if let Media::Film(player, _) = &self.media {
+            player.choose_words(stream);
+        }
+    }
+
+    pub fn choose_voice(&self, stream: i32) {
+        if let Media::Film(player, _) = &self.media {
+            player.choose_sound(stream);
         }
     }
 

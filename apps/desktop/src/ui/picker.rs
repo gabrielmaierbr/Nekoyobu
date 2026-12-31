@@ -57,7 +57,8 @@ pub fn view<'a>(
         Page::Stickers if writes => collection(t, stickers),
         _ => emojis(t, picker, recent),
     };
-    let height = HEIGHT.min(window.height - 2.0 * MARGIN);
+    let first = super::frame::below(MARGIN);
+    let height = HEIGHT.min(window.height - first - MARGIN);
     let content = column![].push(tabs).push(container(body).height(Fill)).spacing(8);
     let panel = container(content).padding(PADDING).width(WIDTH).height(height);
     let panel = panel.style(theme::panel);
@@ -67,9 +68,9 @@ pub fn view<'a>(
     // couber.
     let left = (at.x - WIDTH / 2.0).min(window.width - WIDTH - MARGIN).max(MARGIN);
     let above = at.y - height - 20.0;
-    let top = if above >= MARGIN { above } else { at.y + 20.0 };
-    let top = top.min(window.height - height - MARGIN).max(MARGIN);
-    let from = if above >= MARGIN { 1.0 } else { 0.0 };
+    let top = if above >= first { above } else { at.y + 20.0 };
+    let top = top.min(window.height - height - MARGIN).max(first);
+    let from = if above >= first { 1.0 } else { 0.0 };
     let place = container(opaque(unfold(from, panel))).padding(Padding::ZERO.left(left).top(top));
     let close = send(PickerMessage::Close);
     let back = mouse_area(place.width(Fill).height(Fill));

@@ -217,6 +217,8 @@ pub struct Node {
     pub born: Instant,
     /// O vídeo que se vê junto, e quando soube dele.
     pub reel: Option<Rolling>,
+    /// Já encerrei um vídeo que todos viam.
+    pub has_ended_reel: bool,
     /// Quem pode desenhar na minha tela.
     pub pens: Pens,
     /// E quanto os desenhos ficam nela, se já contei.

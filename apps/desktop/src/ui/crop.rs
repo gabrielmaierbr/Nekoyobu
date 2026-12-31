@@ -47,7 +47,7 @@ pub fn view<'a>(
             _ if channel.is_some() => REST + SAMPLE.height + 20.0,
             _ => REST,
         };
-        let width = most.min((space.height - rest) * ratio).max(120.0);
+        let width = most.min((dialog::room(space).height + 32.0 - rest) * ratio).max(120.0);
         let height = width / ratio;
         let cropper = |is_sample| Cropper { draft, cut, is_sample };
         let picture = canvas::Canvas::new(cropper(false)).width(width).height(height);

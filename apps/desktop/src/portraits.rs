@@ -694,6 +694,15 @@ pub fn cut_out(draft: &Draft, cut: Cut, shown: u32) -> RgbaImage {
     part_of(&draft.whole, cut, shown)
 }
 
+/// O mesmo recorte em cada quadro de uma imagem animada, e quanto ele dura.
+pub fn cut_frames(
+    draft: &Draft,
+    cut: Cut,
+    shown: u32,
+) -> impl Iterator<Item = (RgbaImage, Duration)> {
+    pictures::each_frame(&draft.path).map(move |(frame, pace)| (part_of(&frame, cut, shown), pace))
+}
+
 /// O recorte, pequeno, em JPEG, e os quadros dele, se a imagem for animada. Demora um pouco: chame
 /// fora da janela.
 pub fn make(draft: &Draft, cut: Cut) -> Option<Made> {

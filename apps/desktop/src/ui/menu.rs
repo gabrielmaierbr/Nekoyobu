@@ -57,6 +57,10 @@ impl Wish {
 /// De que são as opções.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
+    /// As legendas e o áudio do vídeo de Assistir junto, e cada lista.
+    Film,
+    FilmWords,
+    FilmVoice,
     Tile(Owner),
     Person(PeerId),
     /// Arquivo do chat.
@@ -147,6 +151,8 @@ pub enum Item<'a> {
     More(&'a str, Target),
     /// Algo que fica ligado ou desligado.
     Check(&'a str, bool, Message),
+    /// O mesmo, com o nome de algo.
+    Choice(String, bool, Message),
     /// Encerra algo.
     Danger(&'a str, Message),
     Slider(Element<'a, Message>),
@@ -195,14 +201,8 @@ pub fn view<'a>(
             Item::Named(label, message) => (action(label, message, false), ITEM),
             Item::Action(label, message) => (action(label, message, false), ITEM),
             Item::Danger(label, message) => (action(label, message, true), ITEM),
-            Item::Check(label, on, message) => {
-                let label = text(label).size(13).font(fonts::SEMIBOLD);
-                let label = label.wrapping(text::Wrapping::None);
-                let tick = on.then(|| icon(Icon::Check, 11.0, |c| c.accent));
-                let tick = container(column![].push(tick)).center(18).style(theme::tick(on));
-                let line = row![container(label).width(Fill).clip(true), tick];
-                (chosen(line.spacing(8).align_y(Center), message), ITEM)
-            }
+            Item::Check(label, on, message) => (check(label, on, message), ITEM),
+            Item::Choice(label, on, message) => (check(label, on, message), ITEM),
             Item::More(label, target) => {
                 let label = text(label).size(13).font(fonts::SEMIBOLD);
                 let line =
@@ -221,7 +221,10 @@ pub fn view<'a>(
     let middle = Point::new((window.width - width) / 2.0, (window.height - height) / 2.0);
     let at = at.unwrap_or(middle);
     let left = at.x.min(window.width - width - MARGIN).max(MARGIN);
-    let top = at.y.min(window.height - height - MARGIN).max(MARGIN);
+    // Uma lista maior que o que sobra usa a janela inteira.
+    let last = window.height - height - MARGIN;
+    let first = super::frame::below(MARGIN).min(last.max(MARGIN));
+    let top = at.y.min(last).max(first);
     // Abre do lado em que o mouse está: para cima, quando não cabe embaixo.
     let from = if height > 0.0 { (at.y - top) / height } else { 0.0 };
     let place = container(opaque(unfold(from, menu))).padding(Padding::ZERO.left(left).top(top));
@@ -245,6 +248,23 @@ fn action<'a>(
     let label = text(label).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
     let label = if ends { label.style(theme::tinted(|c| c.danger)) } else { label };
     chosen(container(label).width(Fill).clip(true), message)
+}
+
+fn check<'a>(
+    label: impl text::IntoFragment<'a>,
+    on: bool,
+    message: Message,
+) -> Element<'a, Message> {
+    let label = text(label).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
+    let tick = on.then(|| icon(Icon::Check, 11.0, |c| c.accent));
+    let tick = container(column![].push(tick)).center(18).style(theme::tick(on));
+    let line = row![container(label).width(Fill).clip(true), tick];
+    chosen(line.spacing(8).align_y(Center), message)
+}
+
+/// Onde o mouse está, para uma lista que um desenho do próprio vídeo abre.
+pub fn pointer() -> Option<Point> {
+    POINTER.get()
 }
 
 fn chosen<'a>(content: impl Into<Element<'a, Message>>, message: Message) -> Element<'a, Message> {

@@ -427,7 +427,9 @@ struct Floating<'a> {
 }
 
 fn place(size: Size, spot: Spot, window: Size) -> Point {
-    let fit = |at: f32, part: f32, whole: f32| at.min(whole - part - MARGIN).max(MARGIN).round();
+    let fit = |at: f32, part: f32, whole: f32, first: f32| {
+        at.min(whole - part - MARGIN).max(first).round()
+    };
     let (x, y) = match spot {
         Spot::At(at) => {
             let middle =
@@ -442,7 +444,10 @@ fn place(size: Size, spot: Spot, window: Size) -> Point {
             (if has_room || left < MARGIN { right } else { left }, target.y)
         }
     };
-    Point::new(fit(x, size.width, window.width), fit(y, size.height, window.height))
+    let first = super::frame::below(MARGIN);
+    let (x, y) =
+        (fit(x, size.width, window.width, MARGIN), fit(y, size.height, window.height, first));
+    Point::new(x, y)
 }
 
 /// Meia altura da ponta que mostra de quem é o cartão.
@@ -503,7 +508,8 @@ impl Widget<Message, Theme, Renderer> for Floating<'_> {
         limits: &layout::Limits,
     ) -> layout::Node {
         let window = limits.max();
-        let most = Size::new(window.width - 2.0 * MARGIN, window.height - 2.0 * MARGIN);
+        let first = super::frame::below(MARGIN);
+        let most = Size::new(window.width - 2.0 * MARGIN, window.height - first - MARGIN);
         let limits = layout::Limits::new(Size::ZERO, most);
         let child = self.content.as_widget_mut().layout(&mut tree.children[0], renderer, &limits);
         let at = place(child.size(), self.spot, window);

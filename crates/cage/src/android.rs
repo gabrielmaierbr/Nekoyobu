@@ -7,6 +7,14 @@ use std::io::{self, ErrorKind};
 pub struct Cage(());
 
 impl Cage {
+    /// No resto dos sistemas, quem abre vídeos ainda não passa por aqui.
+    ///
+    /// # Errors
+    /// Sempre.
+    pub fn start_roomy(_: &str, _: usize) -> io::Result<Self> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     pub fn start(_: &str) -> io::Result<Self> {
         Err(ErrorKind::Unsupported.into())
     }

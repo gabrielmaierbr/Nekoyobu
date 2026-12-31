@@ -21,10 +21,11 @@ use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::Threading::{
     ABOVE_NORMAL_PRIORITY_CLASS, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS,
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, InitializeProcThreadAttributeList,
-    LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY,
-    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
-    PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-    PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW, TerminateProcess,
+    LPPROC_THREAD_ATTRIBUTE_LIST, NORMAL_PRIORITY_CLASS,
+    PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+    PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
+    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW, TerminateProcess,
     UpdateProcThreadAttribute,
 };
 use windows::core::{PCWSTR, PWSTR, w};
@@ -94,7 +95,7 @@ fn pipe(theirs_reads: bool) -> io::Result<(OwnedHandle, OwnedHandle)> {
     Ok((theirs, ours))
 }
 
-fn job() -> io::Result<OwnedHandle> {
+fn job(memory: usize) -> io::Result<OwnedHandle> {
     // SAFETY: as estruturas vivem durante as chamadas, e os tamanhos são os delas.
     unsafe {
         let job = owned(CreateJobObjectW(None, PCWSTR::null())?);
@@ -107,7 +108,7 @@ fn job() -> io::Result<OwnedHandle> {
                 | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION.0,
         );
         limits.BasicLimitInformation.ActiveProcessLimit = 1;
-        limits.ProcessMemoryLimit = MEMORY;
+        limits.ProcessMemoryLimit = memory;
         SetInformationJobObject(
             handle,
             JobObjectExtendedLimitInformation,
@@ -193,6 +194,19 @@ impl Cage {
     /// # Errors
     /// Quando o sistema não aceita alguma das restrições. Nada começa pela metade.
     pub fn start(word: &str) -> io::Result<Self> {
+        // A voz não espera um jogo pesado terminar o quadro.
+        Self::start_as(word, MEMORY, ABOVE_NORMAL_PRIORITY_CLASS)
+    }
+
+    /// Para quem precisa de mais memória que a voz, e pode esperar a vez.
+    ///
+    /// # Errors
+    /// Como em `start`.
+    pub fn start_roomy(word: &str, memory: usize) -> io::Result<Self> {
+        Self::start_as(word, memory, NORMAL_PRIORITY_CLASS)
+    }
+
+    fn start_as(word: &str, memory: usize, haste: PROCESS_CREATION_FLAGS) -> io::Result<Self> {
         let program = std::env::current_exe()?;
         let program: Vec<u16> = program.as_os_str().encode_wide().chain([0]).collect();
         let mut line: Vec<u16> = format!("Nekoyobu {word}").encode_utf16().chain([0]).collect();
@@ -207,7 +221,7 @@ impl Cage {
 
         let (input, to) = pipe(true)?;
         let (output, from) = pipe(false)?;
-        let job = job()?;
+        let job = job(memory)?;
         // SAFETY: tudo o que a lista aponta vive até o fim da função, e os identificadores do processo
         // novo são guardados ou fechados uma vez só.
         unsafe {
@@ -247,8 +261,7 @@ impl Cage {
                     | CREATE_UNICODE_ENVIRONMENT
                     // Um console seria outro processo, e aqui só cabe este.
                     | DETACHED_PROCESS
-                    // A voz não espera um jogo pesado terminar o quadro.
-                    | ABOVE_NORMAL_PRIORITY_CLASS,
+                    | haste,
                 Some(around.as_ptr().cast()),
                 PCWSTR(folder.as_ptr()),
                 (&raw const start.StartupInfo).cast(),

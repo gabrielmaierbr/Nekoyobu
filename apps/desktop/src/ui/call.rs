@@ -487,6 +487,9 @@ impl<'a> CallView<'a> {
                 let renew = renew.then(|| Item::Action(t.renew, Message::RenewInvite));
                 (t.invite.to_owned(), copy.into_iter().chain(renew).collect())
             }
+            Target::Film | Target::FilmWords | Target::FilmVoice => {
+                return self.cinema?.choices(target);
+            }
             Target::Lines(id) => {
                 let stream = self.who(id)?.stream.screen?;
                 (self.t.share.watch_lines.to_owned(), self.lines(stream))

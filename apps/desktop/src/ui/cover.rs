@@ -35,6 +35,10 @@ const ROOMY: f32 = 170.0;
 /// E mais estreito que isto, o volume é só o alto-falante, que cala e devolve o som.
 const WIDE: f32 = 290.0;
 
+/// A barra em pé que sobe do alto-falante onde a deitada não cabe.
+const RISE: Size = Size::new(28.0, 92.0);
+const RISE_EDGE: f32 = 12.0;
+
 /// Sobre qualquer imagem, nos dois temas.
 const FACE: Color = Color::from_rgb8(0x0D, 0x0D, 0x12);
 const LIT: Color = Color::from_rgb8(0x3A, 0x3A, 0x48);
@@ -105,7 +109,13 @@ impl<'a, Message> Cover<'a, Message> {
         self
     }
 
-    fn spot(&self, bounds: Rectangle, at: Point) -> Option<Spot> {
+    fn spot(&self, bounds: Rectangle, at: Point, is_open: bool) -> Option<Spot> {
+        // Aberta, ela vale mais que o que está embaixo, e o caminho até ela também é dela.
+        if let Some(tall) = rise(bounds).filter(|_| is_open && self.bar.is_some())
+            && (Rectangle { height: tall.height + 6.0, ..tall }).contains(at)
+        {
+            return Some(Spot::Loud);
+        }
         let corner = (0..self.corner.len()).find(|index| corner(bounds, *index).contains(at));
         let on_bar = (self.bar.is_some() && strip(bounds).contains(at)).then(|| {
             let is_in = |it: Rectangle| at.x >= it.x - 5.0 && at.x <= it.x + it.width + 5.0;
@@ -144,6 +154,8 @@ struct State {
     drag: Option<f32>,
     /// Arrastando o volume.
     is_tuning: bool,
+    /// A barra em pé está à vista.
+    is_open: bool,
     /// O volume de antes de calar.
     usual: f32,
 }
@@ -213,6 +225,15 @@ fn loud(bounds: Rectangle) -> Option<(Rectangle, Option<Rectangle>)> {
     Some((Rectangle::new(at, Size::new(SPEAKER, SPEAKER)), line))
 }
 
+/// O lugar da barra em pé, acima do alto-falante.
+fn rise(bounds: Rectangle) -> Option<Rectangle> {
+    let (speaker, None) = loud(bounds)? else { return None };
+    let bottom = strip(bounds).y - 2.0;
+    let height = RISE.height.min(bottom - bounds.y - 4.0);
+    let at = Point::new(speaker.center_x() - RISE.width / 2.0, bottom - height);
+    (height > 4.0 * RISE_EDGE).then(|| Rectangle::new(at, Size::new(RISE.width, height)))
+}
+
 /// A linha, dentro da faixa, com o tempo ao lado quando ele cabe.
 #[allow(clippy::cast_precision_loss)]
 fn track(bounds: Rectangle, letters: usize) -> Rectangle {
@@ -243,6 +264,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Cover<'_, Message> {
             moved,
             drag,
             is_tuning: false,
+            is_open: false,
             usual: 1.0,
         })
     }
@@ -315,7 +337,9 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Cover<'_, Message> {
             if let Some((_, since)) = state.rests.filter(|_| is_over && self.bar.is_some()) {
                 shell.request_redraw_at(window::RedrawRequest::At(since + STILL));
             }
-            let spot = at.and_then(|at| self.spot(bounds, at));
+            let spot = at.and_then(|at| self.spot(bounds, at, state.is_open));
+            let is_on = matches!(spot, Some(Spot::Speaker | Spot::Loud));
+            state.is_open = is_over && is_on || state.is_tuning;
             if spot != state.spot {
                 (state.before, state.spot) = (state.spot, spot);
                 state.moved = Some(Instant::now());
@@ -329,6 +353,10 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Cover<'_, Message> {
         let track = track(bounds, letters);
         let part = |at: Point| ((at.x - track.x) / track.width).clamp(0.0, 1.0);
         let tuned = |at: Point| {
+            if let Some(tall) = rise(bounds) {
+                let length = tall.height - 2.0 * RISE_EDGE;
+                return Some((1.0 - (at.y - tall.y - RISE_EDGE) / length).clamp(0.0, 1.0));
+            }
             let line = loud(bounds)?.1?;
             Some(((at.x - line.x) / line.width).clamp(0.0, 1.0))
         };
@@ -338,7 +366,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Cover<'_, Message> {
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let Some(at) = at else { return };
-                match self.spot(bounds, at) {
+                match self.spot(bounds, at, state.is_open) {
                     Some(Spot::Corner(index)) => shell.publish(self.corner[index].1.clone()),
                     Some(Spot::Bar) => state.drag = Some(part(at)),
                     Some(Spot::Speaker) => {
@@ -373,6 +401,8 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Cover<'_, Message> {
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 if std::mem::take(&mut state.is_tuning) {
+                    let spot = at.and_then(|at| self.spot(bounds, at, state.is_open));
+                    state.is_open = matches!(spot, Some(Spot::Speaker | Spot::Loud));
                     shell.capture_event();
                     shell.request_redraw();
                 }
@@ -441,6 +471,11 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Cover<'_, Message> {
                 // Sozinho sobre o fundo escuro, precisa aparecer.
                 let lit = if always { 0.5 + lit / 2.0 } else { lit };
                 face(renderer, middle(bounds), icon, (shown, lit));
+            }
+            if let (Some(bar), Some(tall)) = (&self.bar, rise(bounds)) {
+                let lit = state.lit(Spot::Speaker) + state.lit(Spot::Loud);
+                let lit = if state.is_tuning { 1.0 } else { lit.min(1.0) };
+                tower(renderer, tall, bar.volume, shown * lit);
             }
         });
     }
@@ -517,6 +552,33 @@ fn sound(renderer: &mut Renderer, bounds: Rectangle, volume: f32, (shown, lit): 
     renderer.fill_quad(quad(line), Color::WHITE.scale_alpha(shown * 0.28));
     let done = Rectangle { width: line.width * volume.clamp(0.0, 1.0), ..line };
     renderer.fill_quad(quad(done), Color::WHITE.scale_alpha(shown));
+}
+
+/// A barra em pé: o fim dela, em cima, é o som inteiro.
+fn tower(renderer: &mut Renderer, bounds: Rectangle, volume: f32, shown: f32) {
+    if shown <= 0.0 {
+        return;
+    }
+    let quad = |bounds, round| renderer::Quad {
+        bounds,
+        border: border::rounded(round),
+        ..renderer::Quad::default()
+    };
+    renderer.fill_quad(quad(bounds, theme::RADIUS), FACE.scale_alpha(shown * 0.96));
+    let volume = volume.clamp(0.0, 1.0);
+    let line = Rectangle {
+        x: bounds.center_x() - TRACK / 2.0,
+        y: bounds.y + RISE_EDGE,
+        width: TRACK,
+        height: bounds.height - 2.0 * RISE_EDGE,
+    };
+    renderer.fill_quad(quad(line, TRACK / 2.0), Color::WHITE.scale_alpha(shown * 0.28));
+    let top = line.y + line.height * (1.0 - volume);
+    let done = Rectangle { y: top, height: line.height * volume, ..line };
+    renderer.fill_quad(quad(done, TRACK / 2.0), Color::WHITE.scale_alpha(shown));
+    let knob =
+        Rectangle::new(Point::new(bounds.center_x() - 5.0, top - 5.0), Size::new(10.0, 10.0));
+    renderer.fill_quad(quad(knob, 3.0), Color::WHITE.scale_alpha(shown));
 }
 
 fn write(

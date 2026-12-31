@@ -214,6 +214,9 @@ impl App {
         let Some(data) = self.store.as_ref().and_then(Store::folder) else { return Task::none() };
         let look = self.making.look;
         in_background(move || {
+            if let Some(moving) = stickers::make_moving(&draft, cut, look) {
+                return stickers::keep(&data, &moving, "gif").ok();
+            }
             let made = stickers::make(&draft, cut, look, stickers::SIDE);
             stickers::keep(&data, &stickers::png(&made)?, "png").ok()
         })

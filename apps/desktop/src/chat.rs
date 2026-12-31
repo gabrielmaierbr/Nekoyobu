@@ -287,6 +287,8 @@ pub enum ChatMessage {
     Sticker(PathBuf),
     /// Põe na minha coleção um que recebi.
     KeepSticker(FileId),
+    /// Um novo, desta imagem.
+    MakeSticker(FileId),
 }
 
 impl Chat {

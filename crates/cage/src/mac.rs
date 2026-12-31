@@ -19,6 +19,14 @@ impl Drop for Cage {
 }
 
 impl Cage {
+    /// No resto dos sistemas, quem abre vídeos ainda não passa por aqui.
+    ///
+    /// # Errors
+    /// Sempre.
+    pub fn start_roomy(_: &str, _: usize) -> io::Result<Self> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     /// Começa outra cópia deste programa com `word`, e nada mais.
     ///
     /// # Errors

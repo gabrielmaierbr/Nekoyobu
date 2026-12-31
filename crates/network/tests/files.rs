@@ -258,3 +258,35 @@ fn voice_keeps_flowing_under_a_large_file() {
     assert!(heard.len() + sent / 100 >= sent, "{} de {sent}", heard.len());
     assert!(typical < Duration::from_millis(40) * SLACK, "{typical:?}");
 }
+
+/// Quem mostra o vídeo encerra, e ele acaba para todos, com o arquivo que ainda chegava.
+#[test]
+fn a_film_ends_for_everyone_with_who_started_it() {
+    let rooms = rooms(&["Leo", "Bia"], &Heard::default());
+    let folder = Folder::new("filme");
+    let size = 300 * 1024 * 1024;
+    rooms[0].start_reel(folder.file("episodio.mkv", size), size as u64);
+    let file = until("o vídeo aparecer", || {
+        let sees = |room: &Room| room.snapshot().together;
+        rooms.iter().all(|room| sees(room).is_some()).then(|| sees(&rooms[1]).unwrap().file())
+    });
+    rooms[1].take_file(file, folder.0.join("chegando.mkv"), false);
+    let state = |room: &Room| {
+        room.snapshot().transfers.into_iter().find(|it| it.id == file).map(|it| (it.state, it.done))
+    };
+    until("começar a chegar", || state(&rooms[1]).filter(|(_, done)| *done > 0));
+    // Qualquer um pausa e anda, mas só quem começou encerra.
+    rooms[2].cue_reel(Duration::from_secs(5), false);
+    until("andar", || rooms[1].snapshot().together.filter(|it| !it.reel.paused));
+    rooms[2].end_reel();
+    thread::sleep(Duration::from_millis(300));
+    assert!(rooms.iter().all(|room| room.snapshot().together.is_some()));
+    rooms[0].end_reel();
+    until("acabar para todos", || {
+        rooms.iter().all(|room| room.snapshot().together.is_none()).then_some(())
+    });
+    let done = until("parar de chegar", || {
+        state(&rooms[1]).filter(|(state, _)| matches!(state, TransferState::Cancelled))
+    });
+    assert!(done.1 < size as u64, "{done:?}");
+}

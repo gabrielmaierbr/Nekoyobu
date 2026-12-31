@@ -33,6 +33,7 @@ zune-jpeg = "0.5"
 
 [target.'cfg(windows)'.dependencies]
 nekoyobu-clock = { path = "../clock" }
+nekoyobu-film = { path = "../film" }
 nekoyobu-nvenc-sys = { path = "../nvenc-sys" }
 libloading = "0.8.9"
 windows-capture = "2.0.1"
@@ -68,3 +69,7 @@ windows-wgpu = { package = "windows", version = "0.58", features = [
 
 [lints]
 workspace = true
+
+[[test]]
+name = "film"
+harness = false

@@ -6,6 +6,7 @@ use std::time::Instant;
 use nekoyobu_protocol::{Control, PeerId, Reel, clean_text};
 
 use super::Node;
+use crate::snapshot::FileId;
 
 /// Nenhum vídeo dura mais que isto, em milésimos.
 const LONGEST: u64 = 24 * 3600 * 1000;
@@ -61,8 +62,12 @@ impl Node {
                 Reel { at: at.min(LONGEST), paused, turn: reel.turn + 1, ..reel.clone() }
             }
             (Cue::End, Some(reel)) if reel.by == me => {
+                let file = reel.file;
                 self.reel = None;
-                return self.broadcast(&Control::Together(None));
+                self.has_ended_reel = true;
+                self.broadcast(&Control::Together(None));
+                // Ninguém mais o vê: o que falta do arquivo não precisa chegar.
+                return self.stop_file(FileId { owner: None, number: file });
             }
             _ => return,
         };
@@ -73,7 +78,8 @@ impl Node {
     /// A quem acabou de se ligar, só quem o começou conta.
     pub(super) fn show_reel(&mut self, id: PeerId) {
         let mine = self.reel.as_ref().filter(|it| it.reel.by == self.me.id).map(Rolling::moved);
-        if mine.is_some() {
+        // Quem estava sem ligação quando o meu acabou ainda o vê parado.
+        if mine.is_some() || self.has_ended_reel {
             self.send(id, &Control::Together(mine));
         }
     }

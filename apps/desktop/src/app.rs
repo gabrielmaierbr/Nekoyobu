@@ -1574,6 +1574,13 @@ impl App {
             Message::Menu(Some(Menu { target: Target::Emoji(wish), at })) => {
                 return self.open_picker(wish, at);
             }
+            // Quem a abre é um desenho do próprio vídeo, que não sabe onde o mouse está.
+            Message::Menu(Some(Menu { target: Target::Film, at: None }))
+                if crate::ui::menu::pointer().is_some() =>
+            {
+                let at = crate::ui::menu::pointer();
+                (self.menu, self.peek) = (Some(Menu { target: Target::Film, at }), None);
+            }
             Message::Menu(menu) => {
                 (self.menu, self.peek) = (menu, None);
                 self.shows_moods = false;
@@ -2962,6 +2969,16 @@ impl App {
                 }
                 return sent;
             }
+            ChatMessage::MakeSticker(id) => {
+                let line = line(&self.stage, (&self.circle, &self.hubs), self.talking);
+                let Some((_, snapshot)) = line else { return Task::none() };
+                let path = self.talk.chat.file(id).and_then(|card| card.here(snapshot));
+                if let Some(path) = path.map(Path::to_owned) {
+                    self.image_for = ImageFor::Sticker;
+                    self.making = Making::default();
+                    return self.photo(PhotoMessage::Picked(path));
+                }
+            }
             ChatMessage::KeepSticker(id) => {
                 let line = line(&self.stage, (&self.circle, &self.hubs), self.talking);
                 let Some((_, snapshot)) = line else { return Task::none() };
@@ -3162,7 +3179,13 @@ impl App {
             }
             Some((id, _, Ok(Start::Film(film)))) if PLAYS_FILMS => {
                 let output = self.settings.audio.output.clone();
-                self.talk.showing = Some(Showing::start(id, film, output, self.talk.chat.volume.0));
+                self.talk.showing = Some(Showing::start(
+                    id,
+                    film,
+                    output,
+                    self.talk.chat.volume.0,
+                    self.film_manner(false),
+                ));
             }
             Some((_, path, Ok(Start::Film(_)))) => nekoyobu_window::open_file(&path),
             Some((_, _, Err(error))) => {
@@ -4092,18 +4115,6 @@ impl App {
                     Task::done(Message::Photo(PhotoMessage::Picked(path)))
                 });
             }
-            // Uma animada vai como está: recortar perderia os quadros.
-            PhotoMessage::Picked(path) if self.image_for == ImageFor::Sticker => {
-                let data = self.store.as_ref().and_then(Store::folder);
-                return in_background(move || {
-                    if stickers::is_moving(&path) {
-                        let kept = data.and_then(|data| stickers::keep_file(&data, &path).ok());
-                        return PhotoMessage::Stuck(kept);
-                    }
-                    PhotoMessage::Opened(portraits::open(&path).map(Arc::new))
-                })
-                .map(|done| Message::Photo(done.unwrap_or(PhotoMessage::Opened(None))));
-            }
             PhotoMessage::Picked(path) => {
                 return in_background(move || portraits::open(&path).map(Arc::new))
                     .map(|draft| Message::Photo(PhotoMessage::Opened(draft.flatten())));
@@ -4624,7 +4635,8 @@ impl App {
             return Task::batch([files, self.open_pictures()]);
         }
         // A tela que estava cheia acabou.
-        if self.full_screen.is_some() && self.focus.is_none() && !self.is_at_cinema() {
+        let is_over = std::mem::take(&mut self.cinema.is_over);
+        if self.full_screen.is_some() && !self.is_at_cinema() && (self.focus.is_none() || is_over) {
             return Task::batch([files, self.set_full_screen(false)]);
         }
         files

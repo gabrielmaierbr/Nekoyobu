@@ -224,7 +224,7 @@ fn window<'a>(
         // O espaço à direita é da barra de rolagem.
         let content = container(content()).padding(Padding::ZERO.right(14));
         let body = rolling(content);
-        let body = container(body).max_height((space.height - rest).max(80.0));
+        let body = container(body).max_height((dialog::room(space).height + 32.0 - rest).max(80.0));
         let card = card(column![body, buttons()].spacing(16)).max_width(WIDTH);
         dialog::over(frost.as_ref(), card, None)
     });
@@ -349,7 +349,7 @@ pub fn terms<'a>(t: &'a Texts, frost: Option<&'a Handle>) -> Element<'a, Message
         let is_wide = space.width >= TERMS_WIDE;
         let width = if is_wide { TERMS_CARD } else { TERMS_SLIM.min(space.width - 32.0) };
         let sides = if is_wide { 26.0 } else { 20.0 };
-        let room = space.height - TERMS_HEAD - TERMS_FOOT - 2.0 * GAP_AROUND;
+        let room = dialog::room(space).height + 32.0 - TERMS_HEAD - TERMS_FOOT - 2.0 * GAP_AROUND;
         let body = container(terms_body(t, is_wide)).padding([14.0, sides]);
         let body = container(rolling(body)).max_height(room.max(80.0));
         let edge = super::shell::line;

@@ -19,6 +19,7 @@ use iced::{
 
 use super::button::{button, mark};
 use super::fonts;
+use super::frame::{CONTROLS, IS_OURS, below};
 use super::icons::{self, Icon};
 use super::motion::{is_on, progress};
 use super::theme::{self, Kind};
@@ -44,6 +45,11 @@ pub fn over<'a, Message: Clone + Debug + 'a>(
     close: Option<Message>,
 ) -> Element<'a, Message> {
     opaque(Element::new(Dialog { frost: frost.cloned(), card: card.into(), close }))
+}
+
+/// O maior quadro que cabe em uma janela deste tamanho.
+pub fn room(window: Size) -> Size {
+    Size::new(window.width - 2.0 * MARGIN, window.height - below(MARGIN) - MARGIN)
 }
 
 /// Quando o último quadro sumiu com calma. O programa só fica sabendo que ele fechou depois disso.
@@ -248,12 +254,31 @@ impl<Message: Clone + Debug> Widget<Message, Theme, Renderer> for Dialog<'_, Mes
         limits: &layout::Limits,
     ) -> layout::Node {
         let whole = limits.max();
-        let inside = Size::new(whole.width - 2.0 * MARGIN, whole.height - 2.0 * MARGIN);
-        let limits = layout::Limits::new(Size::ZERO, inside);
-        let card = self.card.as_widget_mut().layout(&mut tree.children[0], renderer, &limits);
+        let inside = room(whole);
+        let is_whole = self.card.as_widget().size().height.is_fill();
+        let card = &mut self.card;
+        let mut lay = |most: Size| {
+            let limits = layout::Limits::new(Size::ZERO, most);
+            card.as_widget_mut().layout(&mut tree.children[0], renderer, &limits)
+        };
+        let full = whole.height - 2.0 * MARGIN;
+        let (mut card, mut first) = (None, below(MARGIN));
+        // Quem não rola seria espremido, e perderia os botões de baixo. Em uma janela tão baixa, ele fica
+        // mais estreito e sobe, ao lado dos botões da janela, sem encostar neles.
+        if IS_OURS
+            && !is_whole
+            && lay(Size::new(inside.width, f32::INFINITY)).size().height > inside.height
+        {
+            let slim = lay(Size::new(whole.width - 2.0 * (CONTROLS + 4.0), f32::INFINITY));
+            if slim.size().height <= full {
+                (card, first) = (Some(slim), MARGIN);
+            }
+        }
+        let card = card.unwrap_or_else(|| lay(inside));
         let size = card.size();
         let middle = |whole: f32, part: f32| ((whole - part) / 2.0).round();
-        let at = (middle(whole.width, size.width), middle(whole.height, size.height));
+        let y = middle(whole.height, size.height).max(first);
+        let at = (middle(whole.width, size.width), y);
         layout::Node::with_children(whole, vec![card.move_to(at)])
     }
 

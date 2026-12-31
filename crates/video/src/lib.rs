@@ -35,6 +35,8 @@ mod player;
 #[cfg(windows)]
 mod publisher;
 #[cfg(windows)]
+mod reel;
+#[cfg(windows)]
 mod software;
 #[cfg(windows)]
 mod sources;
@@ -48,6 +50,8 @@ mod viewer;
 
 #[cfg(windows)]
 pub use camera::{Camera, cameras};
+#[cfg(windows)]
+pub use nekoyobu_film::{IS_HERE as HAS_FILM, WORD as FILM_WORD, serve as serve_film};
 #[cfg(windows)]
 pub use player::Player;
 #[cfg(windows)]
@@ -73,7 +77,7 @@ pub use codec::{
 };
 pub use frame::{Frame, Screen, SharedTexture};
 pub use games::{Game, bring_back, game, is_open};
-pub use playback::{Film, Lack, Playback, Sound};
+pub use playback::{Film, Lack, Manner, Playback, Sound, Track};
 pub use whole::Heads;
 
 /// Quem mostra a lista do que compartilhar é o sistema, e não o programa.

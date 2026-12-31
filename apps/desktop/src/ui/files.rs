@@ -249,6 +249,8 @@ impl<'a> Files<'a> {
         let mut items = Vec::new();
         if here.is_some() && is_sticker(&file.name) {
             items.push(action(f.sticker_keep, ChatMessage::KeepSticker(id)));
+        } else if here.is_some() && file.picture.is_some() {
+            items.push(action(self.t.picker.make, ChatMessage::MakeSticker(id)));
         }
         let plays = (file.is_film() && PLAYS_FILMS) || file.is_audio();
         if plays {
@@ -498,6 +500,8 @@ fn shape(room: f32, (width, height): (u32, u32)) -> (f32, f32) {
 fn over<'a>(file: &FileCard, content: Element<'a, Message>) -> Element<'a, Message> {
     let close = send(ChatMessage::Enlarge(None));
     let content = container(super::motion::grow(content)).center(Fill).padding(24);
+    // Nada da imagem fica embaixo dos botões da janela.
+    let content = content.padding(iced::Padding::new(24.0).top(super::frame::below(16.0) + 8.0));
     let back = mouse_area(super::motion::dim(content));
     let back = back.on_press(close.clone()).interaction(mouse::Interaction::Pointer);
     menu::spot(toggle(opaque(back), close), Target::File(file.id))

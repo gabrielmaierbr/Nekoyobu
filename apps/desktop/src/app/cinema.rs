@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use iced::Task;
+use nekoyobu_i18n::Language;
 use nekoyobu_network::{FileId, PeerId, Together, TransferState};
-use nekoyobu_video::{Film, PLAYS_FILMS};
+use nekoyobu_video::{Film, Manner, PLAYS_FILMS};
 
 use super::alerts::Topic;
 use super::{App, Message, Stage, dialog};
@@ -34,6 +35,9 @@ pub enum CinemaMessage {
     Toggle,
     GoTo(f32),
     Volume(u16),
+    /// Só para mim.
+    Words(Option<i32>),
+    Voice(i32),
 }
 
 /// O vídeo que estou vendo com os outros.
@@ -47,6 +51,8 @@ pub struct Cinema {
     settled: Option<Instant>,
     /// O que estou mandando para os outros verem, até a sala saber.
     starting: Option<PathBuf>,
+    /// Acabou para todos enquanto eu via: a tela cheia dele acaba junto.
+    pub(super) is_over: bool,
 }
 
 fn choose(main: Option<iced::window::Id>, name: &'static str) -> Task<PathBuf> {
@@ -72,6 +78,17 @@ impl App {
     /// Estou vendo, ou o vídeo ainda está abrindo.
     pub(super) fn is_at_cinema(&self) -> bool {
         self.cinema.key.is_some()
+    }
+
+    /// Assistir junto usa o tocador do programa, que escreve as legendas. Um vídeo do chat, o do
+    /// Windows, mais leve, e o do programa só para o que ele não abre.
+    pub(super) const fn film_manner(&self, with_words: bool) -> Manner {
+        let languages: &[&str] = match self.language {
+            Language::PortugueseBrazil => &["por", "pob", "pt", "pt-br"],
+            Language::English => &["eng", "en"],
+            Language::Spanish => &["spa", "es", "spl", "es-419"],
+        };
+        Manner { with_words, languages }
     }
 
     pub(super) fn cinema_view(&self) -> Option<CinemaView<'_>> {
@@ -156,6 +173,16 @@ impl App {
                     showing.set_volume(volume);
                 }
             }
+            CinemaMessage::Words(stream) => {
+                if let Some(showing) = &self.cinema.showing {
+                    showing.choose_words(stream);
+                }
+            }
+            CinemaMessage::Voice(stream) => {
+                if let Some(showing) = &self.cinema.showing {
+                    showing.choose_voice(stream);
+                }
+            }
             CinemaMessage::Choose | CinemaMessage::Chosen(None) | CinemaMessage::Mine(None) => {}
         }
         Task::none()
@@ -195,7 +222,7 @@ impl App {
     pub(super) fn follow_cinema(&mut self) {
         let Some(together) = self.together().cloned() else {
             if self.cinema.key.is_some() {
-                self.cinema = Cinema::default();
+                self.cinema = Cinema { is_over: true, ..Cinema::default() };
             }
             return;
         };
@@ -241,7 +268,8 @@ impl App {
             Ok(film) => {
                 self.stop_film();
                 let output = self.settings.audio.output.clone();
-                self.cinema.showing = Some(Showing::start(file, film, output, volume));
+                self.cinema.showing =
+                    Some(Showing::start(file, film, output, volume, self.film_manner(true)));
                 self.cinema.settled = None;
             }
             // Acabou de chegar e mudou de nome. O novo vem na próxima vez.

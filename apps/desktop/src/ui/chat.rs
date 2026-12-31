@@ -277,8 +277,16 @@ impl<'a> ChatView<'a> {
                 let most = if widest > BIG * PART { widest } else { widest / PART_NARROW };
                 let files = files.max_width(self.width.max(files::WIDTH * 1.1).min(most));
                 // Com um texto, quem diz é o balão dele.
-                let mark =
-                    Copied { at: copied(line).at.filter(|_| line.text.is_empty()), ..copied(line) };
+                let is_bare = line.text.is_empty();
+                let mark = Copied { at: copied(line).at.filter(|_| is_bare), ..copied(line) };
+                // Sem balão, nada diria de quem é, nem quando foi.
+                let is_told = head.is_some() && index == at;
+                parts = parts.push((is_bare && !is_private && !is_told).then(|| {
+                    let who =
+                        if is_mine { t.you.to_owned() } else { widgets::shorten(&line.name, 16) };
+                    let who = text(who).size(13).font(fonts::BOLD);
+                    row![who, caption(self::when(line))].spacing(8).align_y(Center)
+                }));
                 parts = parts.push(copied::beside(files, is_mine, mark));
             }
         }

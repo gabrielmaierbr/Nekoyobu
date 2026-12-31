@@ -4,13 +4,14 @@
 //! imagem.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use std::{fs, io};
 
 use image::{ExtendedColorType, ImageEncoder, Rgba, RgbaImage};
 use nekoyobu_hub::sha256;
 
 use crate::pictures::{self, Picture, is_picture};
-use crate::portraits::{Cut, Draft, cut_out};
+use crate::portraits::{Cut, Draft, cut_frames, cut_out};
 
 /// Lado de um que se faz aqui, em pontos.
 pub const SIDE: u32 = 320;
@@ -118,9 +119,19 @@ pub fn unpack(data: &Path, all: &[(String, Vec<u8>)]) {
 /// O sticker pronto, com `side` pontos de lado.
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub fn make(draft: &Draft, cut: Cut, look: Look, side: u32) -> RgbaImage {
-    let edge = if look.outline { (side as f32 * 0.03).round() as u32 } else { 0 };
+    dressed(cut_out(draft, cut, side - 2 * edge_of(look, side)), look, side)
+}
+
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn edge_of(look: Look, side: u32) -> u32 {
+    if look.outline { (side as f32 * 0.03).round() as u32 } else { 0 }
+}
+
+/// O formato e o contorno.
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn dressed(mut part: RgbaImage, look: Look, side: u32) -> RgbaImage {
+    let edge = edge_of(look, side);
     let inner = side - 2 * edge;
-    let mut part = cut_out(draft, cut, inner);
     let half = inner as f32 / 2.0;
     let radius = match look.form {
         Form::Whole => 0.0,
@@ -194,15 +205,91 @@ pub fn png(picture: &RgbaImage) -> Option<Vec<u8>> {
     Some(file)
 }
 
-/// Uma imagem animada vira sticker como está: recortar perderia os quadros.
-pub fn is_moving(path: &Path) -> bool {
-    pictures::each_frame(path).take(2).count() == 2
+/// Uma imagem animada, com cada quadro recortado, em GIF. `None` se ela for parada, ou se nem pequena
+/// couber.
+pub fn make_moving(draft: &Draft, cut: Cut, look: Look) -> Option<Vec<u8>> {
+    use image::codecs::gif::{GifEncoder, Repeat};
+    /// Mais que isto, e o arquivo cresce sem que se note.
+    const PACE: Duration = Duration::from_millis(40);
+    const MOST_FRAMES: usize = 400;
+    if cut_frames(draft, cut, 8).take(2).count() < 2 {
+        return None;
+    }
+    [SIDE, 256, 200, 160].into_iter().find_map(|side| {
+        let mut file = Vec::new();
+        let mut gif = GifEncoder::new_with_speed(&mut file, 10);
+        gif.set_repeat(Repeat::Infinite).ok()?;
+        let inner = side - 2 * edge_of(look, side);
+        let mut waiting: Option<(RgbaImage, Duration)> = None;
+        let mut write = |(part, pace): (RgbaImage, Duration)| {
+            let mut frame = dressed(part, look, side);
+            // Um GIF não tem meio transparente.
+            frame.pixels_mut().for_each(|it| it.0[3] = if it.0[3] > 127 { 255 } else { 0 });
+            let pace = image::Delay::from_saturating_duration(pace);
+            gif.encode_frame(image::Frame::from_parts(frame, 0, 0, pace)).ok()
+        };
+        for (part, pace) in cut_frames(draft, cut, inner).take(MOST_FRAMES) {
+            match &mut waiting {
+                // O quadro à vista dura mais, e este não entra.
+                Some((_, lasts)) if *lasts < PACE => *lasts += pace,
+                _ => {
+                    if let Some(done) = waiting.replace((part, pace)) {
+                        write(done)?;
+                    }
+                }
+            }
+        }
+        write(waiting?)?;
+        drop(gif);
+        (file.len() as u64 <= LARGEST).then_some(file)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::portraits::{Shape, open};
+
+    /// De um GIF, o sticker continua se mexendo, no formato escolhido, com o mesmo tempo no total.
+    #[test]
+    fn a_moving_picture_becomes_a_moving_sticker() {
+        use image::codecs::gif::{GifEncoder, Repeat};
+        let place = std::env::temp_dir().join(format!("turma-mexe-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&place);
+        fs::create_dir_all(&place).unwrap();
+        let from = place.join("gato.gif");
+        let mut gif = GifEncoder::new(fs::File::create(&from).unwrap());
+        gif.set_repeat(Repeat::Infinite).unwrap();
+        for turn in 0..10_u32 {
+            // Uma faixa que anda, em 20 ms cada quadro.
+            let picture = RgbaImage::from_fn(200, 100, |x, _| {
+                if x / 20 == turn { Rgba([240, 30, 30, 255]) } else { Rgba([20, 20, 200, 255]) }
+            });
+            let pace = image::Delay::from_saturating_duration(Duration::from_millis(20));
+            gif.encode_frame(image::Frame::from_parts(picture, 0, 0, pace)).unwrap();
+        }
+        drop(gif);
+        let draft = open(&from).unwrap();
+        let solid = Cut { zoom: 200, ..Cut::new(Shape::Sticker) };
+        let look = Look { form: Form::Circle, outline: false };
+        let file = make_moving(&draft, solid, look).unwrap();
+        let kept = keep(&place, &file, "gif").unwrap();
+        let frames: Vec<_> = pictures::each_frame(&kept).collect();
+        assert_eq!(frames.len(), 5, "dois quadros rápidos viram um");
+        let all: Duration = frames.iter().map(|(_, pace)| *pace).sum();
+        assert_eq!(all, Duration::from_millis(200));
+        for (frame, _) in &frames {
+            assert_eq!(frame.dimensions(), (SIDE, SIDE));
+            assert_eq!((frame.get_pixel(1, 1).0[3], frame.get_pixel(160, 160).0[3]), (0, 255));
+        }
+        assert!(frames[1].0 != frames[2].0, "os quadros são diferentes");
+        assert!(is_sticker(&kept.file_name().unwrap().to_string_lossy()));
+        // Parada, ela segue o caminho de sempre.
+        let still = place.join("parado.png");
+        RgbaImage::new(50, 50).save(&still).unwrap();
+        assert!(make_moving(&open(&still).unwrap(), solid, look).is_none());
+        fs::remove_dir_all(place).unwrap();
+    }
 
     #[test]
     fn a_sticker_is_cut_kept_once_and_carried() {

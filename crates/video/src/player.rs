@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use nekoyobu_clock as clock;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BOX, D3D11_TEXTURE2D_DESC, ID3D11DeviceContext, ID3D11Texture2D,
+    D3D11_BOX, D3D11_TEXTURE2D_DESC, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::IStream;
@@ -25,7 +25,8 @@ use crate::codec::reduced;
 use crate::encoder::{fault, start_media_foundation};
 use crate::frame::{Frame, Screen};
 use crate::gpu::create_device;
-use crate::playback::{Film, Lack, Playback, Sound};
+use crate::playback::{self, Film, Lack, Manner, Playback, Sound};
+use crate::reel::{Piece, Reel};
 use crate::texture::TextureRing;
 use crate::timer::PreciseTimer;
 
@@ -48,6 +49,8 @@ const ADAPTER_LIMIT: Duration = Duration::from_secs(2);
 enum Order {
     Pause(bool),
     Seek(Duration),
+    Words(Option<i32>),
+    Voice(i32),
 }
 
 /// Vídeo aberto. Descartar o fecha.
@@ -63,14 +66,14 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Player {
-    pub fn open(film: Film, sound: Box<dyn Sound>) -> Self {
+    pub fn open(film: Film, sound: Box<dyn Sound>, manner: Manner) -> Self {
         let (orders, received) = channel();
         let screen: Arc<Screen> = Arc::default();
         let gate: Arc<Gate> = Arc::default();
         let state: Arc<Mutex<Playback>> = Arc::default();
         let (shown, door, status) = (screen.clone(), gate.clone(), state.clone());
         thread::spawn(move || {
-            let result = Showing::open(film, sound, door.clone(), shown, status.clone())
+            let result = Showing::open(&film, sound, &manner, door.clone(), shown, status.clone())
                 .and_then(|mut showing| showing.run(&received));
             if let Err(error) = result
                 && !door.closed.load(Ordering::Relaxed)
@@ -94,6 +97,17 @@ impl Player {
 
     pub fn seek(&self, to: Duration) {
         let _ = self.orders.send(Order::Seek(to));
+    }
+
+    /// Qual legenda aparece. `None` tira todas.
+    pub fn choose_words(&self, stream: Option<i32>) {
+        lock(&self.state).word = stream;
+        let _ = self.orders.send(Order::Words(stream));
+    }
+
+    pub fn choose_sound(&self, stream: i32) {
+        lock(&self.state).sound = Some(stream);
+        let _ = self.orders.send(Order::Voice(stream));
     }
 }
 
@@ -157,10 +171,23 @@ impl Track {
     }
 }
 
+/// Quem abre o arquivo.
+enum Source {
+    Windows {
+        reader: IMFSourceReader,
+        /// O leitor usa o gerente enquanto existir.
+        _manager: IMFDXGIDeviceManager,
+    },
+    Ours(Reel),
+}
+
+enum Sample {
+    Windows(IMFSample),
+    Ours(Piece),
+}
+
 struct Showing {
-    reader: IMFSourceReader,
-    /// O leitor usa o gerente enquanto existir.
-    _manager: IMFDXGIDeviceManager,
+    source: Source,
     context: ID3D11DeviceContext,
     ring: TextureRing,
     size: (u32, u32),
@@ -172,7 +199,7 @@ struct Showing {
     clock: Clock,
     track: Option<Track>,
     /// Próximo quadro, e quando ele aparece.
-    next: Option<(Duration, IMFSample)>,
+    next: Option<(Duration, Sample)>,
     has_ended: bool,
     /// Depois de pular: o que vier antes disto não aparece nem toca.
     from: Duration,
@@ -215,27 +242,121 @@ fn lack_of(kind: &IMFMediaType) -> Option<Lack> {
     }
 }
 
+/// Quando ela é uma só, a língua não ajuda ninguém a escolher, e o título pode ajudar.
+fn tracks(all: &[nekoyobu_film::Track]) -> Vec<playback::Track> {
+    let track = |it: &nekoyobu_film::Track| playback::Track {
+        stream: it.stream,
+        language: it.language.clone(),
+        title: it.title.clone(),
+    };
+    all.iter().map(track).collect()
+}
+
 impl Showing {
     fn open(
-        film: Film,
+        film: &Film,
         sound: Box<dyn Sound>,
+        manner: &Manner,
         gate: Arc<Gate>,
         screen: Arc<Screen>,
         state: Arc<Mutex<Playback>>,
     ) -> Result<Self> {
-        start_media_foundation()?;
         let started = Instant::now();
         while Screen::window_adapter().is_none() && started.elapsed() < ADAPTER_LIMIT {
             thread::sleep(Duration::from_millis(10));
         }
         let (device, context) = create_device(Screen::window_adapter())?;
-        let stream: IStream = Arriving::new(film.file, film.size, gate.clone()).into();
+        let ring = TextureRing::new(&device, &context)?;
+        let ours = || -> Result<_> {
+            let (reel, about) = Reel::open(film, gate.clone(), LARGEST)?;
+            Ok((Source::Ours(reel), Some(about)))
+        };
+        let theirs = || -> Result<_> { Ok((Self::ask_windows(film, &gate, &device)?, None)) };
+        let has_ours = nekoyobu_film::IS_HERE;
+        let (source, about) = if manner.with_words && has_ours {
+            ours().or_else(|_| theirs())?
+        } else {
+            theirs().or_else(|error| if has_ours { ours() } else { Err(error) })?
+        };
+        let mut showing = Self {
+            source,
+            context,
+            ring,
+            size: (0, 0),
+            stride: 0,
+            pixels: Vec::new(),
+            screen,
+            gate: gate.clone(),
+            state,
+            clock: Clock::default(),
+            track: None,
+            next: None,
+            has_ended: false,
+            from: Duration::ZERO,
+            is_due: true,
+        };
+        let about = if about.is_some() {
+            about
+        } else {
+            let opened = showing.choose_picture();
+            let is_silent =
+                opened.is_ok() && showing.choose_sound().is_err() && showing.has_sound();
+            lock(&showing.state).is_silent = is_silent;
+            match (opened, has_ours) {
+                (Ok(()), false) => None,
+                (Ok(()), true) if !is_silent => None,
+                // O que ele não abre, ou abre sem o som, o tocador do programa abre.
+                (opened, true) => match Reel::open(film, gate, LARGEST) {
+                    Ok((reel, about)) => {
+                        showing.source = Source::Ours(reel);
+                        let mut state = lock(&showing.state);
+                        (state.lack, state.is_silent) = (None, false);
+                        drop(state);
+                        Some(about)
+                    }
+                    Err(_) => {
+                        opened?;
+                        None
+                    }
+                },
+                (Err(error), false) => return Err(error),
+            }
+        };
+        let (has_sound, length) = if let Some(about) = about {
+            showing.size = about.size;
+            let word = nekoyobu_film::usual_words(&about.words, manner.languages);
+            if let Source::Ours(reel) = &showing.source {
+                reel.choose_words(word)?;
+            }
+            let mut state = lock(&showing.state);
+            state.is_silent = about.is_silent;
+            (state.sounds, state.words) = (tracks(&about.sounds), tracks(&about.words));
+            (state.sound, state.word) = (about.sound, word);
+            (about.sound.is_some(), about.length)
+        } else {
+            (!lock(&showing.state).is_silent && showing.has_sound(), showing.length())
+        };
+        if has_sound {
+            let seen = sound.played();
+            let track = Track { sound, spare: Vec::new(), ended: false, start: None, seen };
+            showing.track = Some(track);
+        }
+        let mut state = lock(&showing.state);
+        (state.size, state.length) = (Some(showing.size), length);
+        drop(state);
+        Ok(showing)
+    }
+
+    fn ask_windows(film: &Film, gate: &Arc<Gate>, device: &ID3D11Device) -> Result<Source> {
+        start_media_foundation()?;
+        let file = film.file.try_clone()?;
+        let stream: IStream = Arriving::new(file, film.size, gate.clone()).into();
         // SAFETY: os objetos vivem durante cada chamada e os resultados são conferidos.
-        let (manager, reader) = unsafe {
+        unsafe {
             let (mut token, mut manager) = (0, None);
             MFCreateDXGIDeviceManager(&raw mut token, &raw mut manager)?;
             let manager = manager.ok_or("o Windows não criou o gerente de dispositivo")?;
-            manager.ResetDevice(&device, token)?;
+            manager.ResetDevice(device, token)?;
             let options = attributes(3)?;
             options.SetUnknown(&MF_SOURCE_READER_D3D_MANAGER, &manager)?;
             options.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
@@ -246,50 +367,31 @@ impl Showing {
                 about
                     .SetString(&MF_BYTESTREAM_ORIGIN_NAME, &HSTRING::from(film.name.as_os_str()))?;
             }
-            (manager, MFCreateSourceReaderFromByteStream(&bytes, &options)?)
-        };
-        let ring = TextureRing::new(&device, &context)?;
-        let mut showing = Self {
-            reader,
-            _manager: manager,
-            context,
-            ring,
-            size: (0, 0),
-            stride: 0,
-            pixels: Vec::new(),
-            screen,
-            gate,
-            state,
-            clock: Clock::default(),
-            track: None,
-            next: None,
-            has_ended: false,
-            from: Duration::ZERO,
-            is_due: true,
-        };
-        showing.choose_picture()?;
-        if showing.choose_sound().is_ok() {
-            let seen = sound.played();
-            let track = Track { sound, spare: Vec::new(), ended: false, start: None, seen };
-            showing.track = Some(track);
-        } else {
-            // SAFETY: consulta ao próprio leitor.
-            let has_sound = unsafe { showing.reader.GetNativeMediaType(AUDIO, 0) }.is_ok();
-            lock(&showing.state).is_silent = has_sound;
+            let reader = MFCreateSourceReaderFromByteStream(&bytes, &options)?;
+            Ok(Source::Windows { reader, _manager: manager })
         }
-        let mut state = lock(&showing.state);
-        (state.size, state.length) = (Some(showing.size), showing.length());
-        drop(state);
-        Ok(showing)
+    }
+
+    /// O leitor do Windows. Só se pergunta por ele enquanto é dele o vídeo.
+    fn reader(&self) -> Result<IMFSourceReader> {
+        match &self.source {
+            Source::Windows { reader, .. } => Ok(reader.clone()),
+            Source::Ours(_) => Err("o vídeo não é do Windows".into()),
+        }
+    }
+
+    fn has_sound(&self) -> bool {
+        // SAFETY: consulta ao próprio leitor.
+        self.reader().is_ok_and(|it| unsafe { it.GetNativeMediaType(AUDIO, 0) }.is_ok())
     }
 
     fn choose_picture(&mut self) -> Result<()> {
+        let reader = self.reader()?;
         // SAFETY: consultas e escolha de tipos do próprio leitor.
         unsafe {
-            self.reader
-                .SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0.cast_unsigned(), false)?;
-            self.reader.SetStreamSelection(VIDEO, true)?;
-            let native = self.reader.GetNativeMediaType(VIDEO, 0)?;
+            reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0.cast_unsigned(), false)?;
+            reader.SetStreamSelection(VIDEO, true)?;
+            let native = reader.GetNativeMediaType(VIDEO, 0)?;
             let lack = lack_of(&native);
             // Dele o Windows só avisa ao abrir o primeiro quadro.
             if lack == Some(Lack::TenBits) {
@@ -305,7 +407,7 @@ impl Showing {
             rgb.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             rgb.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_ARGB32)?;
             rgb.SetUINT64(&MF_MT_FRAME_SIZE, u64::from(width) << 32 | u64::from(height))?;
-            let chosen = self.reader.SetCurrentMediaType(VIDEO, None, &rgb);
+            let chosen = reader.SetCurrentMediaType(VIDEO, None, &rgb);
             let chosen = chosen.and_then(|()| lack.map_or(Ok(()), |_| fault("hevc")));
             if chosen.is_err() {
                 lock(&self.state).lack = lack;
@@ -319,7 +421,8 @@ impl Showing {
     /// O Windows entende o ritmo de alguns arquivos pela metade, e o conversor dele jogaria fora um
     /// quadro a cada dois para segui-lo.
     fn keep_every_picture(&self) {
-        let Ok(reader) = self.reader.cast::<IMFSourceReaderEx>() else { return };
+        let Ok(reader) = self.reader() else { return };
+        let Ok(reader) = reader.cast::<IMFSourceReaderEx>() else { return };
         for index in 0.. {
             let mut step = None;
             // SAFETY: o destino vive durante a chamada.
@@ -335,9 +438,10 @@ impl Showing {
     }
 
     fn measure(&mut self) -> Result<()> {
+        let reader = self.reader()?;
         // SAFETY: só consulta o formato atual.
         unsafe {
-            let kind = self.reader.GetCurrentMediaType(VIDEO)?;
+            let kind = reader.GetCurrentMediaType(VIDEO)?;
             self.size = pair(kind.GetUINT64(&MF_MT_FRAME_SIZE)?);
             let stride = kind.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(u32::cast_signed);
             self.stride = stride.unwrap_or_else(|_| self.size.0.cast_signed() * 4);
@@ -347,9 +451,10 @@ impl Showing {
 
     /// Dois canais em 48 kHz, seja como for o do arquivo.
     fn choose_sound(&self) -> Result<()> {
+        let reader = self.reader()?;
         // SAFETY: escolha de tipos do próprio leitor.
         unsafe {
-            self.reader.SetStreamSelection(AUDIO, true)?;
+            reader.SetStreamSelection(AUDIO, true)?;
             let kind = MFCreateMediaType()?;
             kind.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
             kind.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_Float)?;
@@ -358,31 +463,49 @@ impl Showing {
             kind.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 32)?;
             kind.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 8)?;
             kind.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, RATE as u32 * 8)?;
-            let chosen = self.reader.SetCurrentMediaType(AUDIO, None, &kind);
+            let chosen = reader.SetCurrentMediaType(AUDIO, None, &kind);
             if chosen.is_err() {
-                self.reader.SetStreamSelection(AUDIO, false)?;
+                reader.SetStreamSelection(AUDIO, false)?;
             }
             Ok(chosen?)
         }
     }
 
     fn length(&self) -> Duration {
+        let Ok(reader) = self.reader() else { return Duration::ZERO };
         let source = MF_SOURCE_READER_MEDIASOURCE.0.cast_unsigned();
         // SAFETY: consulta ao próprio leitor.
-        let length = unsafe { self.reader.GetPresentationAttribute(source, &MF_PD_DURATION) };
+        let length = unsafe { reader.GetPresentationAttribute(source, &MF_PD_DURATION) };
         let length = length.ok().and_then(|length| u64::try_from(&length).ok());
         Duration::from_nanos(length.unwrap_or(0) * 100)
     }
 
     /// Próxima amostra. `None` quando acabou.
-    fn read(&mut self, stream: u32) -> Result<Option<(Duration, IMFSample)>> {
+    fn read(&mut self, stream: u32) -> Result<Option<(Duration, Sample)>> {
         let started = Instant::now();
+        let found = match &mut self.source {
+            Source::Ours(reel) => {
+                let found = reel.next(stream == VIDEO)?;
+                found.map(|(time, piece)| (time, Sample::Ours(piece)))
+            }
+            Source::Windows { .. } => self.read_windows(stream)?,
+        };
+        let stalled = started.elapsed();
+        if stalled > STALL && self.clock.since.is_some() {
+            // Esperou o arquivo: o vídeo continua de onde parou.
+            self.clock.at = self.clock.at.saturating_sub(stalled);
+        }
+        Ok(found)
+    }
+
+    fn read_windows(&mut self, stream: u32) -> Result<Option<(Duration, Sample)>> {
+        let reader = self.reader()?;
         loop {
             let (mut flags, mut time, mut sample) = (0, 0, None);
             // SAFETY: as variáveis vivem durante a chamada.
             unsafe {
                 let (flags, time) = (Some(&raw mut flags), Some(&raw mut time));
-                self.reader.ReadSample(stream, 0, None, flags, time, Some(&raw mut sample))?;
+                reader.ReadSample(stream, 0, None, flags, time, Some(&raw mut sample))?;
             }
             let has = |flag: MF_SOURCE_READER_FLAG| flags & flag.0.cast_unsigned() != 0;
             if has(MF_SOURCE_READERF_ERROR) {
@@ -391,13 +514,8 @@ impl Showing {
             if stream == VIDEO && has(MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
                 self.measure()?;
             }
-            let stalled = started.elapsed();
-            if stalled > STALL && self.clock.since.is_some() {
-                // Esperou o arquivo: o vídeo continua de onde parou.
-                self.clock.at = self.clock.at.saturating_sub(stalled);
-            }
             if let Some(sample) = sample {
-                return Ok(Some((units(time), sample)));
+                return Ok(Some((units(time), Sample::Windows(sample))));
             }
             if has(MF_SOURCE_READERF_ENDOFSTREAM) {
                 return Ok(None);
@@ -477,6 +595,21 @@ impl Showing {
                 }
             }
             Order::Seek(to) => self.go_to(to)?,
+            Order::Words(stream) => {
+                if let Source::Ours(reel) = &self.source {
+                    reel.choose_words(stream)?;
+                }
+                // Parado, o quadro à vista é feito de novo.
+                if lock(&self.state).paused {
+                    self.go_to(self.clock.now())?;
+                }
+            }
+            Order::Voice(stream) => {
+                if let Source::Ours(reel) = &self.source {
+                    reel.choose_sound(stream)?;
+                    self.go_to(self.clock.now())?;
+                }
+            }
         }
         Ok(())
     }
@@ -484,9 +617,16 @@ impl Showing {
     fn go_to(&mut self, to: Duration) -> Result<()> {
         let length = lock(&self.state).length;
         let to = if length > Duration::ZERO { to.min(length) } else { to };
-        let time = i64::try_from(to.as_nanos() / 100)?;
-        // SAFETY: o valor vive durante a chamada.
-        unsafe { self.reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(time))? };
+        match &mut self.source {
+            Source::Ours(reel) => reel.go(to)?,
+            Source::Windows { reader, .. } => {
+                let time = i64::try_from(to.as_nanos() / 100)?;
+                // SAFETY: o valor vive durante a chamada.
+                unsafe {
+                    reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(time))?;
+                }
+            }
+        }
         if let Some(track) = &mut self.track {
             track.clear();
         }
@@ -512,7 +652,11 @@ impl Showing {
                 }
                 return Ok(());
             };
-            let samples = samples_of(&sample)?;
+            let samples = match sample {
+                Sample::Windows(sample) => samples_of(&sample)?,
+                Sample::Ours(Piece::Samples(samples)) => samples,
+                Sample::Ours(Piece::Pixels(_)) => Vec::new(),
+            };
             let Some(track) = &mut self.track else { return Ok(()) };
             // Antes do ponto escolhido, só passa o que sobra depois dele.
             let early = self.from.saturating_sub(time);
@@ -541,7 +685,7 @@ impl Showing {
         let Some((_, sample)) = self.next.take() else { return Ok(Duration::ZERO) };
         let is_late = !self.is_due && time + LATE < now;
         if !is_late {
-            self.paint(&sample)?;
+            self.paint(sample)?;
         }
         if std::mem::take(&mut self.is_due) && self.clock.since.is_none() {
             self.clock.at = time.max(self.from);
@@ -549,7 +693,15 @@ impl Showing {
         Ok(Duration::ZERO)
     }
 
-    fn paint(&mut self, sample: &IMFSample) -> Result<()> {
+    fn paint(&mut self, sample: Sample) -> Result<()> {
+        let sample = match sample {
+            Sample::Windows(sample) => sample,
+            Sample::Ours(Piece::Pixels(pixels)) => {
+                self.pixels = pixels;
+                return self.publish(None);
+            }
+            Sample::Ours(Piece::Samples(_)) => return Ok(()),
+        };
         let size = self.size;
         // SAFETY: consultas à amostra. `GetResource` devolve uma referência nova, tomada por
         // `from_raw`. A área cabe nas duas texturas: a de origem é conferida.
@@ -571,8 +723,14 @@ impl Showing {
             }
         };
         if texture.is_none() {
-            copy_pixels(sample, size, self.stride, &mut self.pixels)?;
+            copy_pixels(&sample, size, self.stride, &mut self.pixels)?;
         }
+        self.publish(texture)
+    }
+
+    /// Mostra esta textura, ou, sem ela, os pontos já copiados.
+    fn publish(&mut self, texture: Option<(ID3D11Texture2D, u32)>) -> Result<()> {
+        let size = self.size;
         let (context, pixels) = (&self.context, &self.pixels);
         let written = self.ring.write(size, |target| {
             match &texture {
@@ -705,7 +863,8 @@ mod tests {
         Screen::set_window_adapter(crate::gpu::card_of(&device).unwrap());
         for name in ["clipe-h264.mp4", "clipe-av1.mp4"] {
             let ear = Arc::new(Ear::default());
-            let player = Player::open(film(&sample(name)), Box::new(Heard(ear.clone())));
+            let player =
+                Player::open(film(&sample(name)), Box::new(Heard(ear.clone())), Manner::default());
             wait(&player, "abrir", |now| now.size.is_some());
             wait(&player, "andar", |now| now.position > Duration::from_millis(600));
             player.seek(Duration::from_secs(20));
@@ -735,7 +894,7 @@ mod tests {
             }
             let Ok(film) = Film::open(&path, size) else { continue };
             let ear = Arc::new(Ear::default());
-            let player = Player::open(film, Box::new(Heard(ear.clone())));
+            let player = Player::open(film, Box::new(Heard(ear.clone())), Manner::default());
             let start = Instant::now();
             while start.elapsed() < Duration::from_secs(4) && player.state().trouble.is_none() {
                 std::thread::sleep(Duration::from_millis(20));
@@ -770,7 +929,7 @@ mod tests {
                 }
                 all.spawn(move || {
                     let ear = Arc::new(Ear::default());
-                    let player = Player::open(film(&sample(name)), Box::new(Heard(ear.clone())));
+                    let player = Player::open(film(&sample(name)), Box::new(Heard(ear.clone())), Manner::default());
                     let opened = wait(&player, "abrir", |now| now.size.is_some());
                     wait(&player, "andar", |now| now.position > Duration::from_millis(100));
                     let (from, at) = (player.state().position, Instant::now());
@@ -821,7 +980,7 @@ mod tests {
             }
             ended.store(true, Ordering::Relaxed);
         });
-        let player = Player::open(arriving, Box::new(Heard(Arc::default())));
+        let player = Player::open(arriving, Box::new(Heard(Arc::default())), Manner::default());
         let first = wait(&player, "começar", |now| now.position > Duration::from_millis(500));
         assert!(!done.load(Ordering::Relaxed), "só começou depois de chegar: {first:?}");
         wait(&player, "acabar", |now| now.ended);
@@ -836,10 +995,18 @@ mod tests {
     fn closing_never_hangs_and_junk_is_refused() {
         let path = sample("h264.mp4").0.with_file_name("lixo.mp4");
         std::fs::write(&path, vec![7; 100_000]).unwrap();
-        let junk = Player::open(film(&(path.clone(), 100_000)), Box::new(Heard(Arc::default())));
+        let junk = Player::open(
+            film(&(path.clone(), 100_000)),
+            Box::new(Heard(Arc::default())),
+            Manner::default(),
+        );
         wait(&junk, "problema", |now| now.trouble.is_some());
         // Falta quase tudo, e ninguém mais manda.
-        let half = Player::open(film(&(path, 1 << 30)), Box::new(Heard(Arc::default())));
+        let half = Player::open(
+            film(&(path, 1 << 30)),
+            Box::new(Heard(Arc::default())),
+            Manner::default(),
+        );
         let state = half.state.clone();
         thread::sleep(Duration::from_millis(300));
         drop(half);

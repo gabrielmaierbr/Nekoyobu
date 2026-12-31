@@ -54,6 +54,30 @@ pub struct Playback {
     pub lack: Option<Lack>,
     /// Há som no arquivo, em um formato que não se abre aqui: só a imagem toca.
     pub is_silent: bool,
+    /// As faixas do arquivo, quando se pode escolher, e as que valem.
+    pub sounds: Vec<Track>,
+    pub sound: Option<i32>,
+    pub words: Vec<Track>,
+    pub word: Option<i32>,
+}
+
+/// Uma faixa de som ou de legenda.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Track {
+    pub stream: i32,
+    /// Como o arquivo diz: `por`, `jpn`.
+    pub language: String,
+    pub title: String,
+}
+
+/// Como abrir um vídeo.
+#[derive(Debug, Clone, Default)]
+pub struct Manner {
+    /// Primeiro com o tocador do programa, que escreve as legendas. Sem isto, ele só entra quando o
+    /// Windows não abre o vídeo.
+    pub with_words: bool,
+    /// A língua das legendas, nos nomes que os arquivos usam.
+    pub languages: &'static [&'static str],
 }
 
 /// O que há no arquivo que este Windows não abre.

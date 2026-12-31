@@ -24,6 +24,12 @@ pub const BAR: f32 = 56.0;
 const CONTROL: f32 = 46.0;
 /// Largura dos três, que cada tela deixa livre no canto.
 pub const CONTROLS: f32 = if IS_OURS { CONTROL * 3.0 } else { 0.0 };
+/// Onde começa o que fica por cima da tela, com esta margem. A barra do topo é de minimizar, maximizar
+/// e fechar: um quadro em cima dela misturava os botões dele com os da janela.
+pub const fn below(margin: f32) -> f32 {
+    if IS_OURS { BAR } else { margin }
+}
+
 /// Borda que redimensiona a janela.
 const GRIP: f32 = 5.0;
 

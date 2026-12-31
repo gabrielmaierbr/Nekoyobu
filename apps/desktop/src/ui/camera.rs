@@ -18,6 +18,8 @@ use super::{dialog, fonts, screen};
 use crate::app::Message;
 
 const PREVIEW: f32 = 256.0;
+/// O título, os botões e as linhas do quadro.
+const AROUND: f32 = 124.0;
 /// A imagem em 16 por 9, e as opções ao lado.
 const WIDTH: f32 = 816.0;
 const OPTIONS: f32 = 285.0;
@@ -191,8 +193,17 @@ pub struct CameraView<'a> {
 impl<'a> CameraView<'a> {
     /// Por cima da chamada, que continua atrás.
     pub fn view(self) -> Element<'a, Message> {
+        iced::widget::responsive(move |space| self.clone().within(space)).into()
+    }
+
+    fn within(self, space: iced::Size) -> Element<'a, Message> {
         let t = &self.t.camera;
         let send = Message::Camera;
+        // Em uma janela baixa, a prévia e os espaços encolhem, e os botões continuam à vista.
+        let left = dialog::room(space).height - AROUND;
+        let is_low = left < PREVIEW + 32.0;
+        let (edge, gap) = if is_low { (6.0, 8.0) } else { (16.0, 16.0) };
+        let tall = PREVIEW.min(left - 2.0 * edge).max(120.0);
         let is_ready = self.trouble.is_none()
             && self.preview.as_ref().is_some_and(|preview| preview.latest().is_some());
         let cancel = send(CameraMessage::Cancel);
@@ -216,10 +227,10 @@ impl<'a> CameraView<'a> {
         let options = column![]
             .push(has_any.then(|| device(self.t, self.page, self.video)))
             .extend(measures(self.t, self.video, &self.modes))
-            .spacing(16)
+            .spacing(gap)
             .width(OPTIONS);
-        let middle = row![container(shown).width(Fill).height(PREVIEW), options];
-        let middle = container(middle.spacing(24).align_y(Center)).padding([16, 24]);
+        let middle = row![container(shown).width(Fill).height(tall), options];
+        let middle = container(middle.spacing(24).align_y(Center)).padding([edge, 24.0]);
         let card = dialog::framed(
             (Icon::Camera, t.title),
             cancel.clone(),

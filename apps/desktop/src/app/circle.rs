@@ -1171,6 +1171,9 @@ impl App {
                     Item::Check(label, on, message) => {
                         Item::Check(label, on, to_other(other, message))
                     }
+                    Item::Choice(label, on, message) => {
+                        Item::Choice(label, on, to_other(other, message))
+                    }
                     Item::Named(label, message) => Item::Named(label, to_other(other, message)),
                     Item::Profile(key) => Item::Profile(key),
                     Item::More(label, target) => Item::More(label, target),

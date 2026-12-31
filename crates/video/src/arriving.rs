@@ -40,6 +40,24 @@ impl Arriving {
         Self { file, size, at: Mutex::new(0), gate }
     }
 
+    /// Lê a partir de `at`, esperando chegar. `None` quando quem assiste desistiu, ou o arquivo falhou.
+    pub fn read_at(&self, at: u64, target: &mut [u8]) -> Option<usize> {
+        let wanted = usize::try_from(self.size.saturating_sub(at)).unwrap_or(usize::MAX);
+        let wanted = wanted.min(target.len());
+        if !self.wait(at + wanted as u64) {
+            return None;
+        }
+        let mut done = 0;
+        while done < wanted {
+            match self.file.seek_read(&mut target[done..wanted], at + done as u64) {
+                Ok(0) => break,
+                Ok(count) => done += count,
+                Err(_) => return None,
+            }
+        }
+        Some(done)
+    }
+
     /// Espera até `end` chegar.
     fn wait(&self, end: u64) -> bool {
         let has = || self.file.metadata().is_ok_and(|now| now.len() >= end);

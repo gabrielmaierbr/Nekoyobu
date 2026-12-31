@@ -688,6 +688,7 @@ impl Visitor {
             conflicts: self.conflicts,
             born: Instant::now(),
             reel: None,
+            has_ended_reel: false,
             pens: Pens::default(),
             ink: None,
         })
@@ -802,6 +803,7 @@ impl Visitor {
             conflicts: 0,
             born: Instant::now(),
             reel: None,
+            has_ended_reel: false,
             pens: Pens::default(),
             ink: None,
         }

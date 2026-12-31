@@ -1817,6 +1817,7 @@ fn only_my_rooms_can_be_renamed() {
                 | Item::Profile(_)
                 | Item::Named(..)
                 | Item::Check(..)
+                | Item::Choice(..)
                 | Item::More(..) => None,
             });
             all.collect::<Vec<_>>()
@@ -2919,7 +2920,13 @@ fn photos_of_films_that_do_not_play() {
         let path = folder.join(format!("{name}.mkv"));
         let size = std::fs::metadata(&path).unwrap().len();
         let film = nekoyobu_video::Film::open(&path, size).unwrap();
-        let showing = crate::film::Showing::start(FileId { owner: None, number: 1 }, film, None, 0);
+        let showing = crate::film::Showing::start(
+            FileId { owner: None, number: 1 },
+            film,
+            None,
+            0,
+            nekoyobu_video::Manner::default(),
+        );
         let title = "Um episódio de anime qualquer - S03E10 [PT-BR Subs].mkv".to_owned();
         let reel = Reel { by: PeerId(0), title, size, file: 1, at: 0, paused: false, turn: 1 };
         let together = Together { reel, since: std::time::Instant::now(), is_mine: true };
@@ -2943,6 +2950,166 @@ fn photos_of_films_that_do_not_play() {
             shot.save(format!("{to}/filme-{part}-{width}.png")).unwrap();
         }
     }
+}
+
+/// Em nenhum tamanho de janela um quadro entra na barra do topo, onde ficam minimizar, maximizar e
+/// fechar, nem sai por baixo.
+#[test]
+fn nothing_covers_the_window_buttons() {
+    use iced::advanced::{Layout, layout::Limits, widget::Tree};
+    let t = Language::PortugueseBrazil.texts();
+    let first = super::frame::below(16.0);
+    let mut renderer =
+        iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(fonts::REGULAR, 16.0.into()));
+    drop(simulate(iced::widget::space().into(), USUAL));
+    // O quadro é a primeira peça que não ocupa a janela inteira.
+    fn card(layout: Layout<'_>, window: Size) -> Option<iced::Rectangle> {
+        let all = layout.bounds();
+        if all.width < window.width - 1.0 && all.height < window.height - 1.0 {
+            return Some(all);
+        }
+        layout.children().find_map(|it| card(it, window))
+    }
+    for window in
+        [SMALLEST, Size::new(1000.0, 600.0), Size::new(1428.0, 753.0), Size::new(1920.0, 1080.0)]
+    {
+        let tall = || iced::widget::space().width(600).height(5000);
+        let tight = || iced::widget::space().width(620).height(400);
+        let low = || iced::widget::space().width(400).height(120);
+        let views: [Element<'_, Message>; 5] = [
+            super::dialog::over(None, tall(), Some(Message::Never)),
+            super::dialog::over(None, low(), Some(Message::Never)),
+            super::safety::terms(t, None),
+            super::peek::float(tall(), super::peek::Spot::At(Some(iced::Point::new(900.0, 5.0)))),
+            super::dialog::over(None, tight(), Some(Message::Never)),
+        ];
+        for (index, mut view) in views.into_iter().enumerate() {
+            let mut tree = Tree::new(&view);
+            let node =
+                view.as_widget_mut().layout(&mut tree, &renderer, &Limits::new(Size::ZERO, window));
+            let is =
+                card(Layout::new(&node), window).unwrap_or_else(|| panic!("{index} em {window:?}"));
+            let controls = window.width - super::frame::CONTROLS;
+            let is_beside = is.y >= 15.0 && is.x + is.width <= controls;
+            let ends = is.y + is.height <= window.height - 7.0;
+            assert!((is.y >= first || is_beside) && ends, "{index} em {window:?}: {is:?}");
+            // Nada do que cabe justo se perde.
+            assert!(index != 4 || (is.height - 400.0).abs() < 1.0, "{is:?}");
+            // O que é baixo continua no meio da janela.
+            if index == 1 {
+                assert!((is.center_y() - window.height / 2.0).abs() < 1.0);
+            }
+        }
+    }
+    let _ = &mut renderer;
+}
+
+/// Em um vídeo estreito, a barra do volume sobe do alto-falante, e fica enquanto o mouse estiver nela.
+#[test]
+fn the_volume_rises_from_the_speaker() {
+    use iced::{Event, mouse};
+    #[derive(Debug, Clone, PartialEq)]
+    enum Did {
+        Pressed,
+        Seek,
+        Volume(f32),
+    }
+    let size = Size::new(250.0, 340.0);
+    let bar = super::cover::Bar {
+        part: 0.4,
+        label: "0:14 / 0:19".into(),
+        on_seek: Box::new(|_| Did::Seek),
+        volume: 0.5,
+        on_volume: Box::new(Did::Volume),
+    };
+    let film = iced::widget::space().width(250).height(340);
+    let cover = super::cover::cover(film, Did::Pressed).bar(Some(bar));
+    let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, cover);
+    let speaker = iced::Point::new(232.0, 325.0);
+    let mut go = |to: iced::Point, press: Option<bool>| {
+        ui.point_at(to);
+        let _ = ui.simulate([Event::Mouse(mouse::Event::CursorMoved { position: to })]);
+        let button = mouse::Button::Left;
+        let _ = ui.simulate(press.map(|on| {
+            Event::Mouse(if on {
+                mouse::Event::ButtonPressed(button)
+            } else {
+                mouse::Event::ButtonReleased(button)
+            })
+        }));
+    };
+    let high = iced::Point::new(232.0, 222.0);
+    // Sem passar pelo alto-falante, ali em cima ainda é o vídeo.
+    go(high, Some(true));
+    go(high, Some(false));
+    go(speaker, None);
+    go(high, Some(true));
+    // Arrastar para baixo, mesmo saindo dela, abaixa até calar.
+    go(iced::Point::new(120.0, 339.0), None);
+    go(iced::Point::new(120.0, 339.0), Some(false));
+    // Longe, ela já fechou.
+    go(high, Some(true));
+    go(speaker, None);
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    if std::env::var_os("FOTOS").is_some() {
+        let shot = ui.snapshot(&theme::new(Tone::Dark)).unwrap();
+        let to = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/telas/volume-sobe");
+        let _ = std::fs::remove_file(format!("{to}-wgpu.png"));
+        shot.matches_image(to).unwrap();
+    }
+    let mut did: Vec<_> = ui.into_messages().collect();
+    did.dedup();
+    assert_eq!(did, [Did::Pressed, Did::Volume(1.0), Did::Volume(0.0), Did::Pressed]);
+}
+
+/// O menu das legendas e do áudio de Assistir junto diz o nome de cada faixa, e marca a que vale.
+#[test]
+fn a_film_offers_its_words_and_voices() {
+    use nekoyobu_video::Track;
+    let t = Language::PortugueseBrazil.texts();
+    let track = |stream, language: &str, title: &str| Track {
+        stream,
+        language: language.into(),
+        title: title.into(),
+    };
+    let words = [
+        track(3, "eng", ""),
+        track(4, "por", "Português (Brasil)"),
+        track(5, "por", "Placas"),
+        track(6, "und", ""),
+    ];
+    let sounds = [track(1, "jpn", ""), track(2, "por", "Dublado")];
+    let state = nekoyobu_video::Playback {
+        words: words.to_vec(),
+        word: Some(4),
+        sounds: sounds.to_vec(),
+        sound: Some(1),
+        ..Default::default()
+    };
+    let names = |target| {
+        let (title, items) = super::cinema::choices(t, "Episódio", &state, target).unwrap();
+        let names = items.into_iter().map(|item| match item {
+            Item::Check(name, on, _) => (name.to_owned(), on),
+            Item::Choice(name, on, _) => (name, on),
+            Item::More(name, _) => (name.to_owned(), false),
+            _ => unreachable!(),
+        });
+        (title, names.collect::<Vec<_>>())
+    };
+    let is = |(name, on): (&str, bool)| (name.to_owned(), on);
+    let (title, all) = names(super::menu::Target::FilmWords);
+    assert_eq!(title, "Legendas");
+    let wanted = [
+        ("Nenhuma", false),
+        ("Inglês", false),
+        ("Português (Brasil)", true),
+        ("Português, Placas", false),
+        ("Faixa 4", false),
+    ];
+    assert_eq!(all, wanted.map(is));
+    let (_, all) = names(super::menu::Target::FilmVoice);
+    assert_eq!(all, [("Japonês", true), ("Português, Dublado", false)].map(is));
+    assert_eq!(names(super::menu::Target::Film).1.len(), 2);
 }
 
 /// Sem a placa de vídeo, só o que mudou é pintado de novo. Quadro a quadro, com o mouse passeando, a janela tem de
@@ -7750,6 +7917,9 @@ fn photos() {
     let page = share_page(Kinds::Windows, Some(SourceId::Window(3)));
     photo("tela-janelas", true, Size::new(1264.0, 1000.0), share(pt, &page).view());
     photo("tela-janelas-min-es", false, SMALLEST, share(es, &page).view());
+    let small = Size::new(1428.0, 753.0);
+    let whole = iced::widget::stack![share(pt, &page).view(), super::frame::around(false)];
+    photo("tela-janelas-baixa", true, small, whole.into());
     let mut page = share_page(Kinds::Region, Some(SourceId::Monitor(1)));
     page.update(ShareMessage::Region(Region { x: 0.2, y: 0.3, width: 0.5, height: 0.4 }));
     page.update(ShareMessage::Sound(SoundChoice::Programs));

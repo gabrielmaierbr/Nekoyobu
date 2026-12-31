@@ -44,6 +44,11 @@ fn main() -> iced::Result {
         nekoyobu_audio::outside::serve();
         return Ok(());
     }
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some(nekoyobu_video::FILM_WORD) {
+        nekoyobu_video::serve_film();
+        return Ok(());
+    }
     if std::env::args().nth(1).as_deref() == Some(crash::WORD) {
         let words: Vec<_> = std::env::args().skip(2).collect();
         graphics::draw_by_processor();

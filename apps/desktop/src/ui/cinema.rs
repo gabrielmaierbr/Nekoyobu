@@ -4,12 +4,13 @@ use iced::widget::{column, container, responsive, row, text};
 use iced::{Center, Element, Fill};
 use nekoyobu_i18n::Texts;
 use nekoyobu_network::Together;
-use nekoyobu_video::PLAYS_FILMS;
+use nekoyobu_video::{PLAYS_FILMS, Playback, Track};
 
 use super::cover::{Bar, cover};
 use super::files::{get_hevc, why_not};
 use super::fonts;
 use super::icons::{self, Icon};
+use super::menu::{Item, Menu, Target};
 use super::screen::View;
 use super::stage::StageMessage;
 use super::theme::{self, Kind};
@@ -71,12 +72,16 @@ impl<'a> CinemaView<'a> {
             container(picture).center(Fill).into()
         });
         let content = container(content).width(Fill).height(Fill).style(theme::film);
-        cover(content, send(CinemaMessage::Toggle))
-            .corner(Icon::Expand, full)
-            .middle(icon, is_paused && note.is_none())
-            .note(note)
-            .bar(bar)
-            .into()
+        let has_choices = open.is_some_and(|it| !it.words.is_empty() || it.sounds.len() > 1);
+        let film = cover(content, send(CinemaMessage::Toggle)).corner(Icon::Expand, full);
+        let open = Message::Menu(Some(Menu { target: Target::Film, at: None }));
+        let film = if has_choices { film.corner(Icon::Words, open) } else { film };
+        film.middle(icon, is_paused && note.is_none()).note(note).bar(bar).into()
+    }
+
+    /// As legendas e o áudio, só para mim.
+    pub fn choices(self, target: Target) -> Option<(String, Vec<Item<'a>>)> {
+        choices(self.t, &self.together.reel.title, &self.showing?.state(), target)
     }
 
     /// O que está passando, e como entrar ou sair.
@@ -128,4 +133,61 @@ impl<'a> CinemaView<'a> {
         let line = container(line.spacing(12).align_y(Center)).padding([8, 14]);
         line.width(Fill).style(theme::block).into()
     }
+}
+
+/// As faixas deste vídeo. Com uma lista só, ela abre direto.
+pub fn choices<'a>(
+    t: &'a Texts,
+    title: &str,
+    state: &Playback,
+    target: Target,
+) -> Option<(String, Vec<Item<'a>>)> {
+    let s = &t.share;
+    let name = |at: usize, track: &Track| {
+        let tongue = match track.language.to_lowercase().as_str() {
+            "por" | "pob" | "pt" | "pt-br" => s.tongue_por,
+            "eng" | "en" => s.tongue_eng,
+            "spa" | "es" | "spl" | "es-419" => s.tongue_spa,
+            "jpn" | "ja" => s.tongue_jpn,
+            _ => "",
+        };
+        match (tongue, track.title.trim()) {
+            ("", "") => (s.track)(&(at + 1).to_string()),
+            (one, "") | ("", one) => one.to_owned(),
+            (tongue, title) if title.starts_with(tongue) => title.to_owned(),
+            (tongue, title) => format!("{tongue}, {title}"),
+        }
+    };
+    Some(match target {
+        Target::Film if state.words.is_empty() => {
+            return choices(t, title, state, Target::FilmVoice);
+        }
+        Target::Film if state.sounds.len() < 2 => {
+            return choices(t, title, state, Target::FilmWords);
+        }
+        Target::Film => (
+            shorten(title, 28),
+            vec![
+                Item::More(s.words, Target::FilmWords),
+                Item::More(s.film_voice, Target::FilmVoice),
+            ],
+        ),
+        Target::FilmWords => {
+            let none =
+                Item::Check(s.no_words, state.word.is_none(), send(CinemaMessage::Words(None)));
+            let all = state.words.iter().enumerate().map(|(at, it)| {
+                let choose = send(CinemaMessage::Words(Some(it.stream)));
+                Item::Choice(name(at, it), state.word == Some(it.stream), choose)
+            });
+            (s.words.to_owned(), std::iter::once(none).chain(all).collect())
+        }
+        Target::FilmVoice => {
+            let all = state.sounds.iter().enumerate().map(|(at, it)| {
+                let choose = send(CinemaMessage::Voice(it.stream));
+                Item::Choice(name(at, it), state.sound == Some(it.stream), choose)
+            });
+            (s.film_voice.to_owned(), all.collect())
+        }
+        _ => return None,
+    })
 }

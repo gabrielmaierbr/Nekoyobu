@@ -1626,7 +1626,9 @@ impl<'a> HubView<'a> {
             Some(_) => when(said.post.at),
             None => chat::stamp(said.post.at / 1000),
         };
-        let head = (!is_mine && !turn.follows).then(|| {
+        // Uma imagem ou um arquivo sem texto não tem balão que diga de quem é, nem quando foi.
+        let is_bare = line.is_some_and(|it| it.text.is_empty() && !it.files.is_empty());
+        let head = (!is_mine && !turn.follows || is_bare).then(|| {
             let who = text(shorten(name, 24)).size(13).font(fonts::BOLD);
             // Na cor do primeiro cargo. A que a própria pessoa escolheu vale mais.
             let color = known.and_then(|member| grades_of(live, member).next());
@@ -1724,9 +1726,9 @@ impl<'a> HubView<'a> {
             _ if copied.is_some() => speech(body, space(), is_mine),
             _ => speech(body, self.acts(live, said.id), is_mine),
         };
-        let content = column![].push(head).push(body).spacing(5);
+        let content = column![].push(head).push(body).spacing(5).align_x(side);
         let line = if is_mine {
-            container(content)
+            container(content.width(Fill))
         } else {
             let face: Element<'a, Message> = if turn.follows {
                 space().width(FACE).into()
