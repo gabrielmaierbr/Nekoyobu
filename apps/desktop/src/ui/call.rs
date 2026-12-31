@@ -805,7 +805,9 @@ impl<'a> CallView<'a> {
             let button = tool(Icon::Sidebar, Kind::Quiet);
             hint(button.on_press(Message::HideChannels(!is_hidden)), label, hint::Side::Below)
         });
-        let films = (nekoyobu_video::PLAYS_FILMS && self.cinema.is_none()).then(|| {
+        // Só em uma sala: em um servidor, não.
+        let has_films = nekoyobu_video::PLAYS_FILMS && self.server.is_none();
+        let films = (has_films && self.cinema.is_none()).then(|| {
             let films = tool(Icon::Film, Kind::Quiet);
             let films = films.on_press(Message::Cinema(crate::app::CinemaMessage::Choose));
             hint(films, self.t.share.together, hint::Side::Below)

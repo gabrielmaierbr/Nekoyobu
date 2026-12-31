@@ -1,0 +1,55 @@
+# As peças que abrem vídeos (FFmpeg, libass, dav1d), compiladas do código publicado por cada projeto.
+# O programa as leva dentro dele. Só muda com o que há em tools/film.
+name: Filme
+
+on:
+  push:
+    branches: [linux]
+    paths: ['tools/film/**', '.github/workflows/film.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: film-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: libass e dav1d
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git clone -q https://github.com/microsoft/vcpkg "$env:RUNNER_TEMP\vcpkg"
+          git -C "$env:RUNNER_TEMP\vcpkg" checkout -q 9eec002df1cd109f8f104cd966a763daf9751489
+          & "$env:RUNNER_TEMP\vcpkg\bootstrap-vcpkg.bat" -disableMetrics; if ($LASTEXITCODE) { exit 1 }
+          & "$env:RUNNER_TEMP\vcpkg\vcpkg.exe" install --triplet x64-windows-static-release "--overlay-triplets=$PWD\tools\film\triplets" "--x-manifest-root=$PWD\tools\film" "--x-install-root=$env:RUNNER_TEMP\parts" --clean-after-build
+          if ($LASTEXITCODE) { Get-ChildItem "$env:RUNNER_TEMP\vcpkg\buildtrees" -Recurse -Filter *err.log | ForEach-Object { $_.FullName; Get-Content $_ -Tail 20 }; exit 1 }
+          Get-ChildItem "$env:RUNNER_TEMP\parts\x64-windows-static-release\lib"
+      - name: FFmpeg
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed make nasm diffutils pkgconf 2>&1 | Select-Object -Last 3
+          $env:MSYS2_PATH_TYPE = 'inherit'; $env:CHERE_INVOKING = '1'; $env:MSYSTEM = 'MSYS'
+          $parts = "$env:RUNNER_TEMP\parts\x64-windows-static-release"
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && C:\msys64\usr\bin\bash.exe -lc `"tools/film/ffmpeg.sh '$($parts.Replace('\','/'))' '$($env:RUNNER_TEMP.Replace('\','/'))/film'`""
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Junta
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $parts = "$env:RUNNER_TEMP\parts\x64-windows-static-release"; $film = "$env:RUNNER_TEMP\film"
+          Copy-Item "$parts\include\*" "$film\include" -Recurse -Force
+          Copy-Item "$parts\lib\*.lib" "$film\lib"
+          Get-ChildItem "$parts\share" -Directory | Where-Object { Test-Path "$($_.FullName)\copyright" } | ForEach-Object { Copy-Item "$($_.FullName)\copyright" "$film\licenses\$($_.Name).txt" }
+          Remove-Item "$film\lib\pkgconfig", "$film\share" -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem $film -Recurse -File | Where-Object Extension -ne '.h' | Select-Object FullName, Length | Format-Table -AutoSize
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: film-windows
+          path: ${{ runner.temp }}/film
+          retention-days: 90

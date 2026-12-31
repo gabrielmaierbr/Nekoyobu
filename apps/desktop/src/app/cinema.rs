@@ -59,9 +59,13 @@ fn size_of(path: &Path) -> Option<u64> {
 }
 
 impl App {
-    /// O que a chamada vê junta agora.
+    /// O que a chamada vê junta agora. Em um servidor, nada: é só das salas e das ligações. Um programa
+    /// de antes da 0.36.0 ainda começa um lá, e aqui ele não aparece.
     pub(super) fn together(&self) -> Option<&Together> {
         let Stage::Call(call) = &self.stage else { return None };
+        if self.voice_place().is_some() {
+            return None;
+        }
         call.snapshot.together.as_ref()
     }
 
@@ -72,7 +76,7 @@ impl App {
 
     pub(super) fn cinema_view(&self) -> Option<CinemaView<'_>> {
         let Stage::Call(call) = &self.stage else { return None };
-        let together = call.snapshot.together.as_ref()?;
+        let together = self.together()?;
         let by = call.snapshot.people.iter().find(|person| person.id == together.reel.by);
         Some(CinemaView {
             t: self.t(),
@@ -88,7 +92,9 @@ impl App {
     pub(super) fn cinema(&mut self, message: CinemaMessage) -> Task<Message> {
         let films = self.t().share.films;
         match message {
-            CinemaMessage::Choose if PLAYS_FILMS && self.together().is_none() => {
+            CinemaMessage::Choose
+                if PLAYS_FILMS && self.voice_place().is_none() && self.together().is_none() =>
+            {
                 return choose(self.main, films)
                     .map(|path| Message::Cinema(CinemaMessage::Chosen(Some(path))));
             }
@@ -96,6 +102,8 @@ impl App {
                 return choose(self.main, films)
                     .map(|path| Message::Cinema(CinemaMessage::Mine(Some(path))));
             }
+            // Enquanto se escolhia, a chamada pode ter mudado.
+            CinemaMessage::Chosen(Some(_)) if self.voice_place().is_some() => {}
             CinemaMessage::Chosen(Some(path)) => match size_of(&path) {
                 Some(size) => {
                     self.with_room(|room| room.start_reel(path.clone(), size));
