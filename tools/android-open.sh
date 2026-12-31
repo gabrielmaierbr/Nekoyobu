@@ -150,13 +150,20 @@ echo "em outro app: a sala ouviu de $first a $last"
 "$adb" shell cmd statusbar expand-notifications
 sleep 2
 photo 6a2-aviso-em-outro-app
-tap "(Mute|MUTE)"
-sleep 3
+# O tempo da chamada muda a cada segundo, e o leitor de tela espera ela parar: toca-se pelo lugar.
+if [ "$("$adb" shell getprop ro.build.version.sdk | tr -d '\r')" -ge 31 ]; then
+    hush="771 890" title="300 685"
+else
+    hush="108 812" title="92 650"
+fi
+"$adb" shell input tap $hush
+sleep 5
 grep "Lia" sala.txt | tail -1 | grep -q "mudo=true" || { echo "o aviso não silenciou"; tail -3 sala.txt; exit 1; }
-tap "(Unmute|UNMUTE)"
-sleep 2
-tap "Sala"
-sleep 3
+"$adb" shell input tap $hush
+sleep 5
+grep "Lia" sala.txt | tail -1 | grep -q "mudo=false" || { echo "o aviso não voltou a falar"; tail -3 sala.txt; exit 1; }
+"$adb" shell input tap $title
+sleep 4
 seen 'content-desc="Mute"' || { echo "a chamada não estava lá na volta"; photo nao-achei; exit 1; }
 # No ouvido, a tela apaga; longe dele, ou com o alto-falante, não. Mais de uma vez e com folga: o Android
 # esquece de quem é a chamada depois de alguns segundos.
