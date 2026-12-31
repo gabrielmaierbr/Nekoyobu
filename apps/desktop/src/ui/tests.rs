@@ -1373,6 +1373,7 @@ fn room(people: usize) -> Snapshot {
         arrivals: Vec::new(),
         people: names.iter().enumerate().take(people).map(person).collect(),
         video_limit: Each::default(),
+        light_limit: None,
         key: None,
         undelivered: Vec::new(),
         transfers: Vec::new(),
@@ -2793,6 +2794,72 @@ fn the_menu_makes_room_for_a_long_name() {
     assert!(long.ends_with('…') && long.chars().count() > 30, "{long}");
 }
 
+/// Só se oferece menos do que a pessoa transmite, e quem está em uma versão antiga não tem a opção.
+#[test]
+fn the_quality_i_watch_is_offered_only_below_theirs() {
+    let t = Language::PortugueseBrazil.texts();
+    let screens = tiles();
+    let id = screens.iter().find_map(|it| match it.owner {
+        Owner::Peer(id) => Some(id),
+        _ => None,
+    });
+    let id = id.unwrap();
+    let options = |size, fps, has_tastes, target| {
+        let mut shown = room(4);
+        for person in &mut shown.people {
+            person.stream.screen = Some(nekoyobu_network::Stream { size, fps, has_sound: false });
+            person.has_tastes = has_tastes;
+        }
+        let video = nekoyobu_storage::Video { watch_height: Some(1080), ..Default::default() };
+        let view = CallView { tiles: &screens, video: &video, ..call(t, &shown, &[]) };
+        let (_, items) = view.option_list(target).unwrap();
+        items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Check(label, on, _) => Some(((*label).to_owned(), *on)),
+                Item::More(label, _) => Some(((*label).to_owned(), false)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let named = |list: &[(String, bool)], wanted: &[(&str, bool)]| {
+        assert!(
+            list.iter().map(|(label, on)| (label.as_str(), *on)).eq(wanted.iter().copied()),
+            "{list:?}"
+        );
+    };
+    let whole = t.share.watch_whole;
+    let list = options((2560, 1440), 60, true, Target::Lines(id));
+    named(&list, &[(whole, false), ("1080p", true), ("720p", false), ("480p", false)]);
+    let list = options((2560, 1440), 60, true, Target::Rate(id));
+    named(&list, &[(whole, true), ("30 FPS", false)]);
+    // Uma menor do que a que escolhi vem como é.
+    let list = options((1280, 720), 30, true, Target::Lines(id));
+    named(&list, &[(whole, true), ("480p", false)]);
+    let offers = |fps, has_tastes| {
+        let all = options((1280, 720), fps, has_tastes, Target::Tile(Owner::Peer(id)));
+        [t.share.watch_lines, "FPS"].map(|name| all.iter().any(|(label, _)| label == name))
+    };
+    assert_eq!([offers(60, true), offers(30, true)], [[true, true], [true, false]]);
+    assert_eq!(offers(60, false), [false, false]);
+}
+
+/// Logo abaixo do nome de alguém da chamada, escrever a ele, ao lado dela. A quem bloqueei, não.
+#[test]
+fn a_message_is_one_click_away_in_a_call() {
+    let t = Language::PortugueseBrazil.texts();
+    let snapshot = room(4);
+    let person = snapshot.people.iter().find(|it| it.identity.is_some()).unwrap();
+    let (id, key) = (person.id, person.identity.unwrap());
+    let view = call(t, &snapshot, &[]);
+    let (_, items) = view.option_list(Target::Person(id)).unwrap();
+    assert!(matches!(
+        &items[..2],
+        [Item::Profile(_), Item::Action(label, Message::Friends(FriendsMessage::Aside(to)))]
+            if *label == t.friends.talk && *to == key
+    ));
+}
+
 /// A barra de volume segue o mouse, e a porcentagem volta a 100% com um clique.
 #[test]
 fn the_volume_bar_follows_the_mouse_and_resets() {
@@ -3231,22 +3298,17 @@ fn the_song_card_has_its_buttons() {
                 .all(|(it, wanted)| matches!(it, Message::Press(it) if *it == wanted)),
         "{all:?}"
     );
-    let card = |is_mine| crate::app::RadioCard {
-        title: "Samba · Ana",
-        face: None,
-        is_paused: false,
-        is_mine,
-        skips: true,
-    };
+    let card =
+        |skips| crate::app::RadioCard { title: "Samba · Ana", face: None, is_muted: false, skips };
     let all = pressed(Home { radio: Some(card(true)), ..home(t) }, "Ana - Samba");
     let does = |it: &Message, wanted: &MoreMessage| {
         matches!(it, Message::Hub(HubMessage::More(it))
             if std::mem::discriminant(it) == std::mem::discriminant(wanted))
     };
-    let wanted = [MoreMessage::BackMusic, MoreMessage::PauseMusic, MoreMessage::SkipMusic];
-    assert!(all.len() == 3 && all.iter().zip(&wanted).all(|(it, wanted)| does(it, wanted)));
+    let wanted = [MoreMessage::MuteMusic, MoreMessage::SkipMusic];
+    assert!(all.len() == 2 && all.iter().zip(&wanted).all(|(it, wanted)| does(it, wanted)));
     let all = pressed(Home { radio: Some(card(false)), ..home(t) }, "Ana - Samba");
-    assert!(all.len() == 1 && does(&all[0], &MoreMessage::SkipMusic), "{all:?}");
+    assert!(all.len() == 1 && does(&all[0], &MoreMessage::MuteMusic), "{all:?}");
 }
 
 /// Cada estado das atualizações tem um botão só, no mesmo lugar.
@@ -6185,16 +6247,15 @@ fn photos() {
         USUAL,
         Home { tune: Some((&short, false)), dark: false, ..home(pt) }.view(),
     );
-    let card = |is_mine, is_paused| crate::app::RadioCard {
+    let card = |is_muted| crate::app::RadioCard {
         title: "Faster · Within Temptation",
         face: None,
-        is_paused,
-        is_mine,
+        is_muted,
         skips: true,
     };
-    let radio = |is_mine, is_paused| Some(card(is_mine, is_paused));
+    let radio = |is_muted| Some(card(is_muted));
     let quiet = Some((&short, true));
-    let (first, second) = (radio(true, false), radio(false, false));
+    let (first, second) = (radio(false), radio(true));
     let both = Home { radio: first, tune: quiet, ..with_game(pt, Some(mini(false))) };
     photo("radio-cartao", true, USUAL, both.view());
     photo(
@@ -6998,6 +7059,35 @@ fn photos() {
         ..call(pt, &some, &speaking)
     };
     photo("chamada-volume", true, USUAL, louder.view());
+    // Com que qualidade quero a tela de alguém.
+    let screens = tiles();
+    let sharer = screens.iter().find_map(|it| match it.owner {
+        Owner::Peer(id) => Some(id),
+        _ => None,
+    });
+    let mut shown = room(4);
+    for person in &mut shown.people {
+        let stream = nekoyobu_network::Stream { size: (2560, 1440), fps: 90, has_sound: true };
+        person.stream.screen = Some(stream);
+    }
+    let small = nekoyobu_storage::Video {
+        watch_height: Some(720),
+        watch_fps: Some(30),
+        ..Default::default()
+    };
+    for (kind, target, video) in [
+        ("opcoes", Target::Tile(Owner::Peer(sharer.unwrap())), video()),
+        ("resolucao", Target::Lines(sharer.unwrap()), &small),
+        ("fps", Target::Rate(sharer.unwrap()), &small),
+    ] {
+        let view = CallView {
+            tiles: &screens,
+            video,
+            menu: menu(target, 700.0, 330.0),
+            ..call(pt, &shown, &speaking)
+        };
+        photo(&format!("tela-{kind}"), true, USUAL, view.view());
+    }
     for (kind, name) in
         [("nome", "Garçom Anônimo"), ("comprido", "Maximiliano da Silva Sauro Filho")]
     {

@@ -47,6 +47,12 @@ pub fn quiet_item<'a>(t: &'a Texts, circle: &Circle, key: PublicKey) -> Item<'a>
     }
 }
 
+/// Escrever a esta pessoa, logo abaixo do nome dela. `in_call`: ao lado da chamada, sem sair dela.
+pub fn talk_item<'a>(t: &'a Texts, key: PublicKey, in_call: bool) -> Item<'a> {
+    let open = if in_call { FriendsMessage::Aside(key) } else { FriendsMessage::Expand(key) };
+    Item::Action(t.friends.talk, send(open))
+}
+
 /// Dizer que o ID desta pessoa é mesmo o dela, ou voltar atrás.
 pub fn check_item<'a>(t: &'a Texts, people: &[KnownPerson], key: PublicKey) -> Item<'a> {
     let is_checked = is_checked(people, key);

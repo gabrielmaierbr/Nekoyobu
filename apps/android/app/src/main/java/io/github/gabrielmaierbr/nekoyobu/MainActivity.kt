@@ -142,12 +142,23 @@ class MainActivity : ComponentActivity() {
 
     private val saved by lazy { getSharedPreferences("telas", MODE_PRIVATE) }
 
+    /** O máximo que quero receber das telas: linhas e quadros por segundo. Zero: como vier. */
+    private var taste by mutableStateOf(0 to 0)
+
+    private fun want(height: Int, fps: Int) {
+        taste = height to fps
+        saved.edit().putInt("linhas", height).putInt("quadros", fps).apply()
+        shown = Native.taste(height, fps)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val clear = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(clear, clear)
         thread { Outbox.clean(applicationContext) }
-        shown = Native.open(this)
+        Native.open(this)
+        taste = saved.getInt("linhas", 0) to saved.getInt("quadros", 0)
+        shown = Native.taste(taste.first, taste.second)
         agreed = saved.getInt("termos", 0) >= TERMS
         heed(intent)
         setContent {
@@ -689,8 +700,11 @@ class MainActivity : ComponentActivity() {
         if (watched != null && screen != null && hears) {
             Dialog({ hears = false }) {
                 Box(Modifier.background(Dark.surface, RoundedCornerShape(16.dp)).padding(18.dp)) {
-                    Loudness(stringResource(R.string.screen_volume), watched.screenVolume, 200) {
-                        shown = Native.loudness(watched.id, it, true)
+                    Column(Modifier, Arrangement.spacedBy(14.dp)) {
+                        Loudness(stringResource(R.string.screen_volume), watched.screenVolume, 200) {
+                            shown = Native.loudness(watched.id, it, true)
+                        }
+                        Quality(watched, taste, ::want)
                     }
                 }
             }
@@ -760,6 +774,8 @@ class MainActivity : ComponentActivity() {
                 face,
                 index,
                 canChange = call.me != null,
+                taste = taste,
+                onTaste = ::want,
                 onClose = { person = null },
                 onVolume = { shown = Native.loudness(face.id, it) },
                 onWatch = {

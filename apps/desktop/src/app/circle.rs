@@ -1206,7 +1206,13 @@ impl App {
                 let quiet = (!is_me).then(|| quiet_item(self.t(), &self.circle, key));
                 let check = (!is_me && !member.bot)
                     .then(|| check_item(self.t(), &self.settings.people, key));
-                std::iter::once(Item::Profile(key)).chain(quiet).chain(check).chain(more).collect()
+                let can_talk = !is_me
+                    && !member.bot
+                    && self.settings.interface.friends
+                    && !self.blocked.iter().any(|(it, _)| *it == key);
+                let talk = can_talk.then(|| crate::ui::friends::talk_item(self.t(), key, false));
+                let first = std::iter::once(Item::Profile(key)).chain(talk);
+                first.chain(quiet).chain(check).chain(more).collect()
             },
             |(_, items)| items,
         );

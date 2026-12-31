@@ -206,6 +206,8 @@ impl Quality {
 pub struct Encoded {
     pub codec: Codec,
     pub data: Arc<[u8]>,
+    /// Imagem completa, que não depende das anteriores.
+    pub is_whole: bool,
     /// Quando a imagem foi captada, no relógio deste computador.
     pub captured_at: u64,
 }

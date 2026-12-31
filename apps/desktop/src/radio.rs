@@ -103,7 +103,6 @@ pub enum State {
 pub enum Order {
     Play(String),
     Next,
-    Back,
     Pause,
     Volume(u8),
 }
@@ -351,7 +350,6 @@ fn words(order: &Order) -> Value {
     match order {
         Order::Play(id) => json!({"cmd": "enqueue", "value": id}),
         Order::Next => json!({"cmd": "next"}),
-        Order::Back => json!({"cmd": "prev"}),
         Order::Pause => json!({"cmd": "toggle"}),
         Order::Volume(percent) => {
             json!({"cmd": "set_volume", "value": f64::from(*percent) / 100.0})

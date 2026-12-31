@@ -397,6 +397,9 @@ pub struct Video {
     pub camera: Option<String>,
     pub camera_height: u32,
     pub camera_fps: u32,
+    /// O máximo que quero receber das telas dos outros. `None`: o que vier.
+    pub watch_height: Option<u32>,
+    pub watch_fps: Option<u32>,
     /// Oferecer a janela do jogo aberto, durante uma chamada.
     pub suggest_games: bool,
     /// Programas que a pessoa disse que não são jogos, sem `.exe`.
@@ -456,6 +459,8 @@ impl Default for Video {
             camera: None,
             camera_height: 720,
             camera_fps: 30,
+            watch_height: None,
+            watch_fps: None,
             suggest_games: true,
             not_games: Vec::new(),
         }
@@ -1531,6 +1536,8 @@ mod tests {
                 camera: Some("\\\\?\\usb#vid".into()),
                 camera_height: 480,
                 camera_fps: 60,
+                watch_height: Some(720),
+                watch_fps: Some(30),
                 suggest_games: false,
                 not_games: vec!["planilha".into()],
             },

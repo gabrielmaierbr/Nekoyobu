@@ -24,7 +24,7 @@ use nekoyobu_i18n::{Language, Texts};
 use nekoyobu_network::{
     About, Content, End, Event, Feed, FileId, Identity, Invite, Keeping, Key as RoomKey, Look,
     MEETING_POINTS, Mood, Nat, Network, Online, PeerId, Person, Proof, PublicKey, Refusal, Room,
-    STUN, STUN_TOO, Snapshot, Stream, TransferState, Why, check_meeting, check_nat,
+    STUN, STUN_TOO, Snapshot, Stream, Taste, TransferState, Why, check_meeting, check_nat,
     clean_file_name, clean_name, code, is_open, size_of, trace_to,
 };
 use nekoyobu_session::{Change, MuteState};
@@ -146,6 +146,7 @@ mod window_place;
 
 use voice::Seat;
 
+pub use air::Card as RadioCard;
 pub use alerts::Told;
 use alerts::{Lead, Topic};
 #[cfg(test)]
@@ -179,7 +180,6 @@ pub use reach::back_at;
 pub use recovery::{Asking, Out, Recovery, RecoveryMessage};
 pub use rings::Called;
 pub use shelf::HUB;
-pub use station::Card as RadioCard;
 pub use vault::{VaultForm, VaultMessage, VaultState, VaultTrouble};
 
 /// Intervalo entre as consultas ao firewall, e quanto esperar a pessoa responder à pergunta.
@@ -2541,6 +2541,14 @@ impl App {
                 }
                 self.keep_screen_volume(id);
             }
+            StageMessage::WatchHeight(height) => {
+                self.settings.video.watch_height = height;
+                self.persist();
+            }
+            StageMessage::WatchRate(fps) => {
+                self.settings.video.watch_fps = fps;
+                self.persist();
+            }
             StageMessage::Keep(id) => return self.keep_moment(id),
             StageMessage::PlacePip(spot) => self.pip_spot = spot,
             StageMessage::NextPip => {
@@ -2729,13 +2737,15 @@ impl App {
                 let line = self.talk.chat.lines.get(index).map(|line| line.at);
                 self.talk.chat.revealed.extend(line.zip(which));
             }
-            // Um comando em destaque: com Ctrl, fica escrito, e falta só o Enter. Sem ele, é um clique no
-            // balão, que copia a mensagem.
+            // Um comando em destaque: com Ctrl, fica escrito, e falta só o Enter. Sem ele, copia só o
+            // comando, como um link.
             ChatMessage::Link(index, link) if link.starts_with(COMMAND) => {
+                let command = &link[COMMAND.len()..];
                 if !self.ctrl {
-                    return self.write(ChatMessage::Copy(index));
+                    self.talk.chat.copied_link(index);
+                    return clipboard::write(command.to_owned());
                 }
-                self.talk.chat.suggest(&link[COMMAND.len()..]);
+                self.talk.chat.suggest(command);
                 return operation::focus(field);
             }
             ChatMessage::Link(_, link) if self.ctrl => {
@@ -4686,6 +4696,8 @@ impl App {
         call.follow_key();
         // A janelinha flutuante também mostra as imagens.
         call.set_away(!is_seen && self.float.is_none());
+        let video = &self.settings.video;
+        call.set_taste(Taste { height: video.watch_height, fps: video.watch_fps });
         let events = call.refresh();
         let known = &self.settings.people;
         let hidden = call.snapshot.people.iter().filter(|person| is_blocked(known, person));
@@ -4779,7 +4791,7 @@ impl App {
                 Event::ShareEnded(Feed::Screen, _) => self.play(Cue::ScreenStopPeer),
                 Event::ShareStarted(Feed::Camera, _) => self.play(Cue::CameraOnPeer),
                 Event::ShareEnded(Feed::Camera, _) => self.play(Cue::CameraOffPeer),
-                Event::KeyframeWanted(_) => {}
+                Event::KeyframeWanted(_) | Event::LightKeyframeWanted => {}
                 Event::Entered => self.play(Cue::CallJoinSelf),
                 Event::Joined(_) => self.play(Cue::CallJoinPeer),
                 Event::Left(id) => {
@@ -7074,6 +7086,121 @@ pub mod tests {
             std::thread::sleep(TICK);
             let _ = ana.update(Message::Tick);
         }
+    }
+
+    /// Leo pede a tela em 720p e 30 quadros, e Bia continua vendo a inteira. Antes, abrir o jogo simulado em 1440p.
+    #[test]
+    #[ignore = "usa a placa de vídeo, o microfone e o jogo simulado"]
+    fn each_one_picks_the_quality_they_watch() {
+        crate::graphics::prefer_direct3d12();
+        nekoyobu_video::Screen::set_window_adapter(nekoyobu_video::preferred_adapter().unwrap());
+        let mut all = [app("Ana"), app("Leo"), app("Bia")];
+        all[0].settings.video.height = 1440;
+        all[0].settings.video.fps = 60;
+        let run = |all: &mut [App; 3], what: &str, done: &dyn Fn(&[App; 3]) -> bool| {
+            let start = Instant::now();
+            while !done(all) {
+                let shown = |app: &App| call(app).sharing().and_then(|it| it.actual());
+                let limits = &call(&all[0]).snapshot;
+                assert!(
+                    start.elapsed() < Duration::from_secs(25),
+                    "não aconteceu: {what}. {:?} {:?} {:?}",
+                    shown(&all[0]),
+                    (limits.video_limit, limits.light_limit),
+                    limits.people.iter().map(|it| (it.taste, it.is_on_light)).collect::<Vec<_>>()
+                );
+                std::thread::sleep(TICK);
+                for app in all.iter_mut() {
+                    let _ = app.update(Message::Tick);
+                }
+            }
+            println!("{what}: {:?}", start.elapsed());
+        };
+        let _ = all[0].update(Message::PrepareRoom);
+        let _ = all[0].update(Message::Enter);
+        while call(&all[0]).snapshot.invite.is_none() {
+            std::thread::sleep(TICK);
+            let _ = all[0].update(Message::Tick);
+        }
+        let invite = call(&all[0]).snapshot.invite.clone().unwrap().to_string();
+        for app in &mut all[1..] {
+            let _ = app.update(Message::Pasted(Some(invite.clone())));
+            let _ = app.update(Message::PrepareJoin);
+            let _ = app.update(Message::Enter);
+        }
+        for app in &mut all {
+            let _ = app.update(Message::ToggleDeafen);
+        }
+        run(&mut all, "todos", &|all| {
+            all.iter().all(|app| {
+                let there = &call(app).snapshot.people;
+                there.len() == 2 && there.iter().all(|person| person.connected)
+            })
+        });
+        let found = share::find();
+        let game = found.sources.iter().find(|it| it.source.name.contains("simulado"));
+        let game = game.expect("abra o jogo simulado antes").source.clone();
+        for message in [
+            ShareMessage::Open,
+            ShareMessage::Found(found.clone()),
+            ShareMessage::Pick(game.id),
+            ShareMessage::Start,
+        ] {
+            let _ = all[0].update(Message::Share(message));
+        }
+        let owner = |app: &App| {
+            call(app).snapshot.people.iter().find(|it| it.stream.screen.is_some()).map(|it| it.id)
+        };
+        run(&mut all, "a transmissão", &|all| all[1..].iter().all(|app| owner(app).is_some()));
+        let ana = owner(&all[1]).unwrap();
+        for app in &mut all[1..] {
+            let _ = app.update(Message::Stage(StageMessage::Watch(Feed::Screen, ana, true)));
+        }
+        let size = |app: &App| {
+            let screen = call(app).screen(Feed::Screen, ana)?;
+            screen.latest().map(|frame| (frame.size.1, frame.captured_at))
+        };
+        let tall = |app: &App| size(app).map_or(0, |it| it.0);
+        run(&mut all, "os dois veem", &|all| tall(&all[1]) == 1440 && tall(&all[2]) == 1440);
+        let pick = |app: &mut App, height, fps| {
+            let _ = app.update(Message::Stage(StageMessage::WatchHeight(height)));
+            let _ = app.update(Message::Stage(StageMessage::WatchRate(fps)));
+        };
+        pick(&mut all[1], Some(720), Some(30));
+        run(&mut all, "Leo em 720p", &|all| tall(&all[1]) == 720);
+        // Os dois seguem, cada um com a sua, sem parar.
+        let (start, mut last, mut gaps) =
+            (Instant::now(), [(0, Instant::now()); 2], [Duration::ZERO; 2]);
+        while start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+            for app in &mut all {
+                let _ = app.update(Message::Tick);
+            }
+            for (index, app) in all[1..].iter().enumerate() {
+                let (lines, at) = size(app).unwrap();
+                assert_eq!(lines, [720, 1440][index]);
+                if at != last[index].0 {
+                    if last[index].0 > 0 {
+                        gaps[index] = gaps[index].max(last[index].1.elapsed());
+                    }
+                    last[index] = (at, Instant::now());
+                }
+            }
+        }
+        println!("maior intervalo sem imagem nova: {gaps:?}");
+        assert!(gaps.iter().all(|it| *it < Duration::from_millis(700)), "{gaps:?}");
+        pick(&mut all[1], None, None);
+        run(&mut all, "Leo de volta", &|all| tall(&all[1]) == 1440);
+        // Só com quem quer menos, a grande deixa de ser feita.
+        pick(&mut all[1], Some(720), None);
+        pick(&mut all[2], Some(720), None);
+        run(&mut all, "todos em 720p, em uma só", &|all| {
+            let one = call(&all[0]).sharing().unwrap().actual().unwrap().0.size.1 == 720;
+            one && tall(&all[1]) == 720 && tall(&all[2]) == 720
+        });
+        // E alguém que quer a grande a traz de volta logo.
+        pick(&mut all[2], None, None);
+        run(&mut all, "Bia de volta", &|all| tall(&all[2]) == 1440 && tall(&all[1]) == 720);
     }
 
     /// Um liga a câmera, o outro vê no cartão, destaca, oculta e mostra de novo. Os vídeos vêm de

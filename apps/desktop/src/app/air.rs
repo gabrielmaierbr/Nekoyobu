@@ -70,7 +70,31 @@ pub fn voter(id: PeerId, key: Option<PublicKey>) -> PublicKey {
     })
 }
 
+/// O que a rádio toca onde estou, no cartão ao lado dos servidores.
+#[derive(Clone, Copy)]
+pub struct Card<'a> {
+    /// “Nome · Artista”.
+    pub title: &'a str,
+    /// A foto do robô que a toca. Em uma sala, não há um.
+    pub face: Option<&'a iced::widget::image::Handle>,
+    /// Eu a silenciei, só para mim.
+    pub is_muted: bool,
+    /// Dá para pedir a próxima, ou votar nela.
+    pub skips: bool,
+}
+
 impl App {
+    /// Só enquanto algo toca: no fim, ou interrompida, o cartão sai, também para quem a ligou.
+    pub(super) fn radio_card(&self) -> Option<Card<'_>> {
+        let Heard { music, source, .. } = self.playing_here().filter(|it| !it.music.is_paused())?;
+        let face = match source {
+            Source::Hub(..) => self.portraits.of_member(music.by),
+            Source::Mine | Source::Peer(_) => None,
+        };
+        let is_muted = self.settings.sounds.music_off;
+        Some(Card { title: &music.title, face, is_muted, skips: music.skips })
+    }
+
     pub(super) fn playing_here(&self) -> Option<Heard<'_>> {
         if let Some((index, voice)) = self.voice_place() {
             let state = &self.hubs.lives[index].state;
@@ -275,27 +299,21 @@ mod tests {
         until([&mut ana, &mut leo], "a seguinte", |_, leo| {
             leo.my_music().is_some_and(|it| it.music.title.starts_with("Tempo Perdido"))
         });
-        // Pelo cartão: pausada, só quem a ligou continua a vê-lo, para poder continuar.
-        assert!(leo.radio_card().is_some_and(|it| !it.is_mine && it.skips));
-        more(&mut ana, MoreMessage::PauseMusic);
+        // O cartão some para todos enquanto nada toca, e volta com a música.
+        assert!([&ana, &leo].iter().all(|it| it.radio_card().is_some_and(|it| it.skips)));
+        write(&mut ana, "!pausar");
         until([&mut ana, &mut leo], "pausar", |ana, leo| {
             ana.my_music().is_none() && leo.my_music().is_none()
         });
-        assert!(leo.radio_card().is_none());
-        assert!(ana.radio_card().is_some_and(|it| it.is_mine && it.is_paused));
+        assert!(leo.radio_card().is_none() && ana.radio_card().is_none());
         let start = Instant::now();
         until([&mut ana, &mut leo], "um instante", |_, _| start.elapsed().as_secs() >= 1);
-        more(&mut ana, MoreMessage::PauseMusic);
+        write(&mut ana, "!pausar");
         until([&mut ana, &mut leo], "voltar", |_, leo| leo.my_music().is_some());
-        more(&mut ana, MoreMessage::BackMusic);
-        until([&mut ana, &mut leo], "a anterior", |_, leo| {
-            leo.my_music().is_some_and(|it| it.music.title.starts_with("Never"))
-        });
-        more(&mut ana, MoreMessage::SkipMusic);
-        more(&mut leo, MoreMessage::SkipMusic);
-        until([&mut ana, &mut leo], "de novo a seguinte", |_, leo| {
-            leo.my_music().is_some_and(|it| it.music.title.starts_with("Tempo Perdido"))
-        });
+        more(&mut leo, MoreMessage::MuteMusic);
+        assert!(leo.radio_card().is_some_and(|it| it.is_muted));
+        assert!(ana.radio_card().is_some_and(|it| !it.is_muted), "só para ele");
+        more(&mut leo, MoreMessage::MuteMusic);
         // Leo pediu a que toca, e é a última: parar é com ele, e a rádio continua ligada.
         write(&mut leo, "!pular");
         until([&mut ana, &mut leo], "interromper", |ana, leo| {

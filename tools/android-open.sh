@@ -421,6 +421,10 @@ photo 10h-volume-da-musica
 sleep 1
 tap "Duda" first
 photo 10i-volume-da-pessoa
+# A qualidade com que quero a tela dela.
+tap "30 FPS"
+sleep 1
+photo 10i2-qualidade
 "$adb" shell input keyevent KEYCODE_BACK
 sleep 1
 # A tela dela, em pé e deitada, e a minha câmera.
@@ -445,6 +449,7 @@ tap "Turn on"
 sleep 12
 photo 10m-camera
 tail -2 sala2.txt
+grep -q "quadros=30" sala2.txt || { echo "a qualidade não chegou"; exit 1; }
 grep -q "vistos=[1-9]" sala2.txt || { echo "a câmera não chegou"; "$adb" logcat -d | grep -iE "nekoyobu|MediaCodec|CameraX" | tail -40; exit 1; }
 alive "com a câmera"
 tap "Camera"

@@ -12,7 +12,7 @@ use base64::Engine as _;
 use nekoyobu_domain::Role;
 use nekoyobu_protocol::{
     Change, Codec, Ink, Invite, Keeping, Mood, PeerId, PublicKey, RadioNote, Reel, Refusal, Roster,
-    Sketch, Stream, Tune, clean_name, clean_text,
+    Sketch, Stream, Taste, Tune, clean_name, clean_text,
 };
 
 use crate::feed::{Each, Feed};
@@ -64,6 +64,12 @@ pub struct Person {
     pub watched: Each<bool>,
     /// Ela está recebendo de mim.
     pub watches_me: Each<bool>,
+    /// O máximo que ela quer receber da minha tela.
+    pub taste: Taste,
+    /// Recebe agora a versão mais leve dela.
+    pub is_on_light: bool,
+    /// O programa dela sabe mandar uma tela mais leve a quem pedir.
+    pub has_tastes: bool,
     /// Quem assiste à tela dela, se o programa dela já conta. `None` sou eu.
     pub watchers: Vec<Option<PeerId>>,
     /// Ela me deixa desenhar na tela dela.
@@ -113,6 +119,9 @@ impl Person {
             stream: Each::default(),
             watched: Each::default(),
             watches_me: Each::default(),
+            taste: Taste::default(),
+            is_on_light: false,
+            has_tastes: false,
             watchers: Vec::new(),
             lets_draw: false,
             plays: Vec::new(),
@@ -376,6 +385,8 @@ pub struct Snapshot {
     pub people: Vec<Person>,
     /// Quanto cada imagem pode usar, em bits por segundo, para todos que assistem acompanharem.
     pub video_limit: Each<Option<u32>>,
+    /// E a versão mais leve da minha tela.
+    pub light_limit: Option<u32>,
     /// Mensagens minhas que ainda não chegaram, e a quem.
     pub undelivered: Vec<(u32, PeerId)>,
     /// Um por arquivo e pessoa.
@@ -436,6 +447,8 @@ pub enum Event {
     Ink(PeerId, Ink),
     /// Alguém precisa de uma imagem completa minha.
     KeyframeWanted(Feed),
+    /// E da versão mais leve da minha tela.
+    LightKeyframeWanted,
     /// Mensagem escrita. `private` foi só para mim.
     Said {
         from: PeerId,

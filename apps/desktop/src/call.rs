@@ -8,7 +8,7 @@ use nekoyobu_audio::block::{Block, MAX_SAMPLES};
 use nekoyobu_audio::codec::VoiceEncoder;
 use nekoyobu_audio::{Engine, Level, Speaker, Speakers, Volume, kept};
 use nekoyobu_network::{
-    About, Event, Feed, Invite, Key, Network, PeerId, Picture, Room, Sink, Sinks, Snapshot,
+    About, Event, Feed, Invite, Key, Network, PeerId, Picture, Room, Sink, Sinks, Snapshot, Taste,
 };
 use nekoyobu_session::{Change, MuteState};
 use nekoyobu_video::{CameraTrouble, Codec, Device, Quality, Screen, playable};
@@ -67,6 +67,8 @@ pub struct Call {
     hidden: HashSet<PeerId>,
     /// Já pedi a todos só H.264, até o fim da chamada.
     is_plain: bool,
+    /// O máximo que quero receber de cada tela, como a rede já sabe.
+    taste: Taste,
     pub snapshot: Snapshot,
     pub since: Instant,
 }
@@ -181,11 +183,18 @@ impl Call {
             camera: None,
             hidden: HashSet::new(),
             is_plain: false,
+            taste: Taste::default(),
             snapshot,
             since: Instant::now(),
         };
         call.apply();
         call
+    }
+
+    pub fn set_taste(&mut self, taste: Taste) {
+        if std::mem::replace(&mut self.taste, taste) != taste {
+            self.room.set_taste(taste);
+        }
     }
 
     /// Atualiza o retrato e devolve o que aconteceu desde a última vez.
@@ -219,6 +228,11 @@ impl Call {
                 Event::KeyframeWanted(Feed::Camera) => {
                     if let Some(camera) = &mut self.camera {
                         camera.request_keyframe();
+                    }
+                }
+                Event::LightKeyframeWanted => {
+                    if let Some(sharing) = &mut self.sharing {
+                        sharing.request_light_keyframe();
                     }
                 }
                 Event::KeyframeWanted(Feed::Screen) => {

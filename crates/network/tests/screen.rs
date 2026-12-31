@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use nekoyobu_clock as clock;
 use nekoyobu_meeting_point::Server;
 use nekoyobu_network::{
-    Codec, Each, Event, Feed, Network, PeerId, Person, Picture, Room, Sink, Sinks, Stream,
+    Codec, Each, Event, Feed, Lane, Network, PeerId, Person, Picture, Room, Sink, Sinks, Stream,
+    Taste,
 };
 
 #[derive(Default)]
@@ -326,4 +327,90 @@ fn a_second_viewer_does_not_disturb_the_first() {
         });
         println!("{second:2} s: {:?} Mb/s; {}; {}", least.map(|it| it / 100_000), seen[0], seen[1]);
     }
+}
+
+/// Leo pede uma tela menor, e Bia não. Cada um recebe uma versão só, e Leo só muda em uma imagem completa: antes
+/// dela, continua com a de todos.
+#[test]
+fn a_lighter_screen_goes_only_to_who_asked() {
+    let boxes: [Shared; 3] = Default::default();
+    let host = Room::host("Ana", "Sala", (false, false), network(), sinks(&boxes[0])).unwrap();
+    let invite = until("convite", || host.snapshot().invite);
+    let join = |name, index: usize| {
+        Room::join(invite.clone(), name, (false, false), network(), sinks(&boxes[index]))
+    };
+    let (bia, leo) = (join("Bia", 1), join("Leo", 2));
+    let taste = Taste { height: Some(720), fps: Some(30) };
+    leo.set_taste(taste);
+    let id = |name: &str| {
+        let people = host.snapshot().people;
+        people.iter().find(|it| it.name == name && it.connected).map(|it| it.id)
+    };
+    let (bia_id, leo_id) = until("todos", || Some((id("Bia")?, id("Leo")?)));
+    until("o gosto de Leo", || (person(&host, leo_id)?.taste == taste).then_some(()));
+    assert_eq!(person(&host, bia_id).unwrap().taste, Taste::default());
+    let ana_id =
+        until("Ana", || leo.snapshot().people.iter().find(|it| it.is_host).map(|it| it.id));
+    until("Ana sabe mandar", || person(&leo, ana_id)?.has_tastes.then_some(()));
+    host.share(Feed::Screen, Some(STREAM), BITRATE);
+    for room in [&bia, &leo] {
+        until("a tela", || person(room, ana_id)?.stream.screen);
+        room.watch(Feed::Screen, ana_id, true);
+    }
+    for who in [bia_id, leo_id] {
+        until("assistir", || person(&host, who)?.watches_me.screen.then_some(()));
+    }
+    host.lighten(vec![leo_id], 1_000_000);
+    let media = host.media();
+    // Os tamanhos dizem de que versão é cada quadro.
+    let send = |is_light: bool, is_whole: bool| {
+        let len = if is_light { 1_000 } else { 5_000 };
+        let lane = Lane { is_light, is_whole };
+        media.picture_in(Feed::Screen, lane, clock::now(), Codec::H264, picture(is_whole, len));
+        thread::sleep(Duration::from_millis(5));
+    };
+    let big = |index: usize| -> Vec<bool> {
+        let there = boxes[index].lock().unwrap();
+        there.pictures.iter().map(|it| it.data.len() > 3_000).collect()
+    };
+    send(false, true);
+    for _ in 0..10 {
+        send(true, false);
+        send(false, false);
+    }
+    until("a de todos", || (big(2).len() >= 11).then_some(()));
+    assert!(big(2).iter().all(|it| *it) && !person(&host, leo_id).unwrap().is_on_light);
+    send(true, true);
+    for _ in 0..10 {
+        send(false, false);
+        send(true, false);
+    }
+    until("a mais leve", || (big(2).len() >= 22).then_some(()));
+    let leo_saw = big(2);
+    assert!(
+        leo_saw[..11].iter().all(|it| *it) && leo_saw[11..].iter().all(|it| !*it),
+        "{leo_saw:?}"
+    );
+    assert!(boxes[2].lock().unwrap().pictures.iter().all(|it| it.contiguous));
+    until("as de Bia", || (big(1).len() >= 21).then_some(()));
+    assert!(big(1).iter().all(|it| *it));
+    until("os limites", || {
+        let now = host.snapshot();
+        Some((now.light_limit? <= 1_000_000 && now.video_limit.screen? > 0).then_some(()))?
+    });
+    // O que Leo pede é da dele.
+    while host.poll().is_some() {}
+    leo.media().ask_keyframe(Feed::Screen, ana_id);
+    until("o pedido", || match host.poll()? {
+        Event::LightKeyframeWanted => Some(()),
+        Event::KeyframeWanted(_) => panic!("a de todos"),
+        _ => None,
+    });
+    // De volta à de todos, também só em uma completa.
+    host.lighten(Vec::new(), 0);
+    send(false, false);
+    send(false, true);
+    send(true, false);
+    until("de volta", || (big(2).len() >= 23).then_some(()));
+    assert!(*big(2).last().unwrap() && !person(&host, leo_id).unwrap().is_on_light);
 }

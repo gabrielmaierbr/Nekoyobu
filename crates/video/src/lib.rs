@@ -82,6 +82,10 @@ pub const SYSTEM_PICKS: bool = cfg!(target_os = "linux");
 /// Reconhece o jogo aberto.
 pub const KNOWS_GAMES: bool = cfg!(windows);
 
+/// Dá para captar a mesma tela duas vezes, para uma versão mais leve. No Linux e no Mac, o sistema perguntaria
+/// de novo o que compartilhar.
+pub const SPLITS: bool = cfg!(windows);
+
 /// Os vídeos do chat tocam aqui dentro. Onde não, abrem no programa que a pessoa usa.
 pub const PLAYS_FILMS: bool = cfg!(windows);
 

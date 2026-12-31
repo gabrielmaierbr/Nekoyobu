@@ -69,7 +69,7 @@ fn main() {
     let mut is_told = false;
     let mut at = 0;
     if shows {
-        let stream = Stream { size: (640, 360), fps: FILM_FPS, has_sound: false };
+        let stream = Stream { size: (640, 360), fps: 60, has_sound: false };
         room.share(Feed::Screen, Some(stream), 400_000);
         room.share(Feed::Camera, Some(stream), 400_000);
     }
@@ -83,13 +83,14 @@ fn main() {
         if turn.is_multiple_of(200) {
             for one in &shown.people {
                 println!(
-                    "{} s: {} ligado={} mudo={} vistos={} ouvidos={}",
+                    "{} s: {} ligado={} mudo={} vistos={} ouvidos={} quadros={}",
                     start.elapsed().as_secs(),
                     one.name,
                     one.connected,
                     one.mic_muted,
                     seen.load(Ordering::Relaxed),
-                    heard.load(Ordering::Relaxed)
+                    heard.load(Ordering::Relaxed),
+                    one.taste.fps.unwrap_or(0)
                 );
             }
         }

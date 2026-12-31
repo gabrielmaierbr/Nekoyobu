@@ -50,6 +50,9 @@ pub enum StageMessage {
     Volume(PeerId, u16),
     /// Silencia o som da tela sem perder o volume escolhido, ou o traz de volta.
     Hush(PeerId, bool),
+    /// O máximo que quero receber das telas, em linhas e em quadros por segundo. Só para mim.
+    WatchHeight(Option<u32>),
+    WatchRate(Option<u32>),
     /// O quadro pequeno, com a chamada minimizada: mudou de lugar, ou mostra a próxima tela.
     PlacePip(super::pip::Spot),
     NextPip,

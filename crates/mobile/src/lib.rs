@@ -23,7 +23,7 @@ use nekoyobu_core::journal::seconds;
 use nekoyobu_core::people::{blocked, meet, set_blocked, set_volume_of};
 use nekoyobu_network::{
     About as RoomAbout, Codec, End, Event, Invite, Keeping, MEETING_POINTS, Network, PeerId, Phase,
-    PublicKey, STUN, STUN_TOO, Stream,
+    PublicKey, STUN, STUN_TOO, Stream, Taste,
 };
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +62,11 @@ pub enum Ask {
         /// Os formatos de vídeo que este celular abre bem, além do H.264.
         #[serde(default)]
         plays: Vec<String>,
+    },
+    /// O máximo que quero receber das telas. Quem guarda é o Android.
+    Taste {
+        height: Option<u32>,
+        fps: Option<u32>,
     },
     /// Dispensei este aviso do megafone.
     Heard {
@@ -397,6 +402,8 @@ pub struct Face {
     pub volume: u16,
     /// A tela e a câmera que ela manda, pelo tamanho.
     pub screen: Option<(u32, u32)>,
+    /// Quantos quadros por segundo ela tem, se o programa dela sabe mandar menos a quem pedir.
+    pub screen_fps: Option<u32>,
     pub camera: Option<(u32, u32)>,
     /// Assisto à tela dela, e vejo a câmera.
     pub is_watched: bool,
@@ -420,6 +427,7 @@ pub struct App {
     radio: Radio,
     jukebox: Jukebox,
     eyes: Eyes,
+    taste: Taste,
     visit: rooms::Visit,
     /// A chamada é só uma barra embaixo das outras telas.
     is_small: bool,
@@ -606,6 +614,7 @@ impl App {
                 }
             }
             Ask::PlaySound { id } => self.hubs.play(id),
+            Ask::Taste { height, fps } => self.taste = Taste { height, fps },
             Ask::Heard { hub, id } => {
                 if let Some(account) = &mut self.account {
                     self.hubs.heard(account, hub, id);
@@ -993,6 +1002,9 @@ impl App {
     }
 
     fn look_at_call(&mut self) -> Shown {
+        if let Some(call) = &mut self.call {
+            call.set_taste(self.taste);
+        }
         if let Some(end) = self.call.as_mut().and_then(Call::follow) {
             self.trouble = why(&end);
             self.end_visit(&end);
@@ -1244,6 +1256,12 @@ mod tests {
         app.answer(Ask::Watch { person: ana, on: true });
         send(&mut app, Feed::Screen, &screen, 3);
         assert!(app.answer(Ask::Look).people[1].is_watched);
+        // Peço menos dela, e ela fica sabendo.
+        app.answer(Ask::Taste { height: Some(720), fps: None });
+        wait("o gosto", &mut || {
+            app.answer(Ask::Look);
+            host.snapshot().people[0].taste == Taste { height: Some(720), fps: None }
+        });
 
         // Fora da tela, nada. Na volta, tudo como estava.
         app.answer(Ask::Away { on: true, listens: false });

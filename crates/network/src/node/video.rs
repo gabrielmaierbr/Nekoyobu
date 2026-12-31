@@ -5,9 +5,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
-use nekoyobu_protocol::{Codec, Control, PeerId, Pens, Stream};
+use nekoyobu_protocol::{Codec, Control, PeerId, Pens, Stream, Taste};
 
 use super::Node;
+use crate::Lane;
 use crate::feed::{Each, Feed};
 use crate::snapshot::Event;
 
@@ -28,6 +29,10 @@ pub struct MyVideo {
     mine: Each<Mine>,
     /// Pessoas cuja imagem eu quero receber.
     pub watching: Each<HashSet<PeerId>>,
+    /// O máximo que quero receber de cada tela.
+    pub taste: Taste,
+    /// Quanto a versão mais leve da minha tela usa, em bits por segundo.
+    light: u32,
     /// Só estes recebem a minha tela, se pedirem. `None`: todos.
     pub audience: Option<Vec<nekoyobu_protocol::PublicKey>>,
     /// Quem assiste à minha tela, como os outros já sabem.
@@ -56,6 +61,10 @@ impl Node {
             peer.wants_sound = is_watching;
         }
         self.send(id, &Control::Plays(self.video.plays.clone()));
+        self.send(id, &Control::Tastes);
+        if self.video.taste != Taste::default() {
+            self.send(id, &Control::Taste(self.video.taste));
+        }
         for feed in Feed::ALL {
             let stream = self.video.mine[feed].stream;
             if stream.is_some() {
@@ -96,6 +105,7 @@ impl Node {
                 peer.watches_me[feed] = false;
                 if feed == Feed::Screen {
                     peer.asks_screen = false;
+                    (peer.wants_light, peer.is_on_light) = (false, false);
                 }
             }
         }
@@ -159,10 +169,29 @@ impl Node {
         }
         let on = on && (feed != Feed::Screen || peer.is_in(audience.as_deref()));
         peer.watches_me[feed] = on;
+        if feed == Feed::Screen && !on {
+            // Se voltar, começa pela de todos, como qualquer um.
+            (peer.wants_light, peer.is_on_light) = (false, false);
+        }
+        let is_light = feed == Feed::Screen && peer.is_on_light;
         self.tune_video(Instant::now());
         if on {
-            self.board.tell(Event::KeyframeWanted(feed));
+            self.board.tell(if is_light {
+                Event::LightKeyframeWanted
+            } else {
+                Event::KeyframeWanted(feed)
+            });
         }
+    }
+
+    /// Quem passa à versão mais leve da minha tela. Os outros voltam à de todos.
+    pub(super) fn lighten(&mut self, people: &[PeerId], bitrate: u32) {
+        for peer in &mut self.peers {
+            peer.wants_light = people.contains(&peer.member.id);
+        }
+        self.video.light = bitrate;
+        self.tune_video(Instant::now());
+        self.publish();
     }
 
     /// Muda quem recebe a minha tela. Quem já tinha pedido começa a receber na hora.
@@ -181,12 +210,26 @@ impl Node {
         self.publish();
     }
 
-    pub(super) fn send_picture(&mut self, feed: Feed, at: u64, codec: Codec, data: &Arc<[u8]>) {
+    pub(super) fn send_picture(
+        &mut self,
+        (feed, lane): (Feed, Lane),
+        at: u64,
+        codec: Codec,
+        data: &Arc<[u8]>,
+    ) {
         if self.video.mine[feed].stream.is_none() {
             return;
         }
+        let mut has_moved = false;
         for peer in self.peers.iter_mut().filter(|peer| peer.watches_me[feed]) {
-            peer.show(feed, at, codec, data);
+            let was = peer.is_on_light;
+            if feed == Feed::Camera || peer.takes(lane) {
+                peer.show(feed, at, codec, data);
+            }
+            has_moved |= was != peer.is_on_light;
+        }
+        if has_moved {
+            self.publish();
         }
     }
 
@@ -200,10 +243,12 @@ impl Node {
     }
 
     /// Taxa que esta pessoa deveria receber de cada imagem.
-    fn needs(&self, watches: Each<bool>) -> Each<u32> {
+    fn needs(&self, watches: Each<bool>, is_light: bool) -> Each<u32> {
         let need = |feed: Feed| {
             let mine = &self.video.mine[feed];
-            if mine.stream.is_some() && watches[feed] { mine.bitrate } else { 0 }
+            let bitrate =
+                if is_light && feed == Feed::Screen { self.video.light } else { mine.bitrate };
+            if mine.stream.is_some() && watches[feed] { bitrate } else { 0 }
         };
         Each { screen: need(Feed::Screen), camera: need(Feed::Camera) }
     }
@@ -214,18 +259,30 @@ impl Node {
         let hope = proven.max_by(f64::total_cmp);
         for index in 0..self.peers.len() {
             if self.peers[index].connected {
-                let needs = self.needs(self.peers[index].watches_me);
+                let peer = &self.peers[index];
+                let needs = self.needs(peer.watches_me, peer.wants_light);
                 self.peers[index].need_video(needs.screen.saturating_add(needs.camera), hope, now);
             }
         }
     }
 
-    /// O vídeo é codificado uma vez só, então vale a conexão mais lenta de quem assiste.
+    /// Cada versão é codificada uma vez só, então vale a conexão mais lenta de quem a assiste.
     pub(super) fn video_limit(&self, feed: Feed) -> Option<u32> {
+        self.slowest(feed, false)
+    }
+
+    /// O mesmo, da versão mais leve da minha tela.
+    pub(super) fn light_limit(&self) -> Option<u32> {
+        self.slowest(Feed::Screen, true)
+    }
+
+    fn slowest(&self, feed: Feed, is_light: bool) -> Option<u32> {
         self.video.mine[feed].stream?;
+        let is_in = |peer: &&Peer| feed == Feed::Camera || peer.wants_light == is_light;
         let watching = self.peers.iter().filter(|peer| peer.connected && peer.watches_me[feed]);
+        let watching = watching.filter(is_in);
         let limit = |peer: &crate::peer::Peer| {
-            let needs = self.needs(peer.watches_me);
+            let needs = self.needs(peer.watches_me, peer.wants_light);
             let total = peer.video_limit(needs.screen.saturating_add(needs.camera));
             split(total, needs)[feed]
         };

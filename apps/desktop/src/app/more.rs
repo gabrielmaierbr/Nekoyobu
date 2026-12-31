@@ -65,8 +65,6 @@ pub enum MoreMessage {
     StopMusic,
     SkipMusic,
     /// Só de quem ligou a rádio.
-    PauseMusic,
-    BackMusic,
     MusicVolume(u8),
     /// Cala a música para mim, ou volta ao volume de antes.
     MuteMusic,
@@ -300,8 +298,6 @@ impl App {
                 }
                 None => {}
             },
-            MoreMessage::PauseMusic => self.pause_my_radio(),
-            MoreMessage::BackMusic => self.back_my_radio(),
             MoreMessage::StopMusic => match self.playing_here().map(|it| it.source) {
                 Some(Source::Hub(index, voice)) if !self.is_my_radio(voice) => {
                     self.hubs.lives[index].ask(Ask::Stop { voice });

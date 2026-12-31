@@ -487,6 +487,14 @@ impl<'a> CallView<'a> {
                 let renew = renew.then(|| Item::Action(t.renew, Message::RenewInvite));
                 (t.invite.to_owned(), copy.into_iter().chain(renew).collect())
             }
+            Target::Lines(id) => {
+                let stream = self.who(id)?.stream.screen?;
+                (self.t.share.watch_lines.to_owned(), self.lines(stream))
+            }
+            Target::Rate(id) => {
+                let stream = self.who(id)?.stream.screen?;
+                ("FPS".to_owned(), self.rates(stream))
+            }
             // Quem mostra é a lista deles.
             Target::Friend(_)
             | Target::Quiet(_)
@@ -532,6 +540,9 @@ impl<'a> CallView<'a> {
     fn person_options(self, person: &'a Person) -> Vec<Item<'a>> {
         let t = &self.t.room;
         let mut items: Vec<_> = person.identity.map(Item::Profile).into_iter().collect();
+        let is_open = self.friends.is_on && !is_blocked(self.known, person);
+        let talk = person.identity.filter(|_| is_open);
+        items.extend(talk.map(|key| friends::talk_item(self.t, key, true)));
         items.extend(self.person_sound(person));
         items.extend(self.watch_options(person));
         if self.role().can(Action::RemovePerson) {
@@ -587,6 +598,29 @@ impl<'a> CallView<'a> {
         screen.into_iter().chain(hush).chain(camera)
     }
 
+    /// As resoluções abaixo da que ela transmite. A que escolhi e não cabe aqui continua valendo nas outras telas.
+    fn lines(self, stream: nekoyobu_network::Stream) -> Vec<Item<'a>> {
+        const ALL: [(u32, &str); 4] =
+            [(1440, "1440p"), (1080, "1080p"), (720, "720p"), (480, "480p")];
+        let now = self.video.watch_height.filter(|it| *it < stream.size.1);
+        let pick = |it| Message::Stage(StageMessage::WatchHeight(it));
+        let whole = Item::Check(self.t.share.watch_whole, now.is_none(), pick(None));
+        let lower = ALL.into_iter().filter(|(it, _)| *it < stream.size.1);
+        let lower = lower.map(|(it, name)| Item::Check(name, now == Some(it), pick(Some(it))));
+        std::iter::once(whole).chain(lower).collect()
+    }
+
+    /// E os ritmos.
+    fn rates(self, stream: nekoyobu_network::Stream) -> Vec<Item<'a>> {
+        const ALL: [(u32, &str); 2] = [(60, "60 FPS"), (30, "30 FPS")];
+        let now = self.video.watch_fps.filter(|it| *it < stream.fps);
+        let pick = |it| Message::Stage(StageMessage::WatchRate(it));
+        let whole = Item::Check(self.t.share.watch_whole, now.is_none(), pick(None));
+        let lower = ALL.into_iter().filter(|(it, _)| *it < stream.fps);
+        let lower = lower.map(|(it, name)| Item::Check(name, now == Some(it), pick(Some(it))));
+        std::iter::once(whole).chain(lower).collect()
+    }
+
     fn tile_options(self, tile: &'a stage::Tile) -> Vec<Item<'a>> {
         let (t, owner) = (&self.t.share, tile.owner);
         let stage = Message::Stage;
@@ -637,6 +671,18 @@ impl<'a> CallView<'a> {
             Owner::Peer(id) => {
                 let on = tile.screen.is_none();
                 let label = if on { t.watch } else { t.unwatch };
+                // Quem está em uma versão mais antiga manda a mesma a todos.
+                let stream =
+                    self.who(id).filter(|it| it.has_tastes).and_then(|it| it.stream.screen);
+                if let Some(stream) = stream {
+                    // Só o que tem algo menor para escolher.
+                    if self.lines(stream).len() > 1 {
+                        items.push(Item::More(t.watch_lines, Target::Lines(id)));
+                    }
+                    if self.rates(stream).len() > 1 {
+                        items.push(Item::More("FPS", Target::Rate(id)));
+                    }
+                }
                 if !on {
                     items.push(Item::Action(t.clip, stage(StageMessage::Keep(id))));
                 }

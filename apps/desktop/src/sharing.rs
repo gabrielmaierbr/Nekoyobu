@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 
 use iced::widget::image::Handle;
 use nekoyobu_audio::ScreenSound;
-use nekoyobu_network::{Codec, Feed, Person, Room, Snapshot, Stream};
+use nekoyobu_network::{Codec, Feed, Lane, PeerId, Person, Room, Snapshot, Stream, Taste};
 use nekoyobu_storage::VideoFormat;
 use nekoyobu_video::{
-    Broadcast, Device, Publisher, Quality, Region, Screen, Source, Stats, measure, region_size,
+    Broadcast, Device, Publisher, Quality, Region, SPLITS, Screen, Source, Stats, measure,
+    region_size,
 };
 
 use crate::camera::budgets;
@@ -68,6 +69,12 @@ const fn capacity(upload: u32, bitrate: u32) -> u32 {
     upload / (bitrate + SOUND_SHARE)
 }
 
+/// Baixar a de todos faz a imagem parar por um instante: espera quem pediu menos ficar mesmo só entre si.
+const LOWER_AFTER: Duration = Duration::from_secs(10);
+/// Com a versão mais leve no ar, a de todos demorando tanto a sair quer dizer que a placa não dá conta das duas.
+const TOO_SLOW: Duration = Duration::from_millis(60);
+const SLOW_FOR: Duration = Duration::from_secs(5);
+
 /// Quanto a captura continua depois que a última pessoa para de assistir.
 const LINGER: Duration = Duration::from_secs(15);
 
@@ -90,8 +97,29 @@ enum Playing {
     Broken,
 }
 
+/// A versão mais leve, para quem pediu menos que os outros.
+struct Light {
+    publisher: Publisher,
+    codecs: Vec<Codec>,
+    quality: Quality,
+    bitrate: u32,
+    /// Quanto a de todos demorava a sair antes dela, e desde quando demora demais.
+    before: Duration,
+    slow: Option<Instant>,
+}
+
 pub struct Sharing {
     pub choice: Choice,
+    /// A de todos: a escolhida ou, se ninguém quer tanto, a maior que alguém quer.
+    base: Quality,
+    /// Desde quando todos querem menos que ela.
+    lower: Option<Instant>,
+    light: Option<Light>,
+    /// Quem está na mais leve, e a taxa dela, como a rede já sabe.
+    lit: (Vec<PeerId>, u32),
+    light_keyframes: Keyframes,
+    /// Esta placa não deu conta das duas: até o fim desta transmissão, uma só.
+    is_single: bool,
     publisher: Option<(Publisher, Vec<Codec>)>,
     playing: Playing,
     pub muted: bool,
@@ -142,6 +170,12 @@ impl Sharing {
     pub fn new(choice: Choice) -> Self {
         let measured = (Instant::now(), choice.source.size);
         Self {
+            base: choice.quality,
+            lower: None,
+            light: None,
+            lit: (Vec::new(), 0),
+            light_keyframes: Keyframes::default(),
+            is_single: false,
             choice,
             publisher: None,
             playing: Playing::Off,
@@ -176,11 +210,12 @@ impl Sharing {
         let looks = |it: &Choice| (it.source.id, it.source.size, it.region, it.quality);
         let is_same = looks(&old) == looks(new);
         if !is_same {
+            (self.base, self.lower) = (new.quality, None);
             self.fit = Fit::default();
             self.measured = (Instant::now(), new.source.size);
         }
         if !is_same || (&old.format, &old.device) != (&new.format, &new.device) {
-            self.publisher = None;
+            (self.publisher, self.light) = (None, None);
         }
     }
 
@@ -197,7 +232,7 @@ impl Sharing {
     }
 
     fn quality(&self) -> Quality {
-        self.fit.quality(self.choice.quality, self.choice.size())
+        self.fit.quality(self.base, self.choice.size())
     }
 
     pub fn has_sound(&self) -> bool {
@@ -220,7 +255,17 @@ impl Sharing {
         self.send_keyframe();
     }
 
+    pub fn request_light_keyframe(&mut self) {
+        self.light_keyframes.ask();
+        self.send_keyframe();
+    }
+
     fn send_keyframe(&mut self) {
+        if let Some(light) = &self.light
+            && self.light_keyframes.is_due(Instant::now())
+        {
+            light.publisher.request_keyframe();
+        }
         if let Some((publisher, _)) = &self.publisher
             && self.keyframes.is_due(Instant::now())
         {
@@ -243,7 +288,12 @@ impl Sharing {
         let codecs = common(self.choice.format, &watching);
         let on_air = self.stats().and_then(|stats| stats.codec);
         let used = on_air.unwrap_or(codecs[0]);
-        let target = self.choice.bitrate;
+        let tastes: Vec<_> = watching.iter().map(|it| it.taste).collect();
+        let (wanted, lighter) = plan(self.choice.quality, self.choice.size(), &tastes);
+        if !watching.is_empty() {
+            self.follow_base(wanted);
+        }
+        let target = self.scaled(self.base);
         self.announce(room, target);
         if !watching.is_empty() {
             self.alone = None;
@@ -252,22 +302,26 @@ impl Sharing {
             return None;
         } else {
             // Ninguém assistindo: nada é captado, codificado nem enviado.
-            self.publisher = None;
+            (self.publisher, self.light) = (None, None);
             if !matches!(self.playing, Playing::Broken) {
                 self.playing = Playing::Off;
             }
             return None;
         }
         let upload = budgets(self.choice.upload, true, camera).screen;
-        let available = share(target, upload, watching.len(), snapshot.video_limit.screen);
+        let on_light = self.follow_light(&watching, lighter, upload, snapshot.light_limit, room);
+        let on_main = (watching.len() - on_light).max(1);
+        let people = u32::try_from(on_light).unwrap_or(0);
+        let upload = upload.saturating_sub((self.lit.1 + SOUND_SHARE) * people);
+        let available = share(target, upload, on_main, snapshot.video_limit.screen);
         let before = self.quality();
         // Ainda medindo a conexão, não há o que concluir.
         if self.publisher.is_some() {
-            let (chosen, size) = (self.choice.quality, self.choice.size());
+            let (chosen, size) = (self.base, self.choice.size());
             let now = Instant::now();
             let ideal = chosen.bitrate(size, used);
             let room = in_proportion(available, target, ideal);
-            self.fit.follow(chosen, size, used, (room, watching.len()), now);
+            self.fit.follow(chosen, size, used, (room, on_main), now);
         }
         let quality = self.quality();
         if quality != before {
@@ -291,23 +345,144 @@ impl Sharing {
         self.play(room)
     }
 
+    /// A taxa escolhida pela pessoa, na proporção de uma qualidade menor.
+    fn scaled(&self, quality: Quality) -> u32 {
+        let of = |quality: Quality| u64::from(quality.bitrate(self.choice.size(), Codec::H264));
+        let rate = u64::from(self.choice.bitrate) * of(quality) / of(self.choice.quality).max(1);
+        u32::try_from(rate).unwrap_or(u32::MAX)
+    }
+
+    /// Sobe logo, e só desce quando todos querem menos há um tempo.
+    fn follow_base(&mut self, wanted: Quality) {
+        let size = self.choice.size();
+        let cost = |quality: Quality| quality.bitrate(size, Codec::H264);
+        if wanted == self.base {
+            self.lower = None;
+            return;
+        }
+        let is_lower = cost(wanted) < cost(self.base);
+        let since = *self.lower.get_or_insert_with(Instant::now);
+        if is_lower && self.publisher.is_some() && since.elapsed() < LOWER_AFTER {
+            return;
+        }
+        (self.base, self.lower) = (wanted, None);
+        self.fit = Fit::default();
+        self.publisher = None;
+    }
+
+    /// Mantém a versão mais leve no ar enquanto alguém a quer. Devolve quantos a recebem.
+    fn follow_light(
+        &mut self,
+        watching: &[&Person],
+        wanted: Option<Quality>,
+        upload: u32,
+        limit: Option<u32>,
+        room: &Room,
+    ) -> usize {
+        let size = self.choice.size();
+        let cost = |quality: Quality| quality.bitrate(size, Codec::H264);
+        self.watch_the_card();
+        let now = self.quality();
+        // Com a de todos já reduzida pela conexão, só vale a pena se ainda for menor que ela.
+        let wanted = wanted.map(|it| lesser(it, now, size)).filter(|it| cost(*it) < cost(now));
+        // Antes da primeira imagem da de todos, uma coisa de cada vez.
+        let is_ready = self.stats().is_some_and(|it| it.codec.is_some());
+        let wanted = wanted.filter(|_| !self.is_single && (is_ready || self.light.is_some()));
+        let Some(quality) = wanted else {
+            if !self.lit.0.is_empty() {
+                self.lit = (Vec::new(), 0);
+                room.lighten(Vec::new(), 0);
+                self.request_keyframe();
+            }
+            // Até cada um passar para a outra, esta continua.
+            if watching.iter().all(|person| !person.is_on_light) {
+                self.light = None;
+            }
+            return 0;
+        };
+        let top = self.base;
+        let is_in =
+            |person: &&&Person| cost(wish(self.choice.quality, size, person.taste)) < cost(top);
+        let people: Vec<_> = watching.iter().filter(is_in).copied().collect();
+        let codecs = common(self.choice.format, &people);
+        let bitrate = share(self.scaled(quality), upload, watching.len(), limit);
+        let is_same = self.light.as_ref().is_some_and(|light| {
+            let on_air = light.publisher.stats().codec;
+            let serves = light.codecs == codecs
+                || on_air.is_some_and(|it| still_serves(it, &light.codecs, &codecs));
+            light.quality == quality && serves
+        });
+        if !is_same {
+            // A anterior termina antes: algumas placas limitam os codificadores abertos.
+            self.light = None;
+            let before = self.stats().map_or(Duration::ZERO, |it| it.delay);
+            let publisher = self.start(quality, codecs.clone(), bitrate, true, room);
+            self.light = Some(Light { publisher, codecs, quality, bitrate, before, slow: None });
+        }
+        let ids: Vec<_> = people.iter().map(|person| person.id).collect();
+        let is_new = ids.iter().any(|id| !self.lit.0.contains(id));
+        let is_other = self.lit.0 != ids || is_noticeable(self.lit.1, bitrate);
+        if let Some(light) = self.light.as_mut().filter(|it| is_noticeable(it.bitrate, bitrate)) {
+            light.publisher.set_bitrate(bitrate);
+            light.bitrate = bitrate;
+        }
+        if is_other {
+            let has_left = self.lit.0.iter().any(|id| !ids.contains(id));
+            room.lighten(ids.clone(), bitrate);
+            self.lit = (ids, bitrate);
+            if has_left {
+                self.request_keyframe();
+            }
+        }
+        if is_new {
+            self.request_light_keyframe();
+        }
+        people.len()
+    }
+
+    /// Uma placa que não dá conta das duas volta a fazer só a de todos.
+    fn watch_the_card(&mut self) {
+        let Some(delay) = self.stats().map(|it| it.delay) else { return };
+        let Some(light) = &mut self.light else { return };
+        let is_slow = delay > TOO_SLOW.max(light.before * 3);
+        light.slow = is_slow.then(|| light.slow.unwrap_or_else(Instant::now));
+        let is_too_much = light.slow.is_some_and(|at| at.elapsed() > SLOW_FOR);
+        if is_too_much || light.publisher.ended().is_some() {
+            nekoyobu_network::trace_line("a placa não dá conta da versão mais leve: uma só");
+            self.is_single = true;
+        }
+    }
+
+    fn start(
+        &self,
+        quality: Quality,
+        codecs: Vec<Codec>,
+        bitrate: u32,
+        is_light: bool,
+        room: &Room,
+    ) -> Publisher {
+        let wanted = Broadcast {
+            source: self.choice.source.clone(),
+            region: self.choice.region,
+            quality,
+            codecs,
+            bitrate,
+            device: self.choice.device.clone(),
+            mirror: (!is_light).then(|| self.mirror.clone()),
+        };
+        let media = room.media();
+        Publisher::start(wanted, move |encoded| {
+            let lane = Lane { is_light, is_whole: encoded.is_whole };
+            let (at, codec) = (encoded.captured_at, encoded.codec);
+            media.picture_in(Feed::Screen, lane, at, codec, encoded.data);
+        })
+    }
+
     fn publish(&mut self, codecs: Vec<Codec>, bitrate: u32, room: &Room) {
         // O anterior termina antes: algumas placas limitam os codificadores abertos.
         self.publisher = None;
         self.bitrate = bitrate;
-        let wanted = Broadcast {
-            source: self.choice.source.clone(),
-            region: self.choice.region,
-            quality: self.quality(),
-            codecs: codecs.clone(),
-            bitrate,
-            device: self.choice.device.clone(),
-            mirror: Some(self.mirror.clone()),
-        };
-        let media = room.media();
-        let publisher = Publisher::start(wanted, move |encoded| {
-            media.picture(Feed::Screen, encoded.captured_at, encoded.codec, encoded.data);
-        });
+        let publisher = self.start(self.quality(), codecs.clone(), bitrate, false, room);
         self.publisher = Some((publisher, codecs));
     }
 
@@ -325,7 +500,7 @@ impl Sharing {
             let changed = output(now) != output(self.choice.source.size);
             self.choice.source.size = now;
             if changed {
-                self.publisher = None;
+                (self.publisher, self.light) = (None, None);
             }
         }
     }
@@ -378,6 +553,32 @@ fn open(sound: Sound, room: &Room) -> Receiver<Result<ScreenSound, String>> {
         let _ = answer.send(opened.map_err(|error| error.to_string()));
     });
     received
+}
+
+/// O que esta pessoa quer de uma tela com esta qualidade.
+fn wish(chosen: Quality, source: (u32, u32), taste: Taste) -> Quality {
+    let lines = chosen.output(source).1;
+    // Pedir mais do que há é pedir a que há.
+    let height = taste.height.filter(|it| *it < lines).or(chosen.height);
+    Quality { height, fps: taste.fps.unwrap_or(chosen.fps).clamp(1, chosen.fps) }
+}
+
+/// A de todos e a mais leve. A primeira é a maior que alguém quer. Quem quer menos fica com a segunda, que é a maior
+/// das outras: mais versões que duas pesariam na placa de quem joga.
+fn plan(chosen: Quality, source: (u32, u32), tastes: &[Taste]) -> (Quality, Option<Quality>) {
+    let mut all: Vec<_> = tastes.iter().map(|taste| wish(chosen, source, *taste)).collect();
+    all.sort_by_key(|quality| std::cmp::Reverse(quality.bitrate(source, Codec::H264)));
+    let first = all.first().copied().unwrap_or(chosen);
+    let cost = |quality: &Quality| quality.bitrate(source, Codec::H264);
+    let second = all.into_iter().find(|quality| cost(quality) < cost(&first));
+    (first, second.filter(|_| SPLITS))
+}
+
+/// A que não passa de nenhuma das duas.
+fn lesser(one: Quality, other: Quality, source: (u32, u32)) -> Quality {
+    let is_shorter = one.output(source).1 <= other.output(source).1;
+    let height = if is_shorter { one.height } else { other.height };
+    Quality { height, fps: one.fps.min(other.fps) }
 }
 
 /// Quem escolhe uma taxa baixa quer a resolução assim mesmo. Só a falta de conexão a reduz.
@@ -436,6 +637,31 @@ mod tests {
         // Chegou cedo: espera a vez, sem precisar de outro pedido.
         assert!(!at(true, 300) && !at(true, 600) && !at(false, 900));
         assert!(at(false, 1000) && !at(false, 2500) && at(true, 2600));
+    }
+
+    #[test]
+    fn each_one_gets_at_most_what_they_asked() {
+        let (chosen, source) = (Quality { height: Some(1440), fps: 90 }, (2560, 1440));
+        let taste = |height, fps| Taste { height, fps };
+        let quality = |height, fps| Quality { height: Some(height), fps };
+        let plan = |tastes: &[Taste]| plan(chosen, source, tastes);
+        let all = Taste::default();
+        assert_eq!(plan(&[]), (chosen, None));
+        assert_eq!(plan(&[all, all]), (chosen, None));
+        // Pedir mais do que há não muda nada.
+        assert_eq!(plan(&[taste(Some(2160), Some(144)), all]), (chosen, None));
+        let small = taste(Some(720), Some(30));
+        let light = SPLITS.then_some(quality(720, 30));
+        assert_eq!(plan(&[small, all, small]), (chosen, light));
+        // Ninguém quer a maior: ela não é feita.
+        assert_eq!(plan(&[small, small]), (quality(720, 30), None));
+        // Três gostos, duas versões: a segunda é a maior das menores.
+        let middle = taste(Some(1080), None);
+        assert_eq!(plan(&[small, all, middle]), (chosen, SPLITS.then_some(quality(1080, 90))));
+        assert_eq!(plan(&[small, middle]), (quality(1080, 90), light));
+        // A conexão já reduziu a de todos: a mais leve nunca passa dela.
+        assert_eq!(lesser(quality(1080, 90), quality(720, 60), source), quality(720, 60));
+        assert_eq!(lesser(quality(720, 90), quality(1080, 60), source), quality(720, 60));
     }
 
     #[test]

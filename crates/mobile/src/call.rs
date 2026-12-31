@@ -9,7 +9,7 @@ use nekoyobu_core::people::{is_blocked, volume_of};
 use nekoyobu_hub::Doing;
 use nekoyobu_network::{
     About, Codec, End, Event, Feed, Invite, Keeping, Key, Network, PeerId, Person, Picture,
-    PublicKey, Room, Sink, Sinks, Snapshot, Stream,
+    PublicKey, Room, Sink, Sinks, Snapshot, Stream, Taste,
 };
 use nekoyobu_storage::Settings;
 use serde::Serialize;
@@ -122,6 +122,8 @@ pub struct Call {
     /// A tela a que quero assistir: uma por vez. As câmeras aparecem sozinhas, menos estas.
     watching: Option<PeerId>,
     hidden: HashSet<PeerId>,
+    /// O máximo que quero receber de cada tela, como a rede já sabe.
+    taste: Taste,
     /// Já pedi a todos só H.264, até o fim da chamada.
     is_plain: bool,
     lens: Lens,
@@ -218,6 +220,7 @@ impl Call {
             seen: HashMap::new(),
             watching: None,
             hidden: HashSet::new(),
+            taste: Taste::default(),
             is_plain: false,
             lens: Lens::default(),
         })
@@ -290,6 +293,12 @@ impl Call {
     /// Assiste à tela desta pessoa, no lugar da que houver, ou para.
     pub fn watch(&mut self, person: PeerId, on: bool) {
         self.watching = on.then_some(person);
+    }
+
+    pub fn set_taste(&mut self, taste: Taste) {
+        if std::mem::replace(&mut self.taste, taste) != taste {
+            self.room.set_taste(taste);
+        }
     }
 
     /// Vê a câmera desta pessoa, ou não. Vale também se ela desligar e ligar de novo.
@@ -449,6 +458,7 @@ impl Call {
             key: None,
             volume: 100,
             screen: None,
+            screen_fps: None,
             camera: None,
             is_watched: false,
             is_seen: false,
@@ -472,6 +482,7 @@ impl Call {
             key: person.identity.map(|key| key.to_string()),
             volume: settings.map_or(100, |it| volume_of(&it.people, &it.audio, person)),
             screen: person.stream.screen.map(|it| it.size),
+            screen_fps: person.stream.screen.filter(|_| person.has_tastes).map(|it| it.fps),
             camera: person.stream.camera.map(|it| it.size),
             is_watched: self.watching == Some(person.id),
             is_seen: !self.hidden.contains(&person.id),

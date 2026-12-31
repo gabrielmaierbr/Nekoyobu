@@ -77,6 +77,15 @@ pub struct Stream {
     pub has_sound: bool,
 }
 
+/// O máximo que alguém quer receber de uma tela, para poupar a internet e o computador dele. `None`: o que vier.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Taste {
+    /// Linhas da imagem.
+    pub height: Option<u32>,
+    pub fps: Option<u32>,
+}
+
 /// O vídeo que uma sala vê junta. Cada um toca o próprio arquivo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reel {
@@ -187,6 +196,10 @@ pub enum Control {
     Sharing(Option<Stream>),
     /// Quem envia quer, ou não quer mais, receber a sua tela.
     Watching(bool),
+    /// O máximo que quem envia quer receber de cada tela. Desde a 0.36.0, como a de baixo.
+    Taste(Taste),
+    /// Quem envia sabe mandar a tela dele mais leve a quem pedir.
+    Tastes,
     /// Quem está assistindo à tela de quem envia, para todos saberem. Desde a 0.15.2.
     Watchers(Vec<PeerId>),
     /// A câmera de quem envia está ligada. Nunca tem som.
@@ -421,6 +434,8 @@ mod tests {
             Control::File(FileNote::Digest { number: 1, digest: [255; 32], signed: None }),
             Control::Camera(None),
             Control::WatchingCamera(true),
+            Control::Tastes,
+            Control::Taste(Taste { height: Some(720), fps: None }),
             Control::Plays(vec![Codec::Av1, Codec::H264]),
             Control::Watchers(vec![PeerId(2), PeerId(5)]),
             Control::Speaking(true),

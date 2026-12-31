@@ -443,7 +443,6 @@ impl Chat {
         Some(line.text.clone())
     }
 
-    /// O link desta mensagem, que passa a mostrar “Copiado”.
     /// Deixa um comando escrito, pronto para mandar. O que a pessoa já escrevia fica, a não ser que também seja
     /// só um comando. Os que pedem mais alguma coisa deixam o cursor depois de um espaço.
     pub fn suggest(&mut self, command: &str) {
@@ -455,6 +454,7 @@ impl Chat {
         self.write(&new);
     }
 
+    /// Copiei o link ou o comando desta mensagem, que passa a mostrar “Copiado”.
     pub fn copied_link(&mut self, index: usize) {
         self.copied = self.lines.get(index).map(|line| (line.mark(), Instant::now()));
     }

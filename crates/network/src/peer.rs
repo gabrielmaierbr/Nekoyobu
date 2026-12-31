@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use nekoyobu_clock as clock;
 use nekoyobu_protocol::{
-    Badge, Block, Codec, Control, Member, Mood, PeerId, Pens, PublicKey, RadioNote, Stream, Ways,
-    number_of,
+    Badge, Block, Codec, Control, Member, Mood, PeerId, Pens, PublicKey, RadioNote, Stream, Taste,
+    Ways, number_of,
 };
 use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
@@ -30,7 +30,7 @@ use crate::photo::{self, Arriving};
 use crate::snapshot::{Listening, Path, Playing, Why};
 use crate::sockets::Sockets;
 use crate::trace::{half, halves, note, note_once};
-use crate::{Look, Photo, Picture, Result, Sink};
+use crate::{Lane, Look, Photo, Picture, Result, Sink};
 
 /// Nomes dos canais de dados.
 const CONTROL: &str = "controle";
@@ -174,6 +174,14 @@ pub struct Peer {
     pub stream: Each<Option<Stream>>,
     /// Ela quer receber o que eu envio.
     pub watches_me: Each<bool>,
+    /// O máximo que quer da minha tela, e se o programa dela sabe mandar uma mais leve.
+    pub taste: Taste,
+    pub has_tastes: bool,
+    /// Deve receber a versão mais leve dela, e já a recebe.
+    pub wants_light: bool,
+    pub is_on_light: bool,
+    /// A hora do último quadro da minha tela que mandei: as duas versões não chegam na ordem.
+    last_shown: u64,
     /// Pediu a minha tela, mesmo que ainda não possa recebê-la.
     pub asks_screen: bool,
     /// Assisto à tela dela. Sem isso, o som da tela não toca, mesmo que chegue.
@@ -305,6 +313,11 @@ impl Peer {
             address: None,
             stream: Each::default(),
             watches_me: Each::default(),
+            taste: Taste::default(),
+            has_tastes: false,
+            wants_light: false,
+            is_on_light: false,
+            last_shown: 0,
             asks_screen: false,
             wants_sound: false,
             watchers: Vec::new(),
@@ -956,7 +969,24 @@ impl Peer {
         self.write(self.sound, None, time, packet);
     }
 
-    pub fn show(&mut self, feed: Feed, at: u64, codec: Codec, data: &[u8]) {
+    /// Se um quadro desta versão da minha tela vai para esta pessoa. Muda de versão em uma imagem completa: as
+    /// outras dependem das de antes, que ela não tem.
+    pub const fn takes(&mut self, lane: Lane) -> bool {
+        if lane.is_light != self.is_on_light {
+            if lane.is_light != self.wants_light || !lane.is_whole {
+                return false;
+            }
+            self.is_on_light = lane.is_light;
+        }
+        true
+    }
+
+    pub fn show(&mut self, feed: Feed, mut at: u64, codec: Codec, data: &[u8]) {
+        if feed == Feed::Screen {
+            // Um instante depois do anterior.
+            at = at.max(self.last_shown.saturating_add(1_000_000));
+            self.last_shown = at;
+        }
         let time = MediaTime::new(offset::mark(at, VIDEO_RATE), Frequency::NINETY_KHZ);
         self.write(self.video[feed], Some(codec), time, data);
     }

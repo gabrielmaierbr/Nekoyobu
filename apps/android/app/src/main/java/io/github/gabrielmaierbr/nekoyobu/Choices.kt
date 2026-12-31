@@ -161,12 +161,44 @@ fun Loudness(label: String, now: Int, most: Int, onChange: (Int) -> Unit) = Colu
     )
 }
 
+/** Com que qualidade recebo uma tela, só para mim. Só aparece o que é menos do que ela tem. Zero: como vier. */
+@Composable
+fun Quality(face: Face, taste: Pair<Int, Int>, onPick: (Int, Int) -> Unit) {
+    val lines = face.screen?.height ?: return
+    val rate = face.screenFps ?: return
+    val heights = listOf(1080, 720, 480).filter { it < lines }
+    val rates = listOf(60, 30).filter { it < rate }
+    if (heights.isEmpty() && rates.isEmpty()) return
+    val (height, fps) = taste
+    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+        Words(stringResource(R.string.quality), size = 14, color = Dark.secondary)
+        if (heights.isNotEmpty()) {
+            val now = if (height in heights) height else 0
+            Picks(listOf(0 to "${lines}p") + heights.map { it to "${it}p" }, now) { onPick(it, fps) }
+        }
+        if (rates.isNotEmpty()) {
+            val now = if (fps in rates) fps else 0
+            Picks(listOf(0 to "$rate FPS") + rates.map { it to "$it FPS" }, now) { onPick(height, it) }
+        }
+    }
+}
+
+@Composable
+private fun Picks(all: List<Pair<Int, String>>, now: Int, onPick: (Int) -> Unit) =
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+        for ((value, label) in all) {
+            Press(label, Modifier.weight(1f), kind = if (value == now) Kind.Main else Kind.Plain) { onPick(value) }
+        }
+    }
+
 /** Alguém da chamada: o volume, só para mim, e bloquear. */
 @Composable
 fun PersonSheet(
     face: Face,
     index: Int,
     canChange: Boolean,
+    taste: Pair<Int, Int>,
+    onTaste: (Int, Int) -> Unit,
     onClose: () -> Unit,
     onVolume: (Int) -> Unit,
     onWatch: () -> Unit,
@@ -181,6 +213,7 @@ fun PersonSheet(
         if (canChange) Loudness(stringResource(R.string.volume), face.volume, 200, onVolume)
         if (face.screen != null) {
             Choice(Icons.screen, stringResource(if (face.isWatched) R.string.stop_watching else R.string.watch), onPress = onWatch)
+            Quality(face, taste, onTaste)
         }
         if (face.camera != null) {
             Choice(Icons.camera, stringResource(if (face.isSeen) R.string.hide_camera else R.string.see_camera), onPress = onSee)

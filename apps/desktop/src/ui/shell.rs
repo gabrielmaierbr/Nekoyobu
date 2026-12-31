@@ -7,7 +7,7 @@ use std::time::Duration;
 use iced::widget::image::{Handle, Image};
 use iced::widget::{Text, column, container, row, space, text};
 use iced::{Center, Element, Fill, Padding, Size, Theme};
-use nekoyobu_i18n::{HubTexts, Texts};
+use nekoyobu_i18n::Texts;
 use nekoyobu_network::{Listening, Person};
 use nekoyobu_session::MuteState;
 use nekoyobu_window::music::Press;
@@ -211,11 +211,17 @@ impl<'a> Shell<'a> {
             let t = &self.home.t.hub;
             let tune = self.home.tune.map(|(tune, is_paused)| {
                 let mark = super::friends::player_mark(tune.player, 18.0);
-                tile(t, mark, heard(tune), Some((is_paused, Message::Press(Press::Toggle))))
+                let does = if is_paused { t.music_play } else { t.music_pause };
+                tile(mark, heard(tune), (does, Message::Press(Press::Toggle)))
             });
             let radio = self.home.radio.map(|card| {
-                let act = || (card.is_paused, more(MoreMessage::PauseMusic));
-                tile(t, robot(card.face, 22.0), sung(card.title), card.is_mine.then(act))
+                let does = if card.is_muted {
+                    self.home.t.room.unsilence
+                } else {
+                    self.home.t.room.silence
+                };
+                let act = (does, more(MoreMessage::MuteMusic));
+                tile(robot(card.face, 22.0), sung(card.title), act)
             });
             let me =
                 column![].push(radio).push(tune).push(game).push(self.home.my_tile()).push(tools);
@@ -279,39 +285,44 @@ impl<'a> Shell<'a> {
     /// O que toca neste computador, como o jogo aberto, com os botões dele.
     fn tune(self, (tune, is_paused): (&Listening, bool)) -> Element<'a, Message> {
         let mark = super::friends::player_mark(tune.player, 18.0);
-        let press = |what| Some(Message::Press(what));
-        let acts = [press(Press::Back), press(Press::Toggle), press(Press::Next)];
-        self.player(mark, heard(tune), is_paused, acts)
+        let t = &self.home.t.hub;
+        let toggle =
+            if is_paused { (Icon::Play, t.music_play) } else { (Icon::Pause, t.music_pause) };
+        let looks = [(Icon::Previous, t.music_back), toggle, (Icon::Next, t.music_skip)];
+        let acts = [Press::Back, Press::Toggle, Press::Next].map(Message::Press);
+        self.player(mark, heard(tune), is_paused, looks.into_iter().zip(acts))
     }
 
-    /// A rádio da chamada, com a foto do robô. Voltar e pausar são de quem a ligou.
+    /// A rádio da chamada, com a foto do robô: silenciá-la, só para mim, e a próxima, que é um pedido ou um voto.
     fn radio(self, card: RadioCard<'a>) -> Element<'a, Message> {
-        let mine = |what| card.is_mine.then(|| more(what));
-        let skip = card.skips.then(|| more(MoreMessage::SkipMusic));
-        let acts = [mine(MoreMessage::BackMusic), mine(MoreMessage::PauseMusic), skip];
-        self.player(robot(card.face, 22.0), sung(card.title), card.is_paused, acts)
+        let t = &self.home.t.hub;
+        let mute = if card.is_muted {
+            (Icon::SoundOff, self.home.t.room.unsilence)
+        } else {
+            (Icon::Sound, self.home.t.room.silence)
+        };
+        let mute = (mute, more(MoreMessage::MuteMusic));
+        let skip = ((Icon::Next, t.music_skip), more(MoreMessage::SkipMusic));
+        let acts = std::iter::once(mute).chain(card.skips.then_some(skip));
+        self.player(robot(card.face, 22.0), sung(card.title), false, acts)
     }
 
-    /// Uma música, em uma linha: o nome que não cabe anda até o fim. `acts`: voltar, pausar e avançar.
+    /// Uma música, em uma linha: o nome que não cabe anda até o fim.
     fn player(
         self,
         mark: Element<'a, Message>,
         words: String,
         is_paused: bool,
-        acts: [Option<Message>; 3],
+        acts: impl IntoIterator<Item = ((Icon, &'a str), Message)>,
     ) -> Element<'a, Message> {
-        let t = &self.home.t.hub;
         let style = |words: Text<'a, Theme>| {
             words.size(13).font(fonts::SEMIBOLD).style(theme::tinted(|c| c.secondary))
         };
         let words = marquee(words, style, self.home.portraits.is_still || is_paused);
-        let toggle =
-            if is_paused { (Icon::Play, t.music_play) } else { (Icon::Pause, t.music_pause) };
-        let looks = [(Icon::Previous, t.music_back), toggle, (Icon::Next, t.music_skip)];
-        let acts = looks.into_iter().zip(acts).filter_map(|((icon, label), act)| {
+        let acts = acts.into_iter().map(|((icon, label), act)| {
             let mark = iced::widget::center(super::button::mark(icon, 13.0));
             let press = button(mark).kind(Kind::Quiet).padding(0).width(PRESS).height(PRESS);
-            Some(hinted(press.on_press(act?), label))
+            hinted(press.on_press(act), label)
         });
         let line = row![mark, container(words).width(Fill), row(acts)];
         let line = line.spacing(10).align_y(Center);
@@ -400,16 +411,14 @@ fn robot<'a>(face: Option<&Handle>, size: f32) -> Element<'a, Message> {
 
 /// O que toca, onde só cabe o ícone. Clicar pausa ou continua, se dá.
 fn tile<'a>(
-    t: &HubTexts,
     mark: Element<'a, Message>,
     words: String,
-    toggle: Option<(bool, Message)>,
+    (does, act): (&str, Message),
 ) -> Element<'a, Message> {
-    let does = toggle.as_ref().map(|it| if it.0 { t.music_play } else { t.music_pause });
-    let words = does.map_or_else(|| words.clone(), |does| format!("{words} · {does}"));
+    let words = format!("{words} · {does}");
     let tile = button(iced::widget::center(mark)).kind(Kind::Quiet).padding(0);
     let tile = tile.width(theme::CONTROL_SMALL).height(theme::CONTROL_SMALL);
-    hint::hint(tile.on_press_maybe(toggle.map(|it| it.1)), words, hint::Side::Above)
+    hint::hint(tile.on_press(act), words, hint::Side::Above)
 }
 
 #[cfg(test)]

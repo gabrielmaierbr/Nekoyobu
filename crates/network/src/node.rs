@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use nekoyobu_domain::MAX_PEOPLE;
 use nekoyobu_protocol::{
     Codec, Control, Ink, Invite, Keeping, Linked, Medals, Member, Mood, PeerId, Pens, Presence,
-    PublicKey, RadioNote, Sketch, Stream, clean_name, clean_phrase, judge, number_of,
+    PublicKey, RadioNote, Sketch, Stream, Taste, clean_name, clean_phrase, judge, number_of,
 };
 
 pub use chat::Chat;
@@ -44,7 +44,7 @@ use crate::snapshot::{
     Playing, Standing, Together,
 };
 use crate::sockets::Sockets;
-use crate::{Look, MOST_PHOTO, Network, Photo, Preview, Rosters, Sinks, photo};
+use crate::{Lane, Look, MOST_PHOTO, Network, Photo, Preview, Rosters, Sinks, photo};
 pub use moving::Moving;
 
 const TICK: Duration = Duration::from_millis(500);
@@ -83,7 +83,9 @@ pub enum Command {
     /// Som da tela.
     Sound(u64, Arc<[u8]>),
     /// Quadro da minha tela ou câmera, e quando foi captado.
-    Picture(Feed, u64, Codec, Arc<[u8]>),
+    Picture(Feed, Lane, u64, Codec, Arc<[u8]>),
+    Taste(Taste),
+    Lighten(Vec<PeerId>, u32),
     AskKeyframe(Feed, PeerId),
     Plays(Vec<Codec>),
     /// A minha foto, e a versão animada dela.
@@ -430,7 +432,13 @@ impl Node {
                 }
                 Notice::Said(message) => self.listen(from, message),
                 Notice::KeyframeWanted(feed) => {
-                    self.board.tell(Event::KeyframeWanted(feed));
+                    let is_light = feed == Feed::Screen
+                        && self.peer(from).is_some_and(|peer| peer.is_on_light);
+                    self.board.tell(if is_light {
+                        Event::LightKeyframeWanted
+                    } else {
+                        Event::KeyframeWanted(feed)
+                    });
                     None
                 }
                 Notice::Block(block) => {
@@ -718,6 +726,16 @@ impl Node {
                     peer.plays.truncate(4);
                 }
             }
+            Control::Taste(taste) => {
+                if let Some(peer) = self.peer(from) {
+                    peer.taste = taste;
+                }
+            }
+            Control::Tastes => {
+                if let Some(peer) = self.peer(from) {
+                    peer.has_tastes = true;
+                }
+            }
             Control::Sharing(stream) => self.they_share(Feed::Screen, from, stream),
             Control::Watching(on) => self.they_watch(Feed::Screen, from, on),
             Control::Camera(stream) => self.they_share(Feed::Camera, from, stream),
@@ -998,7 +1016,16 @@ impl Node {
             }
             Command::Unheard(who) => self.unheard = who,
             Command::Sound(at, packet) => self.send_sound(at, &packet),
-            Command::Picture(feed, at, codec, data) => self.send_picture(feed, at, codec, &data),
+            Command::Picture(feed, lane, at, codec, data) => {
+                self.send_picture((feed, lane), at, codec, &data);
+            }
+            Command::Taste(taste) => {
+                if self.video.taste != taste {
+                    self.video.taste = taste;
+                    self.broadcast(&Control::Taste(taste));
+                }
+            }
+            Command::Lighten(people, bitrate) => self.lighten(&people, bitrate),
             Command::AskKeyframe(feed, from) => {
                 if let Some(peer) = self.peer(from) {
                     peer.ask_keyframe(feed);
@@ -1178,6 +1205,9 @@ impl Node {
                     camera: self.video.watching.camera.contains(&member.id),
                 },
                 watches_me: peer.map_or_else(Each::default, |peer| peer.watches_me),
+                taste: peer.map_or_else(Taste::default, |peer| peer.taste),
+                is_on_light: peer.is_some_and(|peer| peer.is_on_light),
+                has_tastes: peer.is_some_and(|peer| peer.has_tastes),
                 watchers: peer.map_or_else(Vec::new, |peer| {
                     let mine = self.me.id;
                     peer.watchers.iter().map(|id| Some(*id).filter(|id| *id != mine)).collect()
@@ -1206,7 +1236,9 @@ impl Node {
         let people = others.map(person).collect();
         let video_limit =
             Each { screen: self.video_limit(Feed::Screen), camera: self.video_limit(Feed::Camera) };
+        let light_limit = self.light_limit();
         self.board.update(|snapshot| {
+            snapshot.light_limit = light_limit;
             snapshot.phase = match (self.entered, self.continuity.is_orphan()) {
                 (false, _) => Phase::Entering,
                 (true, false) => Phase::InRoom,

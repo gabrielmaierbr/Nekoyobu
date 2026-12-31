@@ -116,6 +116,9 @@ pub enum Target {
     Sharing,
     /// O convite da sala: copiar, ou trocar.
     Invite,
+    /// Em que resolução quero receber a tela desta pessoa, e com quantos quadros por segundo.
+    Lines(PeerId),
+    Rate(PeerId),
 }
 
 impl Target {

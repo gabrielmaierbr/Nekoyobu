@@ -86,6 +86,11 @@ object Native {
         put("person", person).put("percent", percent).put("is_screen", isScreen)
     }
 
+    /** O máximo que quero receber das telas, em linhas e em quadros por segundo. Zero: como vier. */
+    fun taste(height: Int, fps: Int) = ask("taste") {
+        put("height", if (height > 0) height else JSONObject.NULL).put("fps", if (fps > 0) fps else JSONObject.NULL)
+    }
+
     /** Assiste à tela desta pessoa, ou para. Uma por vez. */
     fun watch(person: Long, on: Boolean) = ask("watch") { put("person", person).put("on", on) }
 
@@ -192,6 +197,8 @@ data class Face(
     val isWatched: Boolean,
     val isSeen: Boolean,
     val screenVolume: Int,
+    /** `null`: o programa dela manda a mesma tela a todos. */
+    val screenFps: Int?,
 )
 
 /** O tamanho de uma imagem que chega. */
@@ -580,6 +587,7 @@ data class Shown(
                         isWatched = one.getBoolean("is_watched"),
                         isSeen = one.getBoolean("is_seen"),
                         screenVolume = one.getInt("screen_volume"),
+                        screenFps = one.number("screen_fps")?.toInt(),
                     )
                 },
                 muted = it.getBoolean("muted"),

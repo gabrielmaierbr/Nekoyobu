@@ -82,6 +82,14 @@ pub fn head(codec: Codec, data: &[u8]) -> Option<Head> {
     }
 }
 
+/// O mesmo, como veio, para pôr na frente de um quadro que não o traz.
+pub fn opening(codec: Codec, data: &[u8]) -> Option<Vec<u8>> {
+    Some(match head(codec, data)? {
+        Head::H264 { sps, pps } => [&[0, 0, 0, 1], &sps[..], &[0, 0, 0, 1], &pps].concat(),
+        Head::Av1(obu) => obu,
+    })
+}
+
 /// O quadro como o MP4 o guarda.
 fn sample(codec: Codec, data: &[u8]) -> Vec<u8> {
     let mut all = Vec::with_capacity(data.len() + 16);

@@ -364,7 +364,7 @@ fn encode(
         let age = clock::nanos(picture.arrived.elapsed());
         // Uma repetição leva a hora de agora, e a imagem que esperava a vez chegou antes.
         newest = newest.max(clock::now().saturating_sub(age));
-        let (data, _) = heads.complete(Codec::H264, data);
-        on_frame(Encoded { codec: Codec::H264, data: data.into(), captured_at: newest });
+        let (data, is_whole) = heads.complete(Codec::H264, data);
+        on_frame(Encoded { codec: Codec::H264, data: data.into(), is_whole, captured_at: newest });
     }
 }

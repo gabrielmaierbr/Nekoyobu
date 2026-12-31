@@ -210,4 +210,5 @@
     <string name="hide_camera">Ocultar cámara</string>
     <string name="see_camera">Mostrar cámara</string>
     <string name="dismiss">Descartar</string>
+    <string name="quality">Calidad para mí</string>
 </resources>

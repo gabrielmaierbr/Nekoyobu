@@ -22,6 +22,11 @@ const MOST: usize = 160 << 20;
 /// Um vídeo só começa em uma imagem completa. Com tanto desde a última, vale pedir outra.
 const HEAVY: usize = 56 << 20;
 const BETWEEN_ASKS: u64 = 10_000_000_000;
+/// Sem nenhuma, nada se salva: insiste mais.
+const BETWEEN_FIRST: u64 = 3_000_000_000;
+/// A hora de um quadro depende do que se sabe do relógio de quem transmite, e isso melhora com o tempo. Só voltar
+/// mais do que isto é outra transmissão.
+const ANOTHER: u64 = 5_000_000_000;
 /// Com esta idade, a última imagem completa já deixaria o próximo trecho comprido demais.
 const OLD: u64 = 20_000_000_000;
 
@@ -42,6 +47,8 @@ pub struct Recent {
     /// Desde a última imagem completa.
     since_key: usize,
     asked_at: u64,
+    /// O último cabeçalho visto, com as marcas dele.
+    opening: Vec<u8>,
 }
 
 /// O trecho escolhido, ainda sem o som.
@@ -60,17 +67,33 @@ impl Recent {
     pub fn push(
         &mut self,
         codec: Codec,
-        (data, is_keyframe): (Arc<[u8]>, bool),
-        captured_at: u64,
+        (mut data, is_keyframe): (Arc<[u8]>, bool),
+        mut captured_at: u64,
         now: u64,
     ) -> bool {
-        let goes_back = self.pictures.back().is_some_and(|it| it.captured_at > captured_at);
+        let last = self.pictures.back().map_or(0, |it| it.captured_at);
+        let goes_back = last.saturating_sub(captured_at) > ANOTHER;
         // Outra transmissão começou.
         if self.codec != Some(codec) || goes_back {
-            *self = Self { codec: Some(codec), ..Self::default() };
+            let asked_at = self.asked_at;
+            *self = Self { codec: Some(codec), asked_at, ..Self::default() };
+        } else {
+            captured_at = captured_at.max(last);
         }
         if self.pictures.is_empty() && !is_keyframe {
-            return false;
+            // Quem transmite pode nunca mais mandar uma sem que se peça.
+            let wants = now.saturating_sub(self.asked_at) > BETWEEN_FIRST;
+            if wants {
+                self.asked_at = now;
+            }
+            return wants;
+        }
+        if is_keyframe {
+            match film::opening(codec, &data) {
+                Some(opening) => self.opening = opening,
+                // Uma placa que só o manda no começo.
+                None => data = [&self.opening, &*data].concat().into(),
+            }
         }
         self.size += data.len();
         self.since_key = if is_keyframe { 0 } else { self.since_key + data.len() };
@@ -94,7 +117,8 @@ impl Recent {
             let Some(next) = next.map(|at| at + 1) else {
                 // Nem uma imagem completa a mais: sem ela, o resto não abriria.
                 if self.size > 2 * MOST {
-                    *self = Self { codec: self.codec, ..Self::default() };
+                    let (codec, opening) = (self.codec, std::mem::take(&mut self.opening));
+                    *self = Self { codec, opening, ..Self::default() };
                 }
                 return;
             };
@@ -171,6 +195,60 @@ mod tests {
             asked += u32::from(wants);
         }
         asked
+    }
+
+    /// A diferença entre os relógios é uma estimativa, que melhora: um quadro pode parecer mais antigo que o de antes.
+    #[test]
+    fn a_better_guess_of_the_other_clock_loses_nothing() {
+        let mut recent = Recent::default();
+        let mut wants = false;
+        for step in 0..400_u64 {
+            let better = if step < 5 { 60_000_000 } else { 0 };
+            let captured = 5 * SECOND + step * SECOND / 60 + better;
+            let came = 100 * SECOND + step * SECOND / 60;
+            // Quem transmite só manda uma completa no começo.
+            wants |= recent.push(Codec::H264, h264(step == 0, 1, 40), captured, came);
+        }
+        let cut = recent.cut(100 * SECOND + 400 * SECOND / 60).expect("não há o que salvar");
+        assert_eq!(cut.pictures.len(), 400);
+        assert!(cut.length > Duration::from_secs(6) && !wants);
+        assert!(cut.pictures.windows(2).all(|it| it[0].2 <= it[1].2));
+    }
+
+    /// Entrou no meio, ou perdeu tudo: pede uma completa, sem insistir a cada quadro.
+    #[test]
+    fn with_nothing_to_start_from_it_asks() {
+        let mut recent = Recent::default();
+        let mut asked = 0;
+        for step in 0..600_u64 {
+            let at = 100 * SECOND + step * SECOND / 60;
+            asked += u32::from(recent.push(Codec::H264, h264(false, 1, 40), at, at));
+        }
+        assert!((3..=4).contains(&asked), "{asked}");
+        let at = 111 * SECOND;
+        recent.push(Codec::H264, h264(true, 1, 40), at, at);
+        for step in 1..90 {
+            let at = at + step * SECOND / 60;
+            recent.push(Codec::H264, h264(false, 1, 40), at, at);
+        }
+        assert!(recent.cut(at + 90 * SECOND / 60).is_some());
+    }
+
+    /// De uma versão antiga, em uma placa que só explica o vídeo no começo.
+    #[test]
+    fn a_whole_picture_without_its_header_still_opens() {
+        let mut recent = Recent::default();
+        for step in 0..60 * 50_u64 {
+            let at = 100 * SECOND + step * SECOND / 60;
+            let is_whole = step % 600 == 0;
+            let (mut data, _) = h264(is_whole && step == 0, 1, 40);
+            if is_whole && step > 0 {
+                data = [0, 0, 1, 0x65, 1, 7].into();
+            }
+            recent.push(Codec::H264, (data, is_whole), at, at);
+        }
+        let cut = recent.cut(150 * SECOND).expect("não há o que salvar");
+        assert!(cut.length >= LENGTH && film::head(Codec::H264, &cut.pictures[0].0).is_some());
     }
 
     #[test]

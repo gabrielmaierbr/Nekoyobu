@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nekoyobu_protocol::{
     Codec, Ink, Invite, Keeping, Member, PeerId, Pens, PublicKey, RadioNote, Refusal, Reply,
-    Request, Response, Sketch, Stream, clean_name, random_secret,
+    Request, Response, Sketch, Stream, Taste, clean_name, random_secret,
 };
 
 use nekoyobu_transfer::clean_file_name;
@@ -27,7 +27,7 @@ use crate::snapshot::{
     self, About, Board, End, Event, FileId, Key, Phase, Snapshot, Standing, View,
 };
 use crate::sockets::Sockets;
-use crate::{Linked, Look, Network, Photo, Preview, Result, Rosters, Sink, Sinks};
+use crate::{Lane, Linked, Look, Network, Photo, Preview, Result, Rosters, Sink, Sinks};
 
 /// Depois de tantos conflitos seguidos, a sala reabre com outro convite.
 const MAX_CONFLICTS: u8 = 2;
@@ -63,7 +63,19 @@ impl MediaSender {
 
     /// Só vai para quem está assistindo.
     pub fn picture(&self, feed: Feed, captured_at: u64, codec: Codec, data: Arc<[u8]>) {
-        let _ = self.0.send(Command::Picture(feed, captured_at, codec, data));
+        self.picture_in(feed, Lane { is_light: false, is_whole: true }, captured_at, codec, data);
+    }
+
+    /// O mesmo, de uma das versões da minha tela.
+    pub fn picture_in(
+        &self,
+        feed: Feed,
+        lane: Lane,
+        captured_at: u64,
+        codec: Codec,
+        data: Arc<[u8]>,
+    ) {
+        let _ = self.0.send(Command::Picture(feed, lane, captured_at, codec, data));
     }
 
     /// Pede a esta pessoa uma imagem completa.
@@ -227,6 +239,16 @@ impl Room {
     /// Começa, muda ou para de enviar a tela ou a câmera. `bitrate` é a taxa desejada, em bits por segundo.
     pub fn share(&self, feed: Feed, stream: Option<Stream>, bitrate: u32) {
         self.command(Command::Share(feed, stream, bitrate));
+    }
+
+    /// O máximo que quero receber de cada tela.
+    pub fn set_taste(&self, taste: Taste) {
+        self.command(Command::Taste(taste));
+    }
+
+    /// Quem deve receber a versão mais leve da minha tela, e de quantos bits por segundo ela é.
+    pub fn lighten(&self, people: Vec<PeerId>, bitrate: u32) {
+        self.command(Command::Lighten(people, bitrate));
     }
 
     /// Passa a receber, ou deixa de receber, a tela ou a câmera desta pessoa.

@@ -16,7 +16,9 @@ const ASK_AGAIN: Duration = Duration::from_millis(1500);
 
 /// Com quadros chegando em AV1 e nada para mostrar por este tempo, pede em H.264. Quem transmite pode estar em uma
 /// versão que só explica o vídeo no começo dele.
-const BLIND: Duration = Duration::from_secs(4);
+///
+/// Mais que a espera por saber em que placa a janela desenha: até lá, nada abre.
+const BLIND: Duration = Duration::from_secs(8);
 
 /// Acorda a janela quando chega uma imagem. Várias juntas acordam uma vez só.
 static ARRIVED: Notify = Notify::const_new();

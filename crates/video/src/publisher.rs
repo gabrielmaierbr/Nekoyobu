@@ -383,7 +383,7 @@ impl Job {
                     return Err("a placa ignorou o pedido de uma imagem completa".into());
                 }
             }
-            on_frame(Encoded { codec, data: data.into(), captured_at: newest });
+            on_frame(Encoded { codec, data: data.into(), is_whole, captured_at: newest });
             Ok(())
         });
         // O motivo da falha vale mais que o de não conseguir parar.
