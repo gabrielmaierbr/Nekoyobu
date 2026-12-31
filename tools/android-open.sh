@@ -21,13 +21,16 @@ photo() { "$adb" exec-out screencap -p > "fotos/$1.png"; }
 alive() {
     "$adb" shell pidof $id > /dev/null || { echo "caiu: $1"; "$adb" logcat -d -b crash | tail -60; exit 1; }
 }
-# O Android às vezes mata quem lê a tela: tenta de novo.
+# O Android às vezes mata quem lê a tela, ou diz que leu sem ter lido: sem apagar a leitura anterior, ela valeria.
 look() {
-    for _ in 1 2 3 4; do
-        "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null 2>&1 && return
+    for _ in 1 2 3 4 5 6; do
+        "$adb" shell rm -f /sdcard/tela.xml
+        "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null 2>&1 || true
+        "$adb" shell test -s /sdcard/tela.xml && return
         sleep 2
     done
     echo "não consegui ler a tela"
+    photo nao-achei
     exit 1
 }
 # Onde está o centro do que tem este texto, ou este nome para o leitor de tela.
@@ -357,8 +360,13 @@ hold "resposta" "Delete message"
 tap "Delete message"
 photo 10b3f-apagar
 tap "Delete"
-sleep 2
-seen 'text="resposta"' && { echo "a mensagem não foi apagada"; exit 1; }
+gone=0
+for turn in 1 2 3 4 5 6; do
+    sleep 2
+    seen 'text="resposta"' || { gone=$turn; break; }
+done
+echo "apagada na leitura $gone"
+[ $gone != 0 ] || { echo "a mensagem não foi apagada"; photo nao-achei; exit 1; }
 # Fora da tela e com o celular dormindo, quem escreve continua a chegar.
 notices() { "$adb" shell dumpsys notification --noredact | sed "/Notification[ _]*Archive\|mArchive/,\$d" | grep -c "tag=hub:" || true; }
 "$adb" shell input keyevent KEYCODE_HOME
