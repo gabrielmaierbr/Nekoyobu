@@ -135,7 +135,7 @@ photo 6-aviso-fixo
 "$adb" shell cmd statusbar collapse
 [ "$(service)" = 1 ] || { echo "sem o serviço à vista"; exit 1; }
 # Em outro app, a chamada segue, com o aviso dela. O microfone também: a sala conta o que ouve.
-hears() { grep "Lia" sala.txt | tail -1 | sed 's/.*ouvidos=//'; }
+hears() { grep "Lia" sala.txt | tail -1 | sed -E 's/.*ouvidos=([0-9]+).*/\1/'; }
 call_notice() { "$adb" shell dumpsys notification --noredact | sed "/Notification[ _]*Archive\|mArchive/,\$d" | grep -c "channel=chamada\|mChannel.*chamada" || true; }
 "$adb" shell am start -W -a android.settings.SETTINGS > /dev/null
 sleep 3
@@ -201,11 +201,11 @@ for change in disable enable; do
     "$adb" shell svc wifi $change
     sleep 25
     echo "rede: de $was para $(route)"
-    first=$(heard | sed 's/.*ouvidos=//')
+    first=$(hears)
     sleep 5
     last=$(heard)
     echo "  $last"
-    if ! echo "$last" | grep -q "ligado=true" || [ "${last##*ouvidos=}" -le "$first" ]; then
+    if ! echo "$last" | grep -q "ligado=true" || [ "$(hears)" -le "$first" ]; then
         echo "a chamada não voltou depois de trocar de rede"
         grep Lia sala.txt | tail -25
         exit 1
