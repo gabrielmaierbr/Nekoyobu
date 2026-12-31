@@ -1,5 +1,9 @@
 package io.github.gabrielmaierbr.nekoyobu
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -24,9 +30,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** Mensagens da mesma pessoa, uma logo depois da outra, ficam sob um nome só. */
 private const val TOGETHER = 420L
@@ -36,7 +45,10 @@ private const val TOGETHER = 420L
 fun HubTalk(
     talk: TextTalk,
     trouble: String?,
-    onSay: (String, List<Picked>) -> Unit,
+    onSay: (String, List<Picked>, Long?) -> Unit,
+    onRewrite: (Long, String) -> Unit,
+    onErase: (Long) -> Unit,
+    onBlock: (Message) -> Unit,
     onOlder: () -> Unit,
     onTake: (String) -> Unit,
     onRetry: (Boolean) -> Unit,
@@ -45,6 +57,14 @@ fun HubTalk(
 ) {
     // A imagem aberta na tela inteira.
     var seen by rememberSaveable { mutableStateOf<String?>(null) }
+    // A mensagem tocada por mais tempo, e o que escolhi fazer com ela.
+    var chosen by rememberSaveable(talk.name) { mutableStateOf<Long?>(null) }
+    var answers by rememberSaveable(talk.name) { mutableStateOf<Long?>(null) }
+    var changes by rememberSaveable(talk.name) { mutableStateOf<Long?>(null) }
+    val words = rememberSaveable(talk.name) { mutableStateOf("") }
+    var erases by remember { mutableStateOf<Long?>(null) }
+    var blocks by remember { mutableStateOf<Message?>(null) }
+    val find = { id: Long? -> talk.messages.find { it.id == id } }
     val list = rememberLazyListState()
     val messages = remember(talk.messages) { talk.messages.asReversed() }
     Column(Modifier.fillMaxSize().imePadding()) {
@@ -59,9 +79,10 @@ fun HubTalk(
             ) {
                 itemsIndexed(messages, key = { _, it -> it.id }) { at, message ->
                     val before = messages.getOrNull(at + 1)
-                    val follows = before != null && before.isMine == message.isMine &&
+                    val follows = before != null && message.quote == null && before.isMine == message.isMine &&
                         (before.name == message.name || message.isWaiting) && message.at - before.at < TOGETHER
-                    Message(message, follows, onTake) { seen = it.key }
+                    val onHold = { if (!message.isWaiting) chosen = message.id }
+                    Message(message, follows, onTake, onHold) { seen = it.key }
                 }
             }
             if (messages.isEmpty()) {
@@ -82,13 +103,69 @@ fun HubTalk(
         if (trouble != null) Words(trouble, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Dark.danger, size = 14)
         if (talk.canWrite) {
             talk.sending?.let { Going(it, onRetry) }
-            Writer(talk.name, canAttach = true, talk.most, talk.sending != null, onSay)
+            val changing = find(changes)
+            val answered = find(answers)
+            if (changing != null) {
+                Above(Icons.edit, stringResource(R.string.editing)) { changes = null }
+            } else if (answered != null) {
+                val name = answered.name.ifEmpty { stringResource(R.string.you) }
+                Above(Icons.reply, stringResource(R.string.replying, name)) { answers = null }
+            }
+            Writer(talk.name, canAttach = true, talk.most, talk.sending != null, words.takeIf { changing != null }, changing?.id ?: answered?.id) { text, files ->
+                if (changing != null) {
+                    onRewrite(changing.id, text)
+                    changes = null
+                } else {
+                    onSay(text, files, answered?.id)
+                    answers = null
+                }
+            }
         } else {
             Words(stringResource(R.string.only_reads), Modifier.fillMaxWidth().padding(16.dp), color = Dark.muted, size = 14)
         }
     }
     talk.messages.firstNotNullOfOrNull { one -> one.files.find { it.key == seen } }
         ?.let { Viewer(it, onTake) { seen = null } }
+    find(chosen)?.let { message ->
+        Choices(
+            message,
+            onClose = { chosen = null },
+            onReply = {
+                chosen = null
+                changes = null
+                answers = message.id
+            },
+            onEdit = {
+                chosen = null
+                words.value = message.draft.orEmpty()
+                changes = message.id
+            },
+            onErase = {
+                chosen = null
+                erases = message.id
+            },
+        ) {
+            chosen = null
+            blocks = message
+        }
+    }
+    erases?.let { id ->
+        Sure(
+            stringResource(R.string.erase_title),
+            stringResource(R.string.erase_text),
+            stringResource(R.string.erase_go),
+            { erases = null },
+        ) {
+            erases = null
+            onErase(id)
+        }
+    }
+    blocks?.let { message ->
+        Blocking(message.name, { blocks = null }) {
+            blocks = null
+            onBlock(message)
+        }
+    }
 }
 
 /** Antes do que alguém marcou como só para adultos. */
@@ -103,14 +180,40 @@ fun Grown(onYes: () -> Unit) = Column(
     Press(stringResource(R.string.adult_yes), Modifier.fillMaxWidth(), kind = Kind.Main, onPress = onYes)
 }
 
+/** O texto, com quem foi marcado em destaque. O que me chama ganha um contorno, como no computador. */
+@Composable
+private fun Marked(message: Message) {
+    val text = remember(message.text, message.marks) {
+        buildAnnotatedString {
+            append(message.text)
+            val look = SpanStyle(Dark.mark, fontWeight = FontWeight.Bold)
+            for (mark in message.marks) addStyle(look, mark.first, mark.last + 1)
+        }
+    }
+    val shape = RoundedCornerShape(10.dp)
+    val around = if (!message.callsMe) Modifier else {
+        Modifier.background(Dark.accent.copy(alpha = .1f), shape).border(BorderStroke(1.5.dp, Dark.accent), shape)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    }
+    Text(
+        text,
+        around,
+        if (message.isWaiting) Dark.muted else Dark.text,
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
+        fontFamily = LocalFont.current,
+    )
+}
+
 @Composable
 private fun Message(
     message: Message,
     follows: Boolean,
     onTake: (String) -> Unit,
+    onHold: () -> Unit,
     onSee: (Attachment) -> Unit,
 ) = Row(
-    Modifier.fillMaxWidth().padding(top = if (follows) 3.dp else 13.dp),
+    Modifier.fillMaxWidth().combinedClickable(onLongClick = onHold) {}.padding(top = if (follows) 3.dp else 13.dp),
     Arrangement.spacedBy(11.dp),
 ) {
     val name = message.name.ifEmpty { stringResource(R.string.you) }
@@ -120,11 +223,14 @@ private fun Message(
             Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 Words(name, Modifier.weight(1f, fill = false), weight = FontWeight.Bold, lines = 1)
                 Words(moment(message.at), color = Dark.muted, size = 12, lines = 1)
+                if (message.isEdited) Words(stringResource(R.string.edited), color = Dark.muted, size = 12, lines = 1)
             }
         }
+        message.quote?.let { Quoted(it) }
         if (message.text.isNotEmpty()) {
-            Words(message.text, color = if (message.isWaiting) Dark.muted else Dark.text)
+            Marked(message)
         }
-        for (file in message.files) Attached(file, message.isMine, onTake, onSee)
+        if (follows && message.isEdited) Words(stringResource(R.string.edited), color = Dark.muted, size = 12, lines = 1)
+        for (file in message.files) Attached(file, message.isMine, onTake, onHold, onSee)
     }
 }

@@ -1,5 +1,6 @@
-//! A lista de amigos acompanha a conta entre os dispositivos dela. Os servidores e as salas vão junto: ver
-//! [`crate::same_servers`] e [`crate::same_rooms`].
+//! A lista de amigos acompanha a conta entre os dispositivos dela. Os servidores, as salas e o que
+//! escolhi sobre cada pessoa vão junto: ver [`crate::same_servers`], [`crate::same_rooms`] e
+//! [`crate::same_people`].
 //!
 //! Só um deles atende por vez, e o outro pode estar desligado. Então cada mudança fica à espera nos
 //! pontos de encontro, em uma sala que só quem tem a chave da conta sabe achar, e lacrada com ela.
@@ -16,8 +17,8 @@ use nekoyobu_network::{
 use nekoyobu_storage::{Bond, Friend, Gone, Settings};
 
 use crate::journal::seconds as now;
-use crate::same_rooms;
 use crate::same_servers::{self, Place};
+use crate::{same_people, same_rooms};
 
 /// Mudanças seguidas vão juntas.
 const SETTLE: Duration = Duration::from_secs(3);
@@ -47,9 +48,10 @@ enum Back {
 #[derive(Default)]
 pub struct SameList {
     /// O que cada um era da última vez que olhei. `None` antes da primeira.
-    marks: Option<HashMap<String, Bond>>,
+    marks: Option<HashMap<String, (Bond, u64)>>,
     servers: same_servers::Marks,
     rooms: same_rooms::Marks,
+    people: same_people::Marks,
     /// Já li o que os outros computadores deixaram.
     is_heard: bool,
     /// Há mudança que eles ainda não têm.
@@ -191,7 +193,9 @@ fn all_pages(settings: &Settings) -> Vec<Vec<u8>> {
     let servers = more(same_servers::places(settings).iter().map(Place::write).collect());
     let rooms = same_rooms::places(settings);
     let rooms = more(rooms.iter().map(same_rooms::Place::write).collect());
-    [friends, servers, rooms].concat()
+    let people = same_people::places(settings);
+    let people = more(people.iter().map(same_people::Place::write).collect());
+    [friends, servers, rooms, people].concat()
 }
 
 /// Cada recado: quando foi escrito, e o que coube.
@@ -218,11 +222,12 @@ struct Heard {
     friends: Vec<Entry>,
     servers: Vec<Place>,
     rooms: Vec<same_rooms::Place>,
+    people: Vec<same_people::Place>,
 }
 
 /// Um recado estragado não derruba os outros.
 fn read_pages(pages: &[Vec<u8>]) -> Heard {
-    let Heard { mut oldest, mut friends, mut servers, mut rooms } = Heard::default();
+    let Heard { mut oldest, mut friends, mut servers, mut rooms, mut people } = Heard::default();
     for page in pages {
         let mut page = page.as_slice();
         let Some(at) = take(&mut page).map(|it| whole(u64::from_le_bytes(it))) else { continue };
@@ -235,11 +240,15 @@ fn read_pages(pages: &[Vec<u8>]) -> Heard {
             rooms.extend(std::iter::from_fn(|| same_rooms::Place::read(&mut page)));
             continue;
         }
+        if page.first() == Some(&same_people::KIND) {
+            people.extend(std::iter::from_fn(|| same_people::Place::read(&mut page)));
+            continue;
+        }
         while let Some(entry) = Entry::read(&mut page) {
             friends.push(entry);
         }
     }
-    Heard { oldest, friends, servers, rooms }
+    Heard { oldest, friends, servers, rooms, people }
 }
 
 /// O que é preciso saber da conta para seguir a lista.
@@ -258,6 +267,8 @@ pub struct News {
     pub is_new: bool,
     /// As salas mudaram de lugar.
     pub has_rooms: bool,
+    /// Quem está bloqueado, ou o volume de alguém, mudou.
+    pub has_people: bool,
     /// Os IDs de quem saiu dela.
     pub gone: Vec<String>,
     /// Os servidores que devem sair dela: ver [`same_servers::leaves`].
@@ -275,8 +286,8 @@ fn entries(settings: &Settings) -> Vec<Entry> {
     all
 }
 
-fn marks(settings: &Settings) -> HashMap<String, Bond> {
-    settings.friends.iter().map(|it| (it.code.clone(), it.bond)).collect()
+fn marks(settings: &Settings) -> HashMap<String, (Bond, u64)> {
+    settings.friends.iter().map(|it| (it.code.clone(), (it.bond, it.changed))).collect()
 }
 
 impl SameList {
@@ -290,22 +301,26 @@ impl SameList {
         }
         let servers = std::mem::replace(&mut self.servers, same_servers::marks(settings));
         let rooms = std::mem::replace(&mut self.rooms, same_rooms::marks(settings));
+        let people = std::mem::replace(&mut self.people, same_people::marks(settings));
         let Some(old) = self.marks.replace(marks(settings)) else { return };
         let now = now();
         let mut is_changed = same_servers::mark(settings, &servers, now);
         is_changed |= same_rooms::mark(settings, &rooms, now);
+        is_changed |= same_people::mark(settings, &people, now);
         // Já com a hora de cada mudança.
         self.rooms = same_rooms::marks(settings);
         for friend in &mut settings.friends {
-            if old.get(&friend.code) != Some(&friend.bond) {
+            if old.get(&friend.code).map(|it| it.0) != Some(friend.bond) {
                 // No mesmo segundo da mudança que veio de outro, a daqui ainda é a mais nova.
                 friend.changed = now.max(friend.changed + 1);
                 is_changed = true;
             }
         }
         let friends = &settings.friends;
-        let gone = old.keys().filter(|code| friends.iter().all(|it| it.code != **code));
-        let gone: Vec<_> = gone.map(|code| Gone { code: code.clone(), at: now + 1 }).collect();
+        let gone = old.iter().filter(|(code, _)| friends.iter().all(|it| it.code != **code));
+        // Sair logo depois de outra mudança, no mesmo segundo, ainda é o que vale.
+        let gone = gone.map(|(code, (_, at))| Gone { code: code.clone(), at: now.max(*at) + 1 });
+        let gone: Vec<_> = gone.collect();
         is_changed |= !gone.is_empty();
         if is_changed {
             (self.is_dirty, self.due) = (true, Some(Instant::now() + SETTLE));
@@ -315,6 +330,8 @@ impl SameList {
             all.extend(gone);
             all.retain(|it| it.at + REMEMBER > now);
             all.drain(..all.len().saturating_sub(MOST_GONE));
+            // Já com a hora de cada mudança.
+            self.marks = Some(marks(settings));
         }
     }
 
@@ -386,17 +403,21 @@ impl SameList {
         let theirs = read_pages(notes);
         let me = code(account.me.key());
         let news = self.merge_all(settings, (&me, account.blocked), &theirs);
-        let Heard { oldest: written, friends: theirs, servers, rooms } = theirs;
+        let Heard { oldest: written, friends: theirs, servers, rooms, people } = theirs;
         let (mine, my_servers) = (entries(settings), same_servers::places(settings));
         let knows_place = |it: &Place| servers.iter().any(|other| other.says_the_same(it));
         let knows = |it: &Entry| theirs.iter().any(|other| other.says_the_same(it));
         let my_rooms = same_rooms::places(settings);
         let knows_room = |it: &same_rooms::Place| rooms.iter().any(|other| other.says_the_same(it));
+        let my_people = same_people::places(settings);
+        let knows_choice =
+            |it: &same_people::Place| people.iter().any(|other| other.says_the_same(it));
         let is_old = written.is_none_or(|at| at + FRESH < now());
         (self.is_heard, self.misses) = (true, 0);
         let is_all_known = mine.iter().all(knows)
             && my_servers.iter().all(knows_place)
-            && my_rooms.iter().all(knows_room);
+            && my_rooms.iter().all(knows_room)
+            && my_people.iter().all(knows_choice);
         if is_old || !is_all_known {
             (self.is_dirty, self.due) = (true, None);
         }
@@ -410,6 +431,10 @@ impl SameList {
         theirs: &Heard,
     ) -> News {
         let mut news = self.merge(settings, who, &theirs.friends);
+        news.has_people = same_people::merge(settings, &theirs.people);
+        if news.has_people {
+            self.people = same_people::marks(settings);
+        }
         news.has_rooms = same_rooms::merge(settings, theirs.rooms.clone());
         if news.has_rooms {
             self.rooms = same_rooms::marks(settings);
@@ -423,7 +448,7 @@ impl SameList {
             };
             self.servers.retain(stays);
         }
-        news.is_new |= is_new || news.has_rooms;
+        news.is_new |= is_new || news.has_rooms || news.has_people;
         news.leaves = leaves;
         news
     }
@@ -548,6 +573,27 @@ mod tests {
         vague[1..5].copy_from_slice(&u32::MAX.to_le_bytes());
         let vague = Entry::read(&mut vague.as_slice()).unwrap();
         assert_eq!(second.merge(&mut there, ("", &[]), &[vague]), News::default());
+    }
+
+    /// Aceitar e tirar no mesmo segundo: o outro dispositivo fica com o último.
+    #[test]
+    fn leaving_right_after_a_change_still_counts() {
+        let (mut first, mut second) = (SameList::default(), SameList::default());
+        let (mut here, mut there) = (Settings::default(), Settings::default());
+        first.mark(&mut here);
+        second.mark(&mut there);
+        here.friends = vec![friend(1, Bond::Wants, 0)];
+        first.mark(&mut here);
+        for bond in [Bond::Friends, Bond::Asked, Bond::Friends] {
+            here.friends[0].bond = bond;
+            first.mark(&mut here);
+        }
+        second.merge(&mut there, ("", &[]), &read_pages(&all_pages(&here)).friends);
+        assert_eq!(there.friends.len(), 1);
+        here.friends.clear();
+        first.mark(&mut here);
+        second.merge(&mut there, ("", &[]), &read_pages(&all_pages(&here)).friends);
+        assert!(there.friends.is_empty());
     }
 
     #[test]

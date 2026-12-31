@@ -340,6 +340,25 @@ impl Speakers {
     }
 }
 
+impl Speakers {
+    /// Toca um som curto, já aberto, com um canal em 48 kHz. Sai no mesmo fone das vozes.
+    pub fn play_once(&self, samples: &[f32], volume: Volume) {
+        let (mut ready, to_play) = RingBuffer::new(64);
+        let player = Player::new(to_play, Arc::default(), SCREEN_MARGIN).patient();
+        lock(&self.0.mixer).add(player.with_volume(volume));
+        for piece in samples.chunks(FRAME) {
+            let mut block = Block { len: piece.len(), ..Block::empty() };
+            block.samples[..piece.len()].copy_from_slice(piece);
+            while !ready.is_abandoned() && ready.is_full() {
+                thread::sleep(Duration::from_millis(5));
+            }
+            if ready.push(block).is_err() {
+                return;
+            }
+        }
+    }
+}
+
 /// Os pacotes de um som ao vivo, à espera da vez.
 pub type Stream = Arc<Mutex<VecDeque<Vec<u8>>>>;
 

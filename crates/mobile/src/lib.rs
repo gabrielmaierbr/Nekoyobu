@@ -6,34 +6,49 @@ mod alerts;
 #[cfg(target_os = "android")]
 mod bridge;
 mod call;
+mod chat;
 mod circle;
 mod files;
 mod hubs;
+mod paint;
 mod pictures;
 mod rooms;
+mod screens;
+mod sound;
 
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
+use nekoyobu_core::journal::seconds;
+use nekoyobu_core::people::{blocked, meet, set_blocked, set_volume_of};
 use nekoyobu_network::{
-    About as RoomAbout, End, Invite, Keeping, MEETING_POINTS, Network, Phase, STUN, STUN_TOO,
+    About as RoomAbout, Codec, End, Event, Invite, Keeping, MEETING_POINTS, Network, PeerId, Phase,
+    PublicKey, STUN, STUN_TOO, Stream,
 };
 use serde::{Deserialize, Serialize};
 
 use account::Bringing;
 pub use account::{Account, Device, Me};
 pub use alerts::{About, Alert};
-use call::Call;
+pub use call::Wish;
+use call::{Call, Eyes};
+pub use chat::Talk as RoomTalk;
+use chat::{Chat, Scene};
 use circle::Circle;
 pub use circle::{Calling, Line, Ring, Shown as FriendShown, Standing as Bond};
 pub use files::{File, Outgoing, Sending};
 use hubs::{Change, Hubs};
 pub use hubs::{
-    Group, Here, Kind, Message, Player, Room, Shown as HubShown, Standing, Talk as HubTalk, Talker,
+    Group, Here, Jingle, Kind, Message, Player, Quote, Room, Shown as HubShown, Standing,
+    Talk as HubTalk, Talker,
 };
 use nekoyobu_hub::Sign;
+pub use paint::Window;
 use pictures::Pictures;
 pub use rooms::Place;
+pub use screens::Screens;
+pub use sound::Tune;
+use sound::{Jukebox, Now, Radio};
 
 /// O que a tela pede.
 #[derive(Debug, Deserialize)]
@@ -44,6 +59,9 @@ pub enum Ask {
     /// A pasta do app. Sem ela, não há conta.
     Open {
         folder: String,
+        /// Os formatos de vídeo que este celular abre bem, além do H.264.
+        #[serde(default)]
+        plays: Vec<String>,
     },
     /// Traz a conta com o que o computador mostra.
     Bring {
@@ -86,6 +104,71 @@ pub enum Ask {
     Older,
     /// Escreve no canal aberto.
     Post {
+        text: String,
+        #[serde(default)]
+        files: Vec<Outgoing>,
+        /// A mensagem que esta responde.
+        #[serde(default)]
+        reply: Option<i64>,
+    },
+    /// Troca o texto de uma mensagem minha do canal aberto.
+    Rewrite {
+        id: i64,
+        text: String,
+    },
+    /// Apaga uma mensagem do canal aberto.
+    Erase {
+        id: i64,
+    },
+    /// Não ouço, não leio e não vejo mais quem tem esta chave, ou volto a ver.
+    Block {
+        key: String,
+        #[serde(default)]
+        name: String,
+        on: bool,
+    },
+    /// O volume de alguém da chamada, só para mim.
+    Loudness {
+        person: u32,
+        percent: u16,
+        /// O da tela dela, e não o da voz.
+        #[serde(default)]
+        is_screen: bool,
+    },
+    /// Assiste à tela desta pessoa, ou para. Uma por vez.
+    Watch {
+        person: u32,
+        on: bool,
+    },
+    /// Vê a câmera desta pessoa, ou não.
+    See {
+        person: u32,
+        on: bool,
+    },
+    /// A minha câmera está no ar, com este tamanho. Zero, desligou.
+    Camera {
+        width: u32,
+        height: u32,
+        fps: u32,
+    },
+    /// O da música que toca nela.
+    MusicVolume {
+        percent: u8,
+    },
+    /// Toca um som do grupo para todos do canal de voz.
+    PlaySound {
+        id: i64,
+    },
+    /// A chamada virou a barra embaixo das outras telas, ou voltou a tomar a tela.
+    Small {
+        on: bool,
+    },
+    /// A conversa da sala em que estou está na tela, ou saiu dela.
+    Chat {
+        on: bool,
+    },
+    /// Escreve nela.
+    Tell {
         text: String,
         #[serde(default)]
         files: Vec<Outgoing>,
@@ -219,6 +302,20 @@ pub struct Shown {
     pub here: Option<Here>,
     /// O amigo que estou chamando.
     pub calling: Option<Calling>,
+    /// A conversa da sala em que estou. A de um canal de voz é do servidor.
+    pub chat: Option<RoomTalk>,
+    /// A música que toca na chamada.
+    pub tune: Option<Tune>,
+    /// Quem bloqueei.
+    pub blocked: Vec<Blocked>,
+    /// O que os outros pedem da minha câmera, com ela no ar.
+    pub camera: Option<Wish>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Blocked {
+    pub key: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -288,6 +385,18 @@ pub struct Face {
     pub deafened: bool,
     /// Ida e volta, em milésimos.
     pub delay: u32,
+    /// O número da pessoa nesta chamada, e a chave que ela provou ter.
+    pub id: u32,
+    pub key: Option<String>,
+    /// Em que volume a ouço.
+    pub volume: u16,
+    /// A tela e a câmera que ela manda, pelo tamanho.
+    pub screen: Option<(u32, u32)>,
+    pub camera: Option<(u32, u32)>,
+    /// Assisto à tela dela, e vejo a câmera.
+    pub is_watched: bool,
+    pub is_seen: bool,
+    pub screen_volume: u16,
 }
 
 #[derive(Default)]
@@ -302,7 +411,13 @@ pub struct App {
     hubs: Hubs,
     circle: Circle,
     pictures: Pictures,
+    chat: Chat,
+    radio: Radio,
+    jukebox: Jukebox,
+    eyes: Eyes,
     visit: rooms::Visit,
+    /// A chamada é só uma barra embaixo das outras telas.
+    is_small: bool,
     /// Fora da tela.
     is_away: bool,
     /// Fora da tela, e sem avisar de nada: só a chamada fica ligada.
@@ -330,6 +445,12 @@ impl App {
         Self { meeting: vec![meeting], ..Self::default() }
     }
 
+    /// Por onde passam as imagens. No app de verdade, o Android fala direto com elas: ver `bridge.rs`.
+    #[must_use]
+    pub const fn screens(&self) -> &Screens {
+        &self.eyes.screens
+    }
+
     fn network(&self) -> Network {
         let known = || MEETING_POINTS.map(str::to_owned).to_vec();
         let (meeting, stun) = if self.meeting.is_empty() {
@@ -347,7 +468,9 @@ impl App {
     pub fn answer(&mut self, ask: Ask) -> Shown {
         match ask {
             Ask::Look => {}
-            Ask::Open { folder } => {
+            Ask::Open { folder, plays } => {
+                self.eyes.plays =
+                    plays.iter().filter(|it| *it == "av1").map(|_| Codec::Av1).collect();
                 let folder = PathBuf::from(folder);
                 // A tela pode ser refeita no meio de uma chamada: a conta é a mesma.
                 if self.account.is_none() || self.folder.as_ref() != Some(&folder) {
@@ -379,7 +502,11 @@ impl App {
             }
             Ask::Ring { code, room } => self.ring(&code, &room),
             Ask::Take { key } => {
-                if key.starts_with(circle::MINE) {
+                if key.starts_with(chat::ROOM) {
+                    if let Some(call) = &self.call {
+                        self.chat.take(call.room(), &mut self.pictures, &key);
+                    }
+                } else if key.starts_with(circle::MINE) {
                     self.circle.take(&mut self.pictures, &key);
                 } else if let Some(account) = &self.account {
                     self.hubs.take(account, &mut self.pictures, &key);
@@ -435,9 +562,53 @@ impl App {
             }
             Ask::Page { hub, text } => self.hubs.open(hub, text),
             Ask::Older => self.hubs.older(),
-            Ask::Post { text, files } => {
+            Ask::Post { text, files, reply } => {
                 if let Some(account) = &self.account {
-                    self.hubs.say(account, &text, files);
+                    self.hubs.say(account, &text, files, reply);
+                }
+            }
+            Ask::Rewrite { id, text } => {
+                if let Some(account) = &self.account {
+                    self.hubs.rewrite(account, id, &text);
+                }
+            }
+            Ask::Erase { id } => self.hubs.erase(id),
+            Ask::Block { key, name, on } => self.block(&key, &name, on),
+            Ask::Loudness { person, percent, is_screen } => {
+                self.set_loudness(person, percent, is_screen);
+            }
+            Ask::Watch { person, on } => {
+                if let Some(call) = &mut self.call {
+                    call.watch(PeerId(person), on);
+                }
+            }
+            Ask::See { person, on } => {
+                if let Some(call) = &mut self.call {
+                    call.see(PeerId(person), on);
+                }
+            }
+            Ask::Camera { width, height, fps } => {
+                if let Some(call) = &mut self.call {
+                    let stream = Stream { size: (width, height), fps, has_sound: false };
+                    call.set_lens((width > 0 && height > 0).then_some(stream));
+                }
+            }
+            Ask::MusicVolume { percent } => {
+                if let Some(account) = &mut self.account {
+                    let sounds = &mut account.settings.sounds;
+                    (sounds.music, sounds.music_off) = (percent.min(100), false);
+                    account.save();
+                }
+            }
+            Ask::PlaySound { id } => self.hubs.play(id),
+            Ask::Small { on } => self.is_small = on,
+            Ask::Chat { on } => self.chat.open(on),
+            Ask::Tell { text, files } => {
+                if let Some(call) = self.call.as_ref().filter(|_| !self.hubs.is_seated()) {
+                    let snapshot = &call.snapshot();
+                    let scene =
+                        Scene { room: call.room(), snapshot, account: self.account.as_ref() };
+                    self.trouble = self.chat.say(&scene, &text, files).err();
                 }
             }
             Ask::Retry { yes } => {
@@ -466,6 +637,7 @@ impl App {
                 self.visit = rooms::Visit::default();
                 self.hubs.stand();
                 self.circle.call_off();
+                self.quiet_down();
                 if let Some(call) = self.call.take() {
                     call.leave();
                 }
@@ -474,11 +646,123 @@ impl App {
         self.look()
     }
 
+    /// Bloqueia quem tem esta chave, ou desfaz. Vale em todos os dispositivos da conta.
+    fn block(&mut self, key: &str, name: &str, on: bool) {
+        let Some(account) = &mut self.account else { return };
+        let Some(key) = key.parse::<PublicKey>().ok().filter(|key| *key != account.key()) else {
+            return;
+        };
+        set_blocked(&mut account.settings.people, (key, name), on, seconds());
+        if on {
+            let hex = key.to_string();
+            account.settings.friends.retain(|friend| friend.key != hex);
+        }
+        account.save();
+        self.circle.sync(account);
+    }
+
+    fn set_loudness(&mut self, person: u32, percent: u16, is_screen: bool) {
+        let Some((call, account)) = self.call.as_ref().zip(self.account.as_mut()) else { return };
+        let snapshot = call.snapshot();
+        let Some(person) = snapshot.people.iter().find(|it| it.id.0 == person) else { return };
+        let settings = &mut account.settings;
+        let percent = percent.min(settings.audio.limit());
+        meet(&mut settings.people, person, &settings.audio, seconds());
+        if is_screen {
+            let key = person.identity.map(|key| key.to_string());
+            let known = settings.people.iter_mut().find(|it| Some(&it.key) == key.as_ref());
+            if let Some(known) = known {
+                (known.screen, known.screen_off) = (Some(percent), false);
+            }
+        } else {
+            set_volume_of(&mut settings.people, &mut settings.audio, person, percent);
+        }
+        account.save();
+    }
+
+    /// Nada mais toca, e a conversa da sala acaba com ela.
+    fn quiet_down(&mut self) {
+        let name = self.call.as_ref().map(|call| call.snapshot().room);
+        self.chat.leave(&name.unwrap_or_default());
+        self.radio = Radio::default();
+        self.jukebox.stop();
+        self.eyes.screens.disconnect();
+    }
+
+    /// O que se escreve na sala, e o que toca na chamada.
+    fn follow_sounds(&mut self) {
+        let Some(call) = &mut self.call else { return };
+        let (news, snapshot) = (call.news(), call.snapshot());
+        let is_seated = self.hubs.is_seated();
+        let mut rest = Vec::new();
+        for event in news {
+            match event {
+                Event::Radio(from, note) if !is_seated => self.radio.heed(from, note),
+                event if !is_seated => rest.push(event),
+                _ => {}
+            }
+        }
+        let people = &snapshot.people;
+        self.radio.keep_if(|id| !is_seated && people.iter().any(|it| it.id == id));
+        let account = self.account.as_ref();
+        if !is_seated {
+            let scene = Scene { room: call.room(), snapshot: &snapshot, account };
+            self.chat.follow(&scene, rest, &mut self.pictures);
+        }
+        let hidden = account.map(Account::blocked).unwrap_or_default();
+        let now = match self.hubs.playing() {
+            Some((now, by)) => (!hidden.contains(&by)).then_some(now),
+            None => self.radio.now().map(|(_, music, stream)| Now {
+                music,
+                at: 0,
+                stream: Some(stream),
+            }),
+        };
+        let now = now.filter(|now| !now.music.is_paused());
+        let source = || self.hubs.seat_source(account?);
+        let sounds = account.map(|it| it.settings.sounds.clone()).unwrap_or_default();
+        self.jukebox.follow(&call.speakers(), now, sounds.music_now(), source);
+        self.jukebox.gather(self.hubs.sounds(), source);
+        let Some(account) = account else { return };
+        for sound in self.hubs.take_played(account) {
+            let from = self.hubs.seat_source(account);
+            self.jukebox.play(call.speakers(), &sound, from, sounds.group);
+        }
+    }
+
+    /// A música que toca, para a tela. A de quem bloqueei não toca.
+    fn tune(&self) -> Option<Tune> {
+        let account = self.account.as_ref();
+        let volume = account.map(|it| it.settings.sounds.clone()).unwrap_or_default().music_now();
+        if let Some((now, by)) = self.hubs.playing() {
+            let is_hidden = account.is_some_and(|it| it.blocked().contains(&by));
+            let (name, face) = self.hubs.neighbor(by, &self.pictures).filter(|_| !is_hidden)?;
+            return Some(Tune { title: now.music.title.clone(), by: name, face, volume });
+        }
+        let (from, music, _) = self.radio.now().filter(|(_, music, _)| !music.is_paused())?;
+        let snapshot = self.call.as_ref()?.snapshot();
+        let person = snapshot.people.iter().find(|it| it.id == from)?;
+        Some(Tune { title: music.title.clone(), by: person.name.clone(), face: None, volume })
+    }
+
+    /// Toca algo nesta chamada agora. Para as provas.
+    #[must_use]
+    pub const fn is_music_playing(&self) -> bool {
+        self.jukebox.is_playing()
+    }
+
+    /// Quantos sons do grupo já tocaram aqui. Para as provas.
+    #[must_use]
+    pub fn sounds_heard(&self) -> usize {
+        self.jukebox.heard()
+    }
+
     fn hang_up(&mut self) {
         self.remember_room(true);
         self.visit = rooms::Visit::default();
         self.hubs.stand();
         self.circle.call_off();
+        self.quiet_down();
         if let Some(call) = self.call.take() {
             // A despedida leva um instante, e quem pediu pode ser a tela.
             std::thread::spawn(move || call.leave());
@@ -505,7 +789,7 @@ impl App {
             return;
         }
         let about = RoomAbout { keeping: Keeping::Nobody, ..room.into() };
-        let call = Call::host(about, &account.me.name, self.network());
+        let call = Call::host(about, &account.me.name, self.network(), &self.eyes);
         self.enter(false, call);
         self.visit.is_between_two = true;
         if self.call.is_none() {
@@ -531,7 +815,7 @@ impl App {
         self.hang_up();
         let network = self.network();
         let Some(entry) = self.hubs.sit(hub, channel, &network) else { return };
-        self.call = Call::sit(entry, &name);
+        self.call = Call::sit(entry, &name, &self.eyes);
         if self.call.is_none() {
             self.hubs.stand();
             self.trouble = Some(Trouble::NoSound);
@@ -558,10 +842,12 @@ impl App {
         if self.call.is_none() {
             self.trouble = self.hubs.why_fell().or(self.trouble);
         }
-        let (Some(call), true) = (&mut self.call, self.hubs.is_seated()) else { return };
-        let Some(me) = self.account.as_ref().map(Account::key) else { return };
-        let (hushed, is_me) = self.hubs.hushed(me);
-        call.hush(&hushed, is_me);
+        let (Some(call), Some(account)) = (&mut self.call, &self.account) else { return };
+        let (hushed, is_me) = self.hubs.hushed(account.key());
+        call.hush(&hushed, is_me, &account.settings);
+        if !self.hubs.is_seated() {
+            return;
+        }
         let snapshot = call.snapshot();
         let secret = snapshot.invite.filter(|_| snapshot.is_host).map(|invite| invite.secret);
         match self.hubs.follow_voice(call.doing(), secret.as_deref()) {
@@ -641,7 +927,8 @@ impl App {
         }
         // Com uma conta, o nome é o dela.
         let name = self.account.as_ref().map_or(name, |it| &it.me.name);
-        self.enter(!pin.is_empty(), Call::join(invite, name, Network { pin, ..self.network() }));
+        let network = Network { pin: pin.clone(), ..self.network() };
+        self.enter(!pin.is_empty(), Call::join(invite, name, network, &self.eyes));
     }
 
     fn look(&mut self) -> Shown {
@@ -649,6 +936,13 @@ impl App {
         self.follow_hubs();
         self.remember_room(false);
         let shown = self.look_at_call();
+        self.follow_sounds();
+        let camera = self.call.as_mut().and_then(|call| {
+            call.follow_screens(self.is_away, self.is_small);
+            call.follow_lens(self.is_away)
+        });
+        let is_in_room = self.call.is_some() && !self.hubs.is_seated();
+        let people = account_people(self.account.as_ref());
         let me = self.account.as_ref().map(|it| Me {
             motion: self.hubs.my_motion(it.key(), &self.pictures),
             ..it.me.clone()
@@ -680,6 +974,10 @@ impl App {
             here: account.and_then(|it| self.hubs.here(it, &self.pictures)),
             calling: account.and_then(|it| self.circle.calling(it, &self.hubs, &self.pictures)),
             rings: account.map(|it| self.circle.rings(it)).unwrap_or_default(),
+            chat: is_in_room.then(|| self.chat.shown()),
+            tune: self.tune(),
+            blocked: people,
+            camera,
             ..shown
         }
     }
@@ -688,6 +986,7 @@ impl App {
         if let Some(end) = self.call.as_mut().and_then(Call::follow) {
             self.trouble = why(&end);
             self.end_visit(&end);
+            self.quiet_down();
             self.call = None;
             self.hubs.fall();
         }
@@ -708,6 +1007,7 @@ impl App {
                     None => (None, None),
                 },
                 &mut self.pictures,
+                self.account.as_ref().map(|it| &it.settings),
             ),
             room: snapshot.room,
             muted: call.is_muted,
@@ -719,24 +1019,38 @@ impl App {
     }
 }
 
+fn account_people(account: Option<&Account>) -> Vec<Blocked> {
+    let all = account.map(|it| blocked(&it.settings.people)).unwrap_or_default();
+    all.into_iter().map(|(key, name)| Blocked { key: key.to_string(), name }).collect()
+}
+
 /// O app de verdade. Há um só por processo, e o serviço que segura a chamada fala com o mesmo que a tela.
 static APP: Mutex<Option<App>> = Mutex::new(None);
+
+/// As imagens dele. À parte, para um quadro da câmera não esperar por um pedido da tela.
+static SCREENS: LazyLock<Screens> = LazyLock::new(Screens::default);
 
 /// Atende um pedido em JSON. O que não entende é como só olhar: a tela pode ser mais nova.
 pub fn call(words: &str) -> String {
     let mut app = APP.lock().unwrap_or_else(PoisonError::into_inner);
     let ask = serde_json::from_str(words).unwrap_or(Ask::Look);
-    let shown = app.get_or_insert_with(App::default).answer(ask);
+    let shown = app
+        .get_or_insert_with(|| App {
+            eyes: Eyes { screens: SCREENS.clone(), plays: Vec::new() },
+            ..App::default()
+        })
+        .answer(ask);
     serde_json::to_string(&shown).unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
 
     use nekoyobu_meeting_point::Server;
-    use nekoyobu_network::{Room, Sink};
+    use nekoyobu_network::{Feed, Picture, Room, Sink};
 
     use super::*;
 
@@ -856,13 +1170,142 @@ mod tests {
         assert_eq!(shown.trouble, Some(Trouble::Closed));
     }
 
+    #[derive(Default, Clone)]
+    struct Counts(Arc<AtomicU32>);
+
+    impl Sink for Counts {
+        fn voice(&mut self, _: u64, _: &[u8], _: u64) -> u32 {
+            0
+        }
+
+        fn picture(&mut self, feed: Feed, _: Picture) {
+            assert_eq!(feed, Feed::Camera);
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Assiste à tela de Ana só quando pede, vê a câmera sozinha, nada com o app fora da tela, e a minha câmera
+    /// chega a ela.
+    #[test]
+    fn a_phone_watches_and_is_seen() {
+        nekoyobu_audio::silence();
+        let server = Server::start();
+        let network = Network { meeting: vec![server.address.clone()], ..Network::default() };
+        let seen = Counts::default();
+        let mine = seen.clone();
+        let sinks = Box::new(move |_| Box::new(mine.clone()) as Box<dyn Sink>);
+        let host = Room::host("Ana", "Sala", (false, false), network, sinks).unwrap();
+        let wait = |what: &str, done: &mut dyn FnMut() -> bool| {
+            let start = Instant::now();
+            while !done() {
+                assert!(start.elapsed() < Duration::from_secs(20), "não aconteceu: {what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait("convite", &mut || host.snapshot().invite.is_some());
+        let invite = host.snapshot().invite.unwrap().to_string();
+        let mut app = App::at(server.address.clone());
+        app.answer(Ask::Join { invite, name: "Lia".into(), pin: String::new() });
+        let shown = until(&mut app, "entrar", |it| it.people.len() == 2 && it.people[1].connected);
+        let ana = shown.people[1].id;
+        let stream = |size| Some(Stream { size, fps: 30, has_sound: false });
+        host.share(Feed::Screen, stream((1280, 720)), 2_000_000);
+        host.share(Feed::Camera, stream((640, 480)), 500_000);
+        let shown = until(&mut app, "saber das duas", |it| {
+            it.people[1].screen == Some((1280, 720)) && it.people[1].camera == Some((640, 480))
+        });
+        assert!(shown.people[1].is_seen && !shown.people[1].is_watched);
+        let watches = |feed| host.snapshot().people.iter().any(|it| it.watches_me[feed]);
+        let (screen, camera) = (Window::default(), Window::default());
+        app.screens().set_window((Feed::Screen, PeerId(ana)), screen.clone(), true);
+        app.screens().set_window((Feed::Camera, PeerId(ana)), camera.clone(), true);
+        let media = host.media();
+        let whole: Arc<[u8]> =
+            [0, 0, 1, 0x67, 0x64, 0, 40, 0xac, 0, 0, 1, 0x68, 0xee, 0, 0, 1, 0x65, 9, 9].into();
+        let send = |app: &mut App, feed, window: &Window, count: u32| {
+            wait("a imagem", &mut || {
+                app.answer(Ask::Look);
+                media.picture(feed, nekoyobu_clock::now(), Codec::H264, whole.clone());
+                window.shown() >= count
+            });
+        };
+        send(&mut app, Feed::Camera, &camera, 3);
+        assert!(!watches(Feed::Screen) && screen.shown() == 0, "a tela espera a pessoa querer");
+        app.answer(Ask::Watch { person: ana, on: true });
+        send(&mut app, Feed::Screen, &screen, 3);
+        assert!(app.answer(Ask::Look).people[1].is_watched);
+
+        // Fora da tela, nada. Na volta, tudo como estava.
+        app.answer(Ask::Away { on: true, listens: false });
+        wait("largar as duas", &mut || {
+            app.answer(Ask::Look);
+            !watches(Feed::Screen) && !watches(Feed::Camera)
+        });
+        app.answer(Ask::Away { on: false, listens: false });
+        let (first, second) = (screen.shown(), camera.shown());
+        send(&mut app, Feed::Screen, &screen, first + 1);
+        send(&mut app, Feed::Camera, &camera, second + 1);
+        app.answer(Ask::See { person: ana, on: false });
+        wait("esconder a câmera", &mut || {
+            app.answer(Ask::Look);
+            !watches(Feed::Camera) && watches(Feed::Screen)
+        });
+        // Com a chamada só na barra, a câmera não vem. A tela continua, pelo som dela.
+        app.answer(Ask::See { person: ana, on: true });
+        app.answer(Ask::Small { on: true });
+        for _ in 0..40 {
+            app.answer(Ask::Look);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!watches(Feed::Camera) && watches(Feed::Screen));
+        app.answer(Ask::Small { on: false });
+        wait("voltar à chamada", &mut || {
+            app.answer(Ask::Look);
+            watches(Feed::Camera)
+        });
+        // Ela para e volta: é outra tela, que espera eu querer.
+        host.share(Feed::Screen, None, 0);
+        until(&mut app, "parar", |it| it.people[1].screen.is_none() && !it.people[1].is_watched);
+        host.share(Feed::Screen, stream((1280, 720)), 2_000_000);
+        let shown = until(&mut app, "voltar", |it| it.people[1].screen.is_some());
+        assert!(!shown.people[1].is_watched);
+
+        // A minha câmera: só manda quando alguém a vê, com uma imagem completa para quem chega.
+        let shown = app.answer(Ask::Camera { width: 720, height: 1280, fps: 30 });
+        let wish = shown.camera.unwrap();
+        assert!(!wish.is_watched && (1_500_000..2_500_000).contains(&wish.bitrate), "{wish:?}");
+        let lia = host.snapshot().people[0].id;
+        wait("Ana saber", &mut || {
+            app.answer(Ask::Look);
+            host.snapshot().people[0].stream.camera.is_some_and(|it| it.size == (720, 1280))
+        });
+        host.watch(Feed::Camera, lia, true);
+        until(&mut app, "ser vista", |it| {
+            it.camera.is_some_and(|it| it.is_watched && it.keyframes > wish.keyframes)
+        });
+        wait("Ana ver", &mut || {
+            app.answer(Ask::Look);
+            app.screens().send(&whole);
+            seen.0.load(Ordering::Relaxed) > 2
+        });
+        assert!(app.answer(Ask::Away { on: true, listens: false }).camera.is_none());
+        wait("sumir para Ana", &mut || {
+            app.answer(Ask::Look);
+            host.snapshot().people[0].stream.camera.is_none()
+        });
+        assert!(app.answer(Ask::Away { on: false, listens: false }).camera.is_some());
+        let shown = app.answer(Ask::Camera { width: 0, height: 0, fps: 0 });
+        assert!(shown.camera.is_none());
+        app.answer(Ask::Leave);
+    }
+
     /// A tela só conhece estes nomes: mudar um sem mudar o Kotlin a deixaria cega.
     #[test]
     fn the_screen_and_the_rest_agree_on_the_words() {
         let shown = call(r#"{"do":"join","invite":"x","name":"Lia"}"#);
         assert_eq!(
             shown,
-            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"hubs":[],"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[],"elsewhere":null,"rooms":[],"entered":null,"here":null,"calling":null}"#
+            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"hubs":[],"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[],"elsewhere":null,"rooms":[],"entered":null,"here":null,"calling":null,"chat":null,"tune":null,"blocked":[],"camera":null}"#
         );
         assert_eq!(call(r#"{"do":"algo novo"}"#), shown);
     }

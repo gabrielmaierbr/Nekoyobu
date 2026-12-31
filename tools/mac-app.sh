@@ -38,6 +38,7 @@ cat > "$app/Contents/Info.plist" <<FIM
 <key>LSApplicationCategoryType</key><string>public.app-category.social-networking</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>Para os seus amigos ouvirem você. / So your friends can hear you. / Para que tus amigos te oigan.</string>
+<key>NSAppleEventsUsageDescription</key><string>Para os botões do cartão de música mandarem no Spotify. / So the music card buttons can control Spotify. / Para que los botones de la tarjeta de música controlen Spotify.</string>
 <key>NSCameraUsageDescription</key><string>Para os seus amigos verem você. / So your friends can see you. / Para que tus amigos te vean.</string>
 </dict></plist>
 FIM

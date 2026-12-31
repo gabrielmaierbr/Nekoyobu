@@ -329,7 +329,7 @@ pub fn status<'a>(
             Way::Connecting | Way::Open => (t.connecting, |c| c.secondary),
             Way::Waiting => (t.waiting, |c| c.warning),
             Way::Refused => (t.refused, |c| c.danger),
-            Way::Absent => (t.absent, |c| c.warning),
+            Way::Absent => (t.absent, |c| c.secondary),
             Way::NoPath => (t.no_way, |c| c.warning),
             Way::Offline => (t.offline, |c| c.warning),
         });
@@ -1742,7 +1742,10 @@ impl<'a> HubView<'a> {
 
     /// Alguém me marcou, ou respondeu a mim.
     fn calls_me(self, live: &HubLive, said: &Said) -> bool {
-        let is_for = |me| said.author != me && mention::is_for(said, &live.state.members, me);
+        let is_for = |me| {
+            said.author != me
+                && mention::is_for(said, (&live.state.members, &live.state.grades), me)
+        };
         self.me.is_some_and(is_for)
     }
 
@@ -1777,8 +1780,27 @@ impl<'a> HubView<'a> {
         all
     }
 
+    /// Posso chamar o servidor inteiro, e o que escrevo pode ser isso.
+    fn offers_all(self, live: &HubLive) -> bool {
+        let state = &live.state;
+        let leads = |me| mention::leads(&state.members, &state.grades, me);
+        mention::offers_all(&live.talk.chat.draft) && self.me.is_some_and(leads)
+    }
+
     fn people_to_mark(self, live: &'a HubLive, offered: &[&'a Member]) -> Element<'a, Message> {
         let members = &live.state.members;
+        let all = self.offers_all(live).then(|| {
+            let t = &self.t.hub;
+            let icon = iced::widget::center(mark(Icon::People, 15.0)).width(24).height(24);
+            let name = text(format!("@{}", t.call_all)).size(13).font(fonts::SEMIBOLD);
+            let line = row![icon, name, caption(t.call_all_text)].spacing(10).align_y(Center);
+            button(line)
+                .kind(if offered.is_empty() { Kind::Selected } else { Kind::Quiet })
+                .padding([4, 8])
+                .width(Fill)
+                .on_press_maybe(live.state.key.map(|key| Message::Hub(HubMessage::Mark(key, None))))
+                .into()
+        });
         let rows = offered.iter().enumerate().map(|(at, member)| {
             let index = members.iter().position(|it| it.key == member.key).unwrap_or(0);
             let name = text(shorten(&member.name, 28)).size(13).font(fonts::SEMIBOLD);
@@ -1794,11 +1816,15 @@ impl<'a> HubView<'a> {
                 .padding([4, 8])
                 .width(Fill)
                 .on_press_maybe(
-                    live.state.key.map(|key| Message::Hub(HubMessage::Mark(key, member.key))),
+                    live.state.key.map(|key| Message::Hub(HubMessage::Mark(key, Some(member.key)))),
                 )
                 .into()
         });
-        container(column(rows).spacing(2)).padding(6).width(Fill).style(theme::panel).into()
+        container(column(rows.chain(all)).spacing(2))
+            .padding(6)
+            .width(Fill)
+            .style(theme::panel)
+            .into()
     }
 
     pub(super) fn compose(self, live: &'a HubLive) -> Element<'a, Message> {
@@ -1836,8 +1862,10 @@ impl<'a> HubView<'a> {
         let is_ready = has_something && live.sending.is_none() && live.channel.is_some();
         let offered = self.offered(live);
         // Com a lista aberta, Enter marca a primeira pessoa, em vez de mandar.
-        let first = offered.first().zip(live.state.key);
-        let first = first.map(|(member, key)| Message::Hub(HubMessage::Mark(key, member.key)));
+        let offers_all = self.offers_all(live);
+        let first = offered.first().map(|member| Some(member.key));
+        let first = first.or_else(|| offers_all.then_some(None)).zip(live.state.key);
+        let first = first.map(|(who, key)| Message::Hub(HubMessage::Mark(key, who)));
         let ready = is_ready.then(|| send(ChatMessage::Send));
         // A de um canal de voz não tem o #.
         let channel = live.channel.filter(|id| live.state.voice_of(*id).is_none());
@@ -1870,7 +1898,8 @@ impl<'a> HubView<'a> {
             Some(recorder) => self.chat(live).recording(recorder),
             None => line,
         };
-        let people = (!offered.is_empty()).then(|| self.people_to_mark(live, &offered));
+        let people =
+            (!offered.is_empty() || offers_all).then(|| self.people_to_mark(live, &offered));
         let above = [people, rewriting.map(Into::into), files, going.map(Into::into)];
         let content = super::widgets::under(above, line);
         let key = live.state.key;
@@ -1999,8 +2028,11 @@ impl<'a> HubView<'a> {
         let live = self.home.friends.circle.lives.get(&member.key).filter(|_| !is_me);
         let playing =
             if is_me { self.home.playing } else { live.and_then(crate::friends::Live::playing) };
-        let tune =
-            if is_me { self.home.tune } else { live.and_then(crate::friends::Live::listening) };
+        let tune = if is_me {
+            self.home.tune.filter(|it| !it.1).map(|it| it.0)
+        } else {
+            live.and_then(crate::friends::Live::listening)
+        };
         let named = |mark, words| super::hint::hint(mark, words, super::hint::Side::Above);
         let game = playing.map(|playing| {
             let icon = self.portraits.icon((!is_me).then_some(member.key));

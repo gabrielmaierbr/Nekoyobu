@@ -85,6 +85,9 @@ impl App {
                 break;
             }
         }
+        if news.has_people {
+            self.show_blocked();
+        }
         if news.has_rooms {
             // A pergunta era sobre a que estava naquele lugar.
             (self.forgetting, self.renaming) = (None, None);
@@ -498,7 +501,9 @@ mod tests {
         let phone = std::cell::RefCell::new(Phone::at(ana.servers[0].clone()));
         let tap = |tap: Tap| phone.borrow_mut().answer(tap);
         let sees = |done: &dyn Fn(&Shown) -> bool| done(&tap(Tap::Look));
-        let open = || tap(Tap::Open { folder: folders[1].to_str().unwrap().to_owned() });
+        let open = || {
+            tap(Tap::Open { folder: folders[1].to_str().unwrap().to_owned(), plays: Vec::new() })
+        };
         open();
         until([&mut ana, &mut leo], "Leo online no celular", |_, _| {
             sees(&|it| it.friends.len() == 1 && it.friends[0].mood == Some(Mood::Online.code()))
@@ -717,6 +722,20 @@ mod tests {
             online(bia, a)
                 && sees(&|it| it.friends.iter().any(|it| it.name == "Bia" && it.mood.is_some()))
         });
+        // Bloquear no celular vale no computador, e desfazer nele vale no celular.
+        let b = bia.identity.as_ref().unwrap().key();
+        let shown = tap(Tap::Look);
+        let friend = shown.friends.iter().find(|it| it.name == "Bia").unwrap();
+        assert_eq!(friend.key, b.to_string());
+        tap(Tap::Block { key: friend.key.clone(), name: "Bia".into(), on: true });
+        until([&mut ana, &mut bia], "bloqueada nos dois", |ana, bia| {
+            sees(&|it| it.blocked.len() == 1 && it.friends.iter().all(|it| it.name != "Bia"))
+                && ana.blocked == [(b, "Bia".to_owned())]
+                && ana.settings.friends.iter().all(|it| it.name != "Bia")
+                && !online(bia, a)
+        });
+        ana.set_blocked(b, "", false);
+        until([&mut ana, &mut bia], "desfeito", |_, _| sees(&|it| it.blocked.is_empty()));
         drop((phone, ana, leo, bia));
         for folder in folders {
             let _ = std::fs::remove_dir_all(folder);
@@ -746,7 +765,10 @@ mod tests {
         let (file, code) = link(&mut ana, "Celular");
         assert!(Luggage::open(&file, &code).unwrap().settle(&Store::at(&folders[1])).is_some());
         let mut phone = Phone::at(ana.servers[0].clone());
-        phone.answer(Tap::Open { folder: folders[1].to_str().unwrap().to_owned() });
+        phone.answer(Tap::Open {
+            folder: folders[1].to_str().unwrap().to_owned(),
+            plays: Vec::new(),
+        });
         until([&mut ana, &mut leo], "o celular ver Leo", |_, _| {
             phone.answer(Tap::Look).friends.iter().any(|it| it.mood.is_some())
         });
@@ -793,7 +815,7 @@ mod tests {
         let phone = std::cell::RefCell::new(Phone::at(ana.servers[0].clone()));
         let tap = |tap: Tap| phone.borrow_mut().answer(tap);
         let sees = |done: &dyn Fn(&Shown) -> bool| done(&tap(Tap::Look));
-        tap(Tap::Open { folder: folders[1].to_str().unwrap().to_owned() });
+        tap(Tap::Open { folder: folders[1].to_str().unwrap().to_owned(), plays: Vec::new() });
         let here = |it: &Shown| it.hubs.first().is_some_and(|it| it.standing == Standing::Open);
         until([&mut ana, &mut leo], "o celular entrar", |_, _| sees(&here));
         // O computador fecha e abre de novo, com o celular já lá.
@@ -873,7 +895,7 @@ mod tests {
         let tap = |tap: Tap| phone.borrow_mut().answer(tap);
         let on_phone =
             || -> Vec<String> { tap(Tap::Look).hubs.into_iter().map(|hub| hub.name).collect() };
-        tap(Tap::Open { folder: folders[2].to_str().unwrap().to_owned() });
+        tap(Tap::Open { folder: folders[2].to_str().unwrap().to_owned(), plays: Vec::new() });
         assert_eq!(on_phone(), ["127.0.0.1:11"], "veio com a conta");
 
         // Pelo computador: os outros dois ficam sabendo com tudo aberto.
@@ -913,7 +935,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
             let _ = (ana.update(Message::Tick), other.update(Message::Tick));
         }
-        tap(Tap::Open { folder: folders[2].to_str().unwrap().to_owned() });
+        tap(Tap::Open { folder: folders[2].to_str().unwrap().to_owned(), plays: Vec::new() });
         until([&mut ana, &mut leo], "ler ao abrir", |_, _| {
             on_phone() == ["127.0.0.1:12", "127.0.0.1:13"]
         });
@@ -949,7 +971,7 @@ mod tests {
         let phone = std::cell::RefCell::new(Phone::at(ana.servers[0].clone()));
         let tap = |tap: Tap| phone.borrow_mut().answer(tap);
         let on_phone = || -> Vec<Place> { tap(Tap::Look).rooms };
-        tap(Tap::Open { folder: folders[1].to_str().unwrap().to_owned() });
+        tap(Tap::Open { folder: folders[1].to_str().unwrap().to_owned(), plays: Vec::new() });
         assert!(on_phone().is_empty());
         let is_in = |it: &nekoyobu_mobile::Shown| it.stage == Step::InCall && it.people.len() == 2;
         tap(Tap::Join { invite: invite.clone(), name: String::new(), pin: String::new() });
@@ -973,6 +995,59 @@ mod tests {
             !ana.settings.rooms[0].favorite
         });
         assert!(ana.forgetting.is_none());
+
+        // A conversa da sala, nos dois sentidos, com um arquivo e a rádio de quem a abriu.
+        let shown = tap(Tap::Reopen { room: id.clone(), pin: String::new() });
+        assert!(shown.chat.is_some_and(|it| it.lines.is_empty() && it.unread == 0));
+        until([&mut ana, &mut leo], "voltar para conversar", |_, _| is_in(&tap(Tap::Look)));
+        let is_here = || host.snapshot().people.iter().any(|it| it.connected);
+        until([&mut ana, &mut leo], "Bia ver", |_, _| is_here());
+        host.say(None, "bem-vinda".into());
+        let chat = || tap(Tap::Look).chat.unwrap();
+        until([&mut ana, &mut leo], "por ler", |_, _| chat().unread == 1);
+        assert!(chat().lines.is_empty(), "fechada, a conversa não pesa");
+        tap(Tap::Chat { on: true });
+        let line = chat().lines.remove(0);
+        assert_eq!((&*line.text, &*line.name, line.is_mine), ("bem-vinda", "Bia", false));
+        assert_eq!(chat().unread, 0);
+        std::fs::write(folders[1].join("mapa.zip"), b"mapa").unwrap();
+        let path = folders[1].join("mapa.zip");
+        let files = vec![nekoyobu_mobile::Outgoing { path, small: None }];
+        tap(Tap::Tell { text: "olha o mapa".into(), files });
+        let mut heard = Vec::new();
+        until([&mut ana, &mut leo], "chegar a Bia", |_, _| {
+            tap(Tap::Look);
+            heard.extend(std::iter::from_fn(|| host.poll()));
+            let said = heard.iter().any(
+                |it| matches!(it, nekoyobu_network::Event::Said { text, .. } if text == "olha o mapa"),
+            );
+            let is_mine = |it: &nekoyobu_network::Event| matches!(it, nekoyobu_network::Event::FileOffered { name, .. } if name == "mapa.zip");
+            said && heard.iter().any(is_mine)
+        });
+        assert_eq!(chat().lines.len(), 3);
+        std::fs::write(folders[1].join("foto.png"), b"foto").unwrap();
+        host.offer_file(None, folders[1].join("foto.png"), 4, 0);
+        until([&mut ana, &mut leo], "a oferta", |_, _| chat().lines.len() == 4);
+        // De quem não conheço, nem a imagem vem sozinha.
+        let file = chat().lines.pop().unwrap().file.unwrap();
+        assert!(file.path.is_none() && file.percent.is_none());
+        tap(Tap::Take { key: file.key });
+        until([&mut ana, &mut leo], "o arquivo", |_, _| {
+            chat().lines[3].file.as_ref().unwrap().path.is_some()
+        });
+        let music = serde_json::json!({
+            "voice": 0, "by": PublicKey([9; 32]), "title": "Samba", "sha256": "", "size": 0,
+            "lasts": 0, "live": true,
+        });
+        host.radio(None, nekoyobu_network::RadioNote::Bill(music.to_string()));
+        until([&mut ana, &mut leo], "a rádio", |_, _| {
+            tap(Tap::Look).tune.is_some_and(|it| it.title == "Samba" && it.by == "Bia")
+                && phone.borrow().is_music_playing()
+        });
+        host.radio(None, nekoyobu_network::RadioNote::Over);
+        until([&mut ana, &mut leo], "a rádio parar", |_, _| tap(Tap::Look).tune.is_none());
+        let shown = tap(Tap::Leave);
+        assert!(shown.chat.is_none() && !phone.borrow().is_music_playing());
 
         // Pela lista, ou pelo mesmo convite, volta à mesma sala.
         for again in [

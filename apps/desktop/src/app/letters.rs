@@ -173,6 +173,7 @@ impl App {
                 waits_for: None,
                 letter: None,
                 seems_late: None,
+                calls_all: false,
             });
             if !app.is_chat_open() {
                 app.talk.chat.announce(name, &text);

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use iced::Task;
 use image::ImageReader;
 use nekoyobu_network::{Listening, MOST_COVER, Player};
-use nekoyobu_window::music::{self, Track};
+use nekoyobu_window::music::{self, Press, Track};
 
 use super::{App, Message, in_background};
 use crate::pictures;
@@ -19,10 +19,14 @@ const DRIFT: Duration = Duration::from_millis(2500);
 const TRIES: u8 = 5;
 /// Lado da capa, em pontos. Basta para uma tela com escala.
 const SIDE: u32 = 112;
+/// Pausada por mais tempo que isto, ela sai do cartão.
+const RESTS: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Default)]
 pub struct Tunes {
     now: Option<Listening>,
+    /// Desde quando está pausada. Só o meu cartão a mostra assim.
+    paused: Option<Instant>,
     /// A mesma, como o sistema a disse, e quantas vezes procurei a capa.
     known: Option<(Track, u8)>,
     looked: Option<Instant>,
@@ -69,9 +73,10 @@ impl App {
         // Desligada enquanto se olhava.
         let heard = heard.filter(|_| self.settings.interface.show_music);
         let Some((track, cover)) = heard else {
-            (self.tunes.now, self.tunes.known) = (None, None);
+            (self.tunes.now, self.tunes.known, self.tunes.paused) = (None, None, None);
             return self.show_tune();
         };
+        self.tunes.paused = track.is_paused.then(|| self.tunes.paused.unwrap_or_else(Instant::now));
         let now = Instant::now();
         let mut new = Listening {
             player: match track.player {
@@ -104,8 +109,36 @@ impl App {
         self.follow_presence();
     }
 
-    pub(super) const fn my_tune(&self) -> Option<&Listening> {
-        self.tunes.now.as_ref()
+    /// O que os outros sabem: pausada, ela não toca.
+    pub(super) fn my_tune(&self) -> Option<&Listening> {
+        self.tunes.now.as_ref().filter(|_| self.tunes.paused.is_none())
+    }
+
+    /// Para o meu cartão, e se está pausada.
+    pub(super) fn my_player(&self) -> Option<(&Listening, bool)> {
+        let is_old = self.tunes.paused.is_some_and(|at| at.elapsed() > RESTS);
+        self.tunes.now.as_ref().filter(|_| !is_old).map(|it| (it, self.tunes.paused.is_some()))
+    }
+
+    pub(super) fn press_tune(&mut self, what: Press) -> Task<Message> {
+        let Some(player) = self.tunes.now.as_ref().map(|it| it.player) else { return Task::none() };
+        if what == Press::Toggle {
+            self.tunes.paused = self.tunes.paused.is_none().then(Instant::now);
+            self.follow_presence();
+        }
+        if cfg!(test) {
+            return Task::none();
+        }
+        let player = match player {
+            Player::Spotify => music::Player::Spotify,
+            Player::YouTube => music::Player::YouTube,
+        };
+        in_background(move || music::press(player, what)).map(|_| Message::Pressed)
+    }
+
+    /// O programa já ouviu o botão: olha de novo o que ele toca, sem esperar a vez.
+    pub(super) const fn look_at_tune(&mut self) {
+        self.tunes.looked = None;
     }
 
     pub(super) fn show_music(&mut self, on: bool) {
@@ -131,6 +164,7 @@ mod tests {
             album: "Disco".into(),
             at: Duration::from_secs(at),
             length: Duration::from_secs(200),
+            is_paused: false,
         }
     }
 
@@ -165,6 +199,18 @@ mod tests {
         let there = Track { player: music::Player::YouTube, ..track("Dois", 0) };
         ana.heard_tune(Some((there, None)));
         assert_eq!(ana.standing().listening.as_ref().unwrap().player, Player::YouTube);
+
+        // Pausada, só o meu cartão a mostra, com o botão de continuar.
+        let _ = ana.press_tune(Press::Toggle);
+        assert!(ana.standing().listening.is_none() && ana.my_player().is_some_and(|it| it.1));
+        let still = Track { is_paused: true, player: music::Player::YouTube, ..track("Dois", 5) };
+        ana.heard_tune(Some((still, None)));
+        assert!(ana.my_tune().is_none() && ana.my_player().is_some_and(|it| it.1));
+        ana.tunes.paused = Instant::now().checked_sub(RESTS * 2);
+        assert!(ana.my_player().is_none(), "esquecida");
+        let there = Track { player: music::Player::YouTube, ..track("Dois", 6) };
+        ana.heard_tune(Some((there, None)));
+        assert!(ana.standing().listening.is_some() && ana.my_player().is_some_and(|it| !it.1));
 
         // Invisível, ninguém fica sabendo. Desligada a opção, nem eu.
         ana.set_mood(nekoyobu_network::Mood::Invisible);

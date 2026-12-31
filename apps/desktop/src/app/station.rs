@@ -14,7 +14,7 @@ use nekoyobu_hub::{
 use nekoyobu_network::{PeerId, PublicKey, RadioNote};
 use nekoyobu_video::{Device, Quality};
 
-use super::air::{Air, Line, voter};
+use super::air::{Air, Heard, Line, Source, voter};
 use super::{App, Stage};
 use crate::booth::{Bill, Booth, News, Tap, keys};
 use crate::pictures;
@@ -82,6 +82,20 @@ enum Lent {
     Lost,
     Asked(Instant),
     Mine,
+}
+
+/// A rádio, no cartão ao lado dos servidores.
+#[derive(Clone, Copy)]
+pub struct Card<'a> {
+    /// “Nome · Artista”.
+    pub title: &'a str,
+    /// A foto do robô que a toca. Em uma sala, não há um.
+    pub face: Option<&'a iced::widget::image::Handle>,
+    pub is_paused: bool,
+    /// Fui eu que a liguei: posso voltar e pausar.
+    pub is_mine: bool,
+    /// Dá para pedir a próxima.
+    pub skips: bool,
 }
 
 pub struct Station {
@@ -554,6 +568,44 @@ impl App {
         if let Some(me) = self.identity.as_ref().map(|it| it.key()) {
             self.skip_song(me, None);
         }
+    }
+
+    /// Pausa a que eu liguei, ou continua, pelo cartão.
+    pub(super) fn pause_my_radio(&mut self) {
+        let me = self.identity.as_ref().map(|it| it.key());
+        if let Some((me, at)) = me.zip(self.radio_place()) {
+            self.radio_does(Wish::Pause, me, true, at);
+        }
+    }
+
+    /// Volta ao começo da música, ou à anterior: quem decide é o tocador.
+    pub(super) fn back_my_radio(&self) {
+        if let Some(station) = self.station.as_ref().filter(|it| it.now().is_some()) {
+            station.radio.order(Order::Back);
+        }
+    }
+
+    /// O que a rádio toca onde estou, para o cartão ao lado dos servidores. Pausada, só para quem a ligou: os
+    /// outros não têm como continuar.
+    pub(super) fn radio_card(&self) -> Option<Card<'_>> {
+        let Heard { music, source, .. } = self.playing_here()?;
+        let is_paused = music.is_paused();
+        let is_mine = match source {
+            Source::Hub(_, voice) => self.is_my_radio(voice),
+            Source::Mine => true,
+            Source::Peer(_) => false,
+        };
+        // A minha, interrompida, não volta.
+        let is_over =
+            is_mine && self.station.as_ref().is_some_and(|station| station.now().is_none());
+        if is_over || (is_paused && !is_mine) {
+            return None;
+        }
+        let face = match source {
+            Source::Hub(..) => self.portraits.of_member(music.by),
+            Source::Mine | Source::Peer(_) => None,
+        };
+        Some(Card { title: &music.title, face, is_paused, is_mine, skips: music.skips })
     }
 
     /// Fui eu quem ligou a rádio que toca neste canal.

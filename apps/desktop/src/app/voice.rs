@@ -352,7 +352,8 @@ impl App {
         })
     }
 
-    /// Conta que saí, e volta à página do servidor.
+    /// Conta que saí. Quem estava na tela da chamada volta à página do servidor. Com ela no canto, a página à
+    /// vista fica como está.
     pub(super) fn leave_voice(&mut self) {
         let place = self.voice_place();
         let Some(seat) = self.voice.take() else { return };
@@ -362,7 +363,9 @@ impl App {
             ticket: seat.ticket.to_string(),
             doing: Doing::default(),
         });
-        self.hubs.page.get_or_insert(HubPage::Talk(index));
+        if self.call_place == CallPlace::Large {
+            self.hubs.page.get_or_insert(HubPage::Talk(index));
+        }
     }
 
     /// Volta ao canal de que todos saíram, na hora combinada.

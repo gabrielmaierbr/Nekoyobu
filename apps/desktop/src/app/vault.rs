@@ -401,7 +401,7 @@ mod tests {
 
         let new = old.with_extension("celular");
         let _ = std::fs::remove_dir_all(&new);
-        let folder = || Ask::Open { folder: new.to_str().unwrap().to_owned() };
+        let folder = || Ask::Open { folder: new.to_str().unwrap().to_owned(), plays: Vec::new() };
         let mut phone = Phone::at(server.address.clone());
         assert_eq!(phone.answer(folder()).me, None);
         let bring = |code: &str| Ask::Bring { code: code.to_owned() };

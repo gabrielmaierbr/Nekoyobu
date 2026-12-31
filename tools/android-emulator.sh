@@ -19,6 +19,7 @@ yes | "$tools/sdkmanager" --licenses > /dev/null 2>&1 || true
 }
 echo no | "$tools/avdmanager" create avd --force --name prova --package "$image" --device pixel_5
 nohup "$ANDROID_HOME/emulator/emulator" -avd prova -no-window -no-audio -no-boot-anim -no-snapshot \
+    -camera-front emulated -camera-back emulated \
     -gpu swiftshader_indirect -memory 3072 -partition-size 4096 > emulador.txt 2>&1 &
 adb="$ANDROID_HOME/platform-tools/adb"
 for _ in $(seq 90); do

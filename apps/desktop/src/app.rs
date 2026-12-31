@@ -179,6 +179,7 @@ pub use reach::back_at;
 pub use recovery::{Asking, Out, Recovery, RecoveryMessage};
 pub use rings::Called;
 pub use shelf::HUB;
+pub use station::Card as RadioCard;
 pub use vault::{VaultForm, VaultMessage, VaultState, VaultTrouble};
 
 /// Intervalo entre as consultas ao firewall, e quanto esperar a pessoa responder à pergunta.
@@ -425,6 +426,9 @@ pub enum Message {
     Game(GameMessage),
     /// O que toca no Spotify, ou nada.
     Heard(tunes::Heard),
+    /// Um botão do cartão da música deste computador, e que ele já foi apertado lá.
+    Press(nekoyobu_window::music::Press),
+    Pressed,
     /// Os amigos veem o que ouço.
     ShowMusic(bool),
     Pin(PinMessage),
@@ -898,6 +902,7 @@ fn my_line(number: u32, text: String) -> Line {
         waits_for: None,
         letter: None,
         seems_late: None,
+        calls_all: false,
     }
 }
 
@@ -1430,6 +1435,8 @@ impl App {
             Message::Gate(message) => return self.gate(message),
             Message::Game(message) => return self.game(message),
             Message::Heard(heard) => self.heard_tune(heard),
+            Message::Press(what) => return self.press_tune(what),
+            Message::Pressed => self.look_at_tune(),
             Message::ShowMusic(on) => self.show_music(on),
             Message::Pin(message) => return self.pin(message),
             Message::SwitchProfile => return self.leave_profile(),
@@ -2700,6 +2707,7 @@ impl App {
                         waits_for: None,
                         letter: None,
                         seems_late,
+                        calls_all: false,
                     });
                     self.talk.chat.draft.clear();
                     sent.into_iter().for_each(|what| self.note(what));
@@ -3210,11 +3218,16 @@ impl App {
         self.set_blocked(key, &name, on);
     }
 
-    fn set_blocked(&mut self, key: PublicKey, name: &str, on: bool) {
-        set_blocked(&mut self.settings.people, (key, name), on, now());
+    /// Vale já, também na chamada de agora.
+    fn show_blocked(&mut self) {
         self.blocked = blocked(&self.settings.people);
         let keys: Vec<_> = self.blocked.iter().map(|(key, _)| *key).collect();
         self.with_room(|room| room.set_blocked(keys));
+    }
+
+    fn set_blocked(&mut self, key: PublicKey, name: &str, on: bool) {
+        set_blocked(&mut self.settings.people, (key, name), on, now());
+        self.show_blocked();
         if on {
             self.settings.friends.retain(|friend| friend.key != key.to_string());
         }
@@ -3477,6 +3490,7 @@ impl App {
             waits_for: None,
             letter: None,
             seems_late: None,
+            calls_all: false,
         });
     }
 
@@ -3911,7 +3925,8 @@ impl App {
             friends: self.friends_view(),
             game: self.suggested_game().filter(|_| self.settings.video.suggest_games),
             playing: self.my_playing(),
-            tune: self.my_tune(),
+            tune: self.my_player(),
+            radio: self.radio_card(),
             mood: self.mood(),
             phrase: self.phrase(),
             mute: self.my_mute(),

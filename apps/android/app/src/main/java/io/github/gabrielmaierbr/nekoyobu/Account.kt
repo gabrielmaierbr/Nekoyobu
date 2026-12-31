@@ -144,7 +144,7 @@ fun Bring(isBusy: Boolean, sees: Boolean, trouble: String?, onCode: (String) -> 
 class Watch(val isOn: Boolean, val lacks: Int?, val onTurn: (Boolean) -> Unit, val onAllow: () -> Unit)
 
 @Composable
-fun AccountPage(me: Me, watch: Watch, onForget: () -> Unit) {
+fun AccountPage(me: Me, watch: Watch, blocked: List<Blocked>, onUnblock: (Blocked) -> Unit, onForget: () -> Unit) {
     var asks by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Column(
@@ -191,6 +191,23 @@ fun AccountPage(me: Me, watch: Watch, onForget: () -> Unit) {
             if (watch.isOn && watch.lacks != null) {
                 Words(stringResource(watch.lacks), color = Dark.secondary, size = 14)
                 Press(stringResource(R.string.allow), Modifier.fillMaxWidth(), onPress = watch.onAllow)
+            }
+            if (blocked.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Words(stringResource(R.string.blocked), color = Dark.muted, size = 13, weight = FontWeight.SemiBold)
+                Column(Modifier.fillMaxWidth().clip(shape).background(Dark.surface).border(BorderStroke(2.dp, Dark.edge), shape)) {
+                    blocked.forEachIndexed { at, one ->
+                        if (at > 0) Line()
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                            Arrangement.spacedBy(12.dp),
+                            Alignment.CenterVertically,
+                        ) {
+                            Words(one.name.ifEmpty { "?" }, Modifier.weight(1f), weight = FontWeight.SemiBold, lines = 1)
+                            Press(stringResource(R.string.unblock)) { onUnblock(one) }
+                        }
+                    }
+                }
             }
             Spacer(Modifier.height(8.dp))
             Press(stringResource(R.string.forget), Modifier.fillMaxWidth(), Icons.exit, Kind.Danger) { asks = true }

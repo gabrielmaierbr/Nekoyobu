@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -303,6 +305,13 @@ fun Pin(name: String, trouble: String? = null, onNo: () -> Unit, onPin: (String)
 
 enum class Tab { Start, Friends, Rooms, Me }
 
+/** Quantas há por ler, no canto de um ícone. O contorno o separa do desenho. */
+@Composable
+private fun Corner(count: Int) = Box(
+    Modifier.background(Dark.subtle, RoundedCornerShape(8.dp)).padding(2.dp).background(Color(0xFFFFD60A), RoundedCornerShape(6.dp))
+        .padding(horizontal = 4.dp),
+) { Words(if (count > 99) "99+" else "$count", size = 10, weight = FontWeight.Bold, color = Color.Black, lines = 1) }
+
 /** Ao alcance do dedão. */
 @Composable
 fun Tabs(now: Tab, unread: Map<Tab, Int>, onPick: (Tab) -> Unit) = Column {
@@ -321,9 +330,12 @@ fun Tabs(now: Tab, unread: Map<Tab, Int>, onPick: (Tab) -> Unit) = Column {
                 Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                 Alignment.CenterHorizontally,
             ) {
-                Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                // O número fica por cima do canto do ícone, e não o empurra para o lado.
+                Box(contentAlignment = Alignment.Center) {
                     Icon(icon, null, Modifier.size(22.dp), color)
-                    unread[tab]?.takeIf { it > 0 }?.let { Unread(it) }
+                    unread[tab]?.takeIf { it > 0 }?.let {
+                        Box(Modifier.align(Alignment.TopEnd).wrapContentSize(unbounded = true).offset(13.dp, (-8).dp)) { Corner(it) }
+                    }
                 }
                 Words(stringResource(label), color = color, size = 12, weight = FontWeight.SemiBold, lines = 1)
             }

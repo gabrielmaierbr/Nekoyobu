@@ -200,7 +200,8 @@ fn members_show_what_they_play_and_hear() {
         (view.home.playing, view.home.tune, view.portraits) = (game, tune, &icons);
         view.view(HubPage::Talk(0))
     };
-    let before = page(&circle, Some(game), Some(&mine));
+    let mine = Some((&mine, false));
+    let before = page(&circle, Some(game), mine);
     assert!(simulate(before, USUAL).find("Só mais uma partida").is_err());
     let shot = |circle, game, tune| real_shot(page(circle, game, tune), USUAL, Tone::Oled, 1.25);
     let nobody = shot(&none, None, None);
@@ -213,14 +214,14 @@ fn members_show_what_they_play_and_hear() {
         let changed = picture.enumerate_pixels().zip(nobody.pixels());
         changed.filter(|((.., now), before)| now != before).map(|((x, ..), _)| x).min().unwrap()
     };
-    let (played, heard) = (shot(&none, Some(game), None), shot(&none, None, Some(&mine)));
-    let both = shot(&none, Some(game), Some(&mine));
+    let (played, heard) = (shot(&none, Some(game), None), shot(&none, None, mine));
+    let both = shot(&none, Some(game), mine);
     assert!(end(&played).abs_diff(end(&heard)) <= 2, "{} {}", end(&played), end(&heard));
     assert!(end(&both) == end(&played) && begin(&both) + 20 < begin(&played));
     assert!(shot(&circle, None, None) != nobody, "e o de um amigo");
     if std::env::var_os("FOTOS").is_some() {
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
-        let picture = shot(&hearing, Some(game), Some(&mine));
+        let picture = shot(&hearing, Some(game), mine);
         picture.save(folder.join("jogo-membros.png")).unwrap();
     }
 }
@@ -487,6 +488,7 @@ fn home(t: &'static Texts) -> Home<'static> {
         game: None,
         playing: None,
         tune: None,
+        radio: None,
         mood: Mood::Online,
         phrase: "",
         mute: MuteState::default(),
@@ -1548,6 +1550,7 @@ fn busy_chat() -> Chat {
             waits_for: None,
             letter: None,
             seems_late: None,
+            calls_all: false,
         });
     };
     say(Author::Peer(PeerId(0)), "Leo", false, "Olha o FPS liso, zero travamento! 🐱🔥");
@@ -1614,6 +1617,7 @@ fn files_chat() -> (Chat, Vec<Transfer>) {
                 waits_for: None,
                 letter: None,
                 seems_late: None,
+                calls_all: false,
             });
             transfers.extend(states.iter().map(|(peer, done, state)| Transfer {
                 id,
@@ -3172,9 +3176,58 @@ fn the_song_is_told_beside_the_servers() {
     let t = Language::PortugueseBrazil.texts();
     let song = tune();
     let told = format!("{} - {}", song.artist, song.title);
-    let mut screen = simulate(Home { tune: Some(&song), ..home(t) }.view(), USUAL);
+    let mut screen = simulate(Home { tune: Some((&song, false)), ..home(t) }.view(), USUAL);
     assert!(screen.find(told.as_str()).is_ok());
     assert!(simulate(home(t).view(), USUAL).find(told.as_str()).is_err());
+}
+
+/// Os botões do cartão mandam no tocador. Na rádio dos outros, só dá para pedir a próxima.
+#[test]
+fn the_song_card_has_its_buttons() {
+    use nekoyobu_window::music::Press;
+    let t = Language::PortugueseBrazil.texts();
+    let song = tune();
+    // Os três ficam na ponta direita da linha.
+    let pressed = |home: Home<'_>, words: &str| {
+        let mut all = Vec::new();
+        for step in 0..3 {
+            let mut screen = simulate(home.view(), USUAL);
+            let line = screen.find(words).unwrap().bounds().center_y();
+            let right = 16.0 + super::shell::side(USUAL.width) - 9.0;
+            let at = iced::Point::new(right - 26.0 * (2.5 - step as f32), line);
+            screen.point_at(at);
+            let _ = screen.simulate(iced_test::simulator::click());
+            all.extend(screen.into_messages());
+        }
+        all
+    };
+    let told = format!("{} - {}", song.artist, song.title);
+    let all = pressed(Home { tune: Some((&song, true)), ..home(t) }, &told);
+    let wanted = [Press::Back, Press::Toggle, Press::Next];
+    assert!(
+        all.len() == 3
+            && all
+                .iter()
+                .zip(wanted)
+                .all(|(it, wanted)| matches!(it, Message::Press(it) if *it == wanted)),
+        "{all:?}"
+    );
+    let card = |is_mine| crate::app::RadioCard {
+        title: "Samba · Ana",
+        face: None,
+        is_paused: false,
+        is_mine,
+        skips: true,
+    };
+    let all = pressed(Home { radio: Some(card(true)), ..home(t) }, "Ana - Samba");
+    let does = |it: &Message, wanted: &MoreMessage| {
+        matches!(it, Message::Hub(HubMessage::More(it))
+            if std::mem::discriminant(it) == std::mem::discriminant(wanted))
+    };
+    let wanted = [MoreMessage::BackMusic, MoreMessage::PauseMusic, MoreMessage::SkipMusic];
+    assert!(all.len() == 3 && all.iter().zip(&wanted).all(|(it, wanted)| does(it, wanted)));
+    let all = pressed(Home { radio: Some(card(false)), ..home(t) }, "Ana - Samba");
+    assert!(all.len() == 1 && does(&all[0], &MoreMessage::SkipMusic), "{all:?}");
 }
 
 /// Cada estado das atualizações tem um botão só, no mesmo lugar.
@@ -3386,6 +3439,7 @@ fn talked() -> Circle {
             waits_for: None,
             letter: None,
             seems_late: None,
+            calls_all: false,
         });
         live.talk.chat.unread = unread;
     }
@@ -5371,7 +5425,7 @@ fn photos() {
         other.all.iter_mut().for_each(|said| said.post.channel = 2);
         live.state.pages.insert(2, other);
         live.state.channels[2].last = 5;
-        live.talk.chat.lines.clear();
+        live.state.version += 1;
         live.arrange(Some(PublicKey([1; 32])));
         live.talk.chat.draft.set("bora @");
         listed[0].quiet.insert("3".into(), u64::MAX);
@@ -6104,19 +6158,43 @@ fn photos() {
         "musica",
         true,
         USUAL,
-        Home { tune: Some(&long), ..with_game(pt, Some(mini(false))) }.view(),
+        Home { tune: Some((&long, false)), ..with_game(pt, Some(mini(false))) }.view(),
     );
     photo(
         "musica-clara",
         false,
         USUAL,
-        Home { tune: Some(&short), dark: false, ..home(pt) }.view(),
+        Home { tune: Some((&short, false)), dark: false, ..home(pt) }.view(),
+    );
+    let card = |is_mine, is_paused| crate::app::RadioCard {
+        title: "Faster · Within Temptation",
+        face: None,
+        is_paused,
+        is_mine,
+        skips: true,
+    };
+    let radio = |is_mine, is_paused| Some(card(is_mine, is_paused));
+    let quiet = Some((&short, true));
+    let (first, second) = (radio(true, false), radio(false, false));
+    let both = Home { radio: first, tune: quiet, ..with_game(pt, Some(mini(false))) };
+    photo("radio-cartao", true, USUAL, both.view());
+    photo(
+        "radio-cartao-outro",
+        false,
+        USUAL,
+        Home { radio: second, dark: false, ..home(pt) }.view(),
+    );
+    photo(
+        "radio-cartao-min",
+        true,
+        SMALLEST,
+        Home { radio: first, tune: quiet, ..home(es) }.view(),
     );
     photo(
         "musica-min-es",
         true,
         SMALLEST,
-        Home { tune: Some(&short), ..with_game(es, None) }.view(),
+        Home { tune: Some((&short, false)), ..with_game(es, None) }.view(),
     );
     photo("jogo-chamada", true, USUAL, with_game(pt, Some(mini(false))).view());
     photo("jogo-min-es", false, SMALLEST, with_game(es, None).view());
@@ -7087,6 +7165,7 @@ fn photos() {
         waits_for: None,
         letter: None,
         seems_late: None,
+        calls_all: false,
     };
     talk.chat.add(said(Author::Peer(PeerId(1)), "Leo", "Bora jogar hoje?"));
     talk.chat.add(said(Author::Me(1), "Leo", "Bora! Abro a sala às nove."));

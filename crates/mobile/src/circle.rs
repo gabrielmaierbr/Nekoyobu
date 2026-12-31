@@ -42,17 +42,46 @@ pub struct Line {
     /// Ainda não chegou à pessoa.
     pub is_waiting: bool,
     pub file: Option<File>,
+    /// Em uma sala, quem escreveu. Em uma conversa a dois, vazio.
+    pub name: String,
+    pub face: Option<String>,
+    /// A chave de quem escreveu, para a bloquear.
+    pub by: Option<String>,
+    /// Só para mim.
+    pub is_private: bool,
     /// O número dela nesta ligação, das minhas.
     #[serde(skip)]
-    number: u32,
+    pub(crate) number: u32,
     /// O arquivo dela nesta ligação, enquanto não chegou inteiro ao outro lado.
     #[serde(skip)]
-    going: Option<FileId>,
+    pub(crate) going: Option<FileId>,
 }
 
 impl Line {
-    fn new(is_mine: bool, text: String, at: u64) -> Self {
-        Self { is_mine, text, at, is_waiting: false, file: None, number: 0, going: None }
+    pub(crate) const fn new(is_mine: bool, text: String, at: u64) -> Self {
+        Self {
+            is_mine,
+            text,
+            at,
+            is_waiting: false,
+            file: None,
+            name: String::new(),
+            face: None,
+            by: None,
+            is_private: false,
+            number: 0,
+            going: None,
+        }
+    }
+
+    pub(crate) const fn is_going(&self) -> bool {
+        self.going.is_some()
+    }
+
+    /// O arquivo com esta chave, se ainda dá para pedi-lo. O que mandei por outro dispositivo também se pede.
+    pub(crate) fn wanted(&self, key: &str) -> Option<(FileId, &File)> {
+        let file = self.file.as_ref().filter(|it| it.key == key && it.path.is_none())?;
+        Some((self.going.filter(|_| file.percent.is_none())?, file))
     }
 
     /// O arquivo não vai mais chegar.
@@ -65,7 +94,7 @@ impl Line {
     }
 
     /// Em que ponto está o arquivo.
-    fn follow(&mut self, all: &[Transfer]) {
+    pub(crate) fn follow(&mut self, all: &[Transfer]) {
         let Some((file, id)) = self.file.as_mut().zip(self.going) else { return };
         let Some(now) = all.iter().find(|it| it.id == id) else { return };
         match now.state {
@@ -92,6 +121,8 @@ pub struct Shown {
     pub code: String,
     /// Como aparece para quem lê.
     pub id: String,
+    /// Vazia enquanto só se conhece o ID.
+    pub key: String,
     pub name: String,
     pub face: Option<String>,
     pub bond: Standing,
@@ -240,7 +271,7 @@ impl Circle {
     }
 
     /// Põe em dia quem está na lista.
-    fn sync(&mut self, account: &Account) {
+    pub fn sync(&mut self, account: &Account) {
         let all = &account.settings.friends;
         let is_shown = |it: &&Friend| matches!(it.bond, Bond::Friends | Bond::Asked | Bond::Wants);
         let keys: Vec<_> = all.iter().filter(is_shown).filter_map(key_of).collect();
@@ -568,6 +599,7 @@ impl Circle {
                 Some(Shown {
                     face,
                     code: friend.code.clone(),
+                    key: friend.key.clone(),
                     name: if friend.name.is_empty() { id.clone() } else { friend.name.clone() },
                     id,
                     bond,
@@ -706,15 +738,9 @@ impl Circle {
     /// Aceita este arquivo da conversa aberta.
     pub fn take(&mut self, pictures: &mut Pictures, key: &str) {
         let Some(live) = self.open.and_then(|key| self.lives.get_mut(&key)) else { return };
-        let found = live.lines.iter().find_map(|line| {
-            let file = line.file.as_ref().filter(|file| file.key == key)?;
-            // O que mandei por outro dispositivo também se pede.
-            Some((line.going.filter(|_| file.path.is_none())?, file))
-        });
+        let found = live.lines.iter().find_map(|line| line.wanted(key));
         let Some(((id, file), (_, room))) = found.zip(live.link.as_ref()) else { return };
-        if file.percent.is_none()
-            && let Some(place) = pictures.files.for_friend(&file.name, file.size, true)
-        {
+        if let Some(place) = pictures.files.for_friend(&file.name, file.size, true) {
             room.take_file(id, place, false);
         }
     }

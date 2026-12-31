@@ -2961,7 +2961,9 @@ version = "0.0.0"
 dependencies = [
  "brand",
  "jni",
+ "ndk",
  "nekoyobu-audio",
+ "nekoyobu-clock",
  "nekoyobu-core",
  "nekoyobu-hub",
  "nekoyobu-i18n",

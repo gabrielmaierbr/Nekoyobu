@@ -23,6 +23,7 @@ use crate::chat::{Author, FileCard, Line};
 use crate::friends::{Other, Talk};
 use crate::pictures::{self, Picture, is_picture};
 use crate::preview::{self, LinkCard};
+use nekoyobu_core::mention;
 
 /// Dono dos arquivos de um servidor. Nenhuma pessoa tem este número.
 pub const HUB: PeerId = PeerId(1);
@@ -202,6 +203,7 @@ impl Live {
         let mut pictures: HashMap<_, _> =
             old.flat_map(|line| line.files).map(|file| (file.id, file.picture)).collect();
         let all = self.visible().to_vec();
+        let (members, grades) = (&self.state.members, &self.state.grades);
         let shelf = &mut self.shelf;
         let lines = all.iter().map(|said| {
             let smalls = said.post.small.iter().flat_map(|it| it.all.iter().cloned());
@@ -237,6 +239,7 @@ impl Live {
                 waits_for: None,
                 letter: None,
                 seems_late: None,
+                calls_all: mention::leads(members, grades, said.author),
             }
         });
         self.talk.chat.lines = lines.collect();

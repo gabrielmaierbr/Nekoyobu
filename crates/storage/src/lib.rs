@@ -535,6 +535,9 @@ pub struct KnownPerson {
     /// Comparei o código com ela por outro meio.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub checked: bool,
+    /// Quando mudei algo sobre ela, em segundos desde 1970. Zero até a 0.34.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub changed: u64,
 }
 
 impl KnownPerson {
@@ -553,6 +556,7 @@ impl Default for KnownPerson {
             blocked: false,
             silenced: false,
             checked: false,
+            changed: 0,
         }
     }
 }
@@ -1561,6 +1565,7 @@ mod tests {
                 blocked: true,
                 silenced: true,
                 checked: true,
+                changed: 1_800_000_000,
             }],
             quiet: [("cd".repeat(32), 1_800_000_000)].into(),
             servers: vec![SavedServer {

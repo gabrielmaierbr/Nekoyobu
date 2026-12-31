@@ -8,11 +8,13 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use nekoyobu_core::journal::now;
+use nekoyobu_core::people::is_silenced;
 use nekoyobu_core::same_servers::read_place;
 use nekoyobu_core::{adult, looks, marks, mention};
 use nekoyobu_hub::{
-    Address, Ask, Attached, Channel, Client, Doing, Event, Face, Invitation, Mode, Phase, Post,
-    Power, Role, Said, Sign, Smalls, State, VoiceChannel, is_pin, upload, upload_bytes, version,
+    Address, Ask, Attached, Channel, Client, Doing, Edit, Event, Face, Invitation, Mode, Phase,
+    Post, Power, Role, Said, Sign, Smalls, Sound, State, Stream, VoiceChannel, is_pin, upload,
+    upload_bytes, version,
 };
 use nekoyobu_network::{
     About, Friends, Invite, Keeping, Key as RoomKey, Mood, Network, PublicKey, RelayPass, Roster,
@@ -26,6 +28,7 @@ use crate::account::Account;
 use crate::alerts::{About as Matter, Alert, is_hushed, is_quiet};
 use crate::files::{File, Outgoing, Sending, is_picture};
 use crate::pictures::{Pictures, Source};
+use crate::sound::Now;
 
 /// Ligar e desligar o microfone várias vezes seguidas não vira uma mensagem a cada vez.
 const TELL_EVERY: Duration = Duration::from_millis(700);
@@ -114,6 +117,33 @@ pub struct Message {
     pub files: Vec<File>,
     /// Ainda não chegou ao servidor.
     pub is_waiting: bool,
+    /// A chave de quem escreveu, para a bloquear.
+    pub by: String,
+    /// A que ela responde.
+    pub quote: Option<Quote>,
+    pub is_edited: bool,
+    /// O texto como foi escrito, das que posso mudar.
+    pub draft: Option<String>,
+    pub can_answer: bool,
+    pub can_erase: bool,
+    /// Onde há alguém marcado no texto, contado como o Kotlin conta as letras.
+    pub marks: Vec<(usize, usize)>,
+    /// Fui eu, ou responde a mim.
+    pub calls_me: bool,
+}
+
+/// O começo da mensagem a que outra responde.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Quote {
+    pub name: String,
+    pub text: String,
+}
+
+/// Um som do grupo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Jingle {
+    pub id: i64,
+    pub name: String,
 }
 
 /// O canal de texto aberto.
@@ -139,6 +169,7 @@ pub struct Here {
     pub hub: usize,
     pub talk: Option<i64>,
     pub unread: u32,
+    pub sounds: Vec<Jingle>,
 }
 
 /// Uma categoria, ou os canais que não estão em nenhuma.
@@ -194,6 +225,7 @@ type Sent = Vec<(Attached, String)>;
 struct Bound {
     channel: i64,
     text: String,
+    reply: Option<i64>,
     files: Vec<Outgoing>,
     percent: Arc<AtomicU32>,
     /// `None` depois de falhar.
@@ -259,12 +291,24 @@ impl Hub {
         adult::missing(saved, self.state.rules.as_ref(), of).is_some()
     }
 
-    fn write(&mut self, account: &Account, (channel, text): (i64, String), files: Sent) {
+    fn write(
+        &mut self,
+        account: &Account,
+        (channel, text, reply): (i64, String, Option<i64>),
+        files: Sent,
+    ) {
         let Some((me, server)) = account.hub_key().zip(self.state.key) else { return };
         self.ticket += 1;
         let (files, smalls) = files.into_iter().unzip();
         let post = Post::write(&me, server, (channel, now()), text, files);
         let post = post.with_smalls(&me, server, smalls);
+        // A que saiu do lugar enquanto eu escrevia fica sem resposta, e o texto vai assim mesmo.
+        let of = reply.and_then(|id| self.said(channel, id));
+        let of = of.map(|said| (said.id, said.post.signature.clone()));
+        let post = match of {
+            Some((to, of)) => post.replying(&me, server, to, of),
+            None => post,
+        };
         self.ask(Ask::Say { ticket: self.ticket, post });
     }
 
@@ -279,11 +323,15 @@ impl Hub {
         match result {
             Some(sent) if self.state.phase == Phase::Open => {
                 let Some(bound) = self.sending.take() else { return };
-                self.write(account, (bound.channel, bound.text), sent);
+                self.write(account, (bound.channel, bound.text, bound.reply), sent);
                 drop_copies(&bound.files);
             }
             _ => bound.result = None,
         }
+    }
+
+    fn said(&self, channel: i64, id: i64) -> Option<&Said> {
+        self.state.pages.get(&channel)?.all.iter().find(|said| said.id == id)
     }
 
     /// O endereço de verdade. `None` enquanto não há caminho.
@@ -406,7 +454,9 @@ impl Hub {
             return 0;
         }
         let Some(pages) = self.state.pages.get(&channel.id).filter(|it| it.ready) else { return 1 };
-        let new = pages.all.iter().filter(|it| it.id > seen && it.author != view.me);
+        let is_new =
+            |it: &&Said| it.id > seen && it.author != view.me && !view.blocked.contains(&it.author);
+        let new = pages.all.iter().filter(is_new);
         u32::try_from(new.count()).unwrap_or(u32::MAX)
     }
 
@@ -471,15 +521,44 @@ impl Hub {
             let small = Self::small(said, at).and_then(|(hash, _)| view.pictures.ready(hash));
             view.pictures.files.shown(file, small)
         });
+        let is_mine = said.author == view.me;
+        let is_open = self.state.phase == Phase::Open;
+        let running = version(&self.state.running);
+        let can_edit = is_open && is_mine && said.post.poll.is_none() && running >= EDITS;
+        let text = marks::plain(said.text());
+        let (members, grades) = (&self.state.members, &self.state.grades);
+        let marked = mention::find(&text, members, mention::leads(members, grades, said.author));
+        let place = |at: usize| text[..at].encode_utf16().count();
+        let marked = marked.iter().map(|it| (place(it.range.start), place(it.range.end)));
+        let quote = said.quoted.as_ref().filter(|it| !view.blocked.contains(&it.author));
         Message {
+            by: said.author.to_string(),
+            marks: marked.collect(),
+            calls_me: !is_mine && mention::is_for(said, (members, grades), view.me),
+            quote: quote.map(|it| self.quote(it)),
+            is_edited: said.edit.is_some(),
+            draft: can_edit.then(|| said.text().to_owned()),
+            can_answer: is_open && running >= TALKS,
+            can_erase: is_open && (is_mine || self.state.can(Some(view.me), Power::Messages)),
             id: said.id,
             name: member.map_or(&said.name, |member| &member.name).clone(),
             face: self.face(said.author, view.pictures),
-            is_mine: said.author == view.me,
-            text: marks::plain(said.text()),
+            is_mine,
+            text,
             at: said.post.at / 1000,
             files: files.collect(),
             is_waiting: false,
+        }
+    }
+
+    fn quote(&self, said: &Said) -> Quote {
+        let member = self.state.members.iter().find(|member| member.key == said.author);
+        let words = marks::plain(said.text());
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        let file = said.post.files.first().filter(|_| words.is_empty());
+        Quote {
+            name: member.map_or(&said.name, |member| &member.name).clone(),
+            text: file.map_or(words, |file| file.name.clone()).chars().take(120).collect(),
         }
     }
 
@@ -489,8 +568,9 @@ impl Hub {
         let of = self.state.voice_of(channel).map_or(Sign::Text(channel), |it| Sign::Voice(it.id));
         let asks_age = self.asks_age(view.saved, of);
         let pages = self.state.pages.get(&channel).filter(|_| !asks_age);
-        let mut messages: Vec<_> =
-            pages.into_iter().flat_map(|it| &it.all).map(|said| self.message(said, view)).collect();
+        let said = pages.into_iter().flat_map(|it| &it.all);
+        let said = said.filter(|said| !view.blocked.contains(&said.author));
+        let mut messages: Vec<_> = said.map(|said| self.message(said, view)).collect();
         // O que escrevi e o servidor ainda não tem.
         let unsent = self.state.unsent.iter().filter(|(_, post)| post.channel == channel);
         messages.extend(unsent.map(|(ticket, post)| Message {
@@ -502,6 +582,14 @@ impl Hub {
             at: post.at / 1000,
             files: post.files.iter().map(|it| view.pictures.files.shown(it, None)).collect(),
             is_waiting: true,
+            by: String::new(),
+            quote: None,
+            is_edited: false,
+            draft: None,
+            can_answer: false,
+            can_erase: false,
+            marks: Vec::new(),
+            calls_me: false,
         }));
         let is_closed = matches!(about.mode, Some(Mode::Notices | Mode::Other));
         Some(Talk {
@@ -606,11 +694,16 @@ struct View<'a> {
     me: PublicKey,
     pictures: &'a Pictures,
     saved: &'a SavedServer,
+    blocked: &'a [PublicKey],
     /// O canal de voz em que este celular está.
     here: Option<i64>,
     /// E se acabou de sair de um: aí ainda não estou em outro dispositivo.
     has_left: bool,
 }
+
+/// Desde quando um servidor deixa responder, e mudar o que se escreveu.
+const TALKS: [u32; 3] = [0, 18, 0];
+const EDITS: [u32; 3] = [0, 15, 3];
 
 /// Uma imagem que vem sozinha, sem gastar os dados de ninguém.
 const LIGHT: u64 = 400 * 1024;
@@ -653,6 +746,8 @@ pub struct Hubs {
     seat: Option<Seat>,
     /// O que o servidor mandou, para a chamada saber.
     order: Option<Change>,
+    /// Os sons do grupo que alguém tocou onde estou.
+    played: Vec<(i64, PublicKey)>,
     /// De que servidor era a chamada que acabou de cair.
     fell: Option<(String, Instant)>,
     /// Quando saí de um canal por este celular.
@@ -827,6 +922,7 @@ impl Hubs {
                 Event::Expelled(_) if is_mine => {
                     self.order = Some(Change::Over(Some(Trouble::Expelled)));
                 }
+                Event::Played(id, by) if is_mine => self.played.push((id, by)),
                 Event::Whispered(from, data) => {
                     self.whispers.extend(unhex(&data).map(|data| (from, data)));
                 }
@@ -876,10 +972,11 @@ impl Hubs {
     }
 
     pub fn shown(&self, account: &Account, pictures: &Pictures) -> Vec<Shown> {
-        let (me, has_left) = (account.key(), self.has_just_left());
+        let (me, has_left, blocked) = (account.key(), self.has_just_left(), account.blocked());
         let shown = |(hub, saved): (&Hub, &SavedServer)| {
             let seat = self.seat.as_ref().filter(|seat| seat.address == hub.address);
-            let view = View { me, pictures, saved, here: seat.map(|seat| seat.channel), has_left };
+            let here = seat.map(|seat| seat.channel);
+            let view = View { me, pictures, saved, blocked: &blocked, here, has_left };
             let groups = hub.groups(&view);
             let is_open = hub.state.phase == Phase::Open;
             let order = hub.state.order.as_ref().filter(|it| is_open && !it.agreed);
@@ -903,7 +1000,7 @@ impl Hubs {
 
     /// Os canais com algo por ler. O de um canal silenciado, ou de quem silenciei, não conta.
     pub fn alerts(&self, account: &Account, pictures: &Pictures) -> Vec<Alert> {
-        let me = account.key();
+        let (me, blocked) = (account.key(), account.blocked());
         let saved = account.settings.servers.iter().filter(|it| !it.here);
         let mut all = Vec::new();
         for (index, (hub, saved)) in self.all.iter().zip(saved).enumerate() {
@@ -918,10 +1015,13 @@ impl Hubs {
                 let is_new = |said: &&Said| {
                     said.id > seen
                         && said.author != me
+                        && !blocked.contains(&said.author)
                         && !is_quiet(&account.settings.quiet, &said.author.to_string())
                 };
                 let new: Vec<_> = pages.all.iter().filter(is_new).collect();
-                let calls = |said: &&&Said| mention::is_for(said, &hub.state.members, me);
+                let calls = |said: &&&Said| {
+                    mention::is_for(said, (&hub.state.members, &hub.state.grades), me)
+                };
                 let call = new.iter().rev().find(calls);
                 let Some(last) = new.last() else { continue };
                 let said = call.unwrap_or(last);
@@ -952,7 +1052,8 @@ impl Hubs {
     pub fn talk(&self, account: &Account, pictures: &Pictures) -> Option<Talk> {
         let index = self.all.iter().position(|hub| self.page.as_ref() == Some(&hub.address))?;
         let saved = account.settings.servers.iter().filter(|it| !it.here).nth(index)?;
-        let view = View { me: account.key(), pictures, saved, here: None, has_left: false };
+        let (me, blocked) = (account.key(), account.blocked());
+        let view = View { me, pictures, saved, blocked: &blocked, here: None, has_left: false };
         self.all[index].talk(self.text?, &view)
     }
 
@@ -1091,11 +1192,84 @@ impl Hubs {
         let (hub, seat) = self.seated()?;
         let index = self.all.iter().position(|it| it.address == hub.address)?;
         let saved = account.settings.servers.iter().filter(|it| !it.here).nth(index)?;
-        let me = account.key();
-        let view = View { me, pictures, saved, here: Some(seat.channel), has_left: false };
+        let (me, blocked) = (account.key(), account.blocked());
+        let here = Some(seat.channel);
+        let view = View { me, pictures, saved, blocked: &blocked, here, has_left: false };
         let talk = hub.voice(seat.channel)?.talk.as_ref();
         let unread = talk.map_or(0, |talk| hub.unread(talk, &view));
-        Some(Here { hub: index, talk: talk.map(|talk| talk.id), unread })
+        let sounds = hub.state.sounds.iter().map(|it| Jingle { id: it.id, name: it.name.clone() });
+        Some(Here { hub: index, talk: talk.map(|talk| talk.id), unread, sounds: sounds.collect() })
+    }
+
+    /// O que toca no canal em que estou, e por quem.
+    pub fn playing(&self) -> Option<(Now<'_>, PublicKey)> {
+        let (hub, seat) = self.seated()?;
+        let (music, at) = hub.state.music(seat.channel).filter(|(it, _)| !it.is_paused())?;
+        let stream: Option<&Stream> = hub.state.streams.get(&seat.channel).filter(|_| music.live);
+        Some((Now { music, at, stream }, music.by))
+    }
+
+    /// Como alguém do servidor em que estou aparece.
+    pub fn neighbor(
+        &self,
+        key: PublicKey,
+        pictures: &Pictures,
+    ) -> Option<(String, Option<String>)> {
+        let (hub, _) = self.seated()?;
+        let member = hub.state.members.iter().find(|member| member.key == key)?;
+        Some((member.name.clone(), hub.face(key, pictures)))
+    }
+
+    /// Por onde vêm os arquivos do servidor em que estou.
+    pub fn seat_source(&self, account: &Account) -> Option<Source> {
+        self.seated()?.0.source(account)
+    }
+
+    /// Os sons do grupo do canal em que estou.
+    pub fn sounds(&self) -> &[Sound] {
+        self.seated().map_or(&[], |(hub, _)| &hub.state.sounds)
+    }
+
+    /// Os que alguém tocou desde a última vez, menos os de quem não quero ouvir.
+    pub fn take_played(&mut self, account: &Account) -> Vec<Sound> {
+        let played = std::mem::take(&mut self.played);
+        let blocked = account.blocked();
+        let is_heard =
+            |by: PublicKey| !blocked.contains(&by) && !is_silenced(&account.settings.people, by);
+        let played = played.into_iter().filter(|(_, by)| is_heard(*by));
+        let all = self.sounds();
+        played.filter_map(|(id, _)| all.iter().find(|it| it.id == id).cloned()).collect()
+    }
+
+    /// Toca este para todos do canal. Volta do servidor para mim também.
+    pub fn play(&self, id: i64) {
+        if let Some((hub, _)) = self.seated() {
+            hub.ask(Ask::PlaySound { id });
+        }
+    }
+
+    /// Troca o texto de uma mensagem minha do canal aberto.
+    pub fn rewrite(&mut self, account: &Account, id: i64, text: &str) {
+        let (text, me) = (clean_text(text), account.hub_key());
+        let Some((hub, channel)) = self.opened() else { return };
+        let Some(((said, me), server)) = hub.said(channel, id).zip(me).zip(hub.state.key) else {
+            return;
+        };
+        // Vazia, é apagar, que é outra coisa.
+        if (text.is_empty() && said.post.files.is_empty()) || text == said.text() {
+            return;
+        }
+        let edit = Edit::write(&me, (server, &said.post.signature), now(), text);
+        hub.trouble = None;
+        hub.ask(Ask::Edit { id, edit });
+    }
+
+    /// Apaga uma mensagem do canal aberto.
+    pub fn erase(&mut self, id: i64) {
+        if let Some((hub, _)) = self.opened() {
+            hub.trouble = None;
+            hub.ask(Ask::Delete { id });
+        }
     }
 
     fn opened(&mut self) -> Option<(&mut Hub, i64)> {
@@ -1113,7 +1287,7 @@ impl Hubs {
     }
 
     /// Escreve no canal aberto. Com arquivos, eles vão antes, e a mensagem depois deles.
-    pub fn say(&mut self, account: &Account, text: &str, files: Vec<Outgoing>) {
+    pub fn say(&mut self, account: &Account, text: &str, files: Vec<Outgoing>, reply: Option<i64>) {
         let text = clean_text(text);
         let Some((hub, channel)) = self.opened() else { return drop_copies(&files) };
         if hub.state.key.is_none() || (text.is_empty() && files.is_empty()) {
@@ -1121,7 +1295,7 @@ impl Hubs {
         }
         hub.trouble = None;
         if files.is_empty() {
-            return hub.write(account, (channel, text), Vec::new());
+            return hub.write(account, (channel, text, reply), Vec::new());
         }
         let most = hub.state.limits.map_or(u64::MAX, |limits| limits.file);
         let fits = |it: &Outgoing| it.size().is_some_and(|size| (1..=most).contains(&size));
@@ -1130,7 +1304,8 @@ impl Hubs {
             hub.trouble = Some(Trouble::TooBig);
             return drop_copies(&files);
         }
-        let mut bound = Bound { channel, text, files, percent: Arc::default(), result: None };
+        let mut bound =
+            Bound { channel, text, reply, files, percent: Arc::default(), result: None };
         // Sem ligação agora, fica à espera de a pessoa tentar de novo.
         if let Some(from) = hub.source(account) {
             bound.start(from, version(&hub.state.running) >= Smalls::SINCE);
@@ -1158,6 +1333,7 @@ impl Hubs {
     pub fn sit(&mut self, index: usize, channel: i64, network: &Network) -> Option<Entry> {
         self.stand();
         (self.order, self.fell) = (None, None);
+        self.played.clear();
         let hub = self.all.get_mut(index).filter(|hub| hub.state.phase == Phase::Open)?;
         hub.trouble = None;
         let voice = hub.voice(channel).filter(|voice| voice.locked != Some(true))?.clone();

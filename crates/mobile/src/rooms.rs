@@ -78,7 +78,8 @@ impl App {
         let mut network = Network { pin, ..self.network() };
         network.known.extend(about.owner);
         let has_pin = !network.pin.is_empty();
-        self.enter(has_pin, Call::reopen((key, about), &account.me.name, network));
+        let call = Call::reopen((key, about), &account.me.name, network, &self.eyes);
+        self.enter(has_pin, call);
     }
 
     pub(crate) fn enter(&mut self, has_pin: bool, call: Option<Call>) {

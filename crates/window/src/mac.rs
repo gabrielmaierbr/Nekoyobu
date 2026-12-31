@@ -128,7 +128,10 @@ fn read(about: &NSDictionary) -> Option<Track> {
     };
     let span = |seconds: f64| Duration::try_from_secs_f64(seconds).unwrap_or_default();
     let title = text("Name");
-    (text("Player State") == "Playing" && !title.is_empty()).then(|| Track {
+    let state = text("Player State");
+    let is_paused = state == "Paused";
+    ((is_paused || state == "Playing") && !title.is_empty()).then(|| Track {
+        is_paused,
         player: crate::music::Player::Spotify,
         title,
         artist: text("Artist"),
@@ -141,7 +144,7 @@ fn read(about: &NSDictionary) -> Option<Track> {
 pub fn track() -> Option<Track> {
     let heard = HEARD.lock().unwrap_or_else(PoisonError::into_inner);
     let (track, since) = heard.as_ref()?;
-    let at = track.at + since.elapsed();
+    let at = if track.is_paused { track.at } else { track.at + since.elapsed() };
     // Fechado, o Spotify não avisa. A faixa que já teria acabado há um tempo não toca mais.
     if !track.length.is_zero() && at > track.length + Duration::from_secs(5) {
         return None;
@@ -182,7 +185,8 @@ mod tests {
         let track = look(make("Playing")).unwrap();
         assert_eq!((track.title.as_str(), track.artist.as_str()), ("Chuva", "Gatos"));
         assert_eq!((track.at.as_millis(), track.length.as_secs()), (61_500, 222));
-        assert_eq!(look(make("Paused")), None);
+        assert!(!track.is_paused && look(make("Paused")).unwrap().is_paused);
+        assert_eq!(look(make("Stopped")), None);
     }
 
     /// Quanto dura de verdade uma espera de 10 ms, sozinha e em chamada. Nos Macs do GitHub, 35 ms dos dois

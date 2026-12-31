@@ -17,10 +17,16 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -29,10 +35,12 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -52,6 +60,8 @@ object Dark {
     val edge = Color(0xFF272730)
     val strongEdge = Color(0xFF3A3A47)
     val accent = Color(0xFFFF389D)
+    /** Quem é marcado em uma mensagem. */
+    val mark = Color(0xFFFF9BD6)
     val success = Color(0xFF24C98D)
     val danger = Color(0xFFF0483E)
     val hushed = Color(0xFFB49BFF)
@@ -135,6 +145,15 @@ object Icons {
     val file = drawn("file", "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z", "M14 2v6h6")
     val star = drawn("star", "M12 2.500l2.940 5.960 6.580.960-4.760 4.640 1.120 6.550L12 17.520l-5.880 3.090 1.120-6.550L2.480 9.420l6.580-.960z")
     val clock = drawn("clock", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M12 7.500V12l3 2")
+    val camera = drawn("camera", "M3 6h11a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z", "M16 10.500l7-4v11l-7-4")
+    val flip = drawn("flip", "M21 5v5h-5M3 19v-5h5", "M20 10a8.500 8.500 0 0 0-15-2.500M4 14a8.500 8.500 0 0 0 15 2.500")
+    val expand = drawn("expand", "M14 4h6v6M20 4l-6.500 6.500M10 20H4v-6M4 20l6.500-6.500")
+    val more = drawn("more", "M12 5h.01M12 12h.01M12 19h.01")
+    val reply = drawn("reply", "M9 14 4 9l5-5", "M4 9h10a6 6 0 0 1 6 6v5")
+    val edit = drawn("edit", "M12 20h9", "M16.500 3.500a2.120 2.120 0 0 1 3 3L7 19l-4 1 1-4z")
+    val copy = drawn("copy", "M11 9h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z", "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1")
+    val block = drawn("block", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M5.700 5.700l12.600 12.600")
+    val note = drawn("note", "M9 18V5l12-2v13", "M6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 13a3 3 0 1 0 0 6 3 3 0 0 0 0-6z")
     val back = drawn("back", "M19 12H5M12 19l-7-7 7-7")
     val download = drawn("download", "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3")
     val enter = drawn("enter", "M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3")
@@ -245,12 +264,18 @@ fun Avatar(name: String, index: Int, size: Dp) {
 fun Line() = Box(Modifier.fillMaxWidth().height(1.dp).background(Dark.edge))
 
 @Composable
-fun Field(label: String, value: String, onChange: (String) -> Unit) {
+fun Field(label: String, value: String, focus: FocusRequester? = null, onChange: (String) -> Unit) {
     val shape = RoundedCornerShape(10.dp)
+    // Trocado por fora, o texto novo se continua do fim.
+    var typed by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    if (typed.text != value) typed = TextFieldValue(value, TextRange(value.length))
     BasicTextField(
-        value,
-        onChange,
-        Modifier.fillMaxWidth(),
+        typed,
+        {
+            typed = it
+            if (it.text != value) onChange(it.text)
+        },
+        Modifier.fillMaxWidth().then(if (focus == null) Modifier else Modifier.focusRequester(focus)),
         singleLine = true,
         textStyle = TextStyle(Dark.text, 16.sp, fontFamily = LocalFont.current),
         cursorBrush = SolidColor(Dark.accent),

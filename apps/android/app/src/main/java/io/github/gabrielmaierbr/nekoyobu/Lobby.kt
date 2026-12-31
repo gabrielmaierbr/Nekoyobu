@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -49,6 +50,42 @@ fun Sheet(onClose: () -> Unit, content: @Composable () -> Unit) = Box(Modifier.f
             // O toque nela não a fecha.
             .clickable(remember { MutableInteractionSource() }, null) {}.padding(18.dp),
     ) { content() }
+}
+
+/** A chamada em andamento, embaixo das outras telas. Tocar nela volta à chamada. */
+@Composable
+fun CallBar(call: Shown, onOpen: () -> Unit, onMute: () -> Unit, onDeafen: () -> Unit, onLeave: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp).background(Dark.surface, shape)
+            .border(BorderStroke(2.dp, Dark.success), shape).clickable(role = Role.Button, onClick = onOpen)
+            .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Words(call.room.ifEmpty { "Nekoyobu" }, weight = FontWeight.Bold, lines = 1)
+            val about = when {
+                call.calling != null -> stringResource(R.string.calling)
+                call.stage == "in_call" -> stringResource(R.string.in_call, call.people.size)
+                call.stage == "waiting" -> stringResource(R.string.waiting)
+                else -> stringResource(R.string.entering)
+            }
+            Words(about, size = 12, color = Dark.success, lines = 1)
+        }
+        Mark(
+            if (call.muted) Icons.micOff else Icons.mic,
+            stringResource(if (call.muted) R.string.unmute else R.string.mute),
+            if (call.muted) Dark.hushed else Dark.text,
+            onMute,
+        )
+        Mark(
+            if (call.deafened) Icons.headphonesOff else Icons.headphones,
+            stringResource(R.string.deafen),
+            if (call.deafened) Dark.danger else Dark.text,
+            onDeafen,
+        )
+        Mark(Icons.exit, stringResource(R.string.leave), Dark.danger, onLeave)
+    }
 }
 
 /** Quem está no canal de voz, e como quero entrar nele. */

@@ -21,7 +21,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +42,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -54,12 +55,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -248,7 +251,13 @@ object Saved {
 
 /** Um arquivo em uma conversa. Tocar em uma imagem a abre; em outro, o traz e o salva. */
 @Composable
-fun Attached(file: Attachment, isMine: Boolean, onTake: (String) -> Unit, onSee: (Attachment) -> Unit) {
+fun Attached(
+    file: Attachment,
+    isMine: Boolean,
+    onTake: (String) -> Unit,
+    onHold: (() -> Unit)? = null,
+    onSee: (Attachment) -> Unit,
+) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(10.dp)
     val picture = picture(file.picture)
@@ -256,7 +265,8 @@ fun Attached(file: Attachment, isMine: Boolean, onTake: (String) -> Unit, onSee:
         Image(
             picture,
             file.name,
-            Modifier.fillMaxWidth(.9f).heightIn(max = 260.dp).clip(shape).clickable(role = Role.Button) { onSee(file) },
+            Modifier.fillMaxWidth(.9f).heightIn(max = 260.dp).clip(shape)
+                .combinedClickable(role = Role.Button, onLongClick = onHold) { onSee(file) },
             alignment = Alignment.TopStart,
             contentScale = ContentScale.Fit,
         )
@@ -269,8 +279,9 @@ fun Attached(file: Attachment, isMine: Boolean, onTake: (String) -> Unit, onSee:
     val canPress = file.percent == null && (file.path != null || !file.isGone) && (!isMine || file.path == null)
     Row(
         Modifier.widthIn(max = 320.dp).clip(shape).background(Dark.elevated).border(BorderStroke(2.dp, Dark.edge), shape)
-            .clickable(canPress, role = Role.Button) {
+            .combinedClickable(canPress || onHold != null, role = Role.Button, onLongClick = onHold) {
                 when {
+                    !canPress -> {}
                     isSaved -> Saved.open(context, file)
                     file.path != null -> Saved.save(context, file)
                     else -> {
@@ -365,10 +376,30 @@ fun Viewer(file: Attachment, onTake: (String) -> Unit, onClose: () -> Unit) = Di
 
 /** Onde se escreve. `most`: o maior arquivo que cabe, ou zero. */
 @Composable
-fun Writer(name: String, canAttach: Boolean, most: Long, isSending: Boolean, onSend: (String, List<Picked>) -> Unit) {
+fun Writer(
+    name: String,
+    canAttach: Boolean,
+    most: Long,
+    isSending: Boolean,
+    /** O texto de uma mensagem já mandada, no lugar do que estou escrevendo. */
+    edits: MutableState<String>? = null,
+    /** Muda quando é hora de escrever: ao responder, ou ao mudar uma mensagem. */
+    wants: Any? = null,
+    onSend: (String, List<Picked>) -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var typed by rememberSaveable(name) { mutableStateOf("") }
+    val draft = rememberSaveable(name) { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(wants) {
+        if (wants != null) {
+            focus.requestFocus()
+            // O campo já pode estar escolhido, com o teclado fechado.
+            keyboard?.show()
+        }
+    }
+    var typed by edits ?: draft
     val picked = remember(name) { mutableStateListOf<Picked>() }
     var trouble by remember(name) { mutableStateOf<Int?>(null) }
     var isCopying by remember { mutableStateOf(false) }
@@ -390,7 +421,7 @@ fun Writer(name: String, canAttach: Boolean, most: Long, isSending: Boolean, onS
     val files = rememberLauncherForActivityResult(remember { ActivityResultContracts.OpenMultipleDocuments() }, bring)
     Column(Modifier.fillMaxWidth().background(Dark.subtle)) {
         trouble?.let { Words(stringResource(it), Modifier.padding(start = 14.dp, top = 8.dp), color = Dark.danger, size = 14) }
-        if (picked.isNotEmpty() || isCopying) {
+        if (edits == null && (picked.isNotEmpty() || isCopying)) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, top = 10.dp),
                 Arrangement.spacedBy(8.dp),
@@ -406,7 +437,7 @@ fun Writer(name: String, canAttach: Boolean, most: Long, isSending: Boolean, onS
             }
         }
         Row(Modifier.fillMaxWidth().padding(10.dp), Arrangement.spacedBy(9.dp)) {
-            if (canAttach) {
+            if (canAttach && edits == null) {
                 Box {
                     Tool(Icons.clip, stringResource(R.string.attach), Modifier.size(50.dp)) {
                         if (!isSending && picked.size < MOST) picks = true
@@ -433,8 +464,12 @@ fun Writer(name: String, canAttach: Boolean, most: Long, isSending: Boolean, onS
                     }
                 }
             }
-            Box(Modifier.weight(1f)) { Field(stringResource(R.string.write), typed) { typed = it } }
+            Box(Modifier.weight(1f)) { Field(stringResource(R.string.write), typed, focus) { typed = it } }
             Tool(Icons.send, stringResource(R.string.send), Modifier.size(50.dp), Kind.Main) {
+                if (edits != null) {
+                    onSend(typed, emptyList())
+                    return@Tool
+                }
                 // Com arquivos escolhidos e a pessoa já fora, eles continuam aqui.
                 val canSend = !isCopying && (picked.isEmpty() || canAttach && !isSending)
                 if (canSend && (typed.isNotBlank() || picked.isNotEmpty())) {

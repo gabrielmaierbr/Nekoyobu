@@ -12,6 +12,8 @@ signer=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
 "$adb" install -r prova.apk
 "$adb" shell pm grant $id android.permission.RECORD_AUDIO
 "$adb" shell pm grant $id android.permission.POST_NOTIFICATIONS 2> /dev/null || true
+# O Android explica a tela cheia na primeira vez, por cima dela.
+"$adb" shell settings put secure immersive_mode_confirmations confirmed
 # O mesmo que a pessoa tocar em Permitir, quando o Android pergunta da bateria.
 "$adb" shell dumpsys deviceidle whitelist +$id > /dev/null
 "$adb" logcat -c
@@ -29,11 +31,39 @@ tap() {
         sleep 8
         "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
     fi
-    place=$("$adb" shell cat /sdcard/tela.xml | tr '>' '\n' | grep -E "(text|content-desc)=\"$1\"" | tail -1 |
+    place=$("$adb" shell cat /sdcard/tela.xml | tr '>' '\n' | grep -E "(text|content-desc)=\"$1\"" |
+        if [ "${2:-last}" = first ]; then head -1; else tail -1; fi |
         sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/')
-    [ -n "$place" ] || { echo "não achei: $1"; photo nao-achei; "$adb" logcat -d | grep -i neko | tail -40; exit 1; }
+    [ -n "$place" ] || { echo "não achei: $1"; photo nao-achei; "$adb" logcat -d | grep -i neko | grep -v AccessibilityNode | tail -40; exit 1; }
     set -- $place
     "$adb" shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+    sleep 1
+}
+# Segura o dedo no que tem este texto, até aparecer a escolha que se quer. Uma mensagem que chega no meio move a
+# lista, e o dedo cai em outra.
+hold() {
+    for _ in 1 2 3 4 5; do
+        "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
+        place=$("$adb" shell cat /sdcard/tela.xml | tr '>' '\n' | grep -E "(text|content-desc)=\"$1\"" | tail -1 |
+            sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/')
+        if [ -n "$place" ]; then
+            x=$(echo "$place" | awk '{print int(($1 + $3) / 2)}')
+            y=$(echo "$place" | awk '{print int(($2 + $4) / 2)}')
+            "$adb" shell input swipe "$x" "$y" "$x" "$y" 900
+            sleep 1
+            seen "text=\"$2\"" && return
+            seen 'text="Copy text"' && "$adb" shell input keyevent KEYCODE_BACK
+        fi
+        sleep 1
+    done
+    echo "não achei: $1, com $2"
+    photo nao-achei
+    exit 1
+}
+seen() { "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null; "$adb" shell cat /sdcard/tela.xml | grep -q "$1"; }
+# Só com o teclado aberto: sem ele, Voltar sairia da tela.
+fold() {
+    "$adb" shell dumpsys input_method | grep -q "mInputShown=true" && "$adb" shell input keyevent KEYCODE_BACK
     sleep 1
 }
 service() { "$adb" shell dumpsys activity services $id | grep -c "isForeground=true" || true; }
@@ -74,6 +104,19 @@ tap "Join anyway"
 sleep 10
 photo 4-chamada
 alive "na chamada"
+# A conversa da sala, e a música de quem a abriu.
+seen "Samba da prova" || { echo "a música da sala não apareceu"; exit 1; }
+tap "Chat"
+sleep 1
+seen "boas-vindas" || { echo "a mensagem da sala não chegou"; photo nao-achei; exit 1; }
+tap "Message"
+"$adb" shell input text "oi-da-sala"
+tap "Send"
+fold
+sleep 1
+photo 4d-conversa-da-sala
+grep -q "escrito: oi-da-sala" sala.txt || { echo "a sala não recebeu a mensagem"; exit 1; }
+tap "Back"
 tap "Mute"
 photo 5-mudo
 tap "Unmute"
@@ -182,7 +225,6 @@ photo 9b-amigos
 tap "Leo"
 photo 9c-conversa
 # Fora, ele não pode ser chamado nem receber um arquivo.
-seen() { "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null; "$adb" shell cat /sdcard/tela.xml | grep -q "$1"; }
 seen 'content-desc="Call"' && { echo "dá para chamar quem está fora"; exit 1; }
 "$adb" shell input keyevent KEYCODE_BACK
 tap "Rooms"
@@ -230,13 +272,11 @@ tap "faixa.jpg"
 sleep 3
 photo 10b2f-escolhida
 tap "Send"
-for _ in $(seq 10); do
-    sleep 2
-    "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
-    [ "$("$adb" shell cat /sdcard/tela.xml | tr '>' '\n' | grep -c 'desc="faixa.jpg"')" -ge 2 ] && break
-done
+# A primeira, de Bia, já saiu da tela: a que se vê é a minha.
+sent() { seen 'text="Ana"' && seen 'content-desc="faixa.jpg"'; }
+for _ in $(seq 10); do sleep 2; sent && break; done
 photo 10b2g-enviada
-[ "$("$adb" shell cat /sdcard/tela.xml | tr '>' '\n' | grep -c 'desc="faixa.jpg"')" -ge 2 ] || { echo "a imagem não foi enviada"; exit 1; }
+sent || { echo "a imagem não foi enviada"; exit 1; }
 tap "Message"
 "$adb" shell input text "do-celular"
 photo 10b2b-teclado
@@ -246,6 +286,33 @@ sleep 2
 photo 10b3-escrita
 "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
 "$adb" shell cat /sdcard/tela.xml | grep -q "do-celular" || { echo "a mensagem não apareceu"; exit 1; }
+# Responde, muda e apaga.
+hold "do-celular" "Edit"
+photo 10b3b-escolhas
+tap "Edit"
+"$adb" shell dumpsys input_method | grep -q "mInputShown=true" || { echo "o teclado não abriu para editar"; exit 1; }
+photo 10b3c-editando
+"$adb" shell input keyevent KEYCODE_MOVE_END
+"$adb" shell input text "-novo"
+tap "Send"
+fold
+sleep 2
+seen "do-celular-novo" && seen "edited" || { echo "a mensagem não mudou"; photo nao-achei; exit 1; }
+hold "do-celular-novo" "Reply"
+tap "Reply"
+tap "Message"
+"$adb" shell input text "resposta"
+photo 10b3d-respondendo
+tap "Send"
+fold
+sleep 2
+photo 10b3e-respondida
+hold "resposta" "Delete message"
+tap "Delete message"
+photo 10b3f-apagar
+tap "Delete"
+sleep 2
+seen 'text="resposta"' && { echo "a mensagem não foi apagada"; exit 1; }
 # Fora da tela e com o celular dormindo, quem escreve continua a chegar.
 notices() { "$adb" shell dumpsys notification --noredact | sed "/Notification[ _]*Archive\|mArchive/,\$d" | grep -c "tag=hub:" || true; }
 "$adb" shell input keyevent KEYCODE_HOME
@@ -289,10 +356,26 @@ photo 10c2-conversa-da-voz
 tap "Message"
 "$adb" shell input text "na-voz"
 tap "Send"
-"$adb" shell input keyevent KEYCODE_BACK
+fold
 sleep 2
 seen "na-voz" || { echo "a conversa da voz não recebeu"; exit 1; }
 tap "Back"
+# A chamada vira uma barra, e dá para andar pelo resto.
+tap "Back"
+sleep 1
+photo 10c3-barra-da-chamada
+tap "geral"
+sleep 2
+photo 10c4-lendo-na-chamada
+# Entrou silenciado, pela prévia.
+tap "Unmute"
+seen 'content-desc="Mute"' || { echo "a barra não ligou o microfone"; exit 1; }
+tap "Mute"
+tap "Friends"
+tap "Home"
+tap "Back"
+[ "$(service)" = 2 ] || { echo "a chamada caiu ao sair da tela dela"; exit 1; }
+tap "voz"
 tap "Leave"
 sleep 3
 photo 10d-de-volta-ao-servidor
@@ -313,6 +396,55 @@ photo 10g-de-novo-nele
 seen 'text="geral"' || { echo "não entrou no servidor"; exit 1; }
 alive "ao entrar em um servidor"
 tap "Back"
+# Com a conta, em uma sala: o volume da música e o de cada pessoa.
+target/release/examples/sala 200 imagens > sala2.txt 2>&1 &
+for _ in $(seq 30); do grep -q ^convite sala2.txt && break; sleep 1; done
+tap "Rooms"
+tap "Room invite"
+"$adb" shell "input text '$(sed -n 's/^convite //p' sala2.txt)'"
+"$adb" shell input keyevent KEYCODE_BACK
+sleep 1
+tap "Join"
+tap "Join anyway"
+sleep 2
+if seen 'text="Switch"'; then tap "Switch"; fi
+sleep 10
+tap "Samba da prova"
+photo 10h-volume-da-musica
+"$adb" shell input keyevent KEYCODE_BACK
+sleep 1
+tap "Duda" first
+photo 10i-volume-da-pessoa
+"$adb" shell input keyevent KEYCODE_BACK
+sleep 1
+# A tela dela, em pé e deitada, e a minha câmera.
+tap "Watch"
+sleep 4
+photo 10j-assistindo
+tap "Full screen"
+sleep 5
+photo 10k-tela-cheia
+"$adb" shell input tap 700 400
+sleep 1
+photo 10k2-botoes
+"$adb" shell input keyevent KEYCODE_BACK
+sleep 3
+alive "ao assistir"
+tap "Stop watching"
+tap "Camera"
+sleep 4
+photo 10l-previa-da-camera
+grep -q "vistos=[1-9]" sala2.txt && { echo "a câmera foi antes da hora"; exit 1; }
+tap "Turn on"
+sleep 12
+photo 10m-camera
+tail -2 sala2.txt
+grep -q "vistos=[1-9]" sala2.txt || { echo "a câmera não chegou"; "$adb" logcat -d | grep -iE "nekoyobu|MediaCodec|CameraX" | tail -40; exit 1; }
+alive "com a câmera"
+tap "Camera"
+tap "Leave"
+sleep 3
+alive "na sala, com a conta"
 tap "You"
 photo 10-conta
 tap "This device"

@@ -13,6 +13,7 @@ pub mod people;
 pub mod reads;
 pub mod rooms;
 pub mod same_list;
+pub mod same_people;
 pub mod same_rooms;
 pub mod same_servers;
 pub mod shelf;

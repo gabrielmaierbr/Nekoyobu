@@ -275,12 +275,27 @@ mod tests {
         until([&mut ana, &mut leo], "a seguinte", |_, leo| {
             leo.my_music().is_some_and(|it| it.music.title.starts_with("Tempo Perdido"))
         });
-        write(&mut ana, "!pausar");
+        // Pelo cartão: pausada, só quem a ligou continua a vê-lo, para poder continuar.
+        assert!(leo.radio_card().is_some_and(|it| !it.is_mine && it.skips));
+        more(&mut ana, MoreMessage::PauseMusic);
         until([&mut ana, &mut leo], "pausar", |ana, leo| {
             ana.my_music().is_none() && leo.my_music().is_none()
         });
-        write(&mut ana, "!pausar");
+        assert!(leo.radio_card().is_none());
+        assert!(ana.radio_card().is_some_and(|it| it.is_mine && it.is_paused));
+        let start = Instant::now();
+        until([&mut ana, &mut leo], "um instante", |_, _| start.elapsed().as_secs() >= 1);
+        more(&mut ana, MoreMessage::PauseMusic);
         until([&mut ana, &mut leo], "voltar", |_, leo| leo.my_music().is_some());
+        more(&mut ana, MoreMessage::BackMusic);
+        until([&mut ana, &mut leo], "a anterior", |_, leo| {
+            leo.my_music().is_some_and(|it| it.music.title.starts_with("Never"))
+        });
+        more(&mut ana, MoreMessage::SkipMusic);
+        more(&mut leo, MoreMessage::SkipMusic);
+        until([&mut ana, &mut leo], "de novo a seguinte", |_, leo| {
+            leo.my_music().is_some_and(|it| it.music.title.starts_with("Tempo Perdido"))
+        });
         // Leo pediu a que toca, e é a última: parar é com ele, e a rádio continua ligada.
         write(&mut leo, "!pular");
         until([&mut ana, &mut leo], "interromper", |ana, leo| {

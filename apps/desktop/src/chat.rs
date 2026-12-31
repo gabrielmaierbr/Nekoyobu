@@ -86,6 +86,8 @@ pub struct Line {
     pub letter: Option<String>,
     /// Já chegou, mas a pessoa quer parecer fora: aparece como se esperasse por ela.
     pub seems_late: Option<String>,
+    /// Quem a escreveu pode chamar o servidor inteiro.
+    pub calls_all: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -541,6 +543,7 @@ mod tests {
             waits_for: None,
             letter: None,
             seems_late: None,
+            calls_all: false,
         };
         let (me, leo) = (Author::Me(1), Author::Peer(PeerId(1)));
         let first = line(me, 1000);
@@ -600,6 +603,7 @@ mod tests {
                 waits_for: None,
                 letter: None,
                 seems_late: None,
+                calls_all: false,
             });
         }
         assert_eq!((chat.lines.len(), chat.lines[0].text.as_str()), (MOST, "1"));

@@ -132,6 +132,7 @@ icons! {
     Queue => r#"<path d="M3 6h18M3 12h8M3 18h8M15.5 12.5v7l5.5-3.5z"/>"#,
     Verses => r#"<path d="M3 6h11M3 12h8M3 18h6M14 17.5V9.5l6.5-1.5v8"/><circle cx="12" cy="17.5" r="2"/><circle cx="18.5" cy="16" r="2"/>"#,
     Next => r#"<path d="M5 5l9 7-9 7zM19 5v14"/>"#,
+    Previous => r#"<path d="M19 5l-9 7 9 7zM5 5v14"/>"#,
     Screen => r#"<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>"#,
     Send => r#"<path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/>"#,
     Smile => r#"<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>"#,

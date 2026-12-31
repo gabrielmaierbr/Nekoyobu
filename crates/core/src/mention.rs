@@ -3,16 +3,21 @@
 //! A marca é só o nome, no meio do texto: assim ela vale em qualquer versão do servidor, e um
 //! programa antigo a mostra como foi escrita. Com dois membros de mesmo nome, vão junto as quatro
 //! primeiras letras do ID.
+//!
+//! “@everyone” ou “@todos” chama o servidor inteiro. Só vale de quem cuida dele: ver [`leads`].
 
 use std::ops::Range;
 
-use nekoyobu_hub::{Access, Member, Said};
+use nekoyobu_hub::{Access, Grade, Member, Role, Said};
 use nekoyobu_network::{PublicKey, code};
 
 /// Letras de um nome, e de sobra.
 const LONGEST: usize = 40;
 /// Quantas pessoas a lista oferece.
 pub const OFFERED: usize = 6;
+
+/// O que chama todos, em qualquer idioma do programa.
+const EVERYONE: [&str; 2] = ["everyone", "todos"];
 
 /// Um nome no texto, e a quem ele pode se referir.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,8 +47,19 @@ fn short(key: PublicKey) -> String {
     code(key).chars().take(4).collect()
 }
 
-/// Todas as marcas de um texto. O que está dentro de um link não é uma.
-pub fn find(text: &str, members: &[Member]) -> Vec<Mark> {
+/// Se esta pessoa pode chamar todos: a administração, ou quem tem um cargo com algum poder.
+pub fn leads(members: &[Member], grades: &[Grade], who: PublicKey) -> bool {
+    let has = |member: &Member, grade: &Grade| {
+        !grade.powers.is_empty() && member.grades.contains(&grade.id)
+    };
+    members.iter().find(|member| member.key == who).is_some_and(|member| {
+        member.role >= Role::Admin || grades.iter().any(|grade| has(member, grade))
+    })
+}
+
+/// Todas as marcas de um texto. O que está dentro de um link não é uma. `leads`: quem escreveu pode chamar
+/// todos.
+pub fn find(text: &str, members: &[Member], leads: bool) -> Vec<Mark> {
     if members.is_empty() || !text.contains('@') {
         return Vec::new();
     }
@@ -60,7 +76,15 @@ pub fn find(text: &str, members: &[Member]) -> Vec<Mark> {
         });
         let named: Vec<_> = named.filter(|_| is_free).collect();
         // “Ana Clara” não é “Ana”.
-        let Some(longest) = named.iter().map(|(len, _)| *len).max() else { continue };
+        let Some(longest) = named.iter().map(|(len, _)| *len).max() else {
+            let mut words = EVERYONE.iter().filter_map(|word| starts_with(after, word));
+            let word = words.find(|len| !is_word(after[*len..].chars().next()));
+            if let Some(len) = word.filter(|_| is_free && leads) {
+                let who = members.iter().map(|member| member.key).collect();
+                all.push(Mark { range: at..at + 1 + len, who });
+            }
+            continue;
+        };
         let mut who: Vec<_> =
             named.iter().filter(|(len, _)| *len == longest).map(|(_, key)| *key).collect();
         let mut end = at + 1 + longest;
@@ -79,14 +103,14 @@ pub fn find(text: &str, members: &[Member]) -> Vec<Mark> {
 }
 
 /// Esta pessoa foi marcada aqui.
-pub fn calls(text: &str, members: &[Member], who: PublicKey) -> bool {
-    find(text, members).iter().any(|mark| mark.who.contains(&who))
+pub fn calls(text: &str, members: &[Member], leads: bool, who: PublicKey) -> bool {
+    find(text, members, leads).iter().any(|mark| mark.who.contains(&who))
 }
 
-/// É para esta pessoa: ela foi marcada, ou responde a algo dela.
-pub fn is_for(said: &Said, members: &[Member], who: PublicKey) -> bool {
+/// É para esta pessoa: ela foi marcada, sozinha ou com todos, ou responde a algo dela.
+pub fn is_for(said: &Said, (members, grades): (&[Member], &[Grade]), who: PublicKey) -> bool {
     let answers = said.quoted.as_ref().is_some_and(|quoted| quoted.author == who);
-    answers || calls(said.text(), members, who)
+    answers || calls(said.text(), members, leads(members, grades, said.author), who)
 }
 
 /// O que se escreveu depois do último @, se ainda se está escolhendo alguém.
@@ -122,6 +146,18 @@ pub fn offer<'a>(
     });
     all.truncate(OFFERED);
     all
+}
+
+/// Se o que se escreve pode vir a ser “@todos”.
+pub fn offers_all(draft: &str) -> bool {
+    let starts = |typed: &str| EVERYONE.iter().any(|word| starts_with(word, typed).is_some());
+    typing(draft).is_some_and(|(_, typed)| typed.is_empty() || starts(typed))
+}
+
+/// O rascunho com todos marcados. `word`: como se diz no idioma da pessoa.
+pub fn complete_all(draft: &str, word: &str) -> String {
+    let at = typing(draft).map_or(draft.len(), |(at, _)| at);
+    format!("{}@{word} ", &draft[..at])
 }
 
 /// O mesmo nome em outra pessoa.
@@ -181,7 +217,7 @@ mod tests {
     fn a_name_after_the_sign_is_a_mark() {
         let all = [member(1, "Ana"), member(2, "Ana Clara"), member(3, "Zé"), member(4, "J.R.")];
         let who = |text: &str| -> Vec<Vec<u8>> {
-            let marks = find(text, &all);
+            let marks = find(text, &all, false);
             marks.iter().map(|mark| mark.who.iter().map(|key| key.0[0]).collect()).collect()
         };
         assert_eq!(who("oi @Ana, tudo bem?"), [[1]]);
@@ -194,24 +230,57 @@ mod tests {
         for text in ["ana@zé.com", "@Anabela", "@ Ana", "Ana", "@", "@Bia", "https://a.com/@Ana"] {
             assert!(who(text).is_empty(), "{text}");
         }
-        assert!(calls("vem @zé", &all, PublicKey([3; 32])));
-        assert!(!calls("vem @zé", &all, PublicKey([1; 32])));
-        assert_eq!(find("ação @Zé 🐱", &all)[0].range, 7..11);
+        assert!(calls("vem @zé", &all, false, PublicKey([3; 32])));
+        assert!(!calls("vem @zé", &all, false, PublicKey([1; 32])));
+        assert_eq!(find("ação @Zé 🐱", &all, false)[0].range, 7..11);
     }
 
     #[test]
     fn the_same_name_is_told_apart_by_the_id() {
         let all = [member(1, "Leo"), member(2, "leo"), member(3, "Bia")];
-        let both = &find("@Leo", &all)[0].who;
+        let both = &find("@Leo", &all, false)[0].who;
         assert_eq!(both.len(), 2, "sem o ID, vale para os dois");
         for one in &all[..2] {
             let text = complete("oi @l", one, &all);
             assert!(text.starts_with("oi @") && text.ends_with(' ') && text.contains('#'));
-            let marks = find(&text, &all);
+            let marks = find(&text, &all, false);
             assert_eq!(marks[0].who, [one.key]);
             assert_eq!(marks[0].range, 3..text.trim_end().len());
         }
         assert_eq!(complete("oi @b", &all[2], &all), "oi @Bia ");
+    }
+
+    /// “@todos” chama o servidor inteiro, mas só escrito por quem cuida dele.
+    #[test]
+    fn everyone_is_called_at_once() {
+        let mut all = [member(1, "Ana"), member(2, "Leo"), member(3, "Bia")];
+        for text in ["@todos hoje às nove", "oi @Everyone!", "(@TODOS)"] {
+            assert_eq!(find(text, &all, true)[0].who.len(), 3, "{text}");
+            assert!(find(text, &all, false).is_empty(), "{text}");
+        }
+        for text in ["@todosjuntos", "a@todos", "todos", "@ todos", "https://a.com/@todos"] {
+            assert!(find(text, &all, true).is_empty(), "{text}");
+        }
+        let grade = |powers: &[_]| nekoyobu_hub::Grade {
+            id: 7,
+            name: "Moderação".into(),
+            color: 0,
+            powers: powers.to_vec(),
+            apart: None,
+        };
+        let power = [nekoyobu_hub::Power::Messages];
+        (all[0].role, all[1].grades) = (Role::Admin, vec![7]);
+        let who = |powers: &[_]| -> Vec<bool> {
+            all.iter().map(|it| leads(&all, &[grade(powers)], it.key)).collect()
+        };
+        assert_eq!(who(&power), [true, true, false]);
+        assert_eq!(who(&[]), [true, false, false], "um cargo só de enfeite");
+        // Alguém com esse nome continua sendo só essa pessoa.
+        all[2].name = "Todos".into();
+        assert_eq!(find("@todos", &all, true)[0].who, [all[2].key]);
+        assert!(offers_all("oi @") && offers_all("@tod") && offers_all("@eve"));
+        assert!(!offers_all("@ana") && !offers_all("oi"));
+        assert_eq!(complete_all("oi @to", "todos"), "oi @todos ");
     }
 
     #[test]

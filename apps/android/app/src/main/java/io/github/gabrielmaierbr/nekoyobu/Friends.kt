@@ -174,10 +174,13 @@ fun Talk(
     onTake: (String) -> Unit,
     onCall: () -> Unit,
     onRemove: () -> Unit,
+    onBlock: () -> Unit,
     onBack: () -> Unit,
 ) {
     var seen by rememberSaveable { mutableStateOf<String?>(null) }
     var removes by remember { mutableStateOf(false) }
+    var blocks by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().imePadding()) {
         Top(
             friend.name,
@@ -186,7 +189,7 @@ fun Talk(
             face = { Face(friend, index, 38.dp) },
         ) {
             if (friend.mood != null) Mark(Icons.phone, stringResource(R.string.call), Dark.success, onCall)
-            Mark(Icons.trash, stringResource(R.string.unfriend), Dark.muted) { removes = true }
+            Mark(Icons.more, stringResource(R.string.more)) { more = true }
         }
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
@@ -199,9 +202,24 @@ fun Talk(
         Line()
         if (trouble != null) Words(trouble, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Dark.danger, size = 14)
         // Um arquivo vai direto de um para o outro: só com os dois aqui.
-        Writer(friend.code, friend.mood != null, 0, isSending = false, onSay)
+        Writer(friend.code, friend.mood != null, 0, isSending = false, onSend = onSay)
     }
     lines.firstNotNullOfOrNull { line -> line.file?.takeIf { it.key == seen } }?.let { Viewer(it, onTake) { seen = null } }
+    if (more) {
+        Sheet({ more = false }) {
+            Column(Modifier.fillMaxWidth()) {
+                Choice(Icons.trash, stringResource(R.string.unfriend)) {
+                    more = false
+                    removes = true
+                }
+                Choice(Icons.block, stringResource(R.string.block), Dark.danger) {
+                    more = false
+                    blocks = true
+                }
+            }
+        }
+    }
+    if (blocks) Blocking(friend.name, { blocks = false }, onBlock)
     if (removes) {
         AlertDialog(
             onDismissRequest = { removes = false },
@@ -224,7 +242,7 @@ private fun Bubble(line: Said, onTake: (String) -> Unit, onSee: (Attachment) -> 
                 Arrangement.spacedBy(2.dp),
                 if (line.isMine) Alignment.End else Alignment.Start,
             ) {
-                Attached(line.file, line.isMine, onTake, onSee)
+                Attached(line.file, line.isMine, onTake, onSee = onSee)
                 Words(at, color = Dark.muted, size = 11)
             }
             return@Box

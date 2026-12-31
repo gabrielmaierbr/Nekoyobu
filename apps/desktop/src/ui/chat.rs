@@ -345,7 +345,7 @@ impl<'a> ChatView<'a> {
             row![icon, words].spacing(8).align_y(Center).into()
         };
         let links = find(&line.text);
-        let names = mention::find(&line.text, self.members);
+        let names = mention::find(&line.text, self.members, line.calls_all);
         let kept: Vec<_> =
             links.iter().cloned().chain(names.iter().map(|it| it.range.clone())).collect();
         let pieces = marks::read(&line.text, &kept);

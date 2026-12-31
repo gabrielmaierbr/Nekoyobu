@@ -113,7 +113,10 @@ pub struct Home<'a> {
     /// O que os amigos sabem que jogo.
     pub playing: Option<&'a nekoyobu_network::Playing>,
     /// O que toca neste computador.
-    pub tune: Option<&'a nekoyobu_network::Listening>,
+    /// E se está pausado.
+    pub tune: Option<(&'a nekoyobu_network::Listening, bool)>,
+    /// O que a rádio toca na minha chamada.
+    pub radio: Option<crate::app::RadioCard<'a>>,
     /// Nos canais de voz, só quem é amigo aparece.
     pub only_friends: bool,
     /// As conversas recentes ficam desfocadas até o mouse chegar.

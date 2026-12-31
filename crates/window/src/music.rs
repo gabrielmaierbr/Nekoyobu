@@ -17,7 +17,7 @@ pub enum Player {
     YouTube,
 }
 
-/// Uma faixa tocando agora. Parada, não há nada a mostrar.
+/// Uma faixa, tocando ou pausada.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Track {
     pub player: Player,
@@ -27,6 +27,16 @@ pub struct Track {
     /// Em que ponto está, e quanto dura. Zero, o programa não diz.
     pub at: Duration,
     pub length: Duration,
+    pub is_paused: bool,
+}
+
+/// O que se pede a um deles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    Back,
+    /// Pausa ou continua.
+    Toggle,
+    Next,
 }
 
 impl Track {
@@ -54,26 +64,47 @@ fn player_of(id: &str) -> Option<Player> {
     (name == "ytm-rs").then_some(Player::YouTube)
 }
 
-/// Com os dois tocando, vale o que começou por último. `order`: do que toca há mais tempo ao último.
-fn latest(tracks: Vec<Track>, order: &mut Vec<Player>) -> Option<Track> {
-    order.retain(|player| tracks.iter().any(|it| it.player == *player));
-    for track in &tracks {
-        if !order.contains(&track.player) {
-            order.push(track.player);
+/// Quem toca, do que toca há mais tempo ao último, e o último que já se viu tocar.
+#[derive(Default)]
+struct Order {
+    playing: Vec<Player>,
+    last: Option<Player>,
+}
+
+impl Order {
+    const fn new() -> Self {
+        Self { playing: Vec::new(), last: None }
+    }
+}
+
+/// Com os dois tocando, vale o que começou por último. Com os dois parados, o que parou por último: um que
+/// ninguém ouviu desde que o programa abriu não conta.
+fn latest(tracks: Vec<Track>, order: &mut Order) -> Option<Track> {
+    let is_on = |player: Player| tracks.iter().any(|it| it.player == player && !it.is_paused);
+    order.playing.retain(|player| is_on(*player));
+    for track in tracks.iter().filter(|it| !it.is_paused) {
+        if !order.playing.contains(&track.player) {
+            order.playing.push(track.player);
         }
     }
-    tracks.into_iter().find(|it| Some(&it.player) == order.last())
+    order.last = order.playing.last().copied().or(order.last);
+    tracks.into_iter().find(|it| Some(it.player) == order.last)
 }
 
 /// O que toca agora. Leva alguns milésimos: rodar fora da tela.
 pub fn track() -> Option<Track> {
-    static ORDER: Mutex<Vec<Player>> = Mutex::new(Vec::new());
+    static ORDER: Mutex<Order> = Mutex::new(Order::new());
     latest(system::tracks(), &mut ORDER.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// A imagem da capa desta faixa, em JPEG ou PNG. `None` se ela já mudou ou não tem uma.
 pub fn cover(of: &Track) -> Option<Vec<u8>> {
     system::cover(of)
+}
+
+/// Aperta um botão dele. Leva um instante: rodar fora da tela.
+pub fn press(player: Player, what: Press) {
+    system::press(player, what);
 }
 
 #[cfg(windows)]
@@ -87,7 +118,7 @@ mod system {
     };
     use windows::Storage::Streams::{Buffer, DataReader, InputStreamOptions};
 
-    use super::{MOST_COVER, Player, Track, player_of};
+    use super::{MOST_COVER, Player, Press, Track, player_of};
 
     /// De 1601 a 1970, em passos de cem nanossegundos.
     const EPOCH: i64 = 116_444_736_000_000_000;
@@ -96,19 +127,20 @@ mod system {
         Duration::from_nanos(u64::try_from(ticks).unwrap_or(0).saturating_mul(100))
     }
 
-    /// As dos programas que contam, e que tocam agora.
-    fn sessions() -> Vec<(Player, Session)> {
+    /// As dos programas que contam, tocando ou pausadas, e se é isso.
+    fn sessions() -> Vec<(Player, Session, bool)> {
         let all = || Manager::RequestAsync().ok()?.join().ok()?.GetSessions().ok();
         let ours = |session: Session| {
             let id = session.SourceAppUserModelId().ok()?;
             let player = player_of(&id.to_string_lossy())?;
             let status = session.GetPlaybackInfo().ok()?.PlaybackStatus().ok()?;
-            (status == Status::Playing).then_some((player, session))
+            let is_paused = status == Status::Paused;
+            (is_paused || status == Status::Playing).then_some((player, session, is_paused))
         };
         all().into_iter().flatten().filter_map(ours).collect()
     }
 
-    fn read(player: Player, session: &Session) -> Option<Track> {
+    fn read(player: Player, session: &Session, is_paused: bool) -> Option<Track> {
         let about = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
         let text = |it: windows::core::Result<windows::core::HSTRING>| {
             it.map(|it| it.to_string_lossy()).unwrap_or_default()
@@ -124,20 +156,36 @@ mod system {
         // O programa só diz de vez em quando onde está: conta o que passou desde então.
         let told = line.LastUpdatedTime().ok()?.UniversalTime.saturating_sub(EPOCH);
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        let since = if told > 0 { now.saturating_sub(span(told)) } else { Duration::ZERO };
+        let since =
+            if told > 0 && !is_paused { now.saturating_sub(span(told)) } else { Duration::ZERO };
         let at = said + since;
         let at = if length.is_zero() { at } else { at.min(length) };
         let (artist, album) = (text(about.Artist()), text(about.AlbumTitle()));
-        Some(Track { player, title, artist, album, at, length })
+        Some(Track { player, title, artist, album, at, length, is_paused })
     }
 
     pub fn tracks() -> Vec<Track> {
-        sessions().iter().filter_map(|(player, session)| read(*player, session)).collect()
+        let read = |(player, session, is_paused): &(Player, Session, bool)| {
+            read(*player, session, *is_paused)
+        };
+        sessions().iter().filter_map(read).collect()
+    }
+
+    pub fn press(player: Player, what: Press) {
+        let Some((_, session, _)) = sessions().into_iter().find(|it| it.0 == player) else {
+            return;
+        };
+        let asked = match what {
+            Press::Back => session.TrySkipPreviousAsync(),
+            Press::Toggle => session.TryTogglePlayPauseAsync(),
+            Press::Next => session.TrySkipNextAsync(),
+        };
+        let _ = asked.and_then(|asked| asked.join());
     }
 
     pub fn cover(of: &Track) -> Option<Vec<u8>> {
-        let (_, session) = sessions().into_iter().find(|(player, _)| *player == of.player)?;
-        if !read(of.player, &session)?.is_same(of) {
+        let (_, session, is_paused) = sessions().into_iter().find(|it| it.0 == of.player)?;
+        if !read(of.player, &session, is_paused)?.is_same(of) {
             return None;
         }
         let about = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
@@ -156,11 +204,25 @@ mod system {
 
 #[cfg(target_os = "macos")]
 mod system {
-    use super::Track;
+    use super::{Player, Press, Track};
 
     /// O ytm-rs não tem como ser ouvido aqui: só o Spotify conta a todos o que toca.
     pub fn tracks() -> Vec<Track> {
         crate::mac::track().into_iter().collect()
+    }
+
+    /// O Mac pergunta uma vez à pessoa se o Nekoyobu pode mandar no Spotify.
+    pub fn press(player: Player, what: Press) {
+        if player != Player::Spotify {
+            return;
+        }
+        let what = match what {
+            Press::Back => "previous track",
+            Press::Toggle => "playpause",
+            Press::Next => "next track",
+        };
+        let words = format!("tell application \"Spotify\" to {what}");
+        let _ = std::process::Command::new("/usr/bin/osascript").args(["-e", &words]).status();
     }
 
     /// O Spotify só conta o endereço dela na internet, e ele não é visitado.
@@ -176,7 +238,7 @@ mod system {
 
     use zbus::{Connection, OwnedVariant};
 
-    use super::{MOST_COVER, Player, Track};
+    use super::{MOST_COVER, Player, Press, Track};
 
     type Values = HashMap<String, OwnedVariant>;
 
@@ -212,9 +274,11 @@ mod system {
     /// A faixa, e onde está a capa.
     fn read((player, name): (Player, &str)) -> Option<(Track, String)> {
         let mut all = zbus::block_on(ask(name))?;
-        if take::<String>(&mut all, "PlaybackStatus")? != "Playing" {
-            return None;
-        }
+        let is_paused = match take::<String>(&mut all, "PlaybackStatus")?.as_str() {
+            "Playing" => false,
+            "Paused" => true,
+            _ => return None,
+        };
         let at = number(&mut all, "Position");
         let mut about: Values = take(&mut all, "Metadata")?;
         let title: String = take(&mut about, "xesam:title").filter(|it: &String| !it.is_empty())?;
@@ -223,7 +287,24 @@ mod system {
         let at = if length.is_zero() { at } else { at.min(length) };
         let album = take(&mut about, "xesam:album").unwrap_or_default();
         let cover = take(&mut about, "mpris:artUrl").unwrap_or_default();
-        Some((Track { player, title, artist: artists.join(", "), album, at, length }, cover))
+        let artist = artists.join(", ");
+        Some((Track { player, title, artist, album, at, length, is_paused }, cover))
+    }
+
+    pub fn press(player: Player, what: Press) {
+        let Some((_, name)) = PLAYERS.into_iter().find(|it| it.0 == player) else { return };
+        let what = match what {
+            Press::Back => "Previous",
+            Press::Toggle => "PlayPause",
+            Press::Next => "Next",
+        };
+        let place = "/org/mpris/MediaPlayer2";
+        let asked = async {
+            let bus = Connection::session().await?;
+            let of = Some("org.mpris.MediaPlayer2.Player");
+            bus.call_method(Some(name), place, of, what, &()).await
+        };
+        let _ = zbus::block_on(asked);
     }
 
     pub fn tracks() -> Vec<Track> {
@@ -264,7 +345,7 @@ mod tests {
         let playing = |players: &[Player]| -> Vec<Track> {
             players.iter().map(|player| Track { player: *player, ..Track::default() }).collect()
         };
-        let mut order = Vec::new();
+        let mut order = Order::default();
         let mut shown = |players: &[Player]| Some(latest(playing(players), &mut order)?.player);
         let (spotify, youtube) = (Player::Spotify, Player::YouTube);
         assert_eq!(shown(&[youtube]), Some(youtube));
@@ -272,6 +353,20 @@ mod tests {
         assert_eq!(shown(&[youtube, spotify]), Some(spotify), "a ordem do sistema não importa");
         assert_eq!(shown(&[youtube]), Some(youtube));
         assert_eq!(shown(&[]), None);
+    }
+
+    #[test]
+    fn a_paused_one_stays_only_if_it_was_heard() {
+        let track = |player, is_paused| Track { player, is_paused, ..Track::default() };
+        let (spotify, youtube) = (Player::Spotify, Player::YouTube);
+        let mut order = Order::default();
+        let mut shown = |tracks: Vec<Track>| Some(latest(tracks, &mut order)?.player);
+        assert_eq!(shown(vec![track(spotify, true)]), None, "parado desde antes");
+        assert_eq!(shown(vec![track(spotify, false)]), Some(spotify));
+        assert_eq!(shown(vec![track(youtube, true), track(spotify, true)]), Some(spotify));
+        assert_eq!(shown(vec![track(youtube, false), track(spotify, true)]), Some(youtube));
+        assert_eq!(shown(vec![track(youtube, false), track(spotify, false)]), Some(spotify));
+        assert_eq!(shown(vec![track(youtube, false), track(spotify, true)]), Some(youtube));
     }
 
     #[cfg(target_os = "linux")]
@@ -323,7 +418,7 @@ mod tests {
         let other = open("Playing", "org.mpris.MediaPlayer2.firefox");
         assert_eq!(track(), None, "outro programa não conta");
         let paused = open("Paused", "org.mpris.MediaPlayer2.spotify");
-        assert_eq!(track(), None, "parado");
+        assert_eq!(track(), None, "parado desde antes");
         drop((other, paused));
         std::thread::sleep(Duration::from_millis(300));
         let _playing = open("Playing", "org.mpris.MediaPlayer2.spotify");

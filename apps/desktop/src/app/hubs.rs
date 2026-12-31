@@ -123,7 +123,8 @@ pub enum HubMessage {
     /// Copiar um servidor que fica aqui, e trazer de volta.
     Backup(BackupMessage),
     /// Marca esta pessoa no que está sendo escrito neste servidor.
-    Mark(PublicKey, PublicKey),
+    /// `None`: o servidor inteiro.
+    Mark(PublicKey, Option<PublicKey>),
     /// Silencia um canal de texto de um servidor da lista, ou o traz de volta.
     QuietChannel(usize, i64, Option<u64>),
     /// O servidor inteiro.
@@ -684,8 +685,12 @@ impl Live {
         let new = pages.into_iter().flat_map(|it| it.all.iter().rev());
         let new = new.take_while(|said| said.id > seen);
         let new = new.filter(|said| Some(said.author) != me && !quiet.contains(&said.author));
-        new.filter(|said| me.is_some_and(|me| mention::is_for(said, &self.state.members, me)))
-            .count()
+        new.filter(|said| {
+            me.is_some_and(|me| {
+                mention::is_for(said, (&self.state.members, &self.state.grades), me)
+            })
+        })
+        .count()
     }
 }
 
@@ -951,7 +956,9 @@ impl App {
                     return;
                 }
                 let me = self.identity.as_ref().map(|it| it.key());
-                let calls_me = me.is_some_and(|me| mention::is_for(said, &live.state.members, me));
+                let calls_me = me.is_some_and(|me| {
+                    mention::is_for(said, (&live.state.members, &live.state.grades), me)
+                });
                 if !calls_me && live.is_chatter(channel, said.author) {
                     return;
                 }
@@ -1409,8 +1416,15 @@ impl App {
                 let Some(index) = self.hub_index(key) else { return Task::none() };
                 let live = &mut self.hubs.lives[index];
                 let members = &live.state.members;
-                if let Some(member) = members.iter().find(|member| member.key == who) {
-                    let draft = mention::complete(&live.talk.chat.draft, member, members);
+                let draft = &live.talk.chat.draft;
+                let draft = match who {
+                    None => Some(mention::complete_all(draft, self.language.texts().hub.call_all)),
+                    Some(who) => {
+                        let member = members.iter().find(|member| member.key == who);
+                        member.map(|member| mention::complete(draft, member, members))
+                    }
+                };
+                if let Some(draft) = draft {
                     live.talk.chat.write(&draft);
                 }
                 return iced::widget::operation::focus(FIELD);
@@ -2254,6 +2268,68 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// Sair pelo cartão do canto não tira ninguém da página em que está. Pela tela da chamada, volta ao servidor.
+    #[test]
+    fn leaving_a_small_call_stays_on_the_same_page() {
+        use super::super::CallPlace;
+        let (mut ana, mut leo, server, folder) = toca("sair-no-lugar");
+        let voice = ana.hubs.lives[0].state.voices[0].id;
+        let mut enter = |ana: &mut App| {
+            press(ana, HubMessage::JoinVoice(0, voice));
+            until([ana, &mut leo], "entrar", |ana, _| ana.voice_place() == Some((0, voice)));
+        };
+        enter(&mut ana);
+        let _ = ana.update(Message::Leave);
+        assert_eq!(ana.hubs.page, Some(HubPage::Talk(0)));
+        enter(&mut ana);
+        let _ = ana.update(Message::PlaceCall(CallPlace::Small));
+        press(&mut ana, HubMessage::Go(None));
+        assert!(ana.hubs.page.is_none() && ana.voice_place().is_some());
+        let _ = ana.update(Message::Leave);
+        assert!(matches!(ana.stage, Stage::Home) && ana.voice_place().is_none());
+        assert_eq!(ana.hubs.page, None, "continua no início");
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Ana cuida do servidor e chama todos de uma vez. Leo, que não cuida, só escreve a palavra.
+    #[test]
+    fn everyone_is_called_by_who_runs_the_server() {
+        let (mut ana, mut leo, server, folder) = toca("todos");
+        for app in [&mut ana, &mut leo] {
+            press(app, HubMessage::Go(Some(HubPage::Talk(0))));
+        }
+        until([&mut ana, &mut leo], "abrir", |ana, leo| {
+            [ana, leo].iter().all(|app| {
+                let live = &app.hubs.lives[0];
+                live.channel.and_then(|id| live.state.pages.get(&id)).is_some_and(|it| it.ready)
+            })
+        });
+        let channel = leo.hubs.lives[0].channel.unwrap();
+        let key = |app: &App| app.identity.as_ref().unwrap().key();
+        let marks = |app: &App| {
+            let saved = &app.settings.servers[0];
+            app.hubs.lives[0].marks(saved, channel, Some(key(app)), &app.circle.quiet)
+        };
+        press(&mut ana, HubMessage::Go(None));
+        say(&mut leo, "@todos olhem");
+        until([&mut ana, &mut leo], "a de Leo", |ana, _| {
+            ana.hubs.lives[0].state.pages.get(&channel).is_some_and(|it| it.all.len() == 1)
+        });
+        assert_eq!(marks(&ana), 0);
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        press(&mut leo, HubMessage::Go(None));
+        leo.news = None;
+        let server_key = ana.hubs.lives[0].state.key.unwrap();
+        chat(&mut ana, ChatMessage::Draft("oi @to".into()));
+        press(&mut ana, HubMessage::Mark(server_key, None));
+        assert_eq!(ana.hubs.lives[0].talk.chat.draft, "oi @todos ");
+        chat(&mut ana, ChatMessage::Send);
+        until([&mut ana, &mut leo], "a de Ana", |_, leo| marks(leo) == 1 && leo.news.is_some());
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// Marcado com @, Leo fica sabendo, a não ser que tenha pedido silêncio.
     #[test]
     fn a_mark_calls_whoever_did_not_ask_for_silence() {
@@ -2270,7 +2346,7 @@ mod tests {
         // Ana escreve o começo do nome e o escolhe na lista.
         let server_key = ana.hubs.lives[0].state.key.unwrap();
         chat(&mut ana, ChatMessage::Draft("oi @le".into()));
-        press(&mut ana, HubMessage::Mark(server_key, l));
+        press(&mut ana, HubMessage::Mark(server_key, Some(l)));
         assert_eq!(ana.hubs.lives[0].talk.chat.draft, "oi @Leo ");
         chat(&mut ana, ChatMessage::Send);
         let marks = |leo: &App| {
@@ -2477,7 +2553,7 @@ mod tests {
         let phone = std::cell::RefCell::new(Phone::at(leo.servers[0].clone()));
         let tap = |tap: Tap| phone.borrow_mut().answer(tap);
         let sees = |done: &dyn Fn(&Shown) -> bool| done(&tap(Tap::Look));
-        tap(Tap::Open { folder: place.to_str().unwrap().to_owned() });
+        tap(Tap::Open { folder: place.to_str().unwrap().to_owned(), plays: Vec::new() });
         until([&mut ana, &mut leo], "bater", |ana, _| {
             sees(&|it| it.hubs[0].standing == Standing::Waiting)
                 && ana.hubs.lives[0].state.waiting.len() == 1
@@ -2548,7 +2624,7 @@ mod tests {
         until([&mut ana, &mut leo], "abrir o canal", |_, _| {
             sees(&|it| it.talk.as_ref().is_some_and(|talk| talk.is_ready && talk.can_write))
         });
-        tap(Tap::Post { text: "do **celular**".into(), files: Vec::new() });
+        tap(Tap::Post { text: "do **celular**".into(), files: Vec::new(), reply: None });
         press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
         until([&mut ana, &mut leo], "chegar a Ana", |ana, _| {
             tap(Tap::Look);
@@ -4828,7 +4904,7 @@ mod tests {
         let phone = std::cell::RefCell::new(Phone::at(leo.servers[0].clone()));
         let tap = |tap: Tap| phone.borrow_mut().answer(tap);
         let sees = |done: &dyn Fn(&Shown) -> bool| done(&tap(Tap::Look));
-        tap(Tap::Open { folder: place.to_str().unwrap().to_owned() });
+        tap(Tap::Open { folder: place.to_str().unwrap().to_owned(), plays: Vec::new() });
         let shown = tap(Tap::Enter { place: "o servidor da Ana".into() });
         assert!(shown.trouble == Some(Trouble::BadServer) && shown.hubs.is_empty());
         // Sem o convite, espera. Com ele, entra, sem repetir o servidor na lista.
@@ -4866,13 +4942,13 @@ mod tests {
         let map = write("mapa.zip", b"mapa");
         let gone = write("vazio.txt", b"");
         let files = vec![Outgoing { path: gone, small: None }];
-        let shown = tap(Tap::Post { text: String::new(), files });
+        let shown = tap(Tap::Post { text: String::new(), files, reply: None });
         assert!(shown.hubs[0].trouble == Some(Trouble::TooBig));
         let files = vec![
             Outgoing { path: picture.clone(), small },
             Outgoing { path: map.clone(), small: None },
         ];
-        let shown = tap(Tap::Post { text: "olha".into(), files });
+        let shown = tap(Tap::Post { text: "olha".into(), files, reply: None });
         assert_eq!(shown.talk.unwrap().sending.unwrap().count, 2);
         press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
         until([&mut ana, &mut leo], "chegar a Ana", |ana, _| {
@@ -4929,7 +5005,7 @@ mod tests {
                     && it.talk.as_ref().is_some_and(|it| it.messages.len() == 1)
             })
         });
-        tap(Tap::Post { text: "ouvi".into(), files: Vec::new() });
+        tap(Tap::Post { text: "ouvi".into(), files: Vec::new(), reply: None });
         until([&mut ana, &mut leo], "a resposta", |ana, _| {
             tap(Tap::Look);
             texts(ana) == ["na voz", "ouvi"]
@@ -4953,6 +5029,186 @@ mod tests {
             ana.hubs.lives[0].state.members.len() == 1
         });
         assert!(Store::at(&place).load().servers.is_empty());
+        drop((phone, ana, leo, server));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// Bia, no celular, responde, muda e apaga o que escreveu, bloqueia Leo, ouve a música do robô e toca um som.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn the_phone_answers_changes_blocks_and_hears() {
+        use nekoyobu_hub::{BotKey, Music, Piece};
+        use nekoyobu_mobile::{App as Phone, Ask as Tap, Shown};
+        use nekoyobu_storage::Store;
+        nekoyobu_audio::silence();
+        let (mut ana, mut leo, server, folder) = toca("celular-responde");
+        let address = format!("127.0.0.1:{}", server.address.port());
+        let place = folder.join("celular");
+        let store = Store::at(&place);
+        store.adopt(&PublicKey([9; 32]).to_string()).unwrap();
+        let mut settings = nekoyobu_storage::Settings::default();
+        settings.interface.nickname = "Bia".into();
+        store.save(&settings).unwrap();
+        let phone = std::cell::RefCell::new(Phone::at(leo.servers[0].clone()));
+        let tap = |tap: Tap| phone.borrow_mut().answer(tap);
+        let sees = |done: &dyn Fn(&Shown) -> bool| done(&tap(Tap::Look));
+        tap(Tap::Open { folder: place.to_str().unwrap().to_owned(), plays: Vec::new() });
+        tap(Tap::Enter { place: address });
+        let text = ana.hubs.lives[0].state.channels[0].id;
+        let voice = ana.hubs.lives[0].state.voices[0].id;
+        until([&mut ana, &mut leo], "entrar", |_, _| {
+            sees(&|it| it.hubs.len() == 1 && !it.hubs[0].groups.is_empty())
+        });
+        tap(Tap::Page { hub: Some(0), text: Some(text) });
+        for app in [&mut ana, &mut leo] {
+            press(app, HubMessage::Go(Some(HubPage::Talk(0))));
+        }
+        say(&mut ana, "**sábado** às nove?");
+        let talk = || tap(Tap::Look).talk.unwrap().messages;
+        until([&mut ana, &mut leo], "a de Ana", |_, _| {
+            sees(&|it| it.talk.as_ref().is_some_and(|it| it.messages.len() == 1))
+        });
+        let hers = talk().remove(0);
+        assert!(hers.can_answer && !hers.can_erase && hers.draft.is_none());
+        let reply = Some(hers.id);
+        tap(Tap::Post { text: "fechdo".into(), files: Vec::new(), reply });
+        until([&mut ana, &mut leo], "a resposta", |ana, _| {
+            tap(Tap::Look);
+            texts(ana) == ["**sábado** às nove?", "fechdo"]
+        });
+        let said = ana.hubs.lives[0].visible().last().unwrap().clone();
+        assert_eq!(said.quoted.unwrap().id, hers.id);
+        until([&mut ana, &mut leo], "no celular", |_, _| {
+            talk().last().is_some_and(|it| !it.is_waiting)
+        });
+        let mine = talk().pop().unwrap();
+        let quote = mine.quote.unwrap();
+        assert_eq!((&*quote.name, &*quote.text), ("Ana", "sábado às nove?"));
+        assert!(mine.can_erase && mine.draft.as_deref() == Some("fechdo") && !mine.is_edited);
+        // Vazia, não muda nada. A de outra pessoa, também não.
+        tap(Tap::Rewrite { id: mine.id, text: "  ".into() });
+        tap(Tap::Rewrite { id: hers.id, text: "domingo".into() });
+        tap(Tap::Rewrite { id: mine.id, text: "**fechado**".into() });
+        until([&mut ana, &mut leo], "mudar", |ana, _| {
+            let last = talk().pop().unwrap();
+            last.is_edited
+                && last.text == "fechado"
+                && last.draft.as_deref() == Some("**fechado**")
+                && ana.hubs.lives[0].visible().last().unwrap().text() == "**fechado**"
+        });
+        assert_eq!(ana.hubs.lives[0].visible()[0].text(), "**sábado** às nove?");
+        tap(Tap::Erase { id: mine.id });
+        until([&mut ana, &mut leo], "apagar", |ana, _| texts(ana).len() == 1 && talk().len() == 1);
+
+        // O que Leo escreve some com o bloqueio, e volta sem ele.
+        say(&mut leo, "oi Bia");
+        until([&mut ana, &mut leo], "a de Leo", |_, _| talk().len() == 2);
+        let key = talk().pop().unwrap().by;
+        tap(Tap::Block { key: key.clone(), name: "Leo".into(), on: true });
+        let shown = tap(Tap::Look);
+        assert!(shown.blocked.len() == 1 && shown.blocked[0].name == "Leo");
+        assert_eq!(shown.talk.unwrap().messages.len(), 1);
+        tap(Tap::Page { hub: None, text: None });
+        say(&mut leo, "@Bia responde");
+        until([&mut ana, &mut leo], "mais uma", |ana, _| texts(ana).len() == 3);
+        std::thread::sleep(Duration::from_millis(400));
+        let shown = tap(Tap::Look);
+        assert!(shown.alerts.is_empty() && shown.hubs[0].unread == 0, "{:?}", shown.alerts);
+        tap(Tap::Block { key, name: String::new(), on: false });
+        assert!(tap(Tap::Look).blocked.is_empty());
+        until([&mut ana, &mut leo], "o aviso", |_, _| sees(&|it| it.alerts.len() == 1));
+        tap(Tap::Page { hub: Some(0), text: Some(text) });
+        say(&mut leo, "🐱 é com @Ana");
+        until([&mut ana, &mut leo], "as marcas", |_, _| talk().len() == 4);
+        let marks: Vec<_> = talk().iter().map(|it| (it.marks.clone(), it.calls_me)).collect();
+        // O gato conta por dois, como no Kotlin.
+        let wanted =
+            [(vec![], false), (vec![], false), (vec![(0, 4)], true), (vec![(9, 13)], false)];
+        assert_eq!(marks, wanted);
+
+        // Um robô toca um arquivo, e depois ao vivo.
+        press(&mut ana, HubMessage::Go(Some(HubPage::Manage(0))));
+        press(&mut ana, HubMessage::Open(Some(HubDialog::Bot)));
+        press(&mut ana, HubMessage::More(MoreMessage::BotName("DJ".into())));
+        press(&mut ana, HubMessage::More(MoreMessage::MakeBot));
+        let bot_key: BotKey = ana.hubs.more.made.as_ref().unwrap().to_string().parse().unwrap();
+        until([&mut ana, &mut leo], "o robô", |ana, _| {
+            ana.hubs.lives[0].state.members.iter().any(|it| it.made)
+        });
+        let at: nekoyobu_hub::Address = bot_key.address.parse().unwrap();
+        let me = || bot_key.key().unwrap();
+        let bot = Client::open(at.clone(), me(), "x".into(), Some(bot_key.server), None);
+        let tone: Vec<f32> =
+            (0..480_u16).cycle().take(192_000).map(|at| f32::from(at) / 4800.0).collect();
+        let file = nekoyobu_audio::note::pack(&tone).unwrap();
+        let shown = tap(Tap::Sit { hub: 0, channel: voice, muted: true, deafened: false });
+        assert!(shown.tune.is_none() && shown.chat.is_none());
+        press(&mut ana, HubMessage::JoinVoice(0, voice));
+        until([&mut ana, &mut leo], "na voz", |ana, _| {
+            tap(Tap::Look);
+            bot.with(|it| it.phase == Phase::Open)
+                && ana.hubs.lives[0].state.voices[0].people.len() == 2
+        });
+        let sha256 = nekoyobu_hub::upload_bytes((&at, &me(), bot_key.server), &file).unwrap();
+        let samba = Music {
+            voice,
+            by: bot_key.server,
+            title: "Samba".into(),
+            sha256,
+            size: file.len() as u64,
+            lasts: 4_000,
+            at: 0,
+            live: false,
+            next: Vec::new(),
+            skips: false,
+            sleeve: None,
+        };
+        bot.ask(Ask::Play(samba.clone()));
+        until([&mut ana, &mut leo], "tocar", |_, _| {
+            sees(&|it| it.tune.as_ref().is_some_and(|it| it.title == "Samba" && it.by == "DJ"))
+                && phone.borrow().is_music_playing()
+        });
+        bot.ask(Ask::Play(Music { title: "Rádio".into(), live: true, lasts: 0, ..samba }));
+        until([&mut ana, &mut leo], "ao vivo", |_, _| {
+            sees(&|it| it.tune.as_ref().is_some_and(|it| it.title == "Rádio"))
+                && phone.borrow().is_music_playing()
+        });
+        for some in nekoyobu_audio::note::packets(&file).chunks(Piece::PACKETS) {
+            bot.ask(Ask::Sound { voice, piece: Piece(some.to_vec()).write() });
+        }
+        assert_eq!(tap(Tap::MusicVolume { percent: 35 }).tune.unwrap().volume, 35);
+        assert_eq!(Store::at(&place).load().sounds.music, 35);
+        drop(bot);
+        until([&mut ana, &mut leo], "parar", |_, _| {
+            sees(&|it| it.tune.is_none()) && !phone.borrow().is_music_playing()
+        });
+
+        // Um som do grupo, tocado pelo celular, sai nos dois.
+        let wave = folder.join("Buzina.wav");
+        std::fs::write(&wave, include_bytes!("../../../../assets/sounds/ringing.wav")).unwrap();
+        let key = ana.hubs.lives[0].state.key.unwrap();
+        let (_, address, me) = ana.hub_place(key).unwrap();
+        let sent = extra::send_sound((&address, &me, key), &wave);
+        press(&mut ana, HubMessage::Extra(ExtraMessage::SoundSent(key, "Buzina".into(), sent)));
+        until([&mut ana, &mut leo], "o som na lista", |_, _| {
+            sees(&|it| it.here.as_ref().is_some_and(|it| it.sounds.len() == 1))
+        });
+        let sound = tap(Tap::Look).here.unwrap().sounds.remove(0);
+        assert_eq!(sound.name, "Buzina");
+        tap(Tap::PlaySound { id: sound.id });
+        until([&mut ana, &mut leo], "tocar nos dois", |ana, _| {
+            tap(Tap::Look);
+            ana.hubs.jingles.heard() == 1 && phone.borrow().sounds_heard() == 1
+        });
+        // O volume de Ana fica salvo, e só vale aqui.
+        until([&mut ana, &mut leo], "Ana na chamada", |_, _| {
+            sees(&|it| it.people.iter().any(|it| it.name == "Ana" && it.key.is_some()))
+        });
+        let person = tap(Tap::Look).people.into_iter().find(|it| it.name == "Ana").unwrap();
+        assert!(person.volume == 100 && person.key.is_some());
+        let shown = tap(Tap::Loudness { person: person.id, percent: 140, is_screen: false });
+        assert_eq!(shown.people.iter().find(|it| it.name == "Ana").unwrap().volume, 140);
+        tap(Tap::Leave);
         drop((phone, ana, leo, server));
         let _ = std::fs::remove_dir_all(folder);
     }
@@ -5390,7 +5646,7 @@ mod tests {
         });
         assert!(leo.voice.is_none());
         let _ = ana.update(Message::Leave);
-        assert_eq!(ana.hubs.page, Some(HubPage::Talk(0)));
+        assert_eq!(ana.hubs.page, None, "estava no início, e continua nele");
         until([&mut ana, &mut leo], "o canal vazio", |ana, _| {
             ana.hubs.lives[0].state.voices[0].people.is_empty()
         });

@@ -69,6 +69,7 @@ fn waiting_line(text: String, name: String, time: Option<(u16, u16)>) -> Line {
         waits_for: Some(name.clone()),
         letter: None,
         seems_late: None,
+        calls_all: false,
         name,
         private: true,
         text,

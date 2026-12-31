@@ -13,6 +13,7 @@ crate-type = ["lib", "cdylib"]
 [dependencies]
 brand = { path = "../brand" }
 nekoyobu-audio = { path = "../audio" }
+nekoyobu-clock = { path = "../clock" }
 nekoyobu-core = { path = "../core" }
 nekoyobu-hub = { path = "../hub" }
 nekoyobu-i18n = { path = "../i18n" }
@@ -23,6 +24,7 @@ serde_json = "1"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22"
+ndk = { version = "0.9", default-features = false, features = ["media", "nativewindow", "api-level-29"] }
 
 [dev-dependencies]
 nekoyobu-meeting-point = { path = "../meeting-point" }

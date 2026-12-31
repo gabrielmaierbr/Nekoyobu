@@ -2,6 +2,7 @@ package io.github.gabrielmaierbr.nekoyobu
 
 import android.content.Context
 import android.system.Os
+import android.view.Surface
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
@@ -15,6 +16,18 @@ object Native {
     @JvmStatic
     private external fun call(words: String): String
 
+    /** Onde o Rust desenha a tela ou a câmera de alguém. Com `on` falso, ele larga o lugar antes de voltar. */
+    @JvmStatic
+    private external fun surface(person: Long, isCamera: Boolean, surface: Surface, on: Boolean)
+
+    /** Um quadro da minha câmera, em H.264. */
+    @JvmStatic
+    private external fun frame(data: ByteArray)
+
+    fun window(person: Long, isCamera: Boolean, place: Surface, on: Boolean) = surface(person, isCamera, place, on)
+
+    fun picture(data: ByteArray) = frame(data)
+
     private fun ask(what: String, fill: JSONObject.() -> Unit = {}) =
         Shown.read(call(JSONObject().put("do", what).apply(fill).toString()))
 
@@ -25,7 +38,7 @@ object Native {
         val home = context.noBackupFilesDir
         // Onde o Rust põe a chave que tranca o resto.
         Os.setenv("HOME", home.path, true)
-        return ask("open") { put("folder", File(home, "Data").path) }
+        return ask("open") { put("folder", File(home, "Data").path).put("plays", JSONArray(plays())) }
     }
 
     fun bring(code: String) = ask("bring") { put("code", code) }
@@ -56,7 +69,47 @@ object Native {
     }
 
     /** Escreve no canal de texto aberto. */
-    fun post(text: String, files: List<Picked>) = ask("post") { put("text", text).put("files", list(files)) }
+    fun post(text: String, files: List<Picked>, reply: Long?) = ask("post") {
+        put("text", text).put("files", list(files)).put("reply", reply ?: JSONObject.NULL)
+    }
+
+    /** Troca o texto de uma mensagem minha do canal aberto. */
+    fun rewrite(id: Long, text: String) = ask("rewrite") { put("id", id).put("text", text) }
+
+    fun erase(id: Long) = ask("erase") { put("id", id) }
+
+    /** Bloqueia quem tem esta chave, ou desfaz. Vale em todos os aparelhos da conta. */
+    fun block(key: String, name: String, on: Boolean) = ask("block") { put("key", key).put("name", name).put("on", on) }
+
+    /** O volume de alguém da chamada, só para mim. */
+    fun loudness(person: Long, percent: Int, isScreen: Boolean = false) = ask("loudness") {
+        put("person", person).put("percent", percent).put("is_screen", isScreen)
+    }
+
+    /** Assiste à tela desta pessoa, ou para. Uma por vez. */
+    fun watch(person: Long, on: Boolean) = ask("watch") { put("person", person).put("on", on) }
+
+    /** Vê a câmera desta pessoa, ou não. */
+    fun see(person: Long, on: Boolean) = ask("see") { put("person", person).put("on", on) }
+
+    /** A minha câmera está no ar, com este tamanho. Zero, desligou. */
+    fun camera(width: Int, height: Int, fps: Int) = ask("camera") {
+        put("width", width).put("height", height).put("fps", fps)
+    }
+
+    fun musicVolume(percent: Int) = ask("music_volume") { put("percent", percent) }
+
+    /** Toca um som do grupo para todos do canal de voz. */
+    fun playSound(id: Long) = ask("play_sound") { put("id", id) }
+
+    /** A chamada virou a barra embaixo das outras telas, ou voltou a tomar a tela. */
+    fun small(on: Boolean) = ask("small") { put("on", on) }
+
+    /** A conversa da sala em que estou está na tela, ou saiu dela. */
+    fun chat(on: Boolean) = ask("chat") { put("on", on) }
+
+    /** Escreve na sala em que estou. */
+    fun tell(text: String, files: List<Picked>) = ask("tell") { put("text", text).put("files", list(files)) }
 
     /** Manda de novo os arquivos que não foram, ou desiste deles. */
     fun retry(yes: Boolean) = ask("retry") { put("yes", yes) }
@@ -126,7 +179,22 @@ data class Face(
     val muted: Boolean,
     val deafened: Boolean,
     val delay: Int,
+    /** O número da pessoa nesta chamada, e a chave que ela provou ter. */
+    val id: Long,
+    val key: String?,
+    val volume: Int,
+    /** A tela e a câmera que ela manda. */
+    val screen: Feed?,
+    val camera: Feed?,
+    val isWatched: Boolean,
+    val isSeen: Boolean,
+    val screenVolume: Int,
 )
+
+/** O tamanho de uma imagem que chega. */
+data class Feed(val width: Int, val height: Int)
+
+private fun JSONObject.feed(name: String) = optJSONArray(name)?.let { Feed(it.getInt(0), it.getInt(1)) }
 
 data class Device(val name: String, val isHere: Boolean)
 
@@ -188,7 +256,21 @@ data class Attachment(
 data class Sending(val text: String, val count: Int, val percent: Int, val hasFailed: Boolean)
 
 /** O canal de voz em que estou. */
-data class Here(val hub: Int, val talk: Long?, val unread: Int)
+data class Here(val hub: Int, val talk: Long?, val unread: Int, val sounds: List<Jingle>)
+
+/** Um som do grupo. */
+data class Jingle(val id: Long, val name: String)
+
+/** O que toca na chamada, e em que volume o ouço. */
+data class Tune(val title: String, val by: String, val face: String?, val volume: Int)
+
+/** A conversa de uma sala por convite. */
+data class RoomTalk(val lines: List<Said>, val unread: Int)
+
+data class Blocked(val key: String, val name: String)
+
+/** O começo da mensagem a que outra responde. */
+data class Quote(val name: String, val text: String)
 
 /** O amigo que estou chamando. */
 data class Calling(val name: String, val face: String?, val isRinging: Boolean)
@@ -202,6 +284,17 @@ data class Message(
     val at: Long,
     val files: List<Attachment>,
     val isWaiting: Boolean,
+    /** A chave de quem escreveu. */
+    val by: String,
+    val quote: Quote?,
+    val isEdited: Boolean,
+    /** O texto como foi escrito, das que posso mudar. */
+    val draft: String?,
+    val canAnswer: Boolean,
+    val canErase: Boolean,
+    /** Onde há alguém marcado no texto. */
+    val marks: List<IntRange>,
+    val callsMe: Boolean,
 )
 
 /** O canal de texto aberto. */
@@ -309,6 +402,16 @@ private fun readTalk(it: JSONObject) = TextTalk(
             at = one.getLong("at"),
             files = one.getJSONArray("files").each(::readFile),
             isWaiting = one.getBoolean("is_waiting"),
+            by = one.getString("by"),
+            quote = one.optJSONObject("quote")?.let { Quote(it.getString("name"), it.getString("text")) },
+            isEdited = one.getBoolean("is_edited"),
+            draft = one.word("draft"),
+            canAnswer = one.getBoolean("can_answer"),
+            canErase = one.getBoolean("can_erase"),
+            marks = one.getJSONArray("marks").let { all ->
+                List(all.length()) { all.getJSONArray(it).let { mark -> mark.getInt(0) until mark.getInt(1) } }
+            },
+            callsMe = one.getBoolean("calls_me"),
         )
     },
     canWrite = it.getBoolean("can_write"),
@@ -352,6 +455,7 @@ private fun readAlert(it: JSONObject) = Alert(
 data class Friend(
     val code: String,
     val id: String,
+    val key: String,
     val name: String,
     val bond: String,
     val face: String?,
@@ -362,7 +466,30 @@ data class Friend(
 )
 
 /** Uma mensagem. `at` em segundos desde 1970. */
-data class Said(val isMine: Boolean, val text: String, val at: Long, val isWaiting: Boolean, val file: Attachment?)
+data class Said(
+    val isMine: Boolean,
+    val text: String,
+    val at: Long,
+    val isWaiting: Boolean,
+    val file: Attachment?,
+    /** Em uma sala, quem escreveu. */
+    val name: String,
+    val face: String?,
+    val by: String?,
+    val isPrivate: Boolean,
+)
+
+private fun readSaid(one: JSONObject) = Said(
+    isMine = one.getBoolean("is_mine"),
+    text = one.getString("text"),
+    at = one.getLong("at"),
+    isWaiting = one.getBoolean("is_waiting"),
+    file = one.optJSONObject("file")?.let(::readFile),
+    name = one.getString("name"),
+    face = one.word("face"),
+    by = one.word("by"),
+    isPrivate = one.getBoolean("is_private"),
+)
 
 /** Uma sala em que já estive. */
 data class Place(
@@ -410,6 +537,11 @@ data class Shown(
     val entered: Int? = null,
     val here: Here? = null,
     val calling: Calling? = null,
+    val chat: RoomTalk? = null,
+    val tune: Tune? = null,
+    val blocked: List<Blocked> = emptyList(),
+    /** O que os outros pedem da minha câmera, com ela no ar. */
+    val camera: Wish? = null,
 ) {
     val isHome get() = stage == "home"
 
@@ -432,6 +564,14 @@ data class Shown(
                         muted = one.getBoolean("muted"),
                         deafened = one.getBoolean("deafened"),
                         delay = one.getInt("delay"),
+                        id = one.getLong("id"),
+                        key = one.word("key"),
+                        volume = one.getInt("volume"),
+                        screen = one.feed("screen"),
+                        camera = one.feed("camera"),
+                        isWatched = one.getBoolean("is_watched"),
+                        isSeen = one.getBoolean("is_seen"),
+                        screenVolume = one.getInt("screen_volume"),
                     )
                 },
                 muted = it.getBoolean("muted"),
@@ -458,6 +598,7 @@ data class Shown(
                     Friend(
                         code = one.getString("code"),
                         id = one.getString("id"),
+                        key = one.getString("key"),
                         name = one.getString("name"),
                         bond = one.getString("bond"),
                         face = one.word("face"),
@@ -467,15 +608,7 @@ data class Shown(
                         unread = one.getInt("unread"),
                     )
                 },
-                lines = it.getJSONArray("lines").each { one ->
-                    Said(
-                        isMine = one.getBoolean("is_mine"),
-                        text = one.getString("text"),
-                        at = one.getLong("at"),
-                        isWaiting = one.getBoolean("is_waiting"),
-                        file = one.optJSONObject("file")?.let(::readFile),
-                    )
-                },
+                lines = it.getJSONArray("lines").each(::readSaid),
                 rings = it.getJSONArray("rings").each { one ->
                     Ring(one.getString("code"), one.getString("name"), one.getString("room"))
                 },
@@ -484,10 +617,21 @@ data class Shown(
                 rooms = it.getJSONArray("rooms").each(::readPlace),
                 entered = it.number("entered")?.toInt(),
                 here = it.optJSONObject("here")?.let { one ->
-                    Here(one.getInt("hub"), one.number("talk"), one.getInt("unread"))
+                    val sounds = one.getJSONArray("sounds").each { Jingle(it.getLong("id"), it.getString("name")) }
+                    Here(one.getInt("hub"), one.number("talk"), one.getInt("unread"), sounds)
                 },
                 calling = it.optJSONObject("calling")?.let { one ->
                     Calling(one.getString("name"), one.word("face"), one.getBoolean("is_ringing"))
+                },
+                chat = it.optJSONObject("chat")?.let { one ->
+                    RoomTalk(one.getJSONArray("lines").each(::readSaid), one.getInt("unread"))
+                },
+                tune = it.optJSONObject("tune")?.let { one ->
+                    Tune(one.getString("title"), one.getString("by"), one.word("face"), one.getInt("volume"))
+                },
+                blocked = it.getJSONArray("blocked").each { one -> Blocked(one.getString("key"), one.getString("name")) },
+                camera = it.optJSONObject("camera")?.let { one ->
+                    Wish(one.getBoolean("is_watched"), one.getInt("bitrate"), one.getInt("keyframes"))
                 },
             )
         }
