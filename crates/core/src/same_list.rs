@@ -390,6 +390,12 @@ impl SameList {
         self.due = Some(Instant::now() + Duration::from_secs(wait) + more);
     }
 
+    /// Outro dispositivo da conta acabou de se ligar a este: conta a ele tudo o que há aqui. O que mudou com a ligação
+    /// caindo se perdeu, e ele só voltaria a ler os pontos de encontro ao abrir de novo.
+    pub const fn meet(&mut self) {
+        self.is_untold = true;
+    }
+
     /// Outro dispositivo aberto contou o que mudou nele. Quem o deixa nos pontos de encontro é ele.
     pub fn hear(&mut self, settings: &mut Settings, account: &Account<'_>, page: Vec<u8>) -> News {
         if self.marks.is_none() {

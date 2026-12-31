@@ -125,6 +125,11 @@ impl Account {
         self.me.face = self.store.photo().and_then(|photo| pictures.keep(&photo.into()));
     }
 
+    /// Outro dispositivo da conta acabou de se ligar a este.
+    pub const fn meet(&mut self) {
+        self.list.meet();
+    }
+
     /// Outro dispositivo aberto mudou a lista agora. Verdadeiro se ela mudou aqui também.
     pub fn hear_note(&mut self, page: Vec<u8>) -> bool {
         let (me, blocked) = (self.identity.clone(), blocked(&self.settings.people));

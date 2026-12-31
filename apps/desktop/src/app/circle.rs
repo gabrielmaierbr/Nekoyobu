@@ -336,6 +336,7 @@ impl App {
                 // Só a um celular.
                 FriendEvent::Beside(_) => {}
                 FriendEvent::Note(page) => self.heard_note(page),
+                FriendEvent::Met => self.computers.list.meet(),
                 FriendEvent::Unlinked(roster) => self.heard_unlinked(&roster),
                 FriendEvent::Changing(change) => self.heard_change(&change),
                 FriendEvent::Full(on) => self.meeting_is_full(on),

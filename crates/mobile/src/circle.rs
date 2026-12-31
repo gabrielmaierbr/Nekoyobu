@@ -375,6 +375,7 @@ impl Circle {
                 self.speaks = room;
             }
             FriendEvent::Note(page) => self.has_changed |= account.hear_note(page),
+            FriendEvent::Met => account.meet(),
             FriendEvent::Unlinked(roster) => self.is_unlinked |= account.is_out(&roster),
             FriendEvent::Linked { key, link, room } => match self.lives.get_mut(&key) {
                 Some(live) => {

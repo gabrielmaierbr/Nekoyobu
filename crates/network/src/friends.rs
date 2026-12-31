@@ -83,6 +83,8 @@ pub enum FriendEvent {
     Changing(Box<nekoyobu_protocol::Change>),
     /// Outro dispositivo meu entrou em uma chamada, nesta sala, ou não há mais nenhum em uma.
     Speaks(Option<String>),
+    /// Outro dispositivo da minha conta acabou de se ligar a este. O que mudou antes pode não ter chegado a ele.
+    Met,
     /// A lista da conta mudou agora em outro dispositivo meu: um pedaço dela.
     Note(Vec<u8>),
     /// A um celular: um computador da conta está aberto, ou não há mais nenhum.
@@ -1048,6 +1050,7 @@ impl Desk {
             Event::Own(device, None) if is_front => {
                 (self.misses, self.found_empty) = (0, false);
                 self.front.iter_mut().for_each(|kin| kin.device = Some(device));
+                let _ = self.events.send(FriendEvent::Met);
                 let me = self.my_device();
                 if self.speaker.as_ref().is_some_and(|(it, _)| Some(*it) == me) {
                     self.send_kin(self.front.iter(), &Own::Speaks(self.speaker.clone()));
@@ -1059,6 +1062,7 @@ impl Desk {
             Event::Own(device, None) => {
                 let new = self.kin.iter_mut().filter(|kin| kin.number == number);
                 new.for_each(|kin| kin.device = Some(device));
+                let _ = self.events.send(FriendEvent::Met);
                 // A quem chega, tudo de novo. Os outros recebem o que já sabem, e nada muda.
                 for link in self.links.values_mut() {
                     (link.shown, link.face) = (None, None);

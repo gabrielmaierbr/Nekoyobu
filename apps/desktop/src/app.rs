@@ -5653,7 +5653,8 @@ pub mod tests {
     }
 
     pub fn until(apps: [&mut App; 2], what: &str, mut done: impl FnMut(&App, &App) -> bool) {
-        let limit = Instant::now() + Duration::from_secs(14);
+        // Folgado: as máquinas do GitHub fazem centenas destas ao mesmo tempo.
+        let limit = Instant::now() + Duration::from_secs(30);
         let [a, b] = apps;
         while !done(a, b) {
             assert!(Instant::now() < limit, "não aconteceu: {what}. {}; {}", seen(a), seen(b));

@@ -122,6 +122,7 @@ impl Friend {
                 FriendEvent::Medals(_)
                 | FriendEvent::Changing(_)
                 | FriendEvent::Note(_)
+                | FriendEvent::Met
                 | FriendEvent::Beside(_) => {}
                 FriendEvent::Speaks(room) => self.speaks = room,
                 FriendEvent::Unlinked(roster) => self.unlinked = Some(*roster),
