@@ -2323,7 +2323,9 @@ mod tests {
         let server_key = ana.hubs.lives[0].state.key.unwrap();
         chat(&mut ana, ChatMessage::Draft("oi @to".into()));
         press(&mut ana, HubMessage::Mark(server_key, None));
-        assert_eq!(ana.hubs.lives[0].talk.chat.draft, "oi @todos ");
+        // No idioma do computador.
+        let all = ana.language.texts().hub.call_all;
+        assert_eq!(ana.hubs.lives[0].talk.chat.draft, format!("oi @{all} ").as_str());
         chat(&mut ana, ChatMessage::Send);
         until([&mut ana, &mut leo], "a de Ana", |_, leo| marks(leo) == 1 && leo.news.is_some());
         drop((ana, leo, server));

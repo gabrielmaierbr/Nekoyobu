@@ -14,6 +14,8 @@ use crate::paint::{Decoder, Window};
 
 /// Sem a primeira imagem por este tempo, pede outra vez.
 const ASK_AGAIN: Duration = Duration::from_millis(1500);
+/// Com quadros chegando em AV1 e nenhum completo por este tempo, pede em H.264, como no computador.
+const BLIND: Duration = Duration::from_secs(4);
 /// Intervalo mínimo entre pedidos de imagem completa.
 const REPAIR_EVERY: Duration = Duration::from_millis(300);
 /// Fila maior que isto quer dizer que o celular não acompanha.
@@ -35,6 +37,9 @@ struct Watched {
     painter: Option<Painter>,
     /// Desde quando espera a primeira imagem, ou o último pedido dela.
     since: Option<Instant>,
+    /// Desde quando só chegam pedaços em AV1.
+    blind: Option<Instant>,
+    has_whole: bool,
 }
 
 #[derive(Default)]
@@ -124,10 +129,21 @@ impl Screens {
         let mut inside = lock(&self.0);
         let Some(watched) = inside.all.get_mut(&id) else { return };
         watched.since = None;
+        watched.has_whole |= picture.is_keyframe;
+        if watched.has_whole || picture.codec != Codec::Av1 {
+            watched.blind = None;
+        } else {
+            watched.blind.get_or_insert_with(Instant::now);
+        }
         // Sem lugar na tela ela se perde, e quem começar a desenhar pede uma completa.
         if let Some(painter) = &watched.painter {
             painter.send(picture);
         }
+    }
+
+    /// Chega vídeo que este celular não consegue abrir.
+    pub fn is_blind(&self) -> bool {
+        lock(&self.0).all.values().any(|it| it.blind.is_some_and(|at| at.elapsed() > BLIND))
     }
 
     /// As que ainda não mandaram nada depois de um tempo. O pedido pode ter se perdido.

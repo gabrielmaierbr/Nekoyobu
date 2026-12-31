@@ -79,7 +79,12 @@ pub struct Settings {
     pub fps: u32,
     /// Teto, em bits por segundo.
     pub bitrate: u32,
+    /// Esta placa ignora quem pede uma imagem completa: ela as faz sozinha, de tempos em tempos.
+    pub is_regular: bool,
 }
+
+/// De quanto em quanto tempo, em segundos.
+pub(crate) const REGULAR: u32 = 2;
 
 /// Codificador e fila de eventos, livres para trocar de thread.
 struct EventSource(IMFMediaEventGenerator);
@@ -291,7 +296,7 @@ fn run_direct(
         let frame = match inbox.next()? {
             Message::Frame(frame) => frame,
             message @ (Message::Keyframe | Message::Repeat) => {
-                if matches!(message, Message::Keyframe) {
+                if matches!(message, Message::Keyframe) && fault("completa").is_ok() {
                     encoder.request_keyframe();
                 }
                 // Tela parada não gera quadro novo: repete o último.
@@ -410,7 +415,7 @@ impl Transform {
                     self.set(&CODECAPI_AVEncCommonMaxBitRate, bitrate);
                 }
                 message @ (Message::Keyframe | Message::Repeat) => {
-                    if matches!(message, Message::Keyframe) {
+                    if matches!(message, Message::Keyframe) && fault("completa").is_ok() {
                         self.set(&CODECAPI_AVEncVideoForceKeyFrame, 1);
                     }
                     // Tela parada não gera quadro novo: repete o último.
@@ -638,6 +643,8 @@ pub(crate) const fn rare_keyframes(fps: u32) -> u32 {
 fn configure(transform: &IMFTransform, encoder: &str, settings: &Settings) {
     let Ok(api) = transform.cast::<ICodecAPI>() else { return };
     let bitrate = settings.bitrate;
+    let between =
+        if settings.is_regular { settings.fps * REGULAR } else { rare_keyframes(settings.fps) };
     let live = wants_low_latency_flag(encoder);
     // Taxa constante enche os quadros fáceis com dados inúteis e gasta upload à toa.
     let mode = eAVEncCommonRateControlMode_PeakConstrainedVBR.0.cast_unsigned();
@@ -647,7 +654,7 @@ fn configure(transform: &IMFTransform, encoder: &str, settings: &Settings) {
         (CODECAPI_AVEncCommonMaxBitRate, bitrate.into()),
         // Um décimo de segundo de reserva limita o tamanho dos quadros grandes.
         (CODECAPI_AVEncCommonBufferSize, (bitrate / 10).into()),
-        (CODECAPI_AVEncMPVGOPSize, rare_keyframes(settings.fps).into()),
+        (CODECAPI_AVEncMPVGOPSize, between.into()),
         (CODECAPI_AVEncMPVDefaultBPictureCount, 0_u32.into()),
         (CODECAPI_AVLowLatencyMode, live.into()),
     ];

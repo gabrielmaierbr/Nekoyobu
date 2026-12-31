@@ -1299,6 +1299,44 @@ mod tests {
         app.answer(Ask::Leave);
     }
 
+    /// Quem transmite em AV1 sem nunca mandar uma imagem que se abra: o celular pede em H.264.
+    #[test]
+    fn a_phone_that_sees_nothing_asks_for_the_plain_format() {
+        nekoyobu_audio::silence();
+        let server = Server::start();
+        let network = Network { meeting: vec![server.address.clone()], ..Network::default() };
+        let sinks = Box::new(|_| Box::new(Deaf) as Box<dyn Sink>);
+        let host = Room::host("Ana", "Sala", (false, false), network, sinks).unwrap();
+        let start = Instant::now();
+        while host.snapshot().invite.is_none() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+        }
+        let invite = host.snapshot().invite.unwrap().to_string();
+        let mut app = App::at(server.address.clone());
+        app.eyes.plays = vec![Codec::Av1];
+        app.answer(Ask::Join { invite, name: "Lia".into(), pin: String::new() });
+        let stream = Stream { size: (1280, 720), fps: 30, has_sound: false };
+        host.share(Feed::Screen, Some(stream), 2_000_000);
+        let shown =
+            until(&mut app, "a tela", |it| it.people.len() == 2 && it.people[1].screen.is_some());
+        let ana = shown.people[1].id;
+        app.answer(Ask::Watch { person: ana, on: true });
+        let plays = || host.snapshot().people[0].plays.clone();
+        assert_eq!(plays(), [Codec::H264, Codec::Av1]);
+        // Um quadro que depende de outro, que ninguém tem.
+        let media = host.media();
+        let part: Arc<[u8]> = [0x12, 0, 0x32, 4, 0x30, 9, 9, 9].into();
+        let start = Instant::now();
+        while plays() != [Codec::H264] {
+            assert!(start.elapsed() < Duration::from_secs(12), "não pediu");
+            app.answer(Ask::Look);
+            media.picture(Feed::Screen, nekoyobu_clock::now(), Codec::Av1, part.clone());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(start.elapsed() > Duration::from_secs(3), "cedo demais");
+        app.answer(Ask::Leave);
+    }
+
     /// A tela só conhece estes nomes: mudar um sem mudar o Kotlin a deixaria cega.
     #[test]
     fn the_screen_and_the_rest_agree_on_the_words() {

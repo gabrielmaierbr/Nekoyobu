@@ -1,7 +1,7 @@
 //! Transmissão de uma tela: captura, codifica e entrega cada quadro.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -13,9 +13,10 @@ use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 
 use crate::camera::{self, Camera, Tap};
 use crate::capture::{Capture, Request};
-use crate::encoder::{Encoder, Message, Picture, Settings, at};
+use crate::encoder::{Encoder, Message, Picture, REGULAR, Settings, at};
 use crate::gpu::{adapters, create_device, dedicated_beside_integrated};
 use crate::timer::PreciseTimer;
+use crate::whole::Heads;
 use crate::{
     Broadcast, Codec, Device, Encoded, Region, Result, Screen, Source, Stats, capture, decoder,
 };
@@ -92,6 +93,14 @@ const REPEATS: u32 = 3;
 /// transmissão, ou a deixaria pior até o programa fechar.
 const RETURNING: Duration = Duration::from_secs(5);
 const BREATH: Duration = Duration::from_millis(500);
+/// Uma placa que ignora o pedido de uma imagem completa por este tempo, e por tantos quadros, não vai fazê-la.
+/// Recomeçar a faz, e quem espera por ela vê algo.
+const IGNORED: Duration = Duration::from_millis(700);
+/// Quando ela já as faz sozinha, basta esperar a próxima.
+const REGULARLY: Duration = Duration::from_millis(1000 * REGULAR as u64 + 1000);
+/// A placa deste computador é assim. Uma RX 580 faz isso.
+static IGNORES: AtomicBool = AtomicBool::new(false);
+const IGNORED_FRAMES: u32 = 5;
 /// Quando o processador assume sem a pessoa ter pedido, sobra mais dele para o resto.
 const SPARING_FPS: u32 = 30;
 
@@ -101,6 +110,10 @@ struct Control {
     messages: Mutex<Sender<Message>>,
     bitrate: AtomicU32,
     stopping: AtomicBool,
+    /// Quando pediram uma imagem completa que ainda não saiu. Zero, ninguém.
+    asked: AtomicU64,
+    /// Parou só para recomeçar com uma.
+    is_renewing: AtomicBool,
 }
 
 impl Control {
@@ -173,6 +186,8 @@ impl Publisher {
             messages: Mutex::new(channel().0),
             bitrate: AtomicU32::new(format.bitrate),
             stopping: AtomicBool::new(false),
+            asked: AtomicU64::new(0),
+            is_renewing: AtomicBool::new(false),
         });
         let job = Job { format, origin, control: control.clone(), stats: Arc::clone(&stats) };
         let end = Arc::clone(&ended);
@@ -196,7 +211,19 @@ impl Publisher {
 
     /// Alguém precisa de uma imagem completa para começar.
     pub fn request_keyframe(&self) {
+        // O prazo conta do primeiro pedido.
+        let _ = self.control.asked.compare_exchange(
+            0,
+            clock::now(),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
         self.control.send(Message::Keyframe);
+    }
+
+    /// A placa ignora quem pede uma imagem completa, e foi preciso contornar.
+    pub fn is_stubborn(&self) -> bool {
+        IGNORES.load(Ordering::Relaxed)
     }
 
     /// `Some(None)` quando a fonte sumiu, `Some(Some(motivo))` quando falhou.
@@ -289,6 +316,9 @@ impl Job {
             if self.is_stopping() {
                 return Ok(());
             }
+            if self.control.is_renewing.swap(false, Ordering::Relaxed) {
+                continue;
+            }
             if started.elapsed() > HEALTHY && repeats < REPEATS {
                 repeats += 1;
                 fell = Some(Instant::now());
@@ -316,6 +346,8 @@ impl Job {
         }
         let output = self.format.output;
         let (intake, encoder, codec) = self.open(way, &messages)?;
+        let (mut heads, mut ignored) = (Heads::default(), 0);
+        let is_regular = IGNORES.load(Ordering::Relaxed);
         let (mut meter, mut newest) = ((Instant::now(), 0_u32, Duration::ZERO), 0);
         let result = encoder.run(&received, messages, intake.returns(), &mut |ready| {
             // Escolhido pela pessoa, o processador não diz nada sobre a placa.
@@ -335,7 +367,23 @@ impl Job {
             let age = clock::nanos(ready.arrived.elapsed());
             // Uma repetição leva a hora de agora, e a imagem que esperava a vez chegou antes.
             newest = newest.max(clock::now().saturating_sub(age));
-            on_frame(Encoded { codec, data: ready.data.into(), captured_at: newest });
+            let (data, is_whole) = heads.complete(codec, ready.data);
+            let asked = self.control.asked.load(Ordering::Relaxed);
+            if is_whole {
+                ignored = 0;
+                self.control.asked.store(0, Ordering::Relaxed);
+            } else if asked > 0 && heads.is_known() {
+                ignored += 1;
+                let waited = clock::now().saturating_sub(asked);
+                let patience = if is_regular { REGULARLY } else { IGNORED };
+                if ignored > IGNORED_FRAMES && waited > clock::nanos(patience) {
+                    IGNORES.store(true, Ordering::Relaxed);
+                    self.control.asked.store(0, Ordering::Relaxed);
+                    self.control.is_renewing.store(true, Ordering::Relaxed);
+                    return Err("a placa ignorou o pedido de uma imagem completa".into());
+                }
+            }
+            on_frame(Encoded { codec, data: data.into(), captured_at: newest });
             Ok(())
         });
         // O motivo da falha vale mais que o de não conseguir parar.
@@ -360,7 +408,8 @@ impl Job {
 
     fn settings(&self, codec: Codec, way: Way) -> Settings {
         let bitrate = self.control.bitrate.load(Ordering::Relaxed);
-        Settings { codec, size: self.format.output, fps: self.fps(way), bitrate }
+        let is_regular = IGNORES.load(Ordering::Relaxed);
+        Settings { codec, size: self.format.output, fps: self.fps(way), bitrate, is_regular }
     }
 
     fn fps(&self, way: Way) -> u32 {

@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use nekoyobu_video::{
-    Broadcast, Camera, CameraTrouble, Codec, Device, Packet, Publisher, Quality, Region, Screen,
-    Source, Viewer, cards, list, playable, preferred_adapter,
+    Broadcast, Camera, CameraTrouble, Codec, Device, Heads, Packet, Publisher, Quality, Region,
+    Screen, Source, Viewer, cards, list, playable, preferred_adapter,
 };
 
 /// Transmite por `seconds` e mostra. Devolve o tamanho visto e quantos quadros passaram.
@@ -74,6 +74,62 @@ fn screen_reaches_the_window_in_every_format() {
     let quality = Quality { height: Some(1080), fps: 60 };
     let (size, _) = watch(&source, Some(region), quality, Codec::H264, Device::Automatic);
     assert_eq!(size, quality.output((source.size.0 / 2, source.size.1 / 4)));
+}
+
+/// Um assiste desde o começo, e outro chega um segundo depois: os dois veem. Com `NEKO_FAULT=completa`, a placa
+/// ignora o pedido de uma imagem completa.
+#[test]
+#[ignore = "precisa de placa de vídeo e área de trabalho"]
+fn who_arrives_late_sees_too() {
+    Screen::set_window_adapter(preferred_adapter().unwrap());
+    let source = list().into_iter().find(|it| it.is_primary).unwrap();
+    for codec in playable() {
+        let screens = [(); 3].map(|()| Arc::new(Screen::default()));
+        let asked = Arc::new(AtomicBool::new(false));
+        let viewers = screens.each_ref().map(|screen| {
+            let ask = asked.clone();
+            Viewer::start(screen.clone(), move || ask.store(true, Ordering::Relaxed))
+        });
+        let inside = Arc::new(AtomicU64::new(1));
+        let (count, quality) = (inside.clone(), Quality { height: Some(720), fps: 30 });
+        let bitrate = quality.bitrate(source.size, codec);
+        let wanted = Broadcast {
+            source: source.clone(),
+            region: None,
+            quality,
+            codecs: vec![codec],
+            bitrate,
+            device: Device::Automatic,
+            mirror: None,
+        };
+        let mut heads = Heads::default();
+        let publisher = Publisher::start(wanted, move |encoded| {
+            // Como a rede o percebe em quem recebe.
+            let is_keyframe = heads.complete(encoded.codec, encoded.data.to_vec()).1;
+            let (codec, data, captured_at) = (encoded.codec, encoded.data, encoded.captured_at);
+            let packet = Packet { codec, data, is_keyframe, contiguous: true, captured_at };
+            for viewer in viewers.iter().take(count.load(Ordering::Relaxed) as usize) {
+                viewer.push(packet.clone());
+            }
+        });
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(screens[0].latest().is_some(), "{codec:?}: {:?}", screens[0].failure());
+        for late in [1, 2] {
+            inside.store(late as u64 + 1, Ordering::Relaxed);
+            // O que o programa faz sempre que alguém começa a assistir.
+            publisher.request_keyframe();
+            let start = std::time::Instant::now();
+            while screens[late].latest().is_none() {
+                assert!(start.elapsed() < Duration::from_secs(8), "{codec:?}: quem chegou não vê");
+                if asked.swap(false, Ordering::Relaxed) {
+                    publisher.request_keyframe();
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            println!("{codec:?}: quem chegou viu em {:?}", start.elapsed());
+        }
+        assert_eq!(publisher.ended(), None);
+    }
 }
 
 #[test]

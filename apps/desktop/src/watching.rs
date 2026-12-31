@@ -8,11 +8,15 @@ use std::time::{Duration, Instant};
 use moment::{Cut, Recent};
 use nekoyobu_audio::Volume;
 use nekoyobu_network::{Feed, MediaSender, PeerId, Picture};
-use nekoyobu_video::{Packet, Screen, Viewer};
+use nekoyobu_video::{Codec, Packet, Screen, Viewer};
 use tokio::sync::Notify;
 
 /// Sem a primeira imagem por este tempo, pede outra vez.
 const ASK_AGAIN: Duration = Duration::from_millis(1500);
+
+/// Com quadros chegando em AV1 e nada para mostrar por este tempo, pede em H.264. Quem transmite pode estar em uma
+/// versão que só explica o vídeo no começo dele.
+const BLIND: Duration = Duration::from_secs(4);
 
 /// Acorda a janela quando chega uma imagem. Várias juntas acordam uma vez só.
 static ARRIVED: Notify = Notify::const_new();
@@ -30,6 +34,8 @@ struct Watched {
     active: bool,
     /// Desde quando espera a primeira imagem, ou o último pedido dela.
     since: Option<Instant>,
+    /// Desde quando chega algo em AV1, sem nada aparecer.
+    blind: Option<Instant>,
     /// Algo chegou e não foi visto: a próxima imagem já não continua a última.
     skipped: bool,
     /// Os últimos segundos, como chegaram.
@@ -80,6 +86,7 @@ impl Screens {
             watched.viewer = None;
             watched.screen = Arc::default();
             watched.since = active.then(Instant::now);
+            watched.blind = None;
             watched.recent = Recent::default();
         }
     }
@@ -98,6 +105,11 @@ impl Screens {
             None
         });
         late.collect()
+    }
+
+    /// Chega vídeo que este computador não consegue abrir.
+    pub fn is_blind(&self) -> bool {
+        self.lock().values().any(|it| it.active && it.blind.is_some_and(|at| at.elapsed() > BLIND))
     }
 
     pub fn screen(&self, feed: Feed, person: PeerId) -> Option<Arc<Screen>> {
@@ -138,6 +150,12 @@ impl Screens {
         if self.away.load(Ordering::Relaxed) {
             watched.skipped = true;
             return;
+        }
+        let is_shown = watched.screen.latest().is_some();
+        if is_shown || picture.codec != Codec::Av1 {
+            watched.blind = None;
+        } else {
+            watched.blind.get_or_insert_with(Instant::now);
         }
         let has_all = !std::mem::take(&mut watched.skipped);
         let viewer = watched.viewer.get_or_insert_with(|| {

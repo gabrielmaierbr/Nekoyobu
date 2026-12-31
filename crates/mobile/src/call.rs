@@ -122,6 +122,8 @@ pub struct Call {
     /// A tela a que quero assistir: uma por vez. As câmeras aparecem sozinhas, menos estas.
     watching: Option<PeerId>,
     hidden: HashSet<PeerId>,
+    /// Já pedi a todos só H.264, até o fim da chamada.
+    is_plain: bool,
     lens: Lens,
 }
 
@@ -216,6 +218,7 @@ impl Call {
             seen: HashMap::new(),
             watching: None,
             hidden: HashSet::new(),
+            is_plain: false,
             lens: Lens::default(),
         })
     }
@@ -336,6 +339,10 @@ impl Call {
             if was.is_none() {
                 self.room.watch(id.0, id.1, true);
             }
+        }
+        if !self.is_plain && self.screens.is_blind() {
+            self.is_plain = true;
+            self.room.set_plays(vec![Codec::H264]);
         }
         for (feed, person) in self.screens.overdue() {
             self.room.watch_again(feed, person);

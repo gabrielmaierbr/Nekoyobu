@@ -4,6 +4,7 @@ mod codec;
 mod frame;
 mod games;
 mod playback;
+mod whole;
 
 #[cfg(windows)]
 mod arriving;
@@ -73,6 +74,7 @@ pub use codec::{
 pub use frame::{Frame, Screen, SharedTexture};
 pub use games::{Game, bring_back, game, is_open};
 pub use playback::{Film, Playback, Sound};
+pub use whole::Heads;
 
 /// Quem mostra a lista do que compartilhar é o sistema, e não o programa.
 pub const SYSTEM_PICKS: bool = cfg!(target_os = "linux");

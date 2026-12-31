@@ -232,6 +232,12 @@ impl Publisher {
         let _ = self.messages.send(Message::Keyframe);
     }
 
+    /// Só no Windows há placas assim.
+    #[allow(clippy::unused_self)]
+    pub const fn is_stubborn(&self) -> bool {
+        false
+    }
+
     /// `Some(None)` quando a fonte sumiu, `Some(Some(motivo))` quando falhou.
     #[allow(clippy::option_option)]
     pub fn ended(&self) -> Option<Option<String>> {
@@ -310,6 +316,7 @@ fn encode(
     let mut encoder = Encoder::new(format.output, format.fps, format.bitrate, &format.device)?;
     let (mut held, mut last, mut beat) = (None, None::<Planar>, Beat::default());
     let (mut meter, mut newest) = ((Instant::now(), 0_u32, Duration::ZERO), 0);
+    let mut heads = crate::whole::Heads::default();
     loop {
         let picture = match next(received, &mut held, returns, &mut beat) {
             None | Some(Message::End) => return Ok(()),
@@ -357,6 +364,7 @@ fn encode(
         let age = clock::nanos(picture.arrived.elapsed());
         // Uma repetição leva a hora de agora, e a imagem que esperava a vez chegou antes.
         newest = newest.max(clock::now().saturating_sub(age));
+        let (data, _) = heads.complete(Codec::H264, data);
         on_frame(Encoded { codec: Codec::H264, data: data.into(), captured_at: newest });
     }
 }

@@ -501,7 +501,13 @@ mod tests {
     }
 
     fn settings() -> Settings {
-        Settings { codec: Codec::H264, size: (1920, 1080), fps: 60, bitrate: 6_000_000 }
+        Settings {
+            codec: Codec::H264,
+            size: (1920, 1080),
+            fps: 60,
+            bitrate: 6_000_000,
+            is_regular: false,
+        }
     }
 
     fn calls() -> Vec<String> {

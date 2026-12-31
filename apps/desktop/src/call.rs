@@ -11,7 +11,7 @@ use nekoyobu_network::{
     About, Event, Feed, Invite, Key, Network, PeerId, Picture, Room, Sink, Sinks, Snapshot,
 };
 use nekoyobu_session::{Change, MuteState};
-use nekoyobu_video::{CameraTrouble, Device, Quality, Screen, playable};
+use nekoyobu_video::{CameraTrouble, Codec, Device, Quality, Screen, playable};
 
 use crate::camera::{MyCamera, budgets};
 use crate::sharing::{Choice, Sharing, Trouble};
@@ -65,6 +65,8 @@ pub struct Call {
     camera: Option<MyCamera>,
     /// Câmeras que a pessoa preferiu não ver.
     hidden: HashSet<PeerId>,
+    /// Já pedi a todos só H.264, até o fim da chamada.
+    is_plain: bool,
     pub snapshot: Snapshot,
     pub since: Instant,
 }
@@ -178,6 +180,7 @@ impl Call {
             sharing: None,
             camera: None,
             hidden: HashSet::new(),
+            is_plain: false,
             snapshot,
             since: Instant::now(),
         };
@@ -191,6 +194,11 @@ impl Call {
         self.engine.remember(self.screens.is_watching());
         for (feed, person) in self.screens.overdue() {
             self.room.watch_again(feed, person);
+        }
+        if !self.is_plain && self.screens.is_blind() {
+            self.is_plain = true;
+            nekoyobu_network::trace_line("imagem em AV1 que não abre: peço em H.264");
+            self.room.set_plays(vec![Codec::H264]);
         }
         let events: Vec<_> = std::iter::from_fn(|| self.room.poll()).collect();
         for event in &events {

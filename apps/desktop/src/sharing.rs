@@ -105,6 +105,8 @@ pub struct Sharing {
     /// O que está saindo, para a própria pessoa ver.
     pub mirror: Arc<Screen>,
     keyframes: Keyframes,
+    /// Já anotei que a placa ignora quem pede uma imagem completa.
+    has_noted: bool,
     /// Desde quando ninguém assiste.
     alone: Option<Instant>,
 }
@@ -150,6 +152,7 @@ impl Sharing {
             measured,
             mirror: Arc::default(),
             keyframes: Keyframes::default(),
+            has_noted: false,
             // Antes da primeira pessoa, não há o que manter.
             alone: Instant::now().checked_sub(LINGER),
         }
@@ -233,6 +236,10 @@ impl Sharing {
         }
         self.follow_size();
         self.send_keyframe();
+        let is_stubborn = self.publisher.as_ref().is_some_and(|(it, _)| it.is_stubborn());
+        if is_stubborn && !std::mem::replace(&mut self.has_noted, true) {
+            nekoyobu_network::trace_line("a placa ignora quem pede imagem completa: contornado");
+        }
         let codecs = common(self.choice.format, &watching);
         let on_air = self.stats().and_then(|stats| stats.codec);
         let used = on_air.unwrap_or(codecs[0]);
