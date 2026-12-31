@@ -198,7 +198,7 @@ alive "ao sair"
 [ "$(service)" = 0 ] || { echo "o serviço ficou depois de sair"; exit 1; }
 # A conta, com o código que um computador mostraria. Fechado e aberto, o celular continua com ela.
 "$adb" shell pm grant $id android.permission.CAMERA
-target/release/examples/casa 47811 420 > casa.txt 2>&1 &
+target/release/examples/casa 47811 900 > casa.txt 2>&1 &
 # O simulado alcança esta máquina por este endereço.
 target/release/examples/perfil mesa 10.0.2.2:47811 400 > perfil.txt 2>&1 &
 for _ in $(seq 40); do grep -q . perfil.txt && break; sleep 1; done

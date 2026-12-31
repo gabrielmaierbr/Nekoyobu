@@ -702,7 +702,9 @@ impl Circle {
         let text = clean_text(text);
         let Some(live) = self.open.and_then(|key| self.lives.get_mut(&key)) else { return Ok(()) };
         let peer = live.peer.filter(|_| live.link.is_some());
-        if !files.is_empty() && peer.is_none() {
+        // Quem acabou de cair ainda tem a ligação por um instante, e o arquivo iria para ninguém.
+        let is_here = peer.is_some() && live.snapshot.people.iter().any(|it| it.connected);
+        if !files.is_empty() && !is_here {
             return Err(Trouble::NotSent);
         }
         let mut group = 0;
