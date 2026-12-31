@@ -48,12 +48,12 @@ private val shape = RoundedCornerShape(14.dp)
 @Composable
 private fun standing(hub: Hub): Pair<String, Color> = when (hub.standing) {
     "open" -> stringResource(R.string.hub_online, hub.online) to Dark.success
-    "waiting" -> stringResource(R.string.hub_waiting) to Dark.secondary
-    "guarded" -> stringResource(R.string.hub_guarded) to Dark.secondary
-    "lost" -> stringResource(R.string.hub_lost) to Dark.muted
-    "absent" -> stringResource(R.string.hub_absent) to Dark.muted
-    "no_path" -> stringResource(R.string.hub_no_path) to Dark.danger
-    "offline" -> stringResource(R.string.offline) to Dark.danger
+    "waiting" -> stringResource(R.string.hub_waiting) to Dark.warning
+    "guarded" -> stringResource(R.string.hub_guarded) to Dark.warning
+    "lost" -> stringResource(R.string.hub_lost) to Dark.warning
+    "absent" -> stringResource(R.string.hub_absent) to Dark.warning
+    "no_path" -> stringResource(R.string.hub_no_path) to Dark.warning
+    "offline" -> stringResource(R.string.offline) to Dark.warning
     "refused" -> stringResource(R.string.hub_refused) to Dark.danger
     else -> stringResource(R.string.connecting) to Dark.muted
 }

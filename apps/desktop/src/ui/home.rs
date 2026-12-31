@@ -414,10 +414,7 @@ impl<'a> Home<'a> {
         let live = self.hubs.lives.get(index);
         let detail = match status(self.t, saved, live) {
             Some((words, color)) => caption(shorten(words, 26)).style(theme::tinted(color)),
-            None => {
-                let members = live.map_or(0, |live| live.state.online());
-                caption((self.t.hub.online)(&members.to_string()))
-            }
+            None => super::hubs::online(self.t, live.map_or(0, |live| live.state.online())),
         };
         let detail = detail.wrapping(text::Wrapping::None).into();
         let unread = widgets::count(self.unread(index, saved));

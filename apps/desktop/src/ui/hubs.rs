@@ -1,7 +1,7 @@
 //! Páginas dos servidores de grupo: criar, entrar, conversar e gerenciar.
 
 use iced::widget::image::Handle;
-use iced::widget::{column, container, mouse_area, row, space, text};
+use iced::widget::{Text, column, container, mouse_area, row, space, text};
 use iced::{Center, Element, Fill, Padding};
 pub use nekoyobu_hub::version;
 use nekoyobu_hub::{
@@ -307,6 +307,12 @@ pub fn tool<'a>(icon: Icon, kind: Kind) -> Button<'a, Message> {
         .height(theme::CONTROL_SMALL)
 }
 
+/// Quantas pessoas do servidor estão online, em verde se há alguma.
+pub fn online<'a>(t: &Texts, count: usize) -> Text<'a> {
+    let words = caption((t.hub.online)(&count.to_string()));
+    words.style(theme::tinted(if count > 0 { |c| c.success } else { |c| c.secondary }))
+}
+
 /// Como está a ligação. `None` quando está tudo bem.
 pub fn status<'a>(
     t: &'a Texts,
@@ -329,7 +335,7 @@ pub fn status<'a>(
             Way::Connecting | Way::Open => (t.connecting, |c| c.secondary),
             Way::Waiting => (t.waiting, |c| c.warning),
             Way::Refused => (t.refused, |c| c.danger),
-            Way::Absent => (t.absent, |c| c.secondary),
+            Way::Absent => (t.absent, |c| c.warning),
             Way::NoPath => (t.no_way, |c| c.warning),
             Way::Offline => (t.offline, |c| c.warning),
         });
@@ -805,11 +811,10 @@ impl<'a> HubView<'a> {
 
     /// De que servidor se trata, sempre com a mesma largura.
     fn who(self, index: usize, saved: &'a SavedServer, live: &'a HubLive) -> Element<'a, Message> {
-        let t = &self.t.hub;
         let members = live.state.online();
         let below = match status(self.t, saved, Some(live)) {
             Some((words, color)) => caption(words).style(theme::tinted(color)),
-            None => caption((t.online)(&members.to_string())),
+            None => online(self.t, members),
         };
         let name = text(shorten(&saved.name, 26)).size(14).font(fonts::BOLD);
         let name = name.wrapping(text::Wrapping::None);

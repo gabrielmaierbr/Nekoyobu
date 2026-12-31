@@ -68,6 +68,7 @@ object Dark {
     val mark = Color(0xFFFF9BD6)
     val success = Color(0xFF24C98D)
     val danger = Color(0xFFF0483E)
+    val warning = Color(0xFFF5A524)
     val hushed = Color(0xFFB49BFF)
     val avatars = listOf(
         Color(0xFF2E223A) to Color(0xFFE9B8FF),

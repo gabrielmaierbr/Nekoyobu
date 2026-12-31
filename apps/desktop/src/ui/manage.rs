@@ -525,7 +525,7 @@ impl<'a> HubView<'a> {
         let t = &self.t.hub;
         let photo = live.state.key.and_then(|key| self.portraits.of_member(key));
         let face = avatar(&saved.name, index + 1, 60.0, Voice::Quiet, photo);
-        let online = caption((t.online)(&live.state.online().to_string()));
+        let online = super::hubs::online(self.t, live.state.online());
         let name = text(shorten(&saved.name, 40)).size(16).font(fonts::BOLD);
         let who = row![face, column![name, online].spacing(3).width(Fill)];
         let who = who.spacing(14).align_y(Center);
