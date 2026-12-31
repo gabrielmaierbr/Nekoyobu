@@ -449,6 +449,8 @@ class MainActivity : ComponentActivity() {
         }
         BackHandler(page != Page.Start && me == null) { leave() }
         LaunchedEffect(me == null) { if (me != null) leave() }
+        // Um código toma a tela, e ao sair dele a aba é a mesma.
+        val inside = rememberSaveableStateHolder()
         val paper = shown.paper
         val wrong = shown.trouble?.takeIf { it in BRINGING || it in KEEPING }?.let(::trouble)?.let { stringResource(it) }
         when {
@@ -462,7 +464,7 @@ class MainActivity : ComponentActivity() {
                 },
                 onConfirm = { shown = Native.protect(it) },
             ) { shown = Native.fold() }
-            me != null -> Inside(me)
+            me != null -> inside.SaveableStateProvider(me.id) { Inside(me) }
             page == Page.Create -> Create(wrong, { shown = Native.create(it, Build.MODEL) }, leave)
             page == Page.Recover -> Recover(
                 shown.isBringing,
