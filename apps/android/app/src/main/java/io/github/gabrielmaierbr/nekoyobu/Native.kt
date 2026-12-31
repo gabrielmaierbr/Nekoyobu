@@ -38,10 +38,52 @@ object Native {
         val home = context.noBackupFilesDir
         // Onde o Rust põe a chave que tranca o resto.
         Os.setenv("HOME", home.path, true)
-        return ask("open") { put("folder", File(home, "Data").path).put("plays", JSONArray(plays())) }
+        val key = Safe.open(home)
+        isLost = key == null
+        // Sem a chave, uma conta nova ficaria por cima da que está aqui.
+        if (key == null) return Shown()
+        return ask("open") {
+            put("folder", File(home, "Data").path).put("plays", JSONArray(plays())).put("key", key)
+        }
     }
 
-    fun bring(code: String) = ask("bring") { put("code", code) }
+    /** A conta está aqui, e o cofre do Android não a abriu. */
+    @Volatile
+    var isLost = false
+        private set
+
+    /** Tira de vez a conta que não abre mais. */
+    fun wipe(context: Context): Shown {
+        val home = context.noBackupFilesDir
+        File(home, "Data").deleteRecursively()
+        Safe.forget(home)
+        return open(context)
+    }
+
+    /** `recovers`: aceita também o código de recuperação. */
+    fun bring(code: String, recovers: Boolean) = ask("bring") { put("code", code).put("recovers", recovers) }
+
+    fun create(name: String, device: String) = ask("create") { put("name", name).put("device", device) }
+
+    fun unpack(path: String, code: String) = ask("unpack") { put("path", path).put("code", code) }
+
+    fun export(path: String) = ask("export") { put("path", path) }
+
+    /** Um código de recuperação na tela, e a prova de que a pessoa o salvou. */
+    fun code() = ask("code")
+
+    fun protect(code: String) = ask("protect") { put("code", code) }
+
+    fun fold() = ask("fold")
+
+    fun lend(name: String, code: String) = ask("lend") { put("name", name).put("code", code) }
+
+    fun unlink(key: String, code: String) = ask("unlink") { put("key", key).put("code", code) }
+
+    fun unseal(pin: String) = ask("unseal") { put("pin", pin) }
+
+    /** Com `new` vazio, tira o PIN. */
+    fun pin(old: String, new: String) = ask("pin") { put("old", old).put("new", new) }
 
     fun forget() = ask("forget")
 
@@ -211,7 +253,10 @@ data class Feed(val width: Int, val height: Int)
 
 private fun JSONObject.feed(name: String) = optJSONArray(name)?.let { Feed(it.getInt(0), it.getInt(1)) }
 
-data class Device(val name: String, val isHere: Boolean)
+data class Device(val name: String, val isHere: Boolean, val key: String)
+
+/** Um código para salvar ou levar a outro dispositivo. `kind`: `recovery`, `file` ou `link`. */
+data class Paper(val kind: String, val code: String, val squares: String?)
 
 /** A minha conta neste celular. */
 data class Me(
@@ -220,6 +265,11 @@ data class Me(
     val face: String?,
     val motion: String?,
     val devices: List<Device>,
+    /** A conta começou neste celular: é por ele que se vinculam os outros. */
+    val isMain: Boolean,
+    /** Ainda sem o código de recuperação. */
+    val needsCode: Boolean,
+    val hasPin: Boolean,
 )
 
 /** Alguém em um canal de voz. `face` é o resumo da foto, como em todo lugar. */
@@ -667,6 +717,12 @@ data class Shown(
     val trouble: String? = null,
     val me: Me? = null,
     val isBringing: Boolean = false,
+    /** Falta o PIN da conta. */
+    val isLocked: Boolean = false,
+    /** Quantos segundos esperar para tentar o PIN de novo. */
+    val pinWait: Int? = null,
+    val paper: Paper? = null,
+    val isLending: Boolean = false,
     val hubs: List<Hub> = emptyList(),
     val talk: TextTalk? = null,
     /** A tela de Gerenciar, enquanto está aberta. */
@@ -734,11 +790,20 @@ data class Shown(
                         motion = me.word("motion"),
                         devices = List(devices.length()) { at ->
                             val one = devices.getJSONObject(at)
-                            Device(one.getString("name"), one.getBoolean("is_here"))
+                            Device(one.getString("name"), one.getBoolean("is_here"), one.getString("key"))
                         },
+                        isMain = me.getBoolean("is_main"),
+                        needsCode = me.getBoolean("needs_code"),
+                        hasPin = me.getBoolean("has_pin"),
                     )
                 },
                 isBringing = it.getBoolean("is_bringing"),
+                isLocked = it.getBoolean("is_locked"),
+                pinWait = it.number("pin_wait")?.toInt(),
+                paper = it.optJSONObject("paper")?.let { one ->
+                    Paper(one.getString("kind"), one.getString("code"), one.word("squares"))
+                },
+                isLending = it.getBoolean("is_lending"),
                 hubs = it.getJSONArray("hubs").each(::readHub),
                 talk = it.optJSONObject("talk")?.let(::readTalk),
                 desk = it.optJSONObject("desk")?.let(::readDesk),

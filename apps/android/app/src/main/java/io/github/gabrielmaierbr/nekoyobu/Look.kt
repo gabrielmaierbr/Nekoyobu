@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,7 +41,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -267,7 +271,7 @@ fun Avatar(name: String, index: Int, size: Dp) {
 fun Line() = Box(Modifier.fillMaxWidth().height(1.dp).background(Dark.edge))
 
 @Composable
-fun Field(label: String, value: String, focus: FocusRequester? = null, onChange: (String) -> Unit) {
+fun Field(label: String, value: String, focus: FocusRequester? = null, isSecret: Boolean = false, onChange: (String) -> Unit) {
     val shape = RoundedCornerShape(10.dp)
     // Trocado por fora, o texto novo se continua do fim.
     var typed by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
@@ -280,6 +284,8 @@ fun Field(label: String, value: String, focus: FocusRequester? = null, onChange:
         },
         Modifier.fillMaxWidth().then(if (focus == null) Modifier else Modifier.focusRequester(focus)),
         singleLine = true,
+        visualTransformation = if (isSecret) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = if (isSecret) KeyboardOptions(keyboardType = KeyboardType.Password) else KeyboardOptions.Default,
         textStyle = TextStyle(Dark.text, 16.sp, fontFamily = LocalFont.current),
         cursorBrush = SolidColor(Dark.accent),
         decorationBox = { inner ->

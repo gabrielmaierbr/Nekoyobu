@@ -3,14 +3,13 @@
 use std::sync::Arc;
 
 use iced::Task;
-use nekoyobu_core::devices::{hex, linked as read, pair};
+use nekoyobu_core::devices::{self, linked as read, unlock};
 use nekoyobu_core::same_list::{Account, News, SameList};
 use nekoyobu_core::same_servers;
 use nekoyobu_network::{Linked, Pair, PublicKey, Roster, Rosters, clean_name};
 use nekoyobu_storage::{Computer, KnownRoster, Links, SavedServer, Store};
 
 use super::alerts::Topic;
-use super::recovery::unlock;
 use super::{App, Message, Stage, now};
 
 /// Contas de que se guarda a lista. As mais antigas saem.
@@ -233,17 +232,7 @@ impl Computers {
 
     /// A primeira lista, só com este.
     pub fn first(&self, account: [u8; 32], here: &str) -> Option<Links> {
-        let keeper = hex(Pair::random()?.seed());
-        self.signed(self.only(here)?, &keeper, &Pair::from_seed(account)?)
-            .map(|links| Links { keeper: Some(keeper), ..links })
-    }
-
-    /// Este computador com uma chave nova, e mais ninguém. Falta a lista assinada.
-    fn only(&self, here: &str) -> Option<Links> {
-        let device = Pair::random()?;
-        let key = device.public().to_string();
-        let one = Computer { key, name: this_name(here), since: now() };
-        Some(Links { device: hex(device.seed()), computers: vec![one], ..Links::default() })
+        devices::first(account, &this_name(here))
     }
 
     /// A lista com mais um computador: a que fica aqui, e a que vai para ele.
@@ -253,49 +242,21 @@ impl Computers {
         (name, here): (&str, &str),
         code: &str,
     ) -> Option<(Links, Links)> {
-        let mut mine = match &self.links {
+        let mine = match &self.links {
             Some(links) => links.clone(),
             None => self.first(account, here)?,
         };
-        let keeper = unlock(&mine, code)?;
-        let device = Pair::random()?;
-        let key = device.public().to_string();
-        mine.computers.push(Computer { key, name: name.to_owned(), since: now() });
-        let mine = self.signed(mine, &keeper, &Pair::from_seed(account)?)?;
-        // Trancada, a chave vai junto: com o código, qualquer um deles tira os outros.
-        let theirs = Links { device: hex(device.seed()), keeper: None, ..mine.clone() };
-        Some((mine, theirs))
+        devices::with(&mine, account, name, code)
     }
 
     /// A lista sem este. O que a muda não sai dela.
     pub fn without(&self, account: [u8; 32], key: PublicKey, code: &str) -> Option<Links> {
-        let here = self.linked.as_ref()?.device.public();
-        let mut mine = self.links.clone().filter(|_| key != here)?;
-        let keeper = unlock(&mine, code)?;
-        let gone = key.to_string();
-        mine.computers.retain(|it| it.key != gone);
-        self.signed(mine, &keeper, &Pair::from_seed(account)?)
+        devices::without(self.links.as_ref()?, account, key, code)
     }
 
     /// Só este, e com uma chave nova: quem copiou a dele também fica de fora.
     pub fn alone(&self, account: [u8; 32], here: &str, code: &str) -> Option<Links> {
-        let old = self.links.as_ref()?;
-        let keeper = unlock(old, code)?;
-        let mine = self.only(here)?;
-        let (keeper_too, locked) = (old.keeper.clone(), old.locked.clone());
-        let mine = Links { keeper: keeper_too, locked, vault: old.vault.clone(), ..mine };
-        self.signed(mine, &keeper, &Pair::from_seed(account)?)
-    }
-
-    fn signed(&self, links: Links, keeper: &str, account: &Pair) -> Option<Links> {
-        let keeper = pair(keeper)?;
-        let version = self.linked.as_ref().map_or(1, |linked| linked.roster.version + 1);
-        let keys = links.computers.iter().filter_map(|it| it.key.parse().ok()).collect();
-        let roster = Roster::new(account, &keeper, version, keys);
-        let roster = roster.is_from(account.public()).then_some(roster)?;
-        // Quem a muda tem o código de sempre: não precisa mais de um novo.
-        let roster = serde_json::to_string(&roster).ok()?;
-        Some(Links { roster, change: None, change_seen: 0, change_ok: 0, next: None, ..links })
+        devices::alone(self.links.as_ref()?, account, &this_name(here), code)
     }
 }
 
@@ -502,7 +463,11 @@ mod tests {
         let tap = |tap: Tap| phone.borrow_mut().answer(tap);
         let sees = |done: &dyn Fn(&Shown) -> bool| done(&tap(Tap::Look));
         let open = || {
-            tap(Tap::Open { folder: folders[1].to_str().unwrap().to_owned(), plays: Vec::new() })
+            tap(Tap::Open {
+                folder: folders[1].to_str().unwrap().to_owned(),
+                plays: Vec::new(),
+                key: String::new(),
+            })
         };
         open();
         until([&mut ana, &mut leo], "Leo online no celular", |_, _| {
@@ -768,6 +733,7 @@ mod tests {
         phone.answer(Tap::Open {
             folder: folders[1].to_str().unwrap().to_owned(),
             plays: Vec::new(),
+            key: String::new(),
         });
         until([&mut ana, &mut leo], "o celular ver Leo", |_, _| {
             phone.answer(Tap::Look).friends.iter().any(|it| it.mood.is_some())
@@ -815,7 +781,11 @@ mod tests {
         let phone = std::cell::RefCell::new(Phone::at(ana.servers[0].clone()));
         let tap = |tap: Tap| phone.borrow_mut().answer(tap);
         let sees = |done: &dyn Fn(&Shown) -> bool| done(&tap(Tap::Look));
-        tap(Tap::Open { folder: folders[1].to_str().unwrap().to_owned(), plays: Vec::new() });
+        tap(Tap::Open {
+            folder: folders[1].to_str().unwrap().to_owned(),
+            plays: Vec::new(),
+            key: String::new(),
+        });
         let here = |it: &Shown| it.hubs.first().is_some_and(|it| it.standing == Standing::Open);
         until([&mut ana, &mut leo], "o celular entrar", |_, _| sees(&here));
         // O computador fecha e abre de novo, com o celular já lá.
@@ -895,7 +865,11 @@ mod tests {
         let tap = |tap: Tap| phone.borrow_mut().answer(tap);
         let on_phone =
             || -> Vec<String> { tap(Tap::Look).hubs.into_iter().map(|hub| hub.name).collect() };
-        tap(Tap::Open { folder: folders[2].to_str().unwrap().to_owned(), plays: Vec::new() });
+        tap(Tap::Open {
+            folder: folders[2].to_str().unwrap().to_owned(),
+            plays: Vec::new(),
+            key: String::new(),
+        });
         assert_eq!(on_phone(), ["127.0.0.1:11"], "veio com a conta");
 
         // Pelo computador: os outros dois ficam sabendo com tudo aberto.
@@ -935,7 +909,11 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
             let _ = (ana.update(Message::Tick), other.update(Message::Tick));
         }
-        tap(Tap::Open { folder: folders[2].to_str().unwrap().to_owned(), plays: Vec::new() });
+        tap(Tap::Open {
+            folder: folders[2].to_str().unwrap().to_owned(),
+            plays: Vec::new(),
+            key: String::new(),
+        });
         until([&mut ana, &mut leo], "ler ao abrir", |_, _| {
             on_phone() == ["127.0.0.1:12", "127.0.0.1:13"]
         });
@@ -971,7 +949,11 @@ mod tests {
         let phone = std::cell::RefCell::new(Phone::at(ana.servers[0].clone()));
         let tap = |tap: Tap| phone.borrow_mut().answer(tap);
         let on_phone = || -> Vec<Place> { tap(Tap::Look).rooms };
-        tap(Tap::Open { folder: folders[1].to_str().unwrap().to_owned(), plays: Vec::new() });
+        tap(Tap::Open {
+            folder: folders[1].to_str().unwrap().to_owned(),
+            plays: Vec::new(),
+            key: String::new(),
+        });
         assert!(on_phone().is_empty());
         let is_in = |it: &nekoyobu_mobile::Shown| it.stage == Step::InCall && it.people.len() == 2;
         tap(Tap::Join { invite: invite.clone(), name: String::new(), pin: String::new() });

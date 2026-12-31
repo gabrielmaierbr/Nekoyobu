@@ -9,6 +9,7 @@ mod record;
 mod secret;
 
 pub use record::Record;
+pub use secret::give_key;
 
 use std::collections::BTreeMap;
 use std::fs;

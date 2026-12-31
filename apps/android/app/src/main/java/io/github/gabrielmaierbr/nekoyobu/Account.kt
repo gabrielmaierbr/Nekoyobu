@@ -78,7 +78,7 @@ fun Top(
 
 /** A primeira vez. */
 @Composable
-fun Welcome(onBring: () -> Unit, onInvite: () -> Unit) = Column(
+fun Welcome(onBring: () -> Unit, onCreate: () -> Unit, onRecover: () -> Unit, onInvite: () -> Unit) = Column(
     Modifier.fillMaxSize().padding(20.dp),
     Arrangement.spacedBy(12.dp),
     Alignment.CenterHorizontally,
@@ -92,6 +92,8 @@ fun Welcome(onBring: () -> Unit, onInvite: () -> Unit) = Column(
         Words(stringResource(R.string.welcome), size = 23, weight = FontWeight.Bold)
     }
     Press(stringResource(R.string.has_computer), Modifier.fillMaxWidth(), Icons.download, Kind.Main, onPress = onBring)
+    Press(stringResource(R.string.create_account), Modifier.fillMaxWidth(), Icons.person, onPress = onCreate)
+    Press(stringResource(R.string.recover), Modifier.fillMaxWidth(), Icons.lock, onPress = onRecover)
     Press(stringResource(R.string.with_invite), Modifier.fillMaxWidth(), Icons.enter, onPress = onInvite)
 }
 
@@ -144,8 +146,9 @@ fun Bring(isBusy: Boolean, sees: Boolean, trouble: String?, onCode: (String) -> 
 class Watch(val isOn: Boolean, val lacks: Int?, val onTurn: (Boolean) -> Unit, val onAllow: () -> Unit)
 
 @Composable
-fun AccountPage(me: Me, watch: Watch, blocked: List<Blocked>, onUnblock: (Blocked) -> Unit, onForget: () -> Unit) {
+fun AccountPage(me: Me, care: Care, watch: Watch, blocked: List<Blocked>, onUnblock: (Blocked) -> Unit, onForget: () -> Unit) {
     var asks by remember { mutableStateOf(false) }
+    var unlinks by remember { mutableStateOf<Device?>(null) }
     Column(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
@@ -176,10 +179,15 @@ fun AccountPage(me: Me, watch: Watch, blocked: List<Blocked>, onUnblock: (Blocke
                         Words(device.name, Modifier.weight(1f), weight = FontWeight.SemiBold, lines = 1)
                         if (device.isHere) {
                             Words(stringResource(R.string.this_device), color = Dark.success, size = 13)
+                        } else if (me.isMain && care.canChange) {
+                            Press(stringResource(R.string.unlink)) { unlinks = device }
                         }
                     }
                 }
             }
+            Linking(me, care)
+            Spacer(Modifier.height(8.dp))
+            Protection(me, care)
             Spacer(Modifier.height(8.dp))
             Words(stringResource(R.string.alerts), color = Dark.muted, size = 13, weight = FontWeight.SemiBold)
             Press(
@@ -213,13 +221,18 @@ fun AccountPage(me: Me, watch: Watch, blocked: List<Blocked>, onUnblock: (Blocke
             Press(stringResource(R.string.forget), Modifier.fillMaxWidth(), Icons.exit, Kind.Danger) { asks = true }
         }
     }
+    unlinks?.let { Unlinking(it, me, care) { unlinks = null } }
     if (asks) {
         AlertDialog(
             onDismissRequest = { asks = false },
             containerColor = Dark.surface,
             shape = RoundedCornerShape(16.dp),
             title = { Words(stringResource(R.string.forget_title), size = 19, weight = FontWeight.Bold) },
-            text = { Words(stringResource(R.string.forget_text), color = Dark.secondary) },
+            text = {
+                // A última: só volta com o código de recuperação ou um arquivo.
+                val text = if (me.devices.size > 1) R.string.forget_text else R.string.forget_alone
+                Words(stringResource(text), color = Dark.secondary)
+            },
             dismissButton = { Press(stringResource(R.string.cancel)) { asks = false } },
             confirmButton = {
                 Press(stringResource(R.string.forget_go), kind = Kind.Danger) {

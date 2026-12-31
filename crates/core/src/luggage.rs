@@ -1,6 +1,7 @@
 //! O perfil que vai para outro dispositivo: ID, nome, foto, amigos, bloqueios e salas.
 
 use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -232,6 +233,13 @@ impl Luggage {
         });
         settings.servers.truncate(SavedServer::MOST);
     }
+}
+
+/// O resumo de um perfil, para saber se ele mudou desde a última cópia.
+pub fn mark(content: &[u8]) -> String {
+    let mut hasher = DefaultHasher::new();
+    content.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
 }
 
 /// Junta o que veio ao que já havia aqui. Repetido, vale o que veio.

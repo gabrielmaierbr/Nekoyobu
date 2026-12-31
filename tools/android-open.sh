@@ -504,9 +504,134 @@ alive "na sala, com a conta"
 tap "You"
 photo 10-conta
 tap "This device"
+# Até o fim da página.
+down() {
+    for _ in 1 2 3; do "$adb" shell input swipe 500 1400 500 500 250; done
+    sleep 1
+}
+down
+photo 10-conta-fim
 tap "Remove from this phone"
 tap "Remove"
 sleep 1
 photo 11-sem-conta
 tap "I use it on my computer"
+"$adb" shell input keyevent KEYCODE_BACK
+sleep 1
+# Uma conta que nasce aqui, com o código de recuperação.
+code_here() {
+    "$adb" shell uiautomator dump /sdcard/tela.xml > /dev/null
+    "$adb" shell cat /sdcard/tela.xml | grep -oE 'text="[0-9A-Z]{4}(-[0-9A-Z]{4}){3}"' | head -1 | sed -E 's/text="(.*)"/\1/'
+}
+tap "Create a profile"
+tap "Your name"
+"$adb" shell input text "Nina"
+fold
+photo 12-criar
+tap "Create"
+sleep 2
+photo 12b-codigo
+code=$(code_here)
+[ -n "$code" ] || { echo "sem o código de recuperação"; exit 1; }
+tap "Continue"
+tap "Recovery code"
+"$adb" shell input text "AAAA"
+fold
+tap "Protect account"
+seen "This is not the code" || { echo "um código errado serviu"; photo nao-achei; exit 1; }
+photo 12c-codigo-errado
+tap "AAAA"
+"$adb" shell input keyevent KEYCODE_MOVE_END
+for _ in 1 2 3 4; do "$adb" shell input keyevent KEYCODE_DEL; done
+"$adb" shell input text "$code"
+fold
+tap "Protect account"
+sleep 2
+alive "ao criar a conta"
+tap "You"
+seen 'text="Nina"' || { echo "a conta não nasceu"; photo nao-achei; exit 1; }
+photo 13-conta-nova
+# Vincular outro dispositivo.
+tap "Link a device"
+tap "Device name"
+"$adb" shell input text "Tablet"
+tap "Recovery code"
+"$adb" shell input text "$code"
+fold
+photo 13b-vincular
+tap "Continue"
+for _ in $(seq 10); do sleep 2; seen "Valid for 10 minutes" && break; done
+photo 13c-quadradinhos
+[ -n "$(code_here)" ] || { echo "sem o código para vincular"; exit 1; }
+down
+tap "Done"
+seen 'text="Tablet"' || { echo "o dispositivo não entrou na lista"; photo nao-achei; exit 1; }
+# O PIN, com o app fechado e aberto de novo.
+down
+photo 13d-protecao
+tap "Lock with a PIN"
+tap "New PIN"
+"$adb" shell input text "1234"
+tap "Repeat the new PIN"
+"$adb" shell input text "1234"
+fold
+photo 14-pin
+tap "Save"
+sleep 3
+seen 'text="Change PIN"' || { echo "o PIN não foi salvo"; photo nao-achei; exit 1; }
+"$adb" shell am force-stop $id
+"$adb" shell am start -W -n $id/.MainActivity
+sleep 4
+photo 14b-fechada
+tap "Type your PIN"
+"$adb" shell input text "9999"
+fold
+tap "Open"
+sleep 2
+photo 14c-pin-errado
+seen 'text="Friends"' && { echo "abriu com o PIN errado"; exit 1; }
+tap "Type your PIN"
+"$adb" shell input text "1234"
+fold
+tap "Open"
+sleep 3
+seen 'text="Friends"' || { echo "o PIN certo não abriu"; photo nao-achei; exit 1; }
+# Vai para um arquivo, e volta dele.
+tap "You"
+down
+tap "Export profile"
+sleep 4
+photo 15-salvar-arquivo
+tap "(SAVE|Save)"
+sleep 5
+photo 15b-codigo-do-arquivo
+code=$(code_here)
+[ -n "$code" ] || { echo "o arquivo não foi salvo"; exit 1; }
+tap "Done"
+down
+tap "Remove from this phone"
+photo 15c-tirar
+tap "Remove"
+sleep 1
+tap "Recover a profile"
+tap "Choose a file"
+sleep 4
+if ! seen 'text="perfil.nekoyobu"'; then
+    tap "Show roots"
+    tap "Downloads"
+    sleep 3
+fi
+tap "perfil.nekoyobu"
+sleep 3
+tap "File code"
+"$adb" shell input text "$code"
+fold
+photo 15d-recuperar
+tap "Recover"
+sleep 3
+tap "You"
+seen 'text="Nina"' || { echo "a conta não voltou do arquivo"; photo nao-achei; exit 1; }
+photo 16-de-volta
+alive "ao recuperar a conta"
+if "$adb" logcat -d | grep "o cofre do Android falhou"; then exit 1; fi
 "$adb" logcat -d | grep -iE "aaudio|nekoyobu" | grep -iE " [EWF] " | tail -30 || true

@@ -1,11 +1,12 @@
 //! A cópia do perfil que volta quando se perde o computador. Fica cifrada no ponto de encontro, e só o
 //! código de recuperação a encontra e a abre.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::{Duration, Instant};
 
 use iced::Task;
 use iced::widget::operation;
+use nekoyobu_core::devices;
+use nekoyobu_core::luggage::mark;
 use nekoyobu_network::{Found, Vault};
 use nekoyobu_storage::{Links, Store, pin, place, profiles};
 
@@ -78,12 +79,6 @@ impl Default for Keeping {
     }
 }
 
-fn mark(content: &[u8]) -> String {
-    let mut hasher = DefaultHasher::new();
-    content.hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
-}
-
 impl App {
     fn my_vault(&self) -> Option<Vault> {
         Vault::read(self.computers.links.as_ref()?.vault.as_ref()?)
@@ -95,11 +90,6 @@ impl App {
             (_, 0) => VaultState::Waiting,
             (_, at) => VaultState::Kept(at),
         }
-    }
-
-    /// Deste código em diante, a cópia é feita sozinha.
-    pub(super) fn vault_links(links: Links, code: &str) -> Links {
-        Links { vault: Vault::of(code).map(|it| it.saved()), ..links }
     }
 
     /// A cópia que vale agora é outra, ou nenhuma: recomeça.
@@ -211,7 +201,7 @@ impl App {
         let code = std::mem::take(&mut form.code);
         self.vault_form = None;
         if let Some(links) = self.computers.links.clone() {
-            self.set_links(Some(Self::vault_links(links, &code)));
+            self.set_links(Some(devices::vaulted(links, &code)));
             self.renew_vault();
         }
         Task::none()
@@ -356,6 +346,45 @@ mod tests {
         }
     }
 
+    /// A conta nasce no celular, e o código que ele mostra a traz para este computador, sem PIN nem arquivo.
+    #[test]
+    fn an_account_born_on_the_phone_comes_to_the_computer() {
+        use nekoyobu_mobile::{App as Phone, Ask};
+        let server = nekoyobu_meeting_point::Server::start();
+        let servers = [server.address.clone()];
+        let (mut desk, here) = someone("", "nasce-mesa", &servers);
+        desk.settings.interface.nickname.clear();
+        let there = here.with_extension("celular");
+        let _ = std::fs::remove_dir_all(&there);
+        let mut phone = Phone::at(server.address.clone());
+        let folder = there.to_str().unwrap().to_owned();
+        phone.answer(Ask::Open { folder, plays: Vec::new(), key: String::new() });
+        phone.answer(Ask::Create { name: "Ana".into(), device: "Moto".into() });
+        phone.answer(Ask::Fold);
+        phone.answer(Ask::Lend { name: "Mesa".into(), code: String::new() });
+        let start = Instant::now();
+        let shown = loop {
+            let shown = phone.answer(Ask::Look);
+            if shown.paper.is_some() {
+                break shown;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "{shown:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let _ = desk.update(Message::Vault(VaultMessage::Rescue));
+        say(&mut desk, VaultMessage::Code(shown.paper.unwrap().code));
+        run(&mut desk, |desk| desk.vault(VaultMessage::Enter));
+        assert_eq!(desk.code, Some(shown.me.unwrap().id));
+        assert_eq!(desk.settings.interface.nickname, "Ana");
+        let names: Vec<_> =
+            desk.computers.shown.all.iter().map(|(_, it, here)| (&*it.name, *here)).collect();
+        assert_eq!(names, [("Moto", false), ("Mesa", true)]);
+        drop((desk, phone));
+        for folder in [here, there] {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+
     /// O app do celular, de verdade, lê os quadradinhos: vira a mesma conta, e entra nas salas com ela.
     #[test]
     fn the_phone_app_reads_the_squares_and_is_the_same_person() {
@@ -401,10 +430,14 @@ mod tests {
 
         let new = old.with_extension("celular");
         let _ = std::fs::remove_dir_all(&new);
-        let folder = || Ask::Open { folder: new.to_str().unwrap().to_owned(), plays: Vec::new() };
+        let folder = || Ask::Open {
+            folder: new.to_str().unwrap().to_owned(),
+            plays: Vec::new(),
+            key: String::new(),
+        };
         let mut phone = Phone::at(server.address.clone());
         assert_eq!(phone.answer(folder()).me, None);
-        let bring = |code: &str| Ask::Bring { code: code.to_owned() };
+        let bring = |code: &str| Ask::Bring { code: code.to_owned(), recovers: false };
         assert_eq!(phone.answer(bring("qualquer coisa")).trouble, Some(Trouble::BadCode));
         assert!(phone.answer(bring("AAAA-BBBB-CCCC-DDDD")).is_bringing);
         until(&mut phone, "de ninguém", |it| it.trouble == Some(Trouble::BadCode));

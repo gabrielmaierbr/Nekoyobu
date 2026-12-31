@@ -2606,7 +2606,11 @@ mod tests {
         let phone = std::cell::RefCell::new(Phone::at(leo.servers[0].clone()));
         let tap = |tap: Tap| phone.borrow_mut().answer(tap);
         let sees = |done: &dyn Fn(&Shown) -> bool| done(&tap(Tap::Look));
-        tap(Tap::Open { folder: place.to_str().unwrap().to_owned(), plays: Vec::new() });
+        tap(Tap::Open {
+            folder: place.to_str().unwrap().to_owned(),
+            plays: Vec::new(),
+            key: String::new(),
+        });
         until([&mut ana, &mut leo], "bater", |ana, _| {
             sees(&|it| it.hubs[0].standing == Standing::Waiting)
                 && ana.hubs.lives[0].state.waiting.len() == 1
@@ -4952,7 +4956,11 @@ mod tests {
         store.save(&settings).unwrap();
         let phone = std::cell::RefCell::new(Phone::at(leo.servers[0].clone()));
         let tap = |tap: Tap| phone.borrow_mut().answer(tap);
-        tap(Tap::Open { folder: place.to_str().unwrap().to_owned(), plays: Vec::new() });
+        tap(Tap::Open {
+            folder: place.to_str().unwrap().to_owned(),
+            plays: Vec::new(),
+            key: String::new(),
+        });
         tap(Tap::Enter { place: address.clone() });
         until([&mut ana, &mut leo], "o celular entrar", |ana, _| {
             tap(Tap::Look).hubs[0].standing == Standing::Open
@@ -5100,7 +5108,11 @@ mod tests {
         let phone = std::cell::RefCell::new(Phone::at(leo.servers[0].clone()));
         let tap = |tap: Tap| phone.borrow_mut().answer(tap);
         let sees = |done: &dyn Fn(&Shown) -> bool| done(&tap(Tap::Look));
-        tap(Tap::Open { folder: place.to_str().unwrap().to_owned(), plays: Vec::new() });
+        tap(Tap::Open {
+            folder: place.to_str().unwrap().to_owned(),
+            plays: Vec::new(),
+            key: String::new(),
+        });
         let shown = tap(Tap::Enter { place: "o servidor da Ana".into() });
         assert!(shown.trouble == Some(Trouble::BadServer) && shown.hubs.is_empty());
         // Sem o convite, espera. Com ele, entra, sem repetir o servidor na lista.
@@ -5248,7 +5260,11 @@ mod tests {
         let phone = std::cell::RefCell::new(Phone::at(leo.servers[0].clone()));
         let tap = |tap: Tap| phone.borrow_mut().answer(tap);
         let sees = |done: &dyn Fn(&Shown) -> bool| done(&tap(Tap::Look));
-        tap(Tap::Open { folder: place.to_str().unwrap().to_owned(), plays: Vec::new() });
+        tap(Tap::Open {
+            folder: place.to_str().unwrap().to_owned(),
+            plays: Vec::new(),
+            key: String::new(),
+        });
         tap(Tap::Enter { place: address });
         let text = ana.hubs.lives[0].state.channels[0].id;
         let voice = ana.hubs.lives[0].state.voices[0].id;

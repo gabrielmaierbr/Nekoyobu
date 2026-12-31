@@ -10,6 +10,7 @@ mod chat;
 mod circle;
 mod files;
 mod hubs;
+mod keeping;
 mod paint;
 mod pictures;
 mod rooms;
@@ -42,6 +43,8 @@ pub use hubs::{
     Quote, Room, Shown as HubShown, Spot, Standing, Talk as HubTalk, Talker,
 };
 use hubs::{Change, Hubs};
+use keeping::Care;
+pub use keeping::{Paper, PaperKind};
 use nekoyobu_hub::Sign;
 pub use paint::Window;
 use pictures::Pictures;
@@ -62,6 +65,9 @@ pub enum Ask {
         /// Os formatos de vídeo que este celular abre bem, além do H.264.
         #[serde(default)]
         plays: Vec<String>,
+        /// A chave que tranca a conta, em hexadecimal, quando é o cofre do Android que a guarda.
+        #[serde(default)]
+        key: String,
     },
     /// O máximo que quero receber das telas. Quem guarda é o Android.
     Taste {
@@ -85,6 +91,54 @@ pub enum Ask {
     /// Traz a conta com o que o computador mostra.
     Bring {
         code: String,
+        /// Aceita também o código de recuperação: quem tinha a conta não a tem mais.
+        #[serde(default)]
+        recovers: bool,
+    },
+    /// Uma conta nova. `device` é o nome deste celular.
+    Create {
+        name: String,
+        #[serde(default)]
+        device: String,
+    },
+    /// Traz a conta de um arquivo salvo, com o código dele.
+    Unpack {
+        path: String,
+        code: String,
+    },
+    /// Salva a conta neste arquivo.
+    Export {
+        path: String,
+    },
+    /// Mostra um código de recuperação.
+    Code,
+    /// Já o salvei: é este.
+    Protect {
+        code: String,
+    },
+    /// Tira o código da tela.
+    Fold,
+    /// Vincula outro dispositivo. `code` é o de recuperação.
+    Lend {
+        name: String,
+        #[serde(default)]
+        code: String,
+    },
+    /// Tira um dispositivo da conta.
+    Unlink {
+        key: String,
+        #[serde(default)]
+        code: String,
+    },
+    /// O PIN que abre a conta neste celular.
+    Unseal {
+        pin: String,
+    },
+    /// Põe ou troca esse PIN. Com `new` vazio, tira.
+    Pin {
+        #[serde(default)]
+        old: String,
+        new: String,
     },
     /// Tira a conta daqui.
     Forget,
@@ -301,6 +355,14 @@ pub struct Shown {
     pub me: Option<Me>,
     /// A conta está vindo do computador.
     pub is_bringing: bool,
+    /// Falta o PIN da conta.
+    pub is_locked: bool,
+    /// Erros demais: quantos segundos esperar.
+    pub pin_wait: Option<u64>,
+    /// Um código para a pessoa salvar ou levar a outro dispositivo.
+    pub paper: Option<Paper>,
+    /// Preparando o que vincula outro dispositivo.
+    pub is_lending: bool,
     pub hubs: Vec<HubShown>,
     /// A tela de Gerenciar, enquanto está aberta e me cabe.
     pub desk: Option<Desk>,
@@ -369,6 +431,13 @@ pub enum Trouble {
     Offline,
     NotSaved,
     WrongPin,
+    PinWait,
+    PinSize,
+    /// O código de recuperação não é este.
+    WrongRecovery,
+    /// O arquivo não é de um perfil, ou o código dele é outro.
+    BadFile,
+    TooManyDevices,
     /// A sala tem PIN.
     RoomPin,
     WrongCode,
@@ -440,6 +509,9 @@ pub struct App {
     eyes: Eyes,
     taste: Taste,
     visit: rooms::Visit,
+    care: Care,
+    /// Nas provas: pede o PIN assim que se sai da tela.
+    pub is_hasty: bool,
     /// A chamada é só uma barra embaixo das outras telas.
     is_small: bool,
     /// Fora da tela.
@@ -492,7 +564,10 @@ impl App {
     pub fn answer(&mut self, ask: Ask) -> Shown {
         match ask {
             Ask::Look => {}
-            Ask::Open { folder, plays } => {
+            Ask::Open { folder, plays, key } => {
+                if let Ok(key) = key.parse::<PublicKey>() {
+                    nekoyobu_storage::give_key(key.0);
+                }
                 self.eyes.plays =
                     plays.iter().filter(|it| *it == "av1").map(|_| Codec::Av1).collect();
                 let folder = PathBuf::from(folder);
@@ -503,7 +578,17 @@ impl App {
                     self.folder = Some(folder);
                 }
             }
-            Ask::Bring { code } => self.bring(&code),
+            Ask::Bring { code, recovers } => self.bring(&code, recovers),
+            Ask::Create { name, device } => self.trouble = self.create(&name, &device).err(),
+            Ask::Unpack { path, code } => self.trouble = self.unpack(&path, &code).err(),
+            Ask::Export { path } => self.trouble = self.export(&path).err(),
+            Ask::Code => self.trouble = self.show_code().err(),
+            Ask::Protect { code } => self.trouble = self.protect(&code).err(),
+            Ask::Fold => self.fold(),
+            Ask::Lend { name, code } => self.trouble = self.lend(&name, &code).err(),
+            Ask::Unlink { key, code } => self.trouble = self.unlink(&key, &code).err(),
+            Ask::Unseal { pin } => self.trouble = self.unseal(&pin).err(),
+            Ask::Pin { old, new } => self.trouble = self.set_pin(&old, &new).err(),
             Ask::Forget => {
                 if self.call.is_none() {
                     self.forget();
@@ -512,6 +597,7 @@ impl App {
             Ask::Away { on, listens } => {
                 self.is_away = on;
                 self.is_deaf = on && !listens;
+                self.leave_screen(on);
                 self.hubs.set_away(on, self.is_deaf);
             }
             Ask::Talk { code } => {
@@ -806,12 +892,14 @@ impl App {
     }
 
     fn forget(&mut self) {
-        self.hubs = Hubs::default();
-        self.circle.close();
-        self.circle = Circle::default();
+        // Sem saber o PIN também se tira a conta daqui.
+        let is_here = self.account.is_some() || self.is_locked();
+        self.close_account();
+        self.care = Care::default();
+        nekoyobu_storage::pin::lock();
         let is_gone = || self.folder.as_deref().is_some_and(Account::forget);
-        if self.account.take().is_some() && !is_gone() {
-            self.trouble = Some(Trouble::NotSaved);
+        if is_here {
+            self.trouble = (!is_gone()).then_some(Trouble::NotSaved);
         }
     }
 
@@ -915,13 +1003,13 @@ impl App {
         }
     }
 
-    fn bring(&mut self, code: &str) {
+    fn bring(&mut self, code: &str, recovers: bool) {
         // Uma por vez, e nunca por cima de outra.
-        if self.bringing.is_some() || self.account.is_some() || self.folder.is_none() {
+        if self.empty().is_none() {
             return;
         }
         self.trouble = None;
-        match Bringing::start(code, self.network().meeting) {
+        match Bringing::start(code, recovers, self.network().meeting) {
             Ok(bringing) => self.bringing = Some(bringing),
             Err(trouble) => self.trouble = Some(trouble),
         }
@@ -969,6 +1057,7 @@ impl App {
 
     fn look(&mut self) -> Shown {
         self.follow_bringing();
+        self.follow_keeping();
         self.follow_hubs();
         self.remember_room(false);
         let shown = self.look_at_call();
@@ -989,6 +1078,10 @@ impl App {
         Shown {
             me,
             is_bringing: self.bringing.is_some(),
+            is_locked: self.is_locked(),
+            pin_wait: self.pin_wait(),
+            paper: self.care.paper(),
+            is_lending: self.care.is_lending(),
             hubs,
             alerts: account
                 .map(|it| {
@@ -1389,7 +1482,7 @@ mod tests {
         let shown = call(r#"{"do":"join","invite":"x","name":"Lia"}"#);
         assert_eq!(
             shown,
-            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"hubs":[],"desk":null,"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[],"elsewhere":null,"rooms":[],"entered":null,"here":null,"calling":null,"chat":null,"tune":null,"blocked":[],"camera":null}"#
+            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"is_locked":false,"pin_wait":null,"paper":null,"is_lending":false,"hubs":[],"desk":null,"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[],"elsewhere":null,"rooms":[],"entered":null,"here":null,"calling":null,"chat":null,"tune":null,"blocked":[],"camera":null}"#
         );
         assert_eq!(call(r#"{"do":"algo novo"}"#), shown);
     }

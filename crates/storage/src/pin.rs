@@ -141,6 +141,11 @@ pub fn is_set(data: &Path) -> bool {
     path(data).exists()
 }
 
+/// Pede um PIN, e ninguém o digitou ainda.
+pub fn is_shut(data: &Path) -> bool {
+    is_set(data) && secret::layer().is_none()
+}
+
 /// Quanto falta para poder tentar de novo.
 pub fn wait(data: &Path) -> Option<Duration> {
     let left = read(data)?.until.saturating_sub(now()).min(LONGEST_WAIT);

@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -78,19 +79,26 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import java.io.File
+import java.io.OutputStream
 import kotlin.concurrent.thread
 import kotlinx.coroutines.delay
 
-private enum class Page { Start, Bring, Invite }
+private enum class Page { Start, Bring, Invite, Create, Recover }
 
 private class Goal(val code: String = "", val hub: Int = -1, val text: Long = 0)
+
+/** Muito acima de qualquer perfil. */
+private const val MOST_PROFILE = 32L * 1024 * 1024
 
 /** Quanto alguém pode demorar escolhendo um arquivo, em milésimos. */
 private const val PICKING = 60_000L
 
 /** O que se mostra na conversa com um amigo, e em mais nenhum lugar. */
 private val TALKING = listOf("not_sent", "declined", "no_answer")
-private val ELSEWHERE = TALKING + "bad_server"
+/** O que se mostra na aba Você, ou fora da conta. */
+private val KEEPING = listOf("pin_wait", "pin_size", "wrong_recovery", "bad_file", "too_many_devices")
+private val ELSEWHERE = TALKING + KEEPING + "bad_server"
 private val ADDING = listOf("bad_id", "own_id", "already")
 private val BRINGING = listOf("bad_code", "not_for_linking", "offline", "not_saved")
 
@@ -124,6 +132,59 @@ class MainActivity : ComponentActivity() {
             lacks = lacking()
             askBattery()
         }
+
+    /** O arquivo de um perfil, à espera do código dele. */
+    private var packed by mutableStateOf<Picked?>(null)
+    private val pickProfile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@registerForActivityResult
+        thread {
+            val came = runCatching { Outbox.copy(applicationContext, uri, MOST_PROFILE) }.getOrNull()
+            runOnUiThread {
+                dropPacked()
+                packed = came
+                if (came == null) shown = shown.copy(trouble = "bad_file")
+            }
+        }
+    }
+
+    private fun dropPacked() {
+        packed?.let(Outbox::drop)
+        packed = null
+    }
+
+    private val saveProfile = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        uri ?: return@registerForActivityResult
+        thread {
+            val draft = File(noBackupFilesDir, "perfil")
+            val now = Native.export(draft.path)
+            val isSaved = now.paper != null && write(uri) { draft.inputStream().use { from -> from.copyTo(it) } }
+            draft.delete()
+            // Sem o arquivo, o código dele não serve para nada.
+            val then = if (isSaved) now else Native.fold()
+            runOnUiThread {
+                shown = then
+                if (!isSaved) Toast.makeText(this, R.string.not_saved, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** O código que vai para um arquivo de texto. */
+    private var writes = ""
+    private val saveCode = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        val code = writes
+        writes = ""
+        if (uri == null || code.isEmpty()) return@registerForActivityResult
+        val words = "Nekoyobu · ${getString(R.string.recovery_code)}: $code\r\n"
+        thread {
+            val isSaved = write(uri) { it.write(words.toByteArray()) }
+            val news = if (isSaved) R.string.code_saved else R.string.not_saved
+            runOnUiThread { Toast.makeText(this, news, Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    private fun write(uri: Uri, fill: (OutputStream) -> Unit) = runCatching {
+        checkNotNull(contentResolver.openOutputStream(uri, "wt")).use(fill)
+    }.isSuccess
 
     /** A chamada que espera a pessoa dizer que pode sair da outra. */
     private var switching by mutableStateOf<(() -> Shown)?>(null)
@@ -188,8 +249,32 @@ class MainActivity : ComponentActivity() {
                     // A chamada pode ficar só em uma barra, para se ver o resto.
                     val isSmall = !shown.isHome && !isLarge
                     LaunchedEffect(isSmall) { Native.small(isSmall) }
-                    if (shown.isHome || isSmall) places.SaveableStateProvider("fora") { Outside() } else InCall(shown)
-                    LaunchedEffect(shown.me?.id) { if (shown.me != null) watch() }
+                    val isOut = shown.isHome || isSmall
+                    if (Native.isLost) {
+                        Shut(null, false, {}, onAgain = { shown = Native.open(this@MainActivity) }) {
+                            shown = Native.wipe(this@MainActivity)
+                        }
+                        return@Box
+                    }
+                    if (isOut && shown.isLocked) {
+                        Column {
+                            Box(Modifier.weight(1f)) { Locked() }
+                            SmallCall()
+                        }
+                    } else if (isOut) {
+                        places.SaveableStateProvider("fora") { Outside() }
+                    } else {
+                        InCall(shown)
+                    }
+                    // O Android só pergunta dos avisos depois de o código de recuperação sair da tela.
+                    val isReady = shown.me != null && shown.paper == null
+                    LaunchedEffect(shown.me?.id, isReady) { if (isReady) watch() }
+                    LaunchedEffect(shown.me?.hasPin, shown.isLocked) {
+                        // Com PIN, a conversa não aparece entre os apps recentes.
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            setRecentsScreenshotEnabled(!shown.isLocked && shown.me?.hasPin != true)
+                        }
+                    }
                     shown.rings.firstOrNull()?.let { ring ->
                         Ringing(ring) { yes ->
                             if (yes) switchTo { Native.pickUp(ring.code, true) } else shown = Native.pickUp(ring.code, false)
@@ -225,6 +310,8 @@ class MainActivity : ComponentActivity() {
         Outbox.isPicking = false
         WatchService.isVisible = true
         lacks = lacking()
+        // Antes de a tela aparecer: o PIN pode ser pedido de novo.
+        shown = Native.look()
         thread { Native.away(false, false) }
     }
 
@@ -356,13 +443,43 @@ class MainActivity : ComponentActivity() {
     private fun Outside() {
         var page by rememberSaveable { mutableStateOf(Page.Start) }
         val me = shown.me
-        BackHandler(page != Page.Start && me == null) { page = Page.Start }
+        val leave = {
+            page = Page.Start
+            dropPacked()
+        }
+        BackHandler(page != Page.Start && me == null) { leave() }
+        LaunchedEffect(me == null) { if (me != null) leave() }
+        val paper = shown.paper
+        val wrong = shown.trouble?.takeIf { it in BRINGING || it in KEEPING }?.let(::trouble)?.let { stringResource(it) }
         when {
+            me != null && paper != null -> PaperPage(
+                paper,
+                wrong,
+                onSave = {
+                    writes = it
+                    Outbox.isPicking = true
+                    saveCode.launch(getString(R.string.code_file))
+                },
+                onConfirm = { shown = Native.protect(it) },
+            ) { shown = Native.fold() }
             me != null -> Inside(me)
+            page == Page.Create -> Create(wrong, { shown = Native.create(it, Build.MODEL) }, leave)
+            page == Page.Recover -> Recover(
+                shown.isBringing,
+                packed?.name,
+                wrong,
+                onPick = {
+                    Outbox.isPicking = true
+                    pickProfile.launch(arrayOf("*/*"))
+                },
+                onDrop = ::dropPacked,
+                onCode = { code -> shown = packed?.let { Native.unpack(it.path, code) } ?: Native.bring(code, true) },
+                onBack = leave,
+            )
             page == Page.Bring -> {
                 // O de uma chamada de antes não é daqui.
                 val words = shown.trouble?.takeIf { it in BRINGING }?.let(::trouble)?.let { stringResource(it) }
-                Bring(shown.isBringing, sees, words, { shown = Native.bring(it) }) { page = Page.Start }
+                Bring(shown.isBringing, sees, words, { shown = Native.bring(it, false) }) { page = Page.Start }
             }
             page == Page.Invite -> Column {
                 Box(Modifier.weight(1f)) { Invited() }
@@ -378,9 +495,33 @@ class MainActivity : ComponentActivity() {
                         camera.launch(Manifest.permission.CAMERA)
                         page = Page.Bring
                     },
+                    onCreate = { page = Page.Create },
+                    onRecover = { page = Page.Recover },
                 ) { page = Page.Invite }
             }
         }
+    }
+
+    /** A conta, fechada por um PIN. */
+    @Composable
+    private fun Locked() {
+        val wait = shown.pinWait
+        val words = when {
+            wait != null -> stringResource(R.string.pin_wait, wait)
+            shown.trouble == "wrong_pin" -> stringResource(R.string.wrong_pin)
+            else -> null
+        }
+        Shut(words, wait != null, onAgain = null, onPin = {
+            again = null
+            shown = Native.unseal(it)
+        }) { shown = Native.forget() }
+    }
+
+    /** O que deu errado no que acabei de pedir, para a pergunta que está aberta. */
+    private fun tried(now: Shown): String? {
+        shown = now
+        val wait = now.pinWait
+        return if (wait != null) getString(R.string.pin_wait, wait) else trouble(now.trouble)?.let(::getString)
     }
 
     /** Com uma conta: as três abas. */
@@ -503,7 +644,23 @@ class MainActivity : ComponentActivity() {
                             },
                             onAllow = ::allow,
                         )
-                        AccountPage(me, watch, shown.blocked, onUnblock = { shown = Native.block(it.key, it.name, false) }) {
+                        val care = Care(
+                            canChange = shown.isHome,
+                            isLending = shown.isLending,
+                            trouble = shown.trouble?.takeIf { it == "offline" || it == "not_saved" }?.let(::trouble)?.let { stringResource(it) },
+                            onLink = { name, code -> tried(Native.lend(name, code)) },
+                            onUnlink = { key, code -> tried(Native.unlink(key, code)) },
+                            onPin = { old, new ->
+                                again = null
+                                tried(Native.pin(old, new))
+                            },
+                            onCode = { shown = Native.code() },
+                            onExport = {
+                                Outbox.isPicking = true
+                                saveProfile.launch("perfil.nekoyobu")
+                            },
+                        )
+                        AccountPage(me, care, watch, shown.blocked, onUnblock = { shown = Native.block(it.key, it.name, false) }) {
                             shown = Native.forget()
                         }
                     }
@@ -1032,6 +1189,10 @@ class MainActivity : ComponentActivity() {
         "not_saved" -> R.string.not_saved
         "room_pin" -> R.string.room_pin
         "wrong_pin" -> R.string.wrong_pin
+        "pin_size" -> R.string.pin_size
+        "wrong_recovery" -> R.string.wrong_recovery
+        "bad_file" -> R.string.bad_file
+        "too_many_devices" -> R.string.too_many_devices
         "wrong_code" -> R.string.wrong_code
         "not_allowed" -> R.string.not_allowed
         "elsewhere" -> R.string.elsewhere

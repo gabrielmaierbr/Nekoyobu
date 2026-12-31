@@ -5,11 +5,10 @@
 
 use std::time::{Duration, Instant};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use iced::{Task, clipboard};
+use nekoyobu_core::devices::{self, lock, unlock};
 use nekoyobu_hub::Phase;
-use nekoyobu_network::{Pair, PublicKey, pack, unpack};
+use nekoyobu_network::{Pair, PublicKey};
 use nekoyobu_storage::Links;
 
 use super::alerts::Topic;
@@ -81,20 +80,6 @@ pub struct Asking {
     pub out: Out,
     pub typed: String,
     pub is_wrong: bool,
-}
-
-/// Fecha a chave com um código novo. A chave vai e volta em hexadecimal.
-fn lock(keeper: &str) -> Option<(String, String)> {
-    let (sealed, code) = pack(keeper.as_bytes()).ok()?;
-    Some((STANDARD.encode(sealed), code))
-}
-
-/// A chave, com o código certo. A que nunca foi trancada não precisa dele.
-pub fn unlock(links: &Links, code: &str) -> Option<String> {
-    links.keeper.clone().or_else(|| {
-        let sealed = STANDARD.decode(links.locked.as_ref()?).ok()?;
-        String::from_utf8(unpack(&sealed, code)?).ok()
-    })
 }
 
 impl App {
@@ -183,7 +168,7 @@ impl App {
                     let is_done = self.ask_keeper(&keeper, it.locked);
                     if is_done && let Some(links) = self.computers.links.clone() {
                         // A cópia do perfil já é feita com o novo: ele a abre desde agora.
-                        self.set_links(Some(Self::vault_links(links, &it.code)));
+                        self.set_links(Some(devices::vaulted(links, &it.code)));
                         self.renew_vault();
                     }
                     let t = self.t();
@@ -192,10 +177,7 @@ impl App {
                     return Task::none();
                 }
                 let links = self.computers.links.clone();
-                let links = links.map(|links| {
-                    let links = Links { keeper: None, locked: Some(it.locked), ..links };
-                    Self::vault_links(links, &it.code)
-                });
+                let links = links.map(|links| devices::protect(links, it.locked, &it.code));
                 let is_done = links.is_some() && self.set_links(links);
                 self.renew_vault();
                 let t = &self.t().settings;

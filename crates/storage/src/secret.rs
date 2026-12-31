@@ -63,10 +63,18 @@ mod system {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Mutex, PoisonError};
 
     use aws_lc_rs::aead::{AES_256_GCM, Aad, NONCE_LEN, Nonce, RandomizedNonceKey};
 
     const KEY: usize = 32;
+
+    /// A que veio de um cofre do sistema. Com ela, a do arquivo não vale.
+    static GIVEN: Mutex<Option<[u8; KEY]>> = Mutex::new(None);
+
+    pub fn give(key: [u8; KEY]) {
+        *GIVEN.lock().unwrap_or_else(PoisonError::into_inner) = Some(key);
+    }
 
     fn place() -> Option<PathBuf> {
         let variable = |name| std::env::var_os(name).filter(|value| !value.is_empty());
@@ -77,6 +85,10 @@ mod system {
 
     /// A chave deste usuário. `create` faz uma, se ainda não houver.
     fn key(create: bool) -> Option<RandomizedNonceKey> {
+        let given = *GIVEN.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(given) = given {
+            return RandomizedNonceKey::new(&AES_256_GCM, &given).ok();
+        }
         let place = place()?;
         let mut bytes = fs::read(&place).unwrap_or_default();
         if bytes.is_empty() && create {
@@ -120,6 +132,14 @@ mod system {
         open.truncate(len);
         Some(open)
     }
+}
+
+/// A chave que tranca tudo aqui, quando é o sistema que a guarda, como o cofre do Android. O Windows já faz isso
+/// sozinho.
+#[cfg_attr(windows, allow(unused_variables))]
+pub fn give_key(key: [u8; 32]) {
+    #[cfg(not(windows))]
+    system::give(key);
 }
 
 /// A chave da camada do PIN.

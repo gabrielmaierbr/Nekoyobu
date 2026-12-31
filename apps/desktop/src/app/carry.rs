@@ -37,8 +37,8 @@ pub enum CarryMessage {
     Show,
     /// O perfil está à espera do outro, com este código. `None` se não deu.
     Shown(Option<String>),
-    /// Ninguém mais vai lê-lo: apagado de lá, ou não deu.
-    Returned(bool),
+    /// Ninguém mais vai lê-lo: este foi apagado de lá, ou não deu.
+    Returned(Option<String>),
     /// Salvo, com o código que o abre. `None` se não deu.
     Saved(Option<String>),
     Copy,
@@ -196,9 +196,10 @@ impl App {
                 }
                 self.carrying = Carry::Showing { code, picture, since: Instant::now() };
             }
-            CarryMessage::Returned(done) => {
+            CarryMessage::Returned(gone) => {
                 self.lent_tried = Some(Instant::now());
-                if done {
+                // Outro pode ter ido para lá nesse meio-tempo.
+                if gone.is_some_and(|gone| gone == self.settings.interface.lent) {
                     self.settings.interface.lent.clear();
                     self.lent_tried = None;
                     self.persist();
@@ -292,8 +293,8 @@ impl App {
         let Some(vault) = Vault::read(&self.settings.interface.lent) else { return Task::none() };
         self.lent_tried = Some(Instant::now());
         let servers = self.servers.clone();
-        in_background(move || vault.forget(&servers))
-            .map(|done| Message::Carry(CarryMessage::Returned(done == Some(true))))
+        in_background(move || vault.forget(&servers).then(|| vault.saved()))
+            .map(|gone| Message::Carry(CarryMessage::Returned(gone.flatten())))
     }
 
     /// O arquivo e o código. `None` quando a identidade não está guardada.

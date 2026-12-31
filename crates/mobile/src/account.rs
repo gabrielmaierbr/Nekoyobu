@@ -14,7 +14,7 @@ use nekoyobu_hub::Key;
 use nekoyobu_network::{
     Found, Identity, Linked, Mood, Network, PublicKey, Roster, Standing, Vault, shown_id,
 };
-use nekoyobu_storage::{Bond, KnownRoster, Record, Settings, Store};
+use nekoyobu_storage::{Bond, KnownRoster, Links, Record, Settings, Store, pin};
 use serde::Serialize;
 
 use crate::Trouble;
@@ -28,6 +28,7 @@ const MOST_ROSTERS: usize = 300;
 pub struct Device {
     pub name: String,
     pub is_here: bool,
+    pub key: String,
 }
 
 /// Quem eu sou, para a tela.
@@ -39,6 +40,11 @@ pub struct Me {
     /// A animada, quando um servidor já a trouxe.
     pub motion: Option<String>,
     pub devices: Vec<Device>,
+    /// A conta começou neste: é por ele que se vinculam e se tiram os outros.
+    pub is_main: bool,
+    /// Ainda não tem o código de recuperação.
+    pub needs_code: bool,
+    pub has_pin: bool,
 }
 
 pub struct Account {
@@ -65,16 +71,21 @@ impl Account {
         let links = store.links();
         let linked = links.as_ref().and_then(|links| linked(links, identity.key()));
         let here = linked.as_ref().map(|it| it.device.public().to_string());
-        let devices = links
-            .iter()
-            .flat_map(|links| &links.computers)
-            .map(|it| Device { name: it.name.clone(), is_here: Some(&it.key) == here.as_ref() });
+        let devices = links.iter().flat_map(|links| &links.computers).map(|it| Device {
+            name: it.name.clone(),
+            is_here: Some(&it.key) == here.as_ref(),
+            key: it.key.clone(),
+        });
+        let devices: Vec<_> = devices.collect();
         let me = Me {
             name: settings.interface.nickname.trim().to_owned(),
             id: shown_id(identity.key()),
             face: None,
             motion: None,
-            devices: devices.collect(),
+            is_main: devices.first().is_some_and(|it| it.is_here),
+            needs_code: links.as_ref().is_some_and(|it| it.keeper.is_some()),
+            has_pin: pin::is_set(folder),
+            devices,
         };
         let device = store.device()?;
         let folder = folder.to_owned();
@@ -94,6 +105,22 @@ impl Account {
     /// Tira a conta deste celular. Na lista dela, ele continua até alguém o desvincular.
     pub fn forget(folder: &Path) -> bool {
         std::fs::remove_dir_all(folder).is_ok()
+    }
+
+    pub fn links(&self) -> Option<Links> {
+        self.store.links()
+    }
+
+    /// As ligações abertas ainda mostram a de antes: ver `App::renew`.
+    pub fn set_links(&mut self, links: &Links) -> Result<(), Trouble> {
+        self.store.save_links(Some(links)).map_err(|_| Trouble::NotSaved)?;
+        self.me.needs_code = links.keeper.is_some();
+        Ok(())
+    }
+
+    /// O que há nela, para levar a outro dispositivo.
+    pub fn luggage(&self, links: Option<Links>, is_copy: bool) -> Option<Luggage> {
+        Luggage::of(&self.store, &self.settings, links, is_copy, Vec::new())
     }
 
     /// A chave com que falo com os servidores.
@@ -227,10 +254,14 @@ fn code(words: &str) -> &str {
 }
 
 /// A conta a caminho.
-pub struct Bringing(Receiver<Result<Vec<u8>, Trouble>>, Vault);
+pub struct Bringing {
+    came: Receiver<Result<Vec<u8>, Trouble>>,
+    vault: Vault,
+    recovers: bool,
+}
 
 impl Bringing {
-    pub fn start(words: &str, servers: Vec<String>) -> Result<Self, Trouble> {
+    pub fn start(words: &str, recovers: bool, servers: Vec<String>) -> Result<Self, Trouble> {
         let vault = Vault::of(code(words)).ok_or(Trouble::BadCode)?;
         let (sender, receiver) = channel();
         let place = vault.clone();
@@ -241,12 +272,12 @@ impl Bringing {
                 Found::Unreachable => Err(Trouble::Offline),
             })
         });
-        Ok(Self(receiver, vault))
+        Ok(Self { came: receiver, vault, recovers })
     }
 
     /// `None` enquanto não chega.
     pub fn look(&self) -> Option<Result<Vec<u8>, Trouble>> {
-        match self.0.try_recv() {
+        match self.came.try_recv() {
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => Some(Err(Trouble::Offline)),
             Ok(result) => Some(result),
@@ -261,14 +292,23 @@ impl Bringing {
         servers: Vec<String>,
     ) -> Result<Account, Trouble> {
         let luggage: Luggage = serde_json::from_slice(content).map_err(|_| Trouble::BadCode)?;
-        // O código de recuperação acha a cópia da conta: ela não põe este celular na lista.
-        if !luggage.is_link() {
+        // O código de recuperação acha a cópia da conta: ela não põe este celular na lista, e toma o lugar do
+        // dispositivo de antes.
+        let is_link = luggage.is_link();
+        if !is_link && !self.recovers {
             return Err(Trouble::NotForLinking);
         }
-        let saved = luggage.settle(&Store::at(folder)).and_then(|_| Account::open(folder));
-        let account = saved.filter(|it| it.linked.is_some()).ok_or(Trouble::NotSaved)?;
-        std::thread::spawn(move || self.1.forget(&servers));
+        let account = Self::adopt(luggage, folder)?;
+        if is_link {
+            std::thread::spawn(move || self.vault.forget(&servers));
+        }
         Ok(account)
+    }
+
+    /// A conta passa a ser a deste celular.
+    pub fn adopt(luggage: Luggage, folder: &Path) -> Result<Account, Trouble> {
+        let saved = luggage.settle(&Store::at(folder)).and_then(|_| Account::open(folder));
+        saved.filter(|it| it.linked.is_some()).ok_or(Trouble::NotSaved)
     }
 }
 
@@ -280,6 +320,6 @@ mod tests {
     fn only_our_own_squares_are_read_as_a_code() {
         assert_eq!(code(" Nekoyobu:perfil:AAAA-BBBB "), "AAAA-BBBB");
         assert_eq!(code("AAAA BBBB"), "AAAA BBBB");
-        assert!(Bringing::start("https://exemplo.com", Vec::new()).is_err());
+        assert!(Bringing::start("https://exemplo.com", false, Vec::new()).is_err());
     }
 }
