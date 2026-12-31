@@ -1,6 +1,6 @@
 //! Criar uma sala, entrar em uma e conversar com ela a partir da tela.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -686,6 +686,7 @@ impl Visitor {
             muted: self.muted,
             unheard: HashSet::new(),
             attempts: 0,
+            ignored: HashMap::new(),
             entered: true,
             video: self.video,
             chat: Chat::default(),
@@ -801,6 +802,7 @@ impl Visitor {
             muted: self.muted,
             unheard: HashSet::new(),
             attempts: 0,
+            ignored: HashMap::new(),
             entered: false,
             video: self.video,
             chat: Chat::default(),

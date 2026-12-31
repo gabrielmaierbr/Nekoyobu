@@ -2,6 +2,7 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nekoyobu_clock as clock;
@@ -71,6 +72,16 @@ const RELAYED_VIDEO: u32 = 2_500_000;
 /// O mesmo quando é o único caminho. A central, nesse caso, corta acima de 30 Mb/s. Eram 24 na
 /// 0.16.1 e 16 antes dela, e ali a conexão cede sozinha.
 const AMPLE_VIDEO: u32 = 20_000_000;
+/// Antes de a conexão se formar, cada pacote vai de novo depois destas esperas. São poucos e pequenos, e um só
+/// perdido custava de um a vários segundos: a cifra espera cada vez mais para o mandar outra vez. Com muita gente
+/// na chamada, quase sempre faltava um.
+const TWICE: [Duration; 2] = [Duration::from_millis(50), Duration::from_millis(170)];
+/// O que pode esperar para ir de novo, de uma ligação.
+const MOST_TWICE: usize = 64;
+
+/// Um pacote que vai de novo: quando, de onde, para onde, e o quê.
+type Twice = (Instant, SocketAddr, SocketAddr, Arc<[u8]>);
+
 /// Uma proposta se perde quando a outra pessoa também está voltando.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 
@@ -218,6 +229,8 @@ pub struct Peer {
     rtc: Rtc,
     /// Só pelo repasse, sem contar endereços.
     is_hidden: bool,
+    /// O que vai de novo, enquanto ela não se forma.
+    twice: Vec<Twice>,
     /// Os dois se querem direto, e eu já contei por onde. Ver [`Peer::draw_near`].
     is_near: bool,
     /// Eu disse que por mim podia, e ela disse que por ela também.
@@ -344,6 +357,7 @@ impl Peer {
             ways: Default::default(),
             rtc,
             is_hidden: sockets.hidden,
+            twice: Vec::new(),
             is_near: false,
             told: None,
             since_near: now,
@@ -413,8 +427,11 @@ impl Peer {
     }
 
     /// Fiz uma proposta e ninguém respondeu a tempo.
-    pub fn is_ignored(&self, now: Instant) -> bool {
-        self.offer.is_some() && now.duration_since(self.created) > ANSWER_LIMIT
+    /// `tries`: as que já ficaram assim. Cada uma espera mais: a resposta passa pelo anfitrião, e se ela
+    /// demora mais que o prazo, propor de novo desfaz o que a outra pessoa já começou, sem nunca acabar.
+    pub fn is_ignored(&self, now: Instant, tries: u32) -> bool {
+        let limit = ANSWER_LIMIT * (1 << tries.min(2));
+        self.offer.is_some() && now.duration_since(self.created) > limit
     }
 
     /// `mine` é como me veem de fora.
@@ -440,6 +457,7 @@ impl Peer {
         notices: &mut Vec<Notice>,
     ) -> Instant {
         let search = self.search(sockets, now);
+        self.send_again(sockets, now);
         let result = self.advance(sockets, now, notices);
         if result.is_err() || self.is_silent(now) {
             let why =
@@ -457,7 +475,16 @@ impl Peer {
             // O eco acabou de entrar na fila: sai já na próxima volta.
             return now;
         }
-        [search, self.band.next_echo()].into_iter().flatten().fold(self.timeout, Instant::min)
+        [search, self.twice.iter().map(|it| it.0).min(), self.band.next_echo()]
+            .into_iter()
+            .flatten()
+            .fold(self.timeout, Instant::min)
+    }
+
+    fn send_again(&mut self, sockets: &Sockets, now: Instant) {
+        for (_, from, to, data) in self.twice.extract_if(.., |it| it.0 <= now) {
+            sockets.send(from, to, &data);
+        }
     }
 
     /// Enquanto a conexão não se forma, tenta por outras portas. Devolve quando voltar.
@@ -539,6 +566,14 @@ impl Peer {
                 }
                 Output::Transmit(packet) => {
                     sockets.send(packet.source, packet.destination, &packet.contents);
+                    // Os do caminho e os da cifra. Quem os recebe duas vezes ignora a segunda.
+                    let is_early = !self.connected && packet.contents.first() < Some(&64);
+                    if is_early && self.twice.len() < MOST_TWICE {
+                        let data = Arc::<[u8]>::from(&*packet.contents);
+                        let (from, to) = (packet.source, packet.destination);
+                        let again = TWICE.map(|wait| (now + wait, from, to, data.clone()));
+                        self.twice.extend(again);
+                    }
                 }
                 Output::Event(Event::Closed) => {
                     // A outra pessoa desligou de propósito, mesmo sem ter dado tchau.
@@ -822,13 +857,18 @@ impl Peer {
             note_once(key, format_args!("{}: chegou {kind} de {from} em {to}{age}", self.tag()));
         }
         self.last_heard = now;
-        if self.connected && self.path != Some(path) {
+        // As perguntas de caminho vão por todos, também pelo que está de reserva: o que vale é por onde vem a
+        // conversa. Contando com elas, uma ligação direta parecia passar pelo servidor várias vezes por minuto.
+        let is_question = matches!(data.first(), Some(0..=3));
+        let is_way = !self.connected || self.path.is_none() || !is_question;
+        if is_way && self.connected && self.path != Some(path) {
             let by = if path == Path::Relayed { "pelo servidor" } else { "direto" };
             let key = format!("{} {by} {}", self.tag(), self.heard_ways);
             note_once(key, format_args!("{}: agora {by}{}", self.tag(), self.age()));
         }
-        self.path = Some(path);
-        self.address = Some(from);
+        if is_way {
+            (self.path, self.address) = (Some(path), Some(from));
+        }
         // Um erro aqui aparece como conexão encerrada na próxima volta.
         let _ = self.rtc.handle_input(input);
         true

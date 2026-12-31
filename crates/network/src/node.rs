@@ -11,7 +11,7 @@ mod moving;
 mod together;
 mod video;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -207,6 +207,8 @@ pub struct Node {
     pub unheard: HashSet<PeerId>,
     /// Quantas conexões já propus.
     pub attempts: u32,
+    /// Quantas propostas seguidas a cada um ficaram sem resposta a tempo.
+    pub ignored: HashMap<PeerId, u32>,
     /// Já recebi a primeira lista de pessoas.
     pub entered: bool,
     pub video: MyVideo,
@@ -391,7 +393,16 @@ impl Node {
             return;
         }
         let (now, host) = (Instant::now(), self.host);
-        self.peers.retain(|peer| peer.member.id == host || !peer.is_ignored(now));
+        let ignored = &mut self.ignored;
+        self.peers.retain(|peer| {
+            let id = peer.member.id;
+            let tries = ignored.get(&id).copied().unwrap_or(0);
+            let is_over = id != host && peer.is_ignored(now, tries);
+            if is_over {
+                ignored.insert(id, tries + 1);
+            }
+            !is_over
+        });
         let missing: Vec<_> = self
             .members
             .iter()
@@ -477,6 +488,7 @@ impl Node {
     }
 
     fn connected(&mut self, id: PeerId) {
+        self.ignored.remove(&id);
         if self.is_unsure_of(id) {
             // Nem foto, nem nada além de quem sou, que já foi no pedido.
             return self.prove_myself(id);

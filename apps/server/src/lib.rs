@@ -149,6 +149,14 @@ fn relay(hub: &Arc<Hub>, places: &[IpAddr], port: u16) -> Vec<JoinHandle<()>> {
         let options = SockRef::from(&socket);
         let _ = options.set_recv_buffer_size(QUEUE);
         let _ = options.set_send_buffer_size(QUEUE);
+        let given = options.recv_buffer_size().unwrap_or(QUEUE);
+        if given < QUEUE {
+            eprintln!(
+                "o sistema só guarda {} KB de voz e telas à espera: com muita gente, algo se perde. \
+                 Para mudar: sudo sysctl -w net.core.rmem_max={QUEUE} net.core.wmem_max={QUEUE}",
+                given / 1024
+            );
+        }
         Some(socket)
     };
     let sockets: Arc<Vec<_>> = Arc::new(places.iter().filter_map(open).collect());
