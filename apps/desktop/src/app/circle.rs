@@ -314,6 +314,7 @@ impl App {
         if self.circle.desk.is_none() {
             // Outra mesa ainda não sabe de ninguém.
             self.reach = Default::default();
+            self.bridge = None;
             let presence = self.standing().clone();
             let network = Network { presence, ..self.network() };
             self.circle.desk = Friends::open(&name, network, Book::default());
@@ -334,7 +335,8 @@ impl App {
                 FriendEvent::Medals(news) => self.hear_news(news),
                 FriendEvent::Speaks(room) => self.heard_speaks(room),
                 // Só a um celular.
-                FriendEvent::Beside(_) => {}
+                FriendEvent::Beside(_) | FriendEvent::Moving => {}
+                FriendEvent::Bridge(lent) => self.cross(&lent),
                 FriendEvent::Note(page) => self.heard_note(page),
                 FriendEvent::Met => self.computers.list.meet(),
                 FriendEvent::Unlinked(roster) => self.heard_unlinked(&roster),

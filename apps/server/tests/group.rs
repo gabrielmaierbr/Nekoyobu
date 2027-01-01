@@ -1369,6 +1369,39 @@ fn someone_can_be_expelled_from_a_voice_channel() {
     }
 }
 
+/// Um membro comum pede um caminho entre os dispositivos dele, e o servidor o atende. De fora, não.
+#[test]
+fn a_member_gets_a_way_between_their_devices() {
+    let place = Place::new("caminho");
+    let setup =
+        Setup { owner: Some(key(1).public()), approval: true, home: Some(false), ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "entrar", |it| it.phase == Phase::Open && it.rules.is_some());
+    assert!(ana.with(|it| it.bridges()));
+    let bia = enter(&server, 2, "Bia", None);
+    until(&ana, "Bia esperar", |it| !it.waiting.is_empty());
+    let answers = |pass: [u8; 12]| {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+        let hello = Ticket::random().unwrap().visit(&pass);
+        (0..10).any(|_| {
+            socket.send_to(&hello, server.address).unwrap();
+            socket.recv_from(&mut [0; 64]).is_ok()
+        })
+    };
+    bia.ask(Ask::Bridge("0b".repeat(12)));
+    ana.ask(Ask::Admit { key: key(2).public(), yes: true });
+    until(&bia, "aceita", |it| it.phase == Phase::Open && it.rules.is_some());
+    assert!(!answers([0x0b; 12]), "atendeu quem ainda não era membro");
+    bia.ask(bia.with(|it| it.bridge(&[0x0c; 12])));
+    assert!(answers([0x0c; 12]));
+    // Bloqueada, o caminho dela acaba.
+    ana.ask(Ask::Ban { key: key(2).public(), on: true });
+    until(&ana, "bloquear", |it| !it.banned.is_empty());
+    assert!(!answers([0x0c; 12]), "o caminho continua de pé");
+}
+
 /// Quem cuida das pessoas leva alguém a outro canal de voz, e só a um que os dois veem.
 #[test]
 fn people_are_carried_between_voice_channels() {

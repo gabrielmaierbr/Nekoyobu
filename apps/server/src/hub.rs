@@ -58,6 +58,8 @@ const MOST_TRIES: u32 = 5;
 const PIN_ROUNDS: NonZeroU32 = NonZeroU32::new(200_000).unwrap();
 const LOCKED: Duration = Duration::from_secs(15 * 60);
 const SPARE: usize = 8;
+/// Os caminhos entre os dispositivos de cada membro contam daqui, longe das salas emprestadas.
+const BRIDGES: i64 = 1 << 40;
 
 /// Por canal.
 const MOST_PINS: usize = 50;
@@ -120,6 +122,8 @@ pub struct Hub {
     approval: bool,
     /// `None` quando quem hospeda não quer.
     pub switch: Option<Mutex<Switch<Origin>>>,
+    /// O caminho entre os dispositivos de cada membro, e o número dele.
+    bridges: Mutex<HashMap<PublicKey, (LentPass, i64)>>,
     /// Só atende neste computador, e as pessoas chegam por um túnel. Os programas até a 0.15.4 não
     /// sabem mandar a voz por ele.
     is_inside: bool,
@@ -230,6 +234,7 @@ impl Hub {
             hushes: AtomicU64::new(1),
             approval: setup.approval,
             switch: switch.map(Mutex::new),
+            bridges: Mutex::default(),
             is_inside,
             is_home: setup.home.unwrap_or(is_inside),
             spoke: Mutex::default(),
@@ -977,6 +982,7 @@ impl Hub {
                         most: is_owner.then(|| self.most_space(limits.used, free)),
                         free: free.filter(|_| is_owner),
                     }),
+                    bridges: relay && !self.is_home,
                     radio_rules: Some(radio_rules.clone()),
                     radio_bot,
                 };
@@ -1175,6 +1181,13 @@ impl Hub {
             )
     }
 
+    /// As salas emprestadas, e os caminhos entre dispositivos.
+    fn lend_all(&self, switch: &Mutex<Switch<Origin>>) {
+        let rooms = lent(&lock(&self.store));
+        let bridges: Vec<_> = lock(&self.bridges).values().copied().collect();
+        lock(switch).lend(rooms.into_iter().chain(bridges));
+    }
+
     /// Alguém deixou de ser membro: o que ele sabia dos canais de voz não serve mais.
     fn shut_out(&self, key: PublicKey) {
         // O que um bot tocava para com ele.
@@ -1183,6 +1196,10 @@ impl Hub {
         }
         if let Some(switch) = &self.switch {
             lock(switch).dismiss_all(key);
+            let bridge = lock(&self.bridges).remove(&key);
+            if bridge.is_some() {
+                self.lend_all(switch);
+            }
         }
         let store = lock(&self.store);
         let _ = store.set_face(key, None);
@@ -2435,9 +2452,21 @@ impl Hub {
                 read_pass(&pass).ok_or(Trouble::NotAllowed)?;
                 let store = lock(&self.store);
                 store.lend(&pass, now()).map_err(broken)?;
-                let rooms = lent(&store);
                 drop(store);
-                lock(switch).lend(rooms);
+                self.lend_all(switch);
+            }
+            Ask::Bridge(pass) => {
+                needs(Role::Member)?;
+                let switch = self.switch.as_ref().ok_or(Trouble::NotAllowed)?;
+                let pass = read_pass(&pass).ok_or(Trouble::NotAllowed)?;
+                let mut bridges = lock(&self.bridges);
+                if bridges.get(&key).is_some_and(|(known, _)| *known == pass) {
+                    return Ok(());
+                }
+                let next = bridges.values().map(|(_, id)| *id).max().unwrap_or(BRIDGES) + 1;
+                bridges.insert(key, (pass, next));
+                drop(bridges);
+                self.lend_all(switch);
             }
             Ask::Strict(on) => {
                 needs(Role::Owner)?;

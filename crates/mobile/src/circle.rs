@@ -31,6 +31,8 @@ const MOST_WANTS: usize = 50;
 pub const MINE: &str = "a:";
 /// Quanto se leva para achar de novo os amigos, ao acordar.
 const WAKES: Duration = Duration::from_secs(15);
+/// Quando quem atende muda sozinho, pode levar mais isto.
+const MOVES: Duration = Duration::from_secs(15);
 /// De quanto em quanto se insiste com quem cochila.
 const PRESSES: Duration = Duration::from_secs(15);
 /// Quanto tempo uma chamada toca.
@@ -396,6 +398,15 @@ impl Circle {
             FriendEvent::Beside(on) => {
                 self.is_beside = on;
                 self.tell_presence(account);
+            }
+            FriendEvent::Bridge(lent) => hubs.cross(&lent),
+            // As conversas se refazem por outro dispositivo: até lá, todos aparecem como estavam.
+            FriendEvent::Moving => {
+                self.woke = Some(Instant::now() + MOVES);
+                for live in self.lives.values_mut().filter(|live| live.link.is_some()) {
+                    let person = live.snapshot.people.iter().find(|it| it.connected);
+                    live.asleep = person.cloned().or(live.asleep.take());
+                }
             }
             FriendEvent::Medals(news) => {
                 if account.learn([news])

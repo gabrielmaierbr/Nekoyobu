@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use nekoyobu_hub::{Ask, Phase};
-use nekoyobu_network::{PublicKey, hex, unhex};
+use nekoyobu_network::{Lent, PublicKey, hex, unhex};
 
 use super::alerts::Topic;
 use super::hubs::Live as Hub;
@@ -33,6 +33,26 @@ impl App {
         if self.reach != reach {
             desk.set_reach(reach.0.clone(), expects);
             self.reach = reach;
+        }
+        let bridge = self.bridges().map(|(server, _)| server).min();
+        if self.bridge.as_ref() != Some(&bridge) {
+            if let Some(desk) = &self.circle.desk {
+                desk.set_bridge(bridge.clone());
+            }
+            self.bridge = Some(bridge);
+        }
+    }
+
+    /// Os servidores longe de casa que podem ligar os meus dispositivos entre si.
+    fn bridges(&self) -> impl Iterator<Item = (String, &Hub)> {
+        let open = self.hubs.lives.iter().enumerate().filter(|(_, hub)| hub.state.bridges());
+        open.filter_map(|(index, hub)| Some((self.far_place(index)?, hub)))
+    }
+
+    /// Este computador vai se ligar a outro dispositivo meu por este servidor, que precisa conhecer a senha.
+    pub(super) fn cross(&self, lent: &Lent) {
+        if let Some((_, hub)) = self.bridges().find(|(server, _)| *server == lent.server) {
+            hub.ask(hub.state.bridge(&lent.pass));
         }
     }
 

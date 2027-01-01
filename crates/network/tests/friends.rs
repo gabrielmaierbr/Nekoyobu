@@ -39,6 +39,9 @@ struct Friend {
     mail: Vec<(PublicKey, Vec<u8>)>,
     is_full: bool,
     nap: nekoyobu_network::Nap,
+    is_phone: bool,
+    /// O servidor de grupo por onde os meus dispositivos podem se ligar, e a senha que ele precisa conhecer.
+    bridge: Option<nekoyobu_network::Lent>,
     /// O amigo cochila, em um celular.
     asleep: bool,
     /// O amigo é um celular: sumir pode ser só dormir.
@@ -77,6 +80,8 @@ impl Friend {
             mail: Vec::new(),
             is_full: false,
             nap: nekoyobu_network::Nap::default(),
+            is_phone: false,
+            bridge: None,
             asleep: false,
             trusts: false,
         };
@@ -91,6 +96,8 @@ impl Friend {
             rosters: self.rosters.clone(),
             meeting: self.servers.clone(),
             nap: self.nap.clone(),
+            is_phone: self.is_phone,
+            presence: nekoyobu_network::Standing { on_phone: self.is_phone, ..Default::default() },
             ..Network::default()
         };
         self.desk = Friends::open(self.name, network, self.book.clone());
@@ -133,7 +140,9 @@ impl Friend {
                 | FriendEvent::Changing(_)
                 | FriendEvent::Note(_)
                 | FriendEvent::Met
+                | FriendEvent::Moving
                 | FriendEvent::Beside(_) => {}
+                FriendEvent::Bridge(lent) => self.bridge = Some(lent),
                 FriendEvent::Speaks(room) => self.speaks = room,
                 FriendEvent::Unlinked(roster) => self.unlinked = Some(*roster),
                 FriendEvent::Linked { key, link, room } => {
@@ -607,6 +616,56 @@ fn a_message_that_crosses_the_farewell_still_reaches_the_phone() {
         phone.wake();
         until(&mut [&mut phone, &mut leo, &mut desk], "no celular", |it| it[0].said == all);
     }
+}
+
+/// O celular atendia, e o computador abre: quem passa a atender é ele, e os amigos não dependem do celular.
+#[test]
+fn a_computer_takes_over_from_a_phone() {
+    let server = Server::start();
+    let (mut desk, mut phone, mut leo) = two_of_ana(&server);
+    desk.quit(false);
+    phone.quit(false);
+    phone.is_phone = true;
+    phone.open();
+    until(&mut [&mut phone, &mut leo], "só o celular", together);
+    let before = desk.links;
+    desk.open();
+    until(&mut [&mut phone, &mut leo, &mut desk], "os dois", |it| {
+        together(it) && it[2].sees(it[1])
+    });
+    thread::sleep(Duration::from_secs(2));
+    until(&mut [&mut phone, &mut leo, &mut desk], "assentar", |it| {
+        together(it) && it[2].sees(it[1])
+    });
+    assert_eq!(desk.links - before, 1, "a lista do computador piscou");
+    // O celular some de uma vez, sem se despedir: no computador, nada muda.
+    phone.desk.as_ref().unwrap().freeze();
+    leo.say("ainda aí?");
+    desk.say("sim");
+    until(&mut [&mut leo, &mut desk], "seguir sem ele", |it| {
+        it[0].said.last().is_some_and(|it| it == "sim")
+            && it[1].said.last().is_some_and(|it| it == "ainda aí?")
+    });
+    assert_eq!(desk.links - before, 1);
+}
+
+/// O computador é suspenso com a porta aberta. O celular não espera por ele, e os dois se acertam quando ele volta.
+#[test]
+fn a_suspended_computer_does_not_hold_the_friends() {
+    let server = Server::start();
+    let (desk, mut phone, mut leo) = two_of_ana(&server);
+    desk.desk.as_ref().unwrap().freeze();
+    desk.room.as_ref().unwrap().2.crash();
+    leo.room.as_ref().unwrap().2.crash();
+    let start = Instant::now();
+    let links = phone.links;
+    until(&mut [&mut phone, &mut leo], "assumir", |it| it[0].links > links && together(it));
+    println!("assumiu em {:?}", start.elapsed());
+    assert!(start.elapsed() < Duration::from_secs(45), "{:?}", start.elapsed());
+    phone.say("do celular");
+    until(&mut [&mut phone, &mut leo], "falar", |it| {
+        it[1].said.last().is_some_and(|it| it == "do celular")
+    });
 }
 
 /// Arquivos com um amigo, nos dois dispositivos: o que ele manda, o que mando de um e o que mando do outro.

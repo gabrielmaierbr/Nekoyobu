@@ -119,6 +119,11 @@ fn relayed_only(sdp: &str) -> String {
         .fold(String::with_capacity(sdp.len()), |all, line| all + line.trim_end() + "\r\n")
 }
 
+/// Se esta proposta tem algum caminho pelo repasse.
+pub fn is_relayed(sdp: &str) -> bool {
+    relayed_only(sdp).contains("a=candidate:")
+}
+
 /// A mesma proposta, sem dizer onde estou.
 pub fn without_ways(sdp: &str) -> String {
     let is_kept = |line: &&str| {

@@ -2,15 +2,16 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use nekoyobu_hub::Switch;
 use nekoyobu_meeting_point as meeting_point;
 use nekoyobu_network::{
-    End, Event, Identity, Lent, Network, Path, PublicKey, RelayPass, Room, Sink, Ticket, Why,
+    Book, End, Event, FriendEvent, Friends, Identity, Lent, Linked, Network, Pair, Path, PublicKey,
+    RelayPass, Room, Roster, Sink, Ticket, Why,
 };
 
 /// Nos Macs emprestados do GitHub, uma espera de 10 ms dura 35: o relógio do computador virtual é
@@ -130,6 +131,8 @@ struct World {
     /// Só os que foram de uma casa direto à outra.
     crossed: Arc<AtomicU32>,
     doors: [SocketAddr; 2],
+    /// A senha de um caminho que o servidor passa a conhecer.
+    lent: Arc<Mutex<Option<[u8; 12]>>>,
     running: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -150,10 +153,15 @@ impl World {
         let stray = strays.clone();
         let crossed = Arc::<AtomicU32>::default();
         let cross = crossed.clone();
+        let lent = Arc::<Mutex<Option<[u8; 12]>>>::default();
+        let new = lent.clone();
         let thread = thread::spawn(move || {
             let servers = OUTSIDE.map(|server| server.parse::<SocketAddr>().unwrap());
             let mut buffer = [0; 4096];
             while is_running.load(Ordering::Relaxed) {
+                if let Some(pass) = new.lock().unwrap().take() {
+                    switch.lend([(pass, 2)]);
+                }
                 let mut is_idle = true;
                 for at in 0..2 {
                     let Ok((len, inside)) = homes[at].door.recv_from(&mut buffer) else { continue };
@@ -187,7 +195,7 @@ impl World {
                 }
             }
         });
-        Self { strays, crossed, doors, running, thread: Some(thread) }
+        Self { strays, crossed, doors, lent, running, thread: Some(thread) }
     }
 }
 
@@ -319,6 +327,58 @@ fn two_shifty_routers_say_why() {
 fn the_group_server_joins_two_shifty_routers() {
     let (first, _) = talk_until([Kind::Shifty(60_000); 2], 19, Some(Path::Relayed)).unwrap();
     assert!(first < Duration::from_secs(4) * SLACK, "{first:?}");
+}
+
+/// Dois dispositivos da mesma conta em redes que nunca se ligam: o segundo pede o caminho ao servidor de grupo, e
+/// os dois passam a se ouvir por ele.
+#[test]
+fn two_devices_that_cannot_reach_each_other_use_the_group_server() {
+    let tickets = [Ticket::random().unwrap(), Ticket::random().unwrap()];
+    let world = World::start([Kind::Shifty(60_000); 2], 23, tickets);
+    let meeting = meeting_point::Server::start();
+    let seed = Identity::new_seed().unwrap();
+    let account = Pair::from_seed(seed).unwrap();
+    let [keeper, desk, phone] = [(); 3].map(|()| Pair::random().unwrap());
+    let roster = Roster::new(&account, &keeper, 1, vec![desk.public(), phone.public()]);
+    let open = |at: usize, device| {
+        let network = Network {
+            identity: Some(Arc::new(Identity::from_seed(&seed).unwrap())),
+            linked: Some(Arc::new(Linked { device, roster: roster.clone(), change: None })),
+            meeting: vec![meeting.address.clone()],
+            stun: OUTSIDE.map(str::to_owned).to_vec(),
+            gateway: Some(world.doors[at]),
+            is_phone: at == 1,
+            ..Network::default()
+        };
+        let friends = Friends::open("Ana", network, Book::default()).unwrap();
+        friends.set_bridge(Some(RELAY.into()));
+        friends
+    };
+    let desk = open(0, desk);
+    // A porta dele abre primeiro.
+    thread::sleep(Duration::from_secs(1));
+    let phone = open(1, phone);
+    desk.speak(Some("Jogo".into()));
+    let (start, mut asked, mut heard) = (Instant::now(), None, None);
+    while heard.is_none() {
+        assert!(start.elapsed() < Duration::from_secs(60) * SLACK, "não se ligaram: {asked:?}");
+        while let Some(event) = phone.poll() {
+            match event {
+                FriendEvent::Bridge(lent) => {
+                    assert_eq!(lent.server, RELAY);
+                    *world.lent.lock().unwrap() = Some(lent.pass);
+                    asked = Some(start.elapsed());
+                }
+                FriendEvent::Speaks(Some(room)) => heard = Some(room),
+                _ => {}
+            }
+        }
+        while desk.poll().is_some() {}
+        thread::sleep(Duration::from_millis(20));
+    }
+    println!("pediu em {asked:?}, ouviu em {:?}", start.elapsed());
+    assert_eq!(heard.as_deref(), Some("Jogo"));
+    assert!(asked.is_some(), "ligou-se direto, e não devia");
 }
 
 /// Escondidos, tudo passa pelo servidor, mesmo que desse para ir direto. Ninguém conta o próprio

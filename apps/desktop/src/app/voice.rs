@@ -294,11 +294,14 @@ impl App {
             let is_mine = state.role == Role::Owner && state.phase == Phase::Open;
             is_mine && state.rules.as_ref().is_some_and(|rules| rules.relay)
         });
-        mine.find_map(|(index, _)| {
-            let address = self.place_of(index)?;
-            let is_tunnel = address.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
-            (!is_tunnel).then(|| (index, relay_address(&address)))
-        })
+        mine.find_map(|(index, _)| Some((index, self.far_place(index)?)))
+    }
+
+    /// O endereço do repasse deste servidor, se ele não fica na casa de alguém.
+    pub(super) fn far_place(&self, index: usize) -> Option<String> {
+        let address = self.place_of(index)?;
+        let is_tunnel = address.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
+        (!is_tunnel).then(|| relay_address(&address))
     }
 
     /// Conta ao meu servidor que esta sala passa por ele.

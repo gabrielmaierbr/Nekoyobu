@@ -341,6 +341,26 @@ pub enum Event {
     Trouble(Trouble),
 }
 
+impl State {
+    /// Este servidor pode ligar entre si os meus dispositivos que não se alcançam.
+    pub fn bridges(&self) -> bool {
+        let has = |rules: &crate::Rules| {
+            rules.bridges || (rules.relay && self.role == crate::Role::Owner)
+        };
+        self.phase == Phase::Open && self.rules.as_ref().is_some_and(has)
+    }
+
+    /// O pedido que apresenta a ele a senha deste caminho. Um de antes da 0.36.4 só atende o dono.
+    pub fn bridge(&self, pass: &[u8; 12]) -> crate::Ask {
+        let pass = pass.iter().map(|byte| format!("{byte:02x}")).collect();
+        if self.rules.as_ref().is_some_and(|rules| rules.bridges) {
+            crate::Ask::Bridge(pass)
+        } else {
+            crate::Ask::Lend(pass)
+        }
+    }
+}
+
 /// A ligação com um servidor. Descartar a encerra.
 #[derive(Debug)]
 pub struct Client {

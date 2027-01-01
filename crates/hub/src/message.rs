@@ -718,6 +718,8 @@ pub struct Rules {
     pub radio_rules: Option<RadioRules>,
     /// O robô dela, depois da primeira vez.
     pub radio_bot: Option<PublicKey>,
+    /// Liga entre si os dispositivos de um membro que não se alcançam. Ver [`Ask::Bridge`].
+    pub bridges: bool,
 }
 
 /// O lugar dos arquivos.
@@ -1186,6 +1188,9 @@ pub enum Ask {
     /// Uma sala minha, fora do servidor, passa por ele: a senha dela, em hexadecimal. Só o dono pode.
     /// Desde a 0.16.0.
     Lend(String),
+    /// Dois dispositivos meus não se ligam direto: o que houver entre eles passa pelo servidor, com esta senha.
+    /// Um caminho por membro, esquecido quando o servidor fecha. Desde a 0.36.4.
+    Bridge(String),
     /// Desde a 0.16.0, como os de baixo. Exige a segunda verificação de quem tem algum poder.
     Strict(bool),
     /// Em que canal de texto a rádio atende. `None`: em qualquer um. Desde a 0.31.0.

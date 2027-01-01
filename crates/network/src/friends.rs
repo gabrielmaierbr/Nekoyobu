@@ -17,7 +17,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nekoyobu_protocol::{Approach, PublicKey, Refusal, Request, Response, Roster};
+use aws_lc_rs::digest::{SHA256, digest};
+use nekoyobu_protocol::{Approach, Lent, PublicKey, Refusal, Request, Response, Roster, Ticket};
 
 use nekoyobu_transfer::clean_file_name;
 
@@ -27,11 +28,12 @@ use crate::identity::{code, is_mailbox_of};
 use crate::meeting::{self, Line, Meeting, Status};
 use crate::mirror::{self, Act, Deed, Mirror, Own, Step, Tap, Told};
 use crate::node::{Command, Outgoing};
+use crate::peer::is_relayed;
 use crate::porter::{self, Porter, Taking, Upload, Want};
 use crate::room::newest_epoch;
 use crate::seal::Seal;
 use crate::snapshot::{End, Event, FileId, TransferState};
-use crate::{Content, Identity, Linked, Look, Network, Room, Rosters, Standing};
+use crate::{Content, Identity, Linked, Look, Network, RelayPass, Room, Rosters, Standing};
 
 /// Tempo entre as voltas, quando nada acontece.
 const TICK: Duration = Duration::from_millis(500);
@@ -71,6 +73,12 @@ const SETTLES: Duration = Duration::from_secs(30);
 /// A outra cópia deste programa, com a mesma chave, tem este tempo até a próxima tentativa.
 const REOPEN: Duration = Duration::from_secs(60);
 
+/// O dispositivo que atende sumiu por este tempo, e a internet daqui funciona: ele foi suspenso, ou trocou de
+/// rede. Não se espera mais por ele.
+const FRONT_QUIET: Duration = Duration::from_secs(10);
+/// Até o outro dispositivo abrir a porta, ou o servidor conhecer a senha do caminho.
+const SOON: Duration = Duration::from_millis(1500);
+
 /// Quem alguém é, e onde deixar o que só ele pode ler.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Contact {
@@ -104,6 +112,10 @@ pub enum FriendEvent {
     Note(Vec<u8>),
     /// A um celular: um computador da conta está aberto, ou não há mais nenhum.
     Beside(bool),
+    /// Este dispositivo não se liga direto ao que atende: o servidor de grupo precisa conhecer este caminho.
+    Bridge(Lent),
+    /// Quem atende os amigos está mudando. Por um instante as conversas se refazem, e ninguém saiu.
+    Moving,
     /// Uma insígnia que pedi, ou outra notícia delas.
     Medals(nekoyobu_protocol::Tidings),
     /// A cota do dia dos pontos de encontro acabou, ou voltou.
@@ -130,6 +142,14 @@ enum Ask {
     Link(Option<Arc<Linked>>, Rosters),
     /// Passo a atender aqui, no lugar do outro computador.
     Claim,
+    /// O servidor de grupo que pode ligar os meus dispositivos entre si, se eles não se alcançarem.
+    Bridge(Option<String>),
+    /// Quem atende tem a porta aberta, e não responde.
+    Deaf,
+    /// Se o ponto de encontro respondeu, com quem atende em silêncio.
+    Quiet(u64),
+    /// Para testes: o computador foi suspenso.
+    Freeze,
     /// Entrei em uma chamada, nesta sala, ou saí.
     Speak(Option<String>),
     /// Mudei a lista da conta.
@@ -375,6 +395,10 @@ impl Friends {
             last_kin: 0,
             misses: 0,
             found_empty: false,
+            bridge: None,
+            has_no_path: false,
+            is_bridged: false,
+            quiet: None,
             is_beside: false,
             speaker: None,
             porter: Porter::default(),
@@ -422,6 +446,18 @@ impl Friends {
     /// Outro computador atende pela minha conta. Passa a ser este.
     pub fn claim(&self) {
         let _ = self.asks.send(Ask::Claim);
+    }
+
+    /// O servidor de grupo, longe de casa, em que estou agora: por ele os meus dispositivos se ligam quando não se
+    /// alcançam. Ver [`FriendEvent::Bridge`].
+    pub fn set_bridge(&self, server: Option<String>) {
+        let _ = self.asks.send(Ask::Bridge(server));
+    }
+
+    /// Para testes: o computador foi suspenso. As portas continuam abertas, e ninguém atende.
+    #[doc(hidden)]
+    pub fn freeze(&self) {
+        let _ = self.asks.send(Ask::Freeze);
     }
 
     /// Entrei em uma chamada, nesta sala, ou saí: a voz é de um dispositivo por vez.
@@ -630,6 +666,14 @@ struct Desk {
     last_kin: u64,
     /// Quantas vezes procurei em vão quem atende.
     misses: usize,
+    /// Por onde os meus dispositivos podem se ligar, se não for direto.
+    bridge: Option<String>,
+    /// Direto não deu, desta vez.
+    has_no_path: bool,
+    /// Vou pelo servidor.
+    is_bridged: bool,
+    /// Desde quando quem atende não responde, e se já fui conferir.
+    quiet: Option<(Instant, bool)>,
     /// Já procurei quem atende e não havia ninguém, desde a última vez que me liguei a um.
     found_empty: bool,
     /// Um computador da conta está aberto, ligado a este dispositivo.
@@ -645,6 +689,13 @@ impl Desk {
         self.attend();
         while !closed.load(Ordering::Relaxed) {
             match received.recv_timeout(if self.network.nap.is_on() { NAP_TICK } else { TICK }) {
+                Ok(Ask::Freeze) => {
+                    self.kin.iter().chain(&self.front).for_each(|kin| kin.room.crash());
+                    while !closed.load(Ordering::Relaxed) {
+                        thread::sleep(TICK);
+                    }
+                    return;
+                }
                 Ok(ask) => self.handle(ask),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -753,6 +804,32 @@ impl Desk {
                 }
             }
             Ask::Claim => self.take_over(),
+            Ask::Bridge(server) => {
+                if self.bridge != server {
+                    self.bridge = server;
+                    self.is_bridged = false;
+                    self.cross_bridge(now);
+                }
+            }
+            Ask::Deaf => {
+                let is_open = self.status.contains(&Status::Online);
+                if self.front.is_none() && !self.naps && !is_open {
+                    self.take_over();
+                }
+            }
+            Ask::Quiet(number) => {
+                // Ele pode ter voltado enquanto eu conferia.
+                let is_it = self.front.as_ref().is_some_and(|kin| kin.number == number);
+                if is_it && self.quiet.is_some() {
+                    let _ = self.events.send(FriendEvent::Moving);
+                    self.quiet = None;
+                    let front = self.front.take();
+                    self.leave_front(End::Lost);
+                    front.into_iter().for_each(|kin| drop(thread::spawn(move || kin.room.leave())));
+                    self.attend();
+                }
+            }
+            Ask::Freeze => {}
             Ask::Speak(room) => {
                 let Some(me) = self.my_device() else { return };
                 let mine = room.map(|room| (me, room));
@@ -839,6 +916,9 @@ impl Desk {
                         });
                     }
                     Status::Taken => {
+                        if is_kin && self.links.values().any(|link| link.mirror.is_none()) {
+                            let _ = self.events.send(FriendEvent::Moving);
+                        }
                         let wait = if is_kin { Duration::ZERO } else { self.patience() };
                         self.reopen.get_or_insert(now + wait);
                     }
@@ -958,7 +1038,9 @@ impl Desk {
             self.attend();
         }
         self.look_beside();
+        self.relieve();
         self.look_at_front(now);
+        self.look_at_quiet(now);
         self.show_friends();
         self.wake_beds(now);
         self.hand_over();
@@ -1148,6 +1230,7 @@ impl Desk {
             linked: self.network.linked.clone(),
             meeting: self.network.meeting.clone(),
             stun: self.network.stun.clone(),
+            gateway: self.network.gateway,
             pair: true,
             // Entre os meus, cada um diz o que é.
             presence: Standing { on_phone: self.network.is_phone, ..Standing::default() },
@@ -1157,6 +1240,76 @@ impl Desk {
             network.rosters.insert(self.me.key(), linked.roster.clone());
         }
         network
+    }
+
+    /// O caminho entre os meus dispositivos pelo servidor de grupo. Todos calculam a mesma senha, e ninguém mais.
+    fn lent(&self) -> Option<Lent> {
+        let server = self.bridge.clone()?;
+        let whole = digest(&SHA256, format!("{}ponte{server}", self.me.own_secret()?).as_bytes());
+        Some(Lent { server, pass: whole.as_ref().first_chunk().copied()? })
+    }
+
+    fn bridged(&self, network: Network) -> Network {
+        let relay =
+            self.lent().zip(Ticket::random().ok()).map(|(Lent { server, pass }, ticket)| {
+                RelayPass { server, ticket, lent: Some(pass), is_ample: false }
+            });
+        Network { relay, ..network }
+    }
+
+    /// Direto não deu, e há um servidor de grupo: o próximo pedido vai por ele. Falso se não há o que tentar.
+    fn cross_bridge(&mut self, now: Instant) -> bool {
+        if !self.has_no_path || self.is_bridged || self.front.is_some() || self.naps {
+            return false;
+        }
+        let Some(lent) = self.lent() else { return false };
+        let _ = self.events.send(FriendEvent::Bridge(lent));
+        (self.is_bridged, self.misses) = (true, 0);
+        self.reopen = Some(now + SOON);
+        true
+    }
+
+    /// Sou um computador, e quem atende é um celular: atendo eu. A lista daqui não pode depender da bateria nem da
+    /// internet dele, que se liga a mim em seguida.
+    fn relieve(&mut self) {
+        if self.network.is_phone || self.naps {
+            return;
+        }
+        let is_phone = |kin: &&Kin| {
+            kin.is_ready()
+                && kin.room.snapshot().people.iter().any(|it| it.connected && it.on_phone)
+        };
+        let Some(front) = self.front.as_ref().filter(is_phone) else { return };
+        // O que houver até ele voltar fica guardado.
+        if let Some(device) = front.device {
+            self.beds.insert(device, Bed::default());
+        }
+        let speaker = self.speaker.clone();
+        self.take_over();
+        // Ele continua na chamada em que estava.
+        self.set_speaker(speaker);
+    }
+
+    /// Quem atende parou de responder. Se a internet daqui funciona, não espero: outro atende.
+    fn look_at_quiet(&mut self, now: Instant) {
+        let front = self.front.as_ref().filter(|kin| kin.is_ready() && !self.naps);
+        let is_here = |kin: &Kin| kin.room.snapshot().people.iter().any(|it| it.connected);
+        let Some(front) = front.filter(|kin| !is_here(kin)) else {
+            self.quiet = None;
+            return;
+        };
+        let (since, is_asked) = self.quiet.get_or_insert((now, false));
+        if *is_asked || now.duration_since(*since) < FRONT_QUIET {
+            return;
+        }
+        *is_asked = true;
+        let (servers, code, asks, number) =
+            (self.network.meeting.clone(), self.code.clone(), self.asks.clone(), front.number);
+        thread::spawn(move || {
+            if meeting::is_open(&servers, &code).is_some() {
+                let _ = asks.send(Ask::Quiet(number));
+            }
+        });
     }
 
     fn new_kin(&mut self, room: Room) -> Kin {
@@ -1197,6 +1350,7 @@ impl Desk {
         self.meetings.clear();
         self.status.fill(Status::Connecting);
         let network = Network { door: Some(Arc::new(door)), ..self.kin_network() };
+        let network = if self.is_bridged { self.bridged(network) } else { network };
         let room = Room::call_friend(self.code.clone(), &self.name, network);
         self.front = Some(self.new_kin(room));
         true
@@ -1360,6 +1514,18 @@ impl Desk {
         });
     }
 
+    /// Quem atende não me respondeu. Se a porta dele continua aberta, é de um computador suspenso, que não vai
+    /// fechá-la tão cedo.
+    fn check_deaf(&self) {
+        let (servers, code, asks) =
+            (self.network.meeting.clone(), self.code.clone(), self.asks.clone());
+        thread::spawn(move || {
+            if meeting::is_open(&servers, &code) == Some(true) {
+                let _ = asks.send(Ask::Deaf);
+            }
+        });
+    }
+
     fn heard_kin(&mut self, number: u64, event: Event) {
         let is_front = self.front.as_ref().is_some_and(|kin| kin.number == number);
         match event {
@@ -1370,6 +1536,13 @@ impl Desk {
                     // Ele pode só ter caído, ou outro já ter assumido.
                     self.attend();
                 } else {
+                    self.has_no_path |= matches!(end, End::NoDirectPath(_));
+                    if self.cross_bridge(Instant::now()) {
+                        return;
+                    }
+                    if matches!(end, End::Unreachable) {
+                        self.check_deaf();
+                    }
                     // Ninguém atendia. Se outro chegar junto comigo, ainda vale me ligar a ele na hora.
                     // Uma vez só: dois que não se entendem não podem disputar a porta sem parar.
                     let is_empty = matches!(end, End::Refused(Refusal::WrongInvite));
@@ -1740,6 +1913,11 @@ impl Desk {
 
     /// O dispositivo que atende contou isto.
     fn mirror(&mut self, own: Own) {
+        // Um celular: passo a atender no lugar dele, e nada do que ele conta chega a aparecer.
+        self.relieve();
+        if self.front.is_none() {
+            return;
+        }
         let me = self.network.linked.as_ref().map(|linked| linked.device.public());
         match own {
             Own::Friend(key, seen) => {
@@ -1823,7 +2001,10 @@ impl Desk {
         if !self.has_kin() || self.front.is_some() || self.kin.len() >= MOST {
             return refuse(knock);
         }
-        match Room::receive_friend(self.code.clone(), &self.name, self.kin_network()) {
+        let network = self.kin_network();
+        // Ele já tentou direto.
+        let network = if is_relayed(&request.offer) { self.bridged(network) } else { network };
+        match Room::receive_friend(self.code.clone(), &self.name, network) {
             Ok(room) => {
                 let _ = room.sender().send(Command::Knock(Box::new(knock.with(request))));
                 let kin = self.new_kin(room);

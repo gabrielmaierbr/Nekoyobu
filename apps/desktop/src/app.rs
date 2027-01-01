@@ -783,6 +783,8 @@ pub struct App {
     drawing: Drawing,
     /// Os amigos que estão em um servidor comigo, e se ainda há servidor ligando.
     reach: (HashSet<PublicKey>, bool),
+    /// O servidor que pode ligar os meus dispositivos entre si. O de fora é se já contei aos amigos.
+    bridge: Option<Option<String>>,
     /// Já foi oferecido desde que entrei.
     code_offered: bool,
     /// Não fui eu quem entrou no outro computador.
@@ -1160,6 +1162,7 @@ impl App {
             dressed: dress::Dressed::default(),
             likenesses: likeness::Likenesses::default(),
             reach: Default::default(),
+            bridge: None,
             code_offered: false,
             invites_vault: false,
             keeper_seen: Instant::now(),

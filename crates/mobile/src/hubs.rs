@@ -22,8 +22,8 @@ use nekoyobu_hub::{
 };
 use nekoyobu_i18n::Language;
 use nekoyobu_network::{
-    About, Friends, Invite, Keeping, Key as RoomKey, Mood, Network, PublicKey, RelayPass, Roster,
-    Ticket, Tunnel, Way, clean_name, clean_phrase, clean_text, hex, read_code, unhex,
+    About, Friends, Invite, Keeping, Key as RoomKey, Lent, Mood, Network, PublicKey, RelayPass,
+    Roster, Ticket, Tunnel, Way, clean_name, clean_phrase, clean_text, hex, read_code, unhex,
 };
 use nekoyobu_storage::SavedServer;
 use serde::Serialize;
@@ -834,6 +834,8 @@ pub struct Hubs {
     /// Recados fechados de amigos que os servidores trouxeram.
     whispers: Vec<(PublicKey, Vec<u8>)>,
     reached: Option<(HashSet<PublicKey>, bool)>,
+    /// O servidor que pode ligar os meus dispositivos entre si. O de fora é se já contei aos amigos.
+    bridge: Option<Option<String>>,
     /// O servidor em que a pessoa acabou de pedir para entrar, até a tela o abrir.
     entered: Option<String>,
     /// O convite que veio com o endereço, ou o código de dono, até a primeira ligação.
@@ -1658,11 +1660,31 @@ impl Hubs {
             desk.set_reach(reach.0.clone(), reach.1);
             self.reached = Some(reach);
         }
+        // O mesmo em todos os meus dispositivos: o primeiro, em ordem.
+        let bridge = self.bridges().map(|(server, _)| server).min();
+        if self.bridge.as_ref() != Some(&bridge) {
+            desk.set_bridge(bridge.clone());
+            self.bridge = Some(bridge);
+        }
+    }
+
+    /// Os servidores longe de casa que podem ligar os meus dispositivos entre si.
+    fn bridges(&self) -> impl Iterator<Item = (String, &Hub)> {
+        let open = self.all.iter().filter(|hub| hub.tunnel.is_none() && hub.state.bridges());
+        open.filter_map(|hub| Some((relay_address(&hub.place()?), hub)))
+    }
+
+    /// Este dispositivo vai se ligar a outro meu por este servidor, que precisa conhecer a senha.
+    pub fn cross(&self, lent: &Lent) {
+        if let Some((_, hub)) = self.bridges().find(|(server, _)| *server == lent.server) {
+            hub.ask(hub.state.bridge(&lent.pass));
+        }
     }
 
     /// Outra mesa de amigos ainda não sabe de ninguém.
     pub fn forget_reach(&mut self) {
         self.reached = None;
+        self.bridge = None;
     }
 
     /// Manda um recado fechado por um servidor em que os dois estão.
