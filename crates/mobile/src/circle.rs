@@ -292,6 +292,11 @@ fn place() -> &'static str {
 }
 
 impl Circle {
+    /// A conta vai sair deste celular: ninguém mais escreve na pasta dela.
+    pub fn stop_talks(&mut self) {
+        self.talks.stop();
+    }
+
     /// Fica fora. As despedidas não seguram ninguém.
     pub fn close(&mut self) {
         self.desk = None;

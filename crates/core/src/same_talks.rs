@@ -162,6 +162,7 @@ enum Ask {
     Look,
     Hurry,
     Close(Instant),
+    Stop,
     Found(PublicKey, Option<Option<Drawer>>),
     Left(bool, u64),
 }
@@ -287,6 +288,16 @@ impl SameTalks {
     /// O app pode ser fechado a qualquer momento: deixa já o que falta.
     pub fn hurry(&self) {
         self.ask(Ask::Hurry);
+    }
+
+    /// A conta vai sair daqui, com a pasta dela. Volta quando ninguém mais escreve lá, sem deixar nada aos outros.
+    pub fn stop(&mut self) {
+        const LIMIT: Duration = Duration::from_secs(5);
+        let Some(line) = self.line.take() else { return };
+        let _ = line.asks.send(Ask::Stop);
+        let start = Instant::now();
+        // Acaba junto com a linha.
+        while start.elapsed() < LIMIT && line.news.recv_timeout(LIMIT).is_ok() {}
     }
 
     /// Acabou. Ver [`settle`].
@@ -464,6 +475,7 @@ impl Desk {
                     self.finish(at);
                     return;
                 }
+                Ask::Stop => return,
                 ask => self.handle(ask),
             }
         }
@@ -567,7 +579,7 @@ impl Desk {
             Ask::Hurry => self.leave(true),
             Ask::Found(from, found) => self.found(from, found),
             Ask::Left(done, left) => self.has_left(done, left),
-            Ask::Close(_) => {}
+            Ask::Close(_) | Ask::Stop => {}
         }
     }
 

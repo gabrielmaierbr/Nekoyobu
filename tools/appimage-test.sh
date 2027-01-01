@@ -54,7 +54,7 @@ echo "== abre e traz os dados que estavam ao lado"
 place="$home/Meu Neko"; mkdir -p "$place"; cp "$real" "$place/Neko.AppImage"
 mkdir -p "$place/Data/Settings"
 # Sem ninguém para aceitar quem chega depois.
-printf 'version = 2\nterms = 7\nwarn_direct = false\nnickname = "Teste"\nauto_update = false\nlanguage = "pt-BR"\napproval = false\n' \
+printf 'version = 2\nterms = 8\nwarn_direct = false\nnickname = "Teste"\nauto_update = false\nlanguage = "pt-BR"\napproval = false\n' \
     > "$place/Data/Settings/interface.toml"
 no_medal "$place"
 "$place/Neko.AppImage" > "$photos/saida.txt" 2>&1 & pid=$!
@@ -83,7 +83,7 @@ timeout 15 "$home/copia/$(basename "$real")" > /dev/null 2>&1 || fail "abriu a m
 echo "== outra pessoa entra na mesma sala"
 copy_invite
 other="$home/Amiga"; mkdir -p "$other/Data/Settings"; cp "$real" "$other/"; touch "$other/portatil.txt"
-printf 'version = 2\nterms = 7\nwarn_direct = false\nnickname = "Amiga"\nauto_update = false\nlanguage = "pt-BR"\n' \
+printf 'version = 2\nterms = 8\nwarn_direct = false\nnickname = "Amiga"\nauto_update = false\nlanguage = "pt-BR"\n' \
     > "$other/Data/Settings/interface.toml"
 no_medal "$other"
 # É outra pessoa, que na vida real estaria em outro computador.
@@ -107,7 +107,7 @@ fi
 
 echo "== troca a si mesmo"
 swap="$home/troca"; mkdir -p "$swap/Data/Settings"; cp "$old" "$swap/Outro nome.AppImage"; touch "$swap/portatil.txt"
-printf 'version = 2\nterms = 7\nwarn_direct = false\nnickname = "Fica"\n' > "$swap/Data/Settings/interface.toml"; no_medal "$swap"
+printf 'version = 2\nterms = 8\nwarn_direct = false\nnickname = "Fica"\n' > "$swap/Data/Settings/interface.toml"; no_medal "$swap"
 cmp -s "$old" "$real" && fail "as duas versões são iguais"
 python3 "$root/tools/release-server.py" "$release" "$version" & server=$!
 trap 'kill $server' EXIT; sleep 1
@@ -125,7 +125,7 @@ pkill -f "Outro nome.AppImage" || true; sleep 2
 
 echo "== troca no meio de uma chamada, e volta a ela"
 call="$home/chamada"; mkdir -p "$call/Data/Settings"; cp "$old" "$call/Neko.AppImage"; touch "$call/portatil.txt"
-printf 'version = 2\nterms = 7\nwarn_direct = false\nnickname = "Volta"\n' > "$call/Data/Settings/interface.toml"; no_medal "$call"
+printf 'version = 2\nterms = 8\nwarn_direct = false\nnickname = "Volta"\n' > "$call/Data/Settings/interface.toml"; no_medal "$call"
 "$call/Neko.AppImage" &
 # Só há o que trocar depois que a versão nova chega.
 for _ in $(seq 60); do [ -e "$call/Nekoyobu-atualizacao/update.json" ] && break; sleep 0.5; done

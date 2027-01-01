@@ -1029,6 +1029,7 @@ impl App {
     fn forget(&mut self) {
         // Sem saber o PIN também se tira a conta daqui.
         let is_here = self.account.is_some() || self.is_locked();
+        self.circle.stop_talks();
         self.close_account();
         self.care = Care::default();
         nekoyobu_storage::pin::lock();
