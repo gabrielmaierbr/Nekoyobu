@@ -3,8 +3,9 @@ use std::fmt;
 use crate::{Texts, en, es, ptbr};
 
 /// Idiomas disponíveis, na ordem em que aparecem no seletor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Language {
+    #[default]
     English,
     Spanish,
     PortugueseBrazil,
@@ -51,6 +52,12 @@ impl Language {
             Self::Spanish => "Español",
             Self::PortugueseBrazil => "Português (Brasil)",
         }
+    }
+
+    /// O idioma destes textos.
+    pub fn of(texts: &Texts) -> Self {
+        let is_it = |language: &Self| std::ptr::eq(language.texts(), texts);
+        Self::ALL.into_iter().find(is_it).unwrap_or(Self::English)
     }
 
     #[must_use]

@@ -44,7 +44,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,15 +59,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -316,6 +318,8 @@ class MainActivity : ComponentActivity() {
         // Antes de a tela aparecer: o PIN pode ser pedido de novo.
         shown = Native.look()
         thread { Native.away(false, false) }
+        Renewal.look(this)
+        Renewal.resume(this, shown.renewal)
     }
 
     override fun onStop() {
@@ -639,6 +643,8 @@ class MainActivity : ComponentActivity() {
                 text != null && shown.talk != null -> "canal $text" to 2
                 else -> "servidor ${hub?.id}" to 1
             }
+            // Trocar o app no meio de uma chamada a derrubaria.
+            Unfold(shown.renewal?.takeIf { depth == 0 && shown.isHome }) { NewerBar(it) { Renewal.go(this@MainActivity, it) } }
             // O que sai da tela mostra tudo como estava, até acabar de sair.
             val sight = Sight(shown, me, tab, open, talk, text)
             Stage(Scene(key, depth, sight, tab.ordinal), Modifier.weight(1f)) { scene ->
@@ -758,6 +764,11 @@ class MainActivity : ComponentActivity() {
                                 wrong,
                                 onHeard = { shown = Native.heard(at, it) },
                                 onSay = { words, files, reply -> shown = Native.post(words, files, reply) },
+                                onOrder = { words, reply ->
+                                    shown = Native.post(words, emptyList(), reply)
+                                    shown.talk?.wrong != null
+                                },
+                                onSettle = { shown = Native.settle(it) },
                                 onRewrite = { id, words -> shown = Native.rewrite(id, words) },
                                 onErase = { shown = Native.erase(it) },
                                 onBlock = { shown = Native.block(it.by, it.name, true) },
@@ -914,6 +925,11 @@ class MainActivity : ComponentActivity() {
                 trouble(call.hubs.getOrNull(here.hub)?.trouble)?.let { stringResource(it) },
                 onHeard = { shown = Native.heard(here.hub, it) },
                 onSay = { words, files, reply -> shown = Native.post(words, files, reply) },
+                onOrder = { words, reply ->
+                    shown = Native.post(words, emptyList(), reply)
+                    shown.talk?.wrong != null
+                },
+                onSettle = { shown = Native.settle(it) },
                 onRewrite = { id, words -> shown = Native.rewrite(id, words) },
                 onErase = { shown = Native.erase(it) },
                 onBlock = { shown = Native.block(it.by, it.name, true) },
@@ -1011,12 +1027,17 @@ class MainActivity : ComponentActivity() {
                 itemsIndexed(call.people, key = { at, it -> if (call.people.indexOfFirst { other -> other.id == it.id } == at) it.id else "outra $at" }) { index, face ->
                     Tile(face, index, Modifier.animateItem()) { if (call.me != null || face.screen != null || face.camera != null) person = face.id }
                 }
+                // Cada tela tem o próprio quadrado, como no computador.
+                val showing = call.people.filter { it.screen != null && !it.isWatched && !it.isMe }
+                items(showing, key = { "tela ${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { face ->
+                    Showing(face, Modifier.animateItem())
+                }
                 call.calling?.let { item { Awaited(it) } }
             }
             Line()
             Unfold(call.tune) {
                 Column {
-                    TuneBar(it) { tunes = call.me != null }
+                    TuneBar(it, { shown = Native.skipMusic() }) { tunes = call.me != null }
                     Line()
                 }
             }
@@ -1048,7 +1069,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         call.tune?.takeIf { tunes }?.let { tune ->
-            TuneSheet(tune, { tunes = false }) { shown = Native.musicVolume(it) }
+            TuneSheet(tune, { tunes = false }, { shown = Native.skipMusic() }) { shown = Native.musicVolume(it) }
         }
         here?.sounds?.takeIf { plays && it.isNotEmpty() }?.let { sounds ->
             Sounds(sounds, { plays = false }) { shown = Native.playSound(it.id) }
@@ -1214,18 +1235,34 @@ class MainActivity : ComponentActivity() {
                     Mark(Icons.flip, stringResource(R.string.flip_camera), Color.White) { Lens.flip(this@MainActivity) }
                 }
             }
-            if (face.screen != null && !face.isWatched) {
-                Row(
-                    Modifier.align(Alignment.TopEnd)
-                        .background(Dark.accent.copy(alpha = .2f).compositeOver(Dark.background), RoundedCornerShape(8.dp))
-                        .clickable(role = Role.Button) { shown = Native.watch(face.id, true) }.padding(horizontal = 9.dp, vertical = 6.dp),
-                    Arrangement.spacedBy(6.dp),
-                    Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.screen, null, Modifier.size(15.dp), Dark.accent)
-                    Words(stringResource(R.string.watch), size = 12, weight = FontWeight.SemiBold, color = Dark.accent, lines = 1)
-                }
+        }
+    }
+
+    /** A tela que alguém mostra, em um quadrado só dela, desfocada. Tocar nela é assistir. */
+    @Composable
+    private fun Showing(face: Face, modifier: Modifier) {
+        val shape = RoundedCornerShape(14.dp)
+        Box(
+            modifier.fillMaxWidth().height(190.dp).clip(shape)
+                .clickable(onClickLabel = stringResource(R.string.watch), role = Role.Button) { shown = Native.watch(face.id, true) }
+                .background(Dark.surface, shape).border(BorderStroke(2.dp, Dark.edge), shape),
+        ) {
+            val picture = veiled(face.glimpse)
+            if (picture != null) {
+                Image(picture, null, Modifier.fillMaxSize().padding(2.dp).clip(shape), contentScale = ContentScale.Crop)
             }
+            Column(Modifier.align(Alignment.Center), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+                Icon(Icons.eye, null, Modifier.size(28.dp), Color.White)
+                Words(stringResource(R.string.watch), size = 14, weight = FontWeight.SemiBold, color = Color.White, lines = 1)
+            }
+            Words(
+                stringResource(R.string.screen_of, face.name),
+                Modifier.align(Alignment.BottomStart).padding(9.dp)
+                    .background(Color.Black.copy(alpha = .55f), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 3.dp),
+                weight = FontWeight.SemiBold,
+                size = 13,
+                lines = 1,
+            )
         }
     }
 

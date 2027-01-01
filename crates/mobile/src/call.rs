@@ -295,6 +295,16 @@ impl Call {
         self.watching = on.then_some(person);
     }
 
+    /// A minha câmera está no ar.
+    pub const fn is_on_air(&self) -> bool {
+        self.lens.stream.is_some()
+    }
+
+    /// Pede a próxima música a quem ligou a rádio nesta sala.
+    pub fn ask_next(&self, from: PeerId) {
+        self.room.radio(Some(from), nekoyobu_network::RadioNote::Skip);
+    }
+
     pub fn set_taste(&mut self, taste: Taste) {
         if std::mem::replace(&mut self.taste, taste) != taste {
             self.room.set_taste(taste);
@@ -463,6 +473,7 @@ impl Call {
             is_watched: false,
             is_seen: false,
             screen_volume: 100,
+            glimpse: None,
         };
         let voices = lock(&self.voices);
         let is_shown =
@@ -487,6 +498,7 @@ impl Call {
             is_watched: self.watching == Some(person.id),
             is_seen: !self.hidden.contains(&person.id),
             screen_volume: settings.map_or(100, |it| screen_volume(it, person)),
+            glimpse: None,
         });
         std::iter::once(me).chain(others).collect()
     }

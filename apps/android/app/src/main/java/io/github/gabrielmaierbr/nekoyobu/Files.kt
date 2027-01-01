@@ -21,11 +21,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,7 +37,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -389,6 +393,9 @@ fun Writer(
     edits: MutableState<String>? = null,
     /** Muda quando é hora de escrever: ao responder, ou ao mudar uma mensagem. */
     wants: Any? = null,
+    /** Os comandos do servidor. `onOrder` diz se o texto deve ficar, para a pessoa consertar. */
+    orders: List<Order> = emptyList(),
+    onOrder: ((String) -> Boolean)? = null,
     onSend: (String, List<Picked>) -> Unit,
 ) {
     val context = LocalContext.current
@@ -443,6 +450,30 @@ fun Writer(
                 if (isCopying) Words("…", color = Dark.muted)
             }
         }
+        val given = if (edits != null || !typed.startsWith("/") || typed.contains(' ')) null else {
+            orders.filter { it.name.startsWith(typed.lowercase()) }.ifEmpty { null }
+        }
+        Unfold(given) { all ->
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 220.dp), contentPadding = PaddingValues(6.dp)) {
+                items(all, key = { it.name }) { order ->
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                typed = if (order.parts.isEmpty()) order.name else "${order.name} "
+                                focus.requestFocus()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        Arrangement.spacedBy(2.dp),
+                    ) {
+                        Row(Modifier, Arrangement.spacedBy(7.dp)) {
+                            Words(order.name, weight = FontWeight.SemiBold, size = 15, lines = 1)
+                            Words(order.parts, color = Dark.muted, size = 14, lines = 1)
+                        }
+                        Words(order.about, color = Dark.secondary, size = 13, lines = 1)
+                    }
+                }
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(10.dp), Arrangement.spacedBy(9.dp)) {
             if (canAttach && edits == null) {
                 Box {
@@ -475,6 +506,10 @@ fun Writer(
             Tool(Icons.send, stringResource(R.string.send), Modifier.size(50.dp), Kind.Main) {
                 if (edits != null) {
                     onSend(typed, emptyList())
+                    return@Tool
+                }
+                if (onOrder != null && picked.isEmpty() && typed.startsWith("/")) {
+                    if (!onOrder(typed)) typed = ""
                     return@Tool
                 }
                 // Com arquivos escolhidos e a pessoa já fora, eles continuam aqui.

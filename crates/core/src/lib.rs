@@ -8,6 +8,7 @@ pub mod looks;
 pub mod luggage;
 pub mod marks;
 pub mod mention;
+pub mod orders;
 pub mod past;
 pub mod people;
 pub mod reads;

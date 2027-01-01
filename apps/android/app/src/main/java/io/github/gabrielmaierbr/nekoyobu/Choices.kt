@@ -16,13 +16,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -35,9 +43,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.concurrent.thread
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /** O megafone, no alto da conversa e da chamada. A cor cheia é para não passar despercebido. */
 @Composable
@@ -223,7 +237,7 @@ fun PersonSheet(
 
 /** O que toca na chamada. Tocar nela abre o volume. */
 @Composable
-fun TuneBar(tune: Tune, onPress: () -> Unit) = Row(
+fun TuneBar(tune: Tune, onSkip: () -> Unit, onPress: () -> Unit) = Row(
     Modifier.fillMaxWidth().background(Dark.surface).clickable(role = Role.Button, onClick = onPress)
         .padding(horizontal = 14.dp, vertical = 9.dp),
     Arrangement.spacedBy(11.dp),
@@ -232,16 +246,67 @@ fun TuneBar(tune: Tune, onPress: () -> Unit) = Row(
     Portrait(tune.by, 1, 34.dp, tune.face)
     Column(Modifier.weight(1f)) {
         Words(tune.title, size = 14, weight = FontWeight.SemiBold, lines = 1)
-        Words(tune.by, size = 12, color = Dark.muted, lines = 1)
+        // Com letra, o verso de agora toma o lugar do nome: a linha é a mesma, e nada se mexe.
+        Words(tune.verse ?: tune.by, size = 12, color = if (tune.verse == null) Dark.muted else Dark.accent, lines = 1)
     }
     Icon(Icons.note, stringResource(R.string.music_volume), Modifier.size(18.dp), if (tune.volume == 0) Dark.muted else Dark.success)
+    if (tune.skips) Mark(Icons.next, stringResource(R.string.skip_music), onPress = onSkip)
 }
 
+/** A música de perto: a letra, se houver, a próxima e o volume. */
 @Composable
-fun TuneSheet(tune: Tune, onClose: () -> Unit, onVolume: (Int) -> Unit) = Sheet(onClose) {
+fun TuneSheet(tune: Tune, onClose: () -> Unit, onSkip: () -> Unit, onVolume: (Int) -> Unit) = Sheet(onClose) {
+    DisposableEffect(Unit) {
+        thread { Native.lyrics(true) }
+        onDispose { thread { Native.lyrics(false) } }
+    }
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-        Words(tune.title, size = 18, weight = FontWeight.Bold, lines = 2)
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Words(tune.title, size = 18, weight = FontWeight.Bold, lines = 2)
+                Words(tune.by, size = 13, color = Dark.muted, lines = 1)
+            }
+            if (tune.skips) Mark(Icons.next, stringResource(R.string.skip_music), onPress = onSkip)
+        }
+        Unfold(tune.lyrics) { Sung(it) }
         Loudness(stringResource(R.string.music_volume), tune.volume, 100, onVolume)
+    }
+}
+
+/** A letra andando com a música. Quem arrasta lê onde quiser, e no verso seguinte ela volta a acompanhar. */
+@Composable
+private fun Sung(lyrics: Lyrics) {
+    val now by produceState(System.currentTimeMillis() - lyrics.start, lyrics.start) {
+        while (true) {
+            value = System.currentTimeMillis() - lyrics.start
+            delay(80)
+        }
+    }
+    val current by remember(lyrics) { derivedStateOf { lyrics.lines.indexOfLast { it.at <= now } } }
+    val list = rememberLazyListState(maxOf(0, current - 2))
+    LaunchedEffect(current) { if (!list.isScrollInProgress) list.animateScrollToItem(maxOf(0, current - 2)) }
+    LazyColumn(Modifier.fillMaxWidth().height(290.dp), list, verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        itemsIndexed(lyrics.lines) { at, verse ->
+            val isNow = at == current
+            val whole = remember(verse) { verse.pieces.joinToString("") { it.second }.trim() }
+            if (!isNow) {
+                Words(whole.ifEmpty { "♪" }, size = 16, weight = FontWeight.SemiBold, color = if (at < current) Dark.strongEdge else Dark.muted)
+                return@itemsIndexed
+            }
+            // Só o verso de agora é refeito a cada instante.
+            Text(
+                buildAnnotatedString {
+                    if (whole.isEmpty()) append("♪")
+                    for ((start, piece) in verse.pieces) {
+                        withStyle(SpanStyle(if (start <= now) Dark.accent else Dark.text)) { append(piece) }
+                    }
+                },
+                fontSize = 20.sp,
+                lineHeight = 26.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = LocalFont.current,
+            )
+        }
     }
 }
 

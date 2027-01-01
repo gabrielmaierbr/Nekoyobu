@@ -358,7 +358,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&there);
         let mut phone = Phone::at(server.address.clone());
         let folder = there.to_str().unwrap().to_owned();
-        phone.answer(Ask::Open { folder, plays: Vec::new(), key: String::new() });
+        phone.answer(Ask::Open {
+            folder,
+            plays: Vec::new(),
+            key: String::new(),
+            language: "pt".into(),
+        });
         phone.answer(Ask::Create { name: "Ana".into(), device: "Moto".into() });
         phone.answer(Ask::Fold);
         phone.answer(Ask::Lend { name: "Mesa".into(), code: String::new() });
@@ -434,6 +439,7 @@ mod tests {
             folder: new.to_str().unwrap().to_owned(),
             plays: Vec::new(),
             key: String::new(),
+            language: "pt".into(),
         };
         let mut phone = Phone::at(server.address.clone());
         assert_eq!(phone.answer(folder()).me, None);

@@ -3095,6 +3095,7 @@ fn a_penalty_says_why_and_until_when() {
         penalty,
         hours,
         reason: reason.into(),
+        erase: false,
     };
     bia.ask(punish(Penalty::Mute, None, ""));
     assert_eq!(trouble(&bia), Trouble::NotAllowed);
@@ -3103,6 +3104,7 @@ fn a_penalty_says_why_and_until_when() {
         penalty: Penalty::Ban,
         hours: None,
         reason: String::new(),
+        erase: false,
     });
     assert_eq!(trouble(&leo), Trouble::NotAllowed);
     // O aviso só avisa.
@@ -3166,6 +3168,44 @@ fn a_penalty_says_why_and_until_when() {
     until(&ana, "liberado", |it| it.banned.is_empty());
     let leo = enter(&server, 3, "Leo", None);
     until(&leo, "entrou de novo", |it| it.phase == Phase::Open);
+    // O que já teve, do mais novo ao mais antigo, só para quem cuida das pessoas.
+    bia.ask(Ask::About(who));
+    assert_eq!(trouble(&bia), Trouble::NotAllowed);
+    ana.ask(Ask::About(who));
+    until(&ana, "o histórico", |it| it.about.is_some());
+    let (about, since, records) = ana.with(|it| it.about.clone()).unwrap();
+    assert!(about == who && since.is_some_and(|at| at <= now() && at + 60_000 > now()));
+    let kinds: Vec<_> = records
+        .iter()
+        .map(|it| match &it.deed {
+            Deed::Punished { penalty, .. } => format!("{penalty:?}"),
+            Deed::Pardoned { .. } => "Pardon".into(),
+            Deed::Unbanned { .. } => "Unban".into(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(kinds, ["Unban", "Ban", "Kick", "Warn", "Pardon", "Mute", "Warn"]);
+    // Banir apagando leva tudo o que a pessoa escreveu, e só o dela.
+    say(&bia, 2, 9, "fica");
+    until(&ana, "todas", |it| texts(it, 1) == ["desculpa", "obrigado", "fica"]);
+    let wipe = |erase| Ask::Punish {
+        key: who,
+        penalty: Penalty::Ban,
+        hours: None,
+        reason: "spam".into(),
+        erase,
+    };
+    bia.ask(wipe(true));
+    assert_eq!(trouble(&bia), Trouble::NotAllowed);
+    ana.ask(wipe(true));
+    until(&bia, "sem as dele", |it| texts(it, 1) == ["fica"]);
+    until(&leo, "fora", |it| it.phase == Phase::Refused(Refusal::Banned));
+    ana.ask(Ask::About(who));
+    until(&ana, "apagadas", |it| {
+        it.about.as_ref().is_some_and(|(_, since, all)| {
+            since.is_none() && matches!(all[0].deed, Deed::Erased { count: 2, .. })
+        })
+    });
 }
 
 #[test]

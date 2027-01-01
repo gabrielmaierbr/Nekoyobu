@@ -125,6 +125,10 @@ pub enum HubMessage {
     /// Marca esta pessoa no que está sendo escrito neste servidor.
     /// `None`: o servidor inteiro.
     Mark(PublicKey, Option<PublicKey>),
+    /// Deixa escrito, neste servidor, o comando escolhido na lista.
+    Order(PublicKey, String),
+    /// Bane esta pessoa deste servidor da lista, e apaga o que ela escreveu.
+    Wipe(usize, PublicKey),
     /// Silencia um canal de texto de um servidor da lista, ou o traz de volta.
     QuietChannel(usize, i64, Option<u64>),
     /// O servidor inteiro.
@@ -261,6 +265,10 @@ pub enum HubDialog {
     Host,
     /// Banir esta pessoa deste servidor da lista?
     Ban(usize, PublicKey),
+    /// Bani-la, e apagar tudo o que ela escreveu? O pedido espera em [`Hubs::order`].
+    Wipe(usize, PublicKey),
+    /// O que há sobre esta pessoa. Verdadeiro: só as punições.
+    About(usize, PublicKey, bool),
     /// Punir esta pessoa deste servidor da lista.
     Punish(usize, PublicKey),
     /// As regras do servidor à vista, para escrever.
@@ -441,6 +449,8 @@ pub struct Hubs {
     /// A lista de amigos no lugar da de membros.
     pub friends: bool,
     pub dialog: Option<HubDialog>,
+    /// O comando que espera um sim.
+    pub order: Option<Ask>,
     pub going: Option<Going>,
     /// Quando saí de um canal de voz por este dispositivo.
     pub left: Option<Instant>,
@@ -1431,6 +1441,13 @@ impl App {
                 }
                 return iced::widget::operation::focus(FIELD);
             }
+            HubMessage::Order(key, name) => {
+                if let Some(index) = self.hub_index(key) {
+                    self.hubs.lives[index].talk.chat.write(&format!("{name} "));
+                }
+                return iced::widget::operation::focus(FIELD);
+            }
+            HubMessage::Wipe(index, key) => self.wipe(index, key),
             HubMessage::Seen(key, id) => {
                 if let Some(index) = self.hub_index(key) {
                     self.hubs.lives[index].see(id);
@@ -2070,6 +2087,9 @@ impl App {
         if live.sending.is_some() || (text.is_empty() && files.is_empty()) {
             return Task::none();
         }
+        if files.is_empty() && self.obeys(index, channel, &text) {
+            return Task::none();
+        }
         // O que foi escrito continua no campo.
         if self.is_too_soon(index, channel) {
             return Task::none();
@@ -2615,6 +2635,7 @@ mod tests {
             folder: place.to_str().unwrap().to_owned(),
             plays: Vec::new(),
             key: String::new(),
+            language: "pt".into(),
         });
         until([&mut ana, &mut leo], "bater", |ana, _| {
             sees(&|it| it.hubs[0].standing == Standing::Waiting)
@@ -2638,6 +2659,62 @@ mod tests {
         let shown = tap(Tap::Look);
         let hub = &shown.hubs[0];
         assert!(hub.name == "Toca" && hub.is_direct && hub.online == 2, "{hub:?}");
+
+        // Da administração, ele cuida do servidor pelo que escreve no celular.
+        let ask = nekoyobu_hub::Ask::SetRole { key: his, role: Role::Admin };
+        ana.hubs.lives[0].ask(ask);
+        let text = ana.hubs.lives[0].state.channels[0].id;
+        let post = |text: &str| {
+            let (text, files) = (text.to_owned(), Vec::new());
+            tap(Tap::Post { text, files, reply: None }).talk.unwrap()
+        };
+        tap(Tap::Page { hub: Some(0), text: Some(text) });
+        until([&mut ana, &mut leo], "os comandos", |_, _| {
+            sees(&|it| it.talk.as_ref().is_some_and(|it| it.is_ready && it.orders.len() > 10))
+        });
+        let wrong = post("/bann @Ana").slip.wrong;
+        assert_eq!(wrong.as_deref(), Some(leo.t().orders.unknown));
+        assert!(post("/trancar").slip.wrong.is_none());
+        let is_shut = |app: &App| {
+            app.hubs.lives[0].state.channels[0].mode == Some(nekoyobu_hub::Mode::Notices)
+        };
+        until([&mut ana, &mut leo], "trancar", |ana, _| {
+            tap(Tap::Look);
+            is_shut(ana)
+        });
+        assert!(post("/historico @Ana").slip.about.is_some_and(|it| it.only && it.name == "Ana"));
+        until([&mut ana, &mut leo], "o histórico", |_, _| {
+            let slip = tap(Tap::Look).talk.unwrap().slip;
+            slip.about.is_some_and(|it| !it.is_waiting && it.past.is_empty())
+        });
+        assert!(tap(Tap::Settle { yes: true }).talk.unwrap().slip.about.is_none());
+        // Pelo aviso, com o app fechado, uma mensagem vai, e um comando também.
+        tap(Tap::Page { hub: None, text: None });
+        tap(Tap::Away { on: true, listens: true });
+        let reply = |text: &str| Tap::Reply {
+            text: text.into(),
+            code: String::new(),
+            hub: Some(0),
+            channel: Some(ana.hubs.lives[0].state.channels[0].id),
+        };
+        let (unlock, hello) = (reply("/destrancar"), reply("pelo aviso"));
+        tap(unlock);
+        tap(hello);
+        until([&mut ana, &mut leo], "a resposta", |ana, _| {
+            tap(Tap::Look);
+            let state = &ana.hubs.lives[0].state;
+            let said = state.pages.get(&text).and_then(|it| it.all.last());
+            !is_shut(ana) && said.is_some_and(|it| it.author == his && it.text() == "pelo aviso")
+        });
+        tap(Tap::Away { on: false, listens: false });
+        let said = ana.hubs.lives[0].state.pages[&text].all[0].id;
+        ana.hubs.lives[0].ask(nekoyobu_hub::Ask::Delete { id: said });
+        let ask = nekoyobu_hub::Ask::SetRole { key: his, role: Role::Member };
+        ana.hubs.lives[0].ask(ask);
+        until([&mut ana, &mut leo], "apagar", |ana, _| {
+            tap(Tap::Look);
+            ana.hubs.lives[0].state.pages[&text].all.is_empty()
+        });
 
         // Ana já está no canal, e o celular a vê nele antes de entrar.
         let voice = ana.hubs.lives[0].state.voices[0].id;
@@ -4391,6 +4468,110 @@ mod tests {
         (ana, leo, server, folder)
     }
 
+    /// Um amigo no mesmo servidor está online também na lista de amigos, mesmo sem a ligação entre os dois.
+    #[test]
+    fn a_friend_in_the_same_server_is_online_in_the_list() {
+        let (mut ana, mut leo, server, folder) = toca("amigo-no-servidor");
+        let his = leo.identity.as_ref().unwrap().key();
+        // A lista de Ana o conhece, e nunca se ligaram.
+        let live = crate::friends::Live::default();
+        ana.circle.lives.insert(his, live);
+        let see = |ana: &mut App| {
+            ana.see_around(his);
+            let live = &ana.circle.lives[&his];
+            (live.is_online(), live.mood(), live.link.is_none())
+        };
+        assert_eq!(see(&mut ana), (true, Some(Mood::Online), true));
+        let _ = leo.update(Message::Mood(Mood::Busy));
+        until([&mut ana, &mut leo], "ocupado", |ana, _| {
+            ana.hubs.lives[0].state.members.iter().any(|it| it.mood == Mood::Busy)
+        });
+        assert_eq!(see(&mut ana).1, Some(Mood::Busy));
+        // Invisível, não aparece em lugar nenhum.
+        let _ = leo.update(Message::Mood(Mood::Invisible));
+        until([&mut ana, &mut leo], "invisível", |ana, _| {
+            ana.hubs.lives[0].state.members.iter().any(|it| it.key == his && !it.online)
+        });
+        assert_eq!(see(&mut ana), (false, None, true));
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Quem cuida do servidor escreve o que quer, e nada disso aparece na conversa.
+    #[test]
+    fn a_server_is_kept_by_what_is_written() {
+        let (mut ana, mut leo, server, folder) = toca("comandos");
+        for app in [&mut ana, &mut leo] {
+            press(app, HubMessage::Go(Some(HubPage::Talk(0))));
+        }
+        until([&mut ana, &mut leo], "abrir", |ana, leo| {
+            [ana, leo].iter().all(|app| {
+                let live = &app.hubs.lives[0];
+                live.channel.and_then(|id| live.state.pages.get(&id)).is_some_and(|it| it.ready)
+            })
+        });
+        let key = ana.hubs.lives[0].state.key.unwrap();
+        let write = |app: &mut App, message| press(app, HubMessage::Chat(key, message));
+        let say = |app: &mut App, text: &str| {
+            write(app, ChatMessage::Draft(text.into()));
+            write(app, ChatMessage::Send);
+        };
+        let draft = |app: &App| app.hubs.lives[0].talk.chat.draft.to_string();
+        let count = |app: &App| app.hubs.lives[0].talk.chat.lines.len();
+        say(&mut leo, "oi");
+        say(&mut leo, "oi de novo");
+        until([&mut ana, &mut leo], "chegar", |ana, _| count(ana) == 2);
+        // Quem não pode é avisado, e o texto fica para mudar.
+        say(&mut leo, "/ban @Ana");
+        assert!(leo.news.is_some() && draft(&leo) == "/ban @Ana");
+        write(&mut leo, ChatMessage::Draft(String::new()));
+        say(&mut ana, "/bann @Leo");
+        assert!(ana.news.is_some() && draft(&ana) == "/bann @Leo");
+        say(&mut ana, "/trancar");
+        let news = ana.news.as_ref().map(|(words, _)| words.clone());
+        assert!(news.is_none() && draft(&ana).is_empty(), "{news:?} {}", draft(&ana));
+        let mode = |app: &App| {
+            let live = &app.hubs.lives[0];
+            live.channel.and_then(|id| live.state.channel(id)).and_then(|it| it.mode)
+        };
+        until([&mut ana, &mut leo], "trancar", |_, leo| {
+            mode(leo) == Some(nekoyobu_hub::Mode::Notices)
+        });
+        say(&mut ana, "/destrancar");
+        until([&mut ana, &mut leo], "destrancar", |_, leo| {
+            mode(leo) == Some(nekoyobu_hub::Mode::Open)
+        });
+        say(&mut ana, "/silenciar @Leo 2h barulho");
+        until([&mut ana, &mut leo], "em silêncio", |_, leo| {
+            leo.hubs.justice.unread.iter().any(|(_, it)| it.reason == "barulho")
+        });
+        say(&mut ana, "/apelido @Leo Leozinho");
+        let name = |app: &App, name: &str| {
+            app.hubs.lives[0].state.members.iter().any(|it| it.name == name)
+        };
+        until([&mut ana, &mut leo], "o apelido", |ana, _| name(ana, "Leozinho"));
+        say(&mut ana, "/historico @Leozinho");
+        assert!(matches!(ana.hubs.dialog, Some(HubDialog::About(0, _, true))));
+        until([&mut ana, &mut leo], "o histórico", |ana, _| {
+            ana.hubs.lives[0].state.about.as_ref().is_some_and(|(.., all)| all.len() == 1)
+        });
+        // O que apaga só vai depois de um sim.
+        say(&mut ana, "/dban @Leozinho spam");
+        let Some(HubDialog::Wipe(0, who)) = ana.hubs.dialog else { panic!() };
+        press(&mut ana, HubMessage::Open(None));
+        press(&mut ana, HubMessage::Wipe(0, who));
+        assert!(ana.hubs.lives[0].state.banned.is_empty());
+        say(&mut ana, "/dban @Leozinho spam");
+        press(&mut ana, HubMessage::Wipe(0, who));
+        until([&mut ana, &mut leo], "apagar tudo", |ana, leo| {
+            count(ana) == 0
+                && ana.hubs.lives[0].state.banned.len() == 1
+                && matches!(leo.hubs.lives[0].state.phase, Phase::Refused(_))
+        });
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// Ana escreve a Leo, que não é amigo e está com o programa fechado. Ele recebe ao voltar, e responde sem
     /// aceitar o pedido.
     #[test]
@@ -4965,6 +5146,7 @@ mod tests {
             folder: place.to_str().unwrap().to_owned(),
             plays: Vec::new(),
             key: String::new(),
+            language: "pt".into(),
         });
         tap(Tap::Enter { place: address.clone() });
         until([&mut ana, &mut leo], "o celular entrar", |ana, _| {
@@ -5117,6 +5299,7 @@ mod tests {
             folder: place.to_str().unwrap().to_owned(),
             plays: Vec::new(),
             key: String::new(),
+            language: "pt".into(),
         });
         let shown = tap(Tap::Enter { place: "o servidor da Ana".into() });
         assert!(shown.trouble == Some(Trouble::BadServer) && shown.hubs.is_empty());
@@ -5269,6 +5452,7 @@ mod tests {
             folder: place.to_str().unwrap().to_owned(),
             plays: Vec::new(),
             key: String::new(),
+            language: "pt".into(),
         });
         tap(Tap::Enter { place: address });
         let text = ana.hubs.lives[0].state.channels[0].id;

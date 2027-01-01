@@ -183,7 +183,9 @@ impl Live {
 
     fn person(&self) -> Option<&Person> {
         let here = self.snapshot.people.iter().find(|person| person.connected);
-        here.or(self.asleep.as_ref())
+        // Um celular que parou de responder quase sempre só dormiu: enquanto a ligação espera por ele, continua aqui.
+        let quiet = || self.snapshot.people.iter().find(|it| it.on_phone && self.link.is_some());
+        here.or(self.asleep.as_ref()).or_else(quiet)
     }
 
     fn add(&mut self, line: Line) {
@@ -635,9 +637,16 @@ impl Circle {
                 Event::Unlinked(roster) => self.is_unlinked |= account.is_out(&roster),
                 Event::Over(end) => {
                     self.called.retain(|called| called.key != key);
+                    // Um celular que some sem se despedir quase sempre só dormiu. A porta dele diz se foi isso.
+                    let person = live.snapshot.people.first();
+                    let asleep = person.filter(|it| it.on_phone && end == End::Lost).cloned();
                     if let Some(desk) = &self.desk {
+                        if asleep.is_some() {
+                            desk.slept(key);
+                        }
                         desk.ended(key, link, peer.is_some(), end == End::Closed);
                     }
+                    live.asleep = asleep.or(live.asleep.take());
                     live.journal.leave(place());
                     Self::unlink(live);
                     live.link = None;
@@ -661,7 +670,9 @@ impl Circle {
                     Bond::Refused => return None,
                 };
                 let live = key_of(friend).and_then(|key| self.lives.get(&key));
-                let mood = live.and_then(Live::mood);
+                // A ligação entre nós pode demorar ou cair, e a pessoa continua em um servidor comigo.
+                let seen = key_of(friend).and_then(|key| hubs.seen(key));
+                let mood = live.and_then(Live::mood).or(seen.map(|(mood, _)| mood));
                 let person = live.and_then(Live::person).filter(|_| mood.is_some());
                 let about = person.map(|it| match &it.playing {
                     Some(playing) => playing.name.clone(),
@@ -679,7 +690,7 @@ impl Circle {
                     id,
                     bond,
                     mood: mood.map(Mood::code),
-                    on_phone: person.is_some_and(|it| it.on_phone),
+                    on_phone: person.map_or(seen.is_some_and(|it| it.1), |it| it.on_phone),
                     about: about.unwrap_or_default(),
                     unread: live.map_or(0, |live| live.unread),
                 })
@@ -861,6 +872,18 @@ impl Circle {
             live.add(Line { file: Some(shown), going: Some(id), ..line });
         }
         Ok(())
+    }
+
+    /// Responde a este amigo sem abrir a conversa dele. Quem responde já leu.
+    pub fn reply(&mut self, account: &mut Account, id: &str, text: &str) -> Result<(), Trouble> {
+        let Some(key) = Self::key(account, id) else { return Ok(()) };
+        let was = self.open.replace(key);
+        let said = self.say(account, text, Vec::new());
+        self.open = was;
+        if let Some(live) = self.lives.get_mut(&key).filter(|_| said.is_ok()) {
+            live.unread = 0;
+        }
+        said
     }
 
     /// Aceita este arquivo da conversa aberta.

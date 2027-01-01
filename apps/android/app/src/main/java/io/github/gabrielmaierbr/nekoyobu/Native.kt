@@ -4,6 +4,7 @@ import android.content.Context
 import android.system.Os
 import android.view.Surface
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -26,6 +27,10 @@ object Native {
     /** Um quadro da minha câmera, em H.264. */
     @JvmStatic
     private external fun frame(data: ByteArray)
+
+    /** Onde está a descrição da versão mais nova. */
+    @JvmStatic
+    external fun news(): String
 
     fun window(person: Long, isCamera: Boolean, place: Surface, on: Boolean) = surface(person, isCamera, place, on)
 
@@ -75,6 +80,7 @@ object Native {
         if (key == null) return Shown()
         return ask("open") {
             put("folder", File(home, "Data").path).put("plays", JSONArray(plays())).put("key", key)
+                .put("language", Locale.getDefault().language)
         }
     }
 
@@ -154,6 +160,19 @@ object Native {
         put("text", text).put("files", list(files)).put("reply", reply ?: JSONObject.NULL)
     }
 
+    /** A descrição da versão mais nova, e a assinatura: o Rust confere. */
+    fun news(text: File, signature: File) = ask("news") { put("text", text.path).put("signature", signature.path) }
+
+    fun fresh(app: File) = ask("fresh") { put("path", app.path) }
+
+    /** Respondi ao que um comando perguntou, ou li o que ele mostrou. */
+    fun settle(yes: Boolean) = ask("settle") { put("yes", yes) }
+
+    /** Responde de um aviso, sem abrir a conversa. */
+    fun reply(text: String, code: String, hub: Int?, channel: Long?) = ask("reply") {
+        put("text", text).put("code", code).put("hub", hub ?: JSONObject.NULL).put("channel", channel ?: JSONObject.NULL)
+    }
+
     /** Troca o texto de uma mensagem minha do canal aberto. */
     fun rewrite(id: Long, text: String) = ask("rewrite") { put("id", id).put("text", text) }
 
@@ -184,6 +203,12 @@ object Native {
     }
 
     fun musicVolume(percent: Int) = ask("music_volume") { put("percent", percent) }
+
+    /** A letra toda apareceu na tela, ou saiu dela. */
+    fun lyrics(on: Boolean) = ask("lyrics") { put("on", on) }
+
+    /** A próxima música, ou o meu voto por ela. */
+    fun skipMusic() = ask("skip_music")
 
     /** Toca um som do grupo para todos do canal de voz. */
     /** Dispensa o aviso do megafone deste servidor. */
@@ -285,6 +310,8 @@ data class Face(
     val screenVolume: Int,
     /** `null`: o programa dela manda a mesma tela a todos. */
     val screenFps: Int?,
+    /** O arquivo de uma imagem parada da tela dela. */
+    val glimpse: String?,
 )
 
 /** O tamanho de uma imagem que chega. */
@@ -375,7 +402,34 @@ data class Here(val hub: Int, val talk: Long?, val unread: Int, val sounds: List
 data class Jingle(val id: Long, val name: String)
 
 /** O que toca na chamada, e em que volume o ouço. */
-data class Tune(val title: String, val by: String, val face: String?, val volume: Int)
+data class Tune(
+    val title: String,
+    val by: String,
+    val face: String?,
+    val volume: Int,
+    val skips: Boolean,
+    /** O verso de agora. */
+    val verse: String?,
+    /** A letra toda, só com ela aberta. */
+    val lyrics: Lyrics?,
+)
+
+/** `start`: quando a música começou, no relógio deste celular. */
+data class Lyrics(val start: Long, val lines: List<Verse>)
+
+/** Um verso: quando começa, e os pedaços dele, cada um com a sua hora desde o começo da música. */
+data class Verse(val at: Long, val pieces: List<Pair<Long, String>>)
+
+private fun readLyrics(it: JSONObject) = Lyrics(
+    it.getLong("start"),
+    it.getJSONArray("lines").let { all ->
+        List(all.length()) { at ->
+            val one = all.getJSONArray(at)
+            val pieces = one.getJSONArray(2)
+            Verse(one.getLong(0), List(pieces.length()) { pieces.getJSONArray(it).let { piece -> piece.getLong(0) to piece.getString(1) } })
+        }
+    },
+)
 
 /** A conversa de uma sala por convite. */
 data class RoomTalk(val lines: List<Said>, val unread: Int)
@@ -421,6 +475,28 @@ data class TextTalk(
     /** O maior arquivo que o servidor aceita. Zero, não disse. */
     val most: Long,
     val sending: Sending?,
+    /** Os comandos que posso dar aqui. */
+    val orders: List<Order>,
+    /** Por que o último não foi. */
+    val wrong: String?,
+    /** Banir esta pessoa, e apagar o que ela escreveu? */
+    val asks: String?,
+    val about: Someone?,
+)
+
+/** Uma versão nova do app. `isReady`: já está aqui, inteira e conferida. */
+data class Newer(val version: String, val place: String, val size: Long, val isReady: Boolean)
+
+class Order(val name: String, val parts: String, val about: String)
+
+/** O que se quis saber de alguém do servidor. `since` em segundos, e nada para quem não está mais nele. */
+class Someone(
+    val name: String,
+    val only: Boolean,
+    val isWaiting: Boolean,
+    val since: Long?,
+    val grades: List<String>,
+    val past: List<Pair<String, Long>>,
 )
 
 /** O aviso da administração. */
@@ -667,6 +743,23 @@ private fun readTalk(it: JSONObject) = TextTalk(
     sending = it.optJSONObject("sending")?.let { one ->
         Sending(one.getString("text"), one.getInt("count"), one.getInt("percent"), one.getBoolean("has_failed"))
     },
+    orders = it.getJSONArray("orders").each { one ->
+        Order(one.getString("name"), one.getString("parts"), one.getString("about"))
+    },
+    wrong = it.getJSONObject("slip").word("wrong"),
+    asks = it.getJSONObject("slip").word("asks"),
+    about = it.getJSONObject("slip").optJSONObject("about")?.let { one ->
+        Someone(
+            name = one.getString("name"),
+            only = one.getBoolean("only"),
+            isWaiting = one.getBoolean("is_waiting"),
+            since = if (one.isNull("since")) null else one.getLong("since"),
+            grades = one.getJSONArray("grades").let { all -> List(all.length()) { all.getString(it) } },
+            past = one.getJSONArray("past").let { all ->
+                List(all.length()) { all.getJSONArray(it).let { told -> told.getString(0) to told.getLong(1) } }
+            },
+        )
+    },
 )
 
 /** O que há por ler. `stamp` muda a cada mensagem nova. */
@@ -797,6 +890,7 @@ data class Shown(
     val blocked: List<Blocked> = emptyList(),
     /** O que os outros pedem da minha câmera, com ela no ar. */
     val camera: Wish? = null,
+    val renewal: Newer? = null,
 ) {
     val isHome get() = stage == "home"
 
@@ -828,6 +922,7 @@ data class Shown(
                         isSeen = one.getBoolean("is_seen"),
                         screenVolume = one.getInt("screen_volume"),
                         screenFps = one.number("screen_fps")?.toInt(),
+                        glimpse = one.word("glimpse"),
                     )
                 },
                 muted = it.getBoolean("muted"),
@@ -900,11 +995,22 @@ data class Shown(
                     RoomTalk(one.getJSONArray("lines").each(::readSaid), one.getInt("unread"))
                 },
                 tune = it.optJSONObject("tune")?.let { one ->
-                    Tune(one.getString("title"), one.getString("by"), one.word("face"), one.getInt("volume"))
+                    Tune(
+                        one.getString("title"),
+                        one.getString("by"),
+                        one.word("face"),
+                        one.getInt("volume"),
+                        one.getBoolean("skips"),
+                        one.word("verse"),
+                        one.optJSONObject("lyrics")?.let(::readLyrics),
+                    )
                 },
                 blocked = it.getJSONArray("blocked").each { one -> Blocked(one.getString("key"), one.getString("name")) },
                 camera = it.optJSONObject("camera")?.let { one ->
                     Wish(one.getBoolean("is_watched"), one.getInt("bitrate"), one.getInt("keyframes"))
+                },
+                renewal = it.optJSONObject("renewal")?.let { one ->
+                    Newer(one.getString("version"), one.getString("place"), one.getLong("size"), one.getBoolean("is_ready"))
                 },
             )
         }

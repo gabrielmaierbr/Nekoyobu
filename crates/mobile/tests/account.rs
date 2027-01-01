@@ -28,7 +28,7 @@ fn place(name: &str) -> PathBuf {
 
 fn open(folder: &Path) -> Ask {
     let folder = folder.to_str().unwrap().to_owned();
-    Ask::Open { folder, plays: Vec::new(), key: String::new() }
+    Ask::Open { folder, plays: Vec::new(), key: String::new(), language: String::new() }
 }
 
 fn bring(code: &str, recovers: bool) -> Ask {

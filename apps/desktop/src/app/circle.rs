@@ -360,6 +360,7 @@ impl App {
         let keys: Vec<_> = self.circle.lives.keys().copied().collect();
         let mut tasks = Vec::new();
         for key in keys {
+            self.see_around(key);
             self.follow_friend(key);
             self.follow_unread(key);
             self.press(key);
@@ -459,13 +460,21 @@ impl App {
                 }
                 Event::Over(end) => {
                     self.missed(key);
+                    // Um celular que some sem se despedir quase sempre só dormiu. A porta dele diz se foi isso.
+                    let person =
+                        self.circle.lives.get(&key).and_then(|it| it.snapshot.people.first());
+                    let asleep = person.filter(|it| it.on_phone && *end == End::Lost).cloned();
                     if let Some(desk) = &self.circle.desk {
+                        if asleep.is_some() {
+                            desk.slept(key);
+                        }
                         desk.ended(key, link, peer.is_some(), *end == End::Closed);
                     }
                     let place = self.t().friends.room;
                     if let Some(live) = self.circle.lives.get_mut(&key) {
                         live.talk.journal.leave(place);
                         live.relink(None, &name);
+                        live.asleep = asleep.or(live.asleep.take());
                     }
                     return;
                 }
@@ -494,6 +503,29 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Como este amigo aparece nos servidores em que nós dois estamos. Ele pode estar lá, e até na chamada comigo, com
+    /// a ligação entre nós caída: a lista de amigos não pode dizer outra coisa.
+    pub(super) fn see_around(&mut self, key: PublicKey) {
+        const AGAIN: std::time::Duration = std::time::Duration::from_secs(120);
+        let open = self.hubs.lives.iter().filter(|it| it.state.phase == nekoyobu_hub::Phase::Open);
+        let mut members = open.flat_map(|it| &it.state.members);
+        let member =
+            members.find(|it| it.key == key && it.online && !it.bot && it.mood.is_visible());
+        let seen = member.map(|it| (it.mood, it.on_phone));
+        let Some(live) = self.circle.lives.get_mut(&key) else { return };
+        let was_here = live.is_online();
+        live.seen = seen;
+        // Está aqui, e não nos achamos: procura, sem esperar a próxima hora marcada.
+        let is_due = live.sought.is_none_or(|at| at.elapsed() > AGAIN);
+        if seen.is_some() && live.link.is_none() && live.asleep.is_none() && is_due {
+            live.sought = Some(Instant::now());
+            if let Some(desk) = &self.circle.desk {
+                desk.rouse(key);
+            }
+        }
+        self.tell_online(key, was_here);
     }
 
     /// Algo espera por quem cochila: o celular dele pode ter dormido de novo antes de receber.

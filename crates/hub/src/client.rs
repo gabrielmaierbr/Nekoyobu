@@ -160,6 +160,8 @@ pub struct State {
     pub has_megaphone: bool,
     /// O que toca em cada canal de voz, e quando fiquei sabendo.
     pub musics: Vec<(Music, Instant)>,
+    /// A última pessoa de quem se quis saber: desde quando está aqui, e as punições.
+    pub about: Option<(PublicKey, Option<u64>, Vec<Record>)>,
     /// A última punição que recebi aqui.
     pub sentence: Option<Sentence>,
     /// As regras. `None` em um servidor de antes da 0.25.0.
@@ -824,6 +826,7 @@ impl Worker {
             }
             Tell::Guarded { server } => (state.phase, state.server) = (Phase::Guarded, server),
             Tell::Spare(spare) => state.spare = spare,
+            Tell::About { who, since, records } => state.about = Some((who, since, records)),
             Tell::Log { all, more } => {
                 let (known, has_more) = state.log.get_or_insert_default();
                 known.retain(|old| all.iter().all(|new| new.id != old.id));

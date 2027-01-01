@@ -13,6 +13,7 @@ mod hubs;
 mod keeping;
 mod paint;
 mod pictures;
+mod renewal;
 mod rest;
 mod rooms;
 mod screens;
@@ -21,8 +22,9 @@ mod sound;
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
-use nekoyobu_core::journal::seconds;
+use nekoyobu_core::journal::{now, seconds};
 use nekoyobu_core::people::{blocked, meet, set_blocked, set_volume_of};
+use nekoyobu_i18n::Language;
 use nekoyobu_network::{
     About as RoomAbout, Codec, End, Event, Invite, Keeping, Look, MEETING_POINTS, Network, PeerId,
     Phase, PublicKey, STUN, STUN_TOO, Stream, Taste,
@@ -48,12 +50,13 @@ use keeping::Care;
 pub use keeping::{Paper, PaperKind};
 use nekoyobu_hub::Sign;
 pub use paint::Window;
-use pictures::Pictures;
+use pictures::{Peeks, Pictures};
+pub use renewal::Renewal;
 use rest::Rest;
 pub use rooms::Place;
 pub use screens::Screens;
 pub use sound::Tune;
-use sound::{Jukebox, Now, Radio};
+use sound::{Jukebox, Now, Prompter, Radio};
 
 /// O que a tela pede.
 #[derive(Debug, Deserialize)]
@@ -70,6 +73,9 @@ pub enum Ask {
         /// A chave que tranca a conta, em hexadecimal, quando é o cofre do Android que a guarda.
         #[serde(default)]
         key: String,
+        /// O idioma do celular, em duas letras.
+        #[serde(default)]
+        language: String,
     },
     /// O máximo que quero receber das telas. Quem guarda é o Android.
     Taste {
@@ -199,6 +205,29 @@ pub enum Ask {
         #[serde(default)]
         reply: Option<i64>,
     },
+    /// O que a tela pergunta depois de um comando: banir e apagar, ou fechar o que ele mostrou.
+    Settle {
+        yes: bool,
+    },
+    /// Responde de um aviso, com o app fechado: a este amigo, ou a este canal de um servidor.
+    Reply {
+        text: String,
+        #[serde(default)]
+        code: String,
+        #[serde(default)]
+        hub: Option<usize>,
+        #[serde(default)]
+        channel: Option<i64>,
+    },
+    /// O Android trouxe a descrição da versão mais nova, e a assinatura dela: os dois arquivos.
+    News {
+        text: String,
+        signature: String,
+    },
+    /// E o app novo.
+    Fresh {
+        path: String,
+    },
     /// Troca o texto de uma mensagem minha do canal aberto.
     Rewrite {
         id: i64,
@@ -242,6 +271,12 @@ pub enum Ask {
     /// O da música que toca nela.
     MusicVolume {
         percent: u8,
+    },
+    /// A próxima música, ou o meu voto por ela.
+    SkipMusic,
+    /// A letra toda está na tela, ou saiu dela.
+    Lyrics {
+        on: bool,
     },
     /// Toca um som do grupo para todos do canal de voz.
     PlaySound {
@@ -410,6 +445,8 @@ pub struct Shown {
     pub blocked: Vec<Blocked>,
     /// O que os outros pedem da minha câmera, com ela no ar.
     pub camera: Option<Wish>,
+    /// Uma versão nova do app.
+    pub renewal: Option<Renewal>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -506,6 +543,8 @@ pub struct Face {
     pub is_watched: bool,
     pub is_seen: bool,
     pub screen_volume: u16,
+    /// Uma imagem parada da tela a que ainda não assisto: o arquivo dela.
+    pub glimpse: Option<String>,
 }
 
 #[derive(Default)]
@@ -533,6 +572,10 @@ pub struct App {
     is_small: bool,
     /// Fora da tela.
     is_away: bool,
+    language: Language,
+    peeks: Peeks,
+    renewal: Option<Renewal>,
+    prompter: Prompter,
     /// Fora da tela, e sem avisar de nada: só a chamada fica ligada.
     is_deaf: bool,
     rest: Rest,
@@ -584,7 +627,12 @@ impl App {
     pub fn answer(&mut self, ask: Ask) -> Shown {
         match ask {
             Ask::Look => {}
-            Ask::Open { folder, plays, key } => {
+            Ask::Open { folder, plays, key, language } => {
+                self.language = match language.as_str() {
+                    "pt" => Language::PortugueseBrazil,
+                    "es" => Language::Spanish,
+                    _ => Language::English,
+                };
                 if let Ok(key) = key.parse::<PublicKey>() {
                     nekoyobu_storage::give_key(key.0);
                 }
@@ -706,10 +754,23 @@ impl App {
             Ask::Page { hub, text } => self.hubs.open(hub, text),
             Ask::Older => self.hubs.older(),
             Ask::Post { text, files, reply } => {
-                if let Some(account) = &self.account {
+                if let Some(account) = &self.account
+                    && (!files.is_empty() || !self.hubs.obeys(account, &text, reply, self.language))
+                {
                     self.hubs.say(account, &text, files, reply);
                 }
             }
+            Ask::News { text, signature } => {
+                let files = std::fs::read(text).ok().zip(std::fs::read(signature).ok());
+                self.renewal = files.and_then(|(text, signature)| renewal::read(&text, &signature));
+            }
+            Ask::Fresh { path } => {
+                if let Some(renewal) = &mut self.renewal {
+                    renewal.check(std::path::Path::new(&path));
+                }
+            }
+            Ask::Settle { yes } => self.hubs.settle(yes),
+            Ask::Reply { text, code, hub, channel } => self.reply(&text, &code, hub.zip(channel)),
             Ask::Rewrite { id, text } => {
                 if let Some(account) = &self.account {
                     self.hubs.rewrite(account, id, &text);
@@ -736,6 +797,8 @@ impl App {
                     call.set_lens((width > 0 && height > 0).then_some(stream));
                 }
             }
+            Ask::SkipMusic => self.skip_music(),
+            Ask::Lyrics { on } => self.prompter.is_open = on,
             Ask::MusicVolume { percent } => {
                 if let Some(account) = &mut self.account {
                     let sounds = &mut account.settings.sounds;
@@ -886,18 +949,31 @@ impl App {
     }
 
     /// A música que toca, para a tela. A de quem bloqueei não toca.
-    fn tune(&self) -> Option<Tune> {
+    fn tune(&mut self) -> Option<Tune> {
         let account = self.account.as_ref();
         let volume = account.map(|it| it.settings.sounds.clone()).unwrap_or_default().music_now();
-        if let Some((now, by)) = self.hubs.playing() {
+        let (music, at, by, face) = if let Some((now, by)) = self.hubs.playing() {
             let is_hidden = account.is_some_and(|it| it.blocked().contains(&by));
             let (name, face) = self.hubs.neighbor(by, &self.pictures).filter(|_| !is_hidden)?;
-            return Some(Tune { title: now.music.title.clone(), by: name, face, volume });
+            (now.music, now.at, name, face)
+        } else {
+            let (from, music, _) = self.radio.now().filter(|(_, music, _)| !music.is_paused())?;
+            let snapshot = self.call.as_ref()?.snapshot();
+            let person = snapshot.people.iter().find(|it| it.id == from)?;
+            (music, self.radio.at(), person.name.clone(), None)
+        };
+        let (verse, lyrics) = self.prompter.read(music, at, now());
+        let (title, skips) = (music.title.clone(), music.skips);
+        Some(Tune { title, by, face, volume, skips, verse, lyrics })
+    }
+
+    /// Pede a próxima a quem toca: o robô do servidor, ou o programa de quem ligou a rádio na sala.
+    fn skip_music(&self) {
+        if self.hubs.playing().is_some() {
+            self.hubs.skip_music();
+        } else if let (Some((from, ..)), Some(call)) = (self.radio.now(), &self.call) {
+            call.ask_next(from);
         }
-        let (from, music, _) = self.radio.now().filter(|(_, music, _)| !music.is_paused())?;
-        let snapshot = self.call.as_ref()?.snapshot();
-        let person = snapshot.people.iter().find(|it| it.id == from)?;
-        Some(Tune { title: music.title.clone(), by: person.name.clone(), face: None, volume })
     }
 
     /// Toca algo nesta chamada agora. Para as provas.
@@ -1057,6 +1133,7 @@ impl App {
     /// A conta acabou de abrir nesta pasta.
     fn settle(&mut self, folder: &std::path::Path) {
         self.pictures = Pictures::at(folder);
+        self.peeks = Peeks::at(folder);
         if let Some(account) = &mut self.account {
             account.show_photo(&mut self.pictures);
         }
@@ -1094,6 +1171,37 @@ impl App {
         self.enter(!pin.is_empty(), Call::join(invite, name, network, &self.eyes));
     }
 
+    /// Com a conta fechada por um PIN, ninguém escreve por ela.
+    fn reply(&mut self, text: &str, code: &str, place: Option<(usize, i64)>) {
+        if self.is_locked() {
+            return;
+        }
+        // Com o app fechado, a ligação com a pessoa pode ter de se formar de novo.
+        self.rouse();
+        let Some(account) = &mut self.account else { return };
+        if let Some((hub, channel)) = place {
+            self.hubs.reply(account, hub, channel, text, self.language);
+        } else {
+            self.trouble = self.circle.reply(account, code, text).err();
+        }
+    }
+
+    /// As telas a que não assisto, no canal em que estou, com a imagem parada de cada uma.
+    fn with_glimpses(&mut self, mut shown: Shown) -> Shown {
+        let mut seen = Vec::new();
+        let waits = |it: &&mut Face| it.screen.is_some() && !it.is_watched && !it.is_me;
+        for face in shown.people.iter_mut().filter(waits) {
+            let key = face.key.as_ref().and_then(|key| key.parse::<PublicKey>().ok());
+            let found = key.and_then(|key| Some((key, self.hubs.glimpse(key)?)));
+            if let Some((key, jpeg)) = found {
+                seen.push(key);
+                face.glimpse = self.peeks.show(key, &jpeg);
+            }
+        }
+        self.peeks.keep(&seen);
+        shown
+    }
+
     fn look(&mut self) -> Shown {
         self.follow_bringing();
         self.follow_keeping();
@@ -1107,7 +1215,9 @@ impl App {
             call.follow_screens(self.is_away, self.is_small);
             call.follow_lens(self.is_away)
         });
+        let shown = self.with_glimpses(shown);
         let is_in_room = self.call.is_some() && !self.hubs.is_seated();
+        let tune = self.tune();
         let people = account_people(self.account.as_ref());
         let me = self.account.as_ref().map(|it| Me { motion: self.my_motion(it), ..it.me.clone() });
         let hubs =
@@ -1132,7 +1242,7 @@ impl App {
             elsewhere: account.filter(|_| self.call.is_none()).and_then(|it| {
                 self.hubs.elsewhere(it.key()).or_else(|| self.circle.elsewhere.clone())
             }),
-            talk: account.and_then(|it| self.hubs.talk(it, &self.pictures)),
+            talk: account.and_then(|it| self.hubs.talk(it, &self.pictures, self.language)),
             desk: account.and_then(|it| self.hubs.desk(it, &self.pictures)),
             friends: account
                 .map(|it| self.circle.shown(it, &self.hubs, &self.pictures))
@@ -1144,7 +1254,8 @@ impl App {
             calling: account.and_then(|it| self.circle.calling(it, &self.hubs, &self.pictures)),
             rings: account.map(|it| self.circle.rings(it)).unwrap_or_default(),
             chat: is_in_room.then(|| self.chat.shown()),
-            tune: self.tune(),
+            tune,
+            renewal: self.renewal.clone(),
             blocked: people,
             camera,
             ..shown
@@ -1186,7 +1297,8 @@ impl App {
 
     fn look_at_call(&mut self) -> Shown {
         if let Some(call) = &mut self.call {
-            call.set_taste(self.taste);
+            // Abrir uma tela inteira e mandar a câmera ao mesmo tempo atrasa as duas, mesmo em um celular bom.
+            call.set_taste(if call.is_on_air() { eased(self.taste) } else { self.taste });
         }
         if let Some(end) = self.call.as_mut().and_then(Call::follow) {
             self.trouble = why(&end);
@@ -1224,6 +1336,12 @@ impl App {
     }
 }
 
+/// O máximo que se pede de uma tela com a câmera deste celular no ar.
+fn eased(taste: Taste) -> Taste {
+    let most = |it: Option<u32>, most: u32| Some(it.map_or(most, |it| it.min(most)));
+    Taste { height: most(taste.height, 720), fps: most(taste.fps, 30) }
+}
+
 fn account_people(account: Option<&Account>) -> Vec<Blocked> {
     let all = account.map(|it| blocked(&it.settings.people)).unwrap_or_default();
     all.into_iter().map(|(key, name)| Blocked { key: key.to_string(), name }).collect()
@@ -1258,6 +1376,18 @@ mod tests {
     use nekoyobu_network::{Feed, Picture, Room, Sink};
 
     use super::*;
+
+    #[test]
+    fn a_camera_on_air_asks_less_of_the_screens() {
+        let ask = |height, fps| {
+            let eased = eased(Taste { height, fps });
+            (eased.height, eased.fps)
+        };
+        assert_eq!(ask(None, None), (Some(720), Some(30)));
+        assert_eq!(ask(Some(1080), Some(60)), (Some(720), Some(30)));
+        // Quem já pediu menos continua com menos.
+        assert_eq!(ask(Some(480), Some(15)), (Some(480), Some(15)));
+    }
 
     struct Deaf;
 
@@ -1554,7 +1684,7 @@ mod tests {
         let shown = call(r#"{"do":"join","invite":"x","name":"Lia"}"#);
         assert_eq!(
             shown,
-            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"is_locked":false,"pin_wait":null,"rests":null,"paper":null,"is_lending":false,"hubs":[],"desk":null,"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[],"elsewhere":null,"rooms":[],"entered":null,"here":null,"calling":null,"chat":null,"tune":null,"blocked":[],"camera":null}"#
+            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"is_locked":false,"pin_wait":null,"rests":null,"paper":null,"is_lending":false,"hubs":[],"desk":null,"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[],"elsewhere":null,"rooms":[],"entered":null,"here":null,"calling":null,"chat":null,"tune":null,"blocked":[],"camera":null,"renewal":null}"#
         );
         assert_eq!(call(r#"{"do":"algo novo"}"#), shown);
     }

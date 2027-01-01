@@ -8543,6 +8543,88 @@ fn a_closed_channel_asks_for_its_pin() {
     }
 }
 
+/// Com a barra, a lista mostra só os comandos que a pessoa pode dar, e um clique o deixa escrito.
+#[test]
+fn commands_are_offered_while_writing() {
+    for language in Language::ALL {
+        let t = language.texts();
+        for size in [SMALLEST, USUAL] {
+            for (role, sees) in
+                [(nekoyobu_hub::Role::Owner, true), (nekoyobu_hub::Role::Member, false)]
+            {
+                let (servers, mut hubs) = hub(role);
+                let channel = hubs.lives[0].state.channels[0].id;
+                hubs.lives[0].channel = Some(channel);
+                hubs.lives[0].talk.chat.write("/ban");
+                let view = || hub_view(t, &servers, &hubs).view(HubPage::Talk(0));
+                let found = simulate(view(), size).find("/ban").is_ok();
+                assert_eq!(found && sees, sees, "{language:?} {size:?}");
+                if sees {
+                    let sent = click(view(), size, t.orders.ban);
+                    assert!(
+                        matches!(&sent[..], [Message::Hub(HubMessage::Order(_, it))] if it == "/ban"),
+                        "{sent:?}"
+                    );
+                } else {
+                    assert!(simulate(view(), size).find(t.orders.ban).is_err());
+                }
+            }
+        }
+    }
+}
+
+/// Como `photos`, com os comandos e a ficha de alguém.
+#[test]
+#[ignore = "grava imagens em target/telas"]
+fn photo_of_the_commands() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+    for (name, language, size) in [
+        ("comandos", Language::PortugueseBrazil, USUAL),
+        ("comandos-min", Language::Spanish, SMALLEST),
+        ("comandos-info", Language::PortugueseBrazil, USUAL),
+        ("comandos-dban", Language::PortugueseBrazil, USUAL),
+    ] {
+        let t = language.texts();
+        let (servers, mut hubs) = hub(nekoyobu_hub::Role::Owner);
+        let live = &mut hubs.lives[0];
+        live.channel = Some(live.state.channels[0].id);
+        live.talk.chat.write("/");
+        let who = live.state.members[1].clone();
+        let named = nekoyobu_hub::Named { key: who.key, name: who.name };
+        let by = nekoyobu_hub::Named { name: "Ana".into(), ..named.clone() };
+        let punished = |penalty, hours, reason: &str| nekoyobu_hub::Record {
+            id: 1,
+            at: 1_790_000_000_000,
+            by: by.clone(),
+            deed: nekoyobu_hub::Deed::Punished {
+                who: named.clone(),
+                penalty,
+                hours,
+                reason: reason.into(),
+            },
+        };
+        let all = vec![
+            punished(nekoyobu_hub::Penalty::Mute, Some(2), "barulho"),
+            punished(nekoyobu_hub::Penalty::Warn, None, "sem gritar"),
+        ];
+        live.state.about = Some((who.key, Some(1_780_000_000_000), all));
+        hubs.dialog = match name {
+            "comandos-info" => Some(HubDialog::About(0, who.key, false)),
+            "comandos-dban" => Some(HubDialog::Wipe(0, who.key)),
+            _ => None,
+        };
+        let home = hub_view(t, &servers, &hubs);
+        let page = home.view(HubPage::Talk(0));
+        let view = match hubs.dialog {
+            Some(dialog) => iced::widget::stack![page, home.dialog(dialog, None)].into(),
+            None => page,
+        };
+        let _ = std::fs::remove_file(folder.join(format!("{name}-wgpu.png")));
+        let shot = simulate(view, size).snapshot(&theme::new(Tone::Dark)).unwrap();
+        assert!(shot.matches_image(folder.join(name)).unwrap());
+    }
+}
+
 /// Algo que aparece em cima do campo, como a lista de quem marcar, não tira o cursor dele.
 #[test]
 fn what_shows_above_the_field_keeps_the_cursor_in_it() {

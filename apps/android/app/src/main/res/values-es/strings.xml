@@ -349,4 +349,18 @@
     <string name="medal_streamer">Streamer</string>
     <string name="medal_numbered">%1$s · n.º %2$d</string>
     <string name="manages_from">Podrás vincular y desvincular desde aquí a partir del %s.</string>
+    <string name="wipe_title">¿Banear y borrar todo?</string>
+    <string name="wipe_text">Todo lo que %1$s escribió en este servidor se borrará para siempre.</string>
+    <string name="wipe_go">Banear y borrar</string>
+    <string name="here_since">Aquí desde %1$s</string>
+    <string name="not_here">No está en el servidor</string>
+    <string name="no_penalties">Ninguna sanción</string>
+    <string name="understood">Entendido</string>
+    <string name="screen_options">Opciones de la transmisión</string>
+    <string name="skip_music">Saltar canción</string>
+    <string name="newer">Versión %1$s disponible</string>
+    <string name="getting">Descargando</string>
+    <string name="installing">Instalando…</string>
+    <string name="newer_failed">No se pudo actualizar</string>
+    <string name="update">Actualizar</string>
 </resources>

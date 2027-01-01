@@ -124,6 +124,7 @@ mod managing;
 mod medals;
 mod mood;
 mod more;
+mod orders;
 mod overlay;
 mod own_sounds;
 pub mod picker;

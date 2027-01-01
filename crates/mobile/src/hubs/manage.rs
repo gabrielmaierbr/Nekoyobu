@@ -373,7 +373,13 @@ impl Hub {
             }
             Deed::Punish { key: it, penalty, hours, reason } => {
                 let hours = hours.filter(|_| penalty.has_term());
-                Ask::Punish { key: key(&it)?, penalty, hours, reason: reason.trim().to_owned() }
+                Ask::Punish {
+                    key: key(&it)?,
+                    penalty,
+                    hours,
+                    reason: reason.trim().to_owned(),
+                    erase: false,
+                }
             }
             Deed::Pardon { key: it } => Ask::Pardon(key(&it)?),
             Deed::Unban { key: it } => Ask::Ban { key: key(&it)?, on: false },

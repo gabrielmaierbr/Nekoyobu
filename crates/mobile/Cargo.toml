@@ -11,6 +11,7 @@ description = "O que o app do celular usa do resto do programa."
 crate-type = ["lib", "cdylib"]
 
 [dependencies]
+aws-lc-rs = { version = "1", default-features = false }
 brand = { path = "../brand" }
 nekoyobu-audio = { path = "../audio" }
 nekoyobu-clock = { path = "../clock" }

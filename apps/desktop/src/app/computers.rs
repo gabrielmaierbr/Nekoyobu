@@ -522,6 +522,7 @@ mod tests {
                 folder: folders[1].to_str().unwrap().to_owned(),
                 plays: Vec::new(),
                 key: String::new(),
+                language: "pt".into(),
             })
         };
         open();
@@ -579,6 +580,15 @@ mod tests {
         write(&mut ana, l, "da mesa");
         until([&mut ana, &mut leo], "a da mesa", |_, _| sees(&|it| it.lines.len() == 6));
         assert!(tap(Tap::Look).alerts.is_empty(), "respondida no computador");
+        // E também responde pelo próprio aviso, sem abrir o app.
+        write(&mut leo, a, "e agora?");
+        until([&mut ana, &mut leo], "outro aviso", |_, _| sees(&|it| it.alerts.len() == 1));
+        let (text, code) = ("pelo aviso".to_owned(), tap(Tap::Look).alerts[0].code.clone());
+        assert!(tap(Tap::Reply { text, code, hub: None, channel: None }).alerts.is_empty());
+        until([&mut ana, &mut leo], "a do aviso", |ana, leo| {
+            tap(Tap::Look);
+            [texts(leo, a), texts(ana, l)].iter().all(|it| it.last().unwrap() == "pelo aviso")
+        });
         tap(Tap::Away { on: false, listens: false });
         let lines = tap(Tap::Look).lines;
         let all: Vec<_> = lines.iter().map(|it| (it.is_mine, it.text.as_str())).collect();
@@ -589,6 +599,8 @@ mod tests {
             (false, "sem **ver**"),
             (false, "está aí?"),
             (true, "da mesa"),
+            (false, "e agora?"),
+            (true, "pelo aviso"),
         ];
         assert_eq!(all, said);
         assert!(lines.iter().all(|line| !line.is_waiting));
@@ -789,6 +801,7 @@ mod tests {
             folder: folders[1].to_str().unwrap().to_owned(),
             plays: Vec::new(),
             key: String::new(),
+            language: "pt".into(),
         });
         until([&mut ana, &mut leo], "o celular ver Leo", |_, _| {
             phone.answer(Tap::Look).friends.iter().any(|it| it.mood.is_some())
@@ -840,6 +853,7 @@ mod tests {
             folder: folders[1].to_str().unwrap().to_owned(),
             plays: Vec::new(),
             key: String::new(),
+            language: "pt".into(),
         });
         let here = |it: &Shown| it.hubs.first().is_some_and(|it| it.standing == Standing::Open);
         until([&mut ana, &mut leo], "o celular entrar", |_, _| sees(&here));
@@ -924,6 +938,7 @@ mod tests {
             folder: folders[2].to_str().unwrap().to_owned(),
             plays: Vec::new(),
             key: String::new(),
+            language: "pt".into(),
         });
         assert_eq!(on_phone(), ["127.0.0.1:11"], "veio com a conta");
 
@@ -968,6 +983,7 @@ mod tests {
             folder: folders[2].to_str().unwrap().to_owned(),
             plays: Vec::new(),
             key: String::new(),
+            language: "pt".into(),
         });
         until([&mut ana, &mut leo], "ler ao abrir", |_, _| {
             on_phone() == ["127.0.0.1:12", "127.0.0.1:13"]
@@ -995,7 +1011,12 @@ mod tests {
         let mut phone = Phone::at(leo.servers[0].clone());
         phone.is_hasty = true;
         let path = folder.join("app").to_str().unwrap().to_owned();
-        phone.answer(Tap::Open { folder: path, plays: Vec::new(), key: String::new() });
+        phone.answer(Tap::Open {
+            folder: path,
+            plays: Vec::new(),
+            key: String::new(),
+            language: "pt".into(),
+        });
         phone.answer(Tap::Befriend { code: leo.code.clone().unwrap() });
         let me = Identity::from_seed(&[177; 32]).unwrap().key();
         let phone = std::cell::RefCell::new(phone);
@@ -1072,6 +1093,7 @@ mod tests {
                 folder: folders[2].to_str().unwrap().to_owned(),
                 plays: Vec::new(),
                 key: String::new(),
+                language: "pt".into(),
             })
         };
         // Recém-chegado, ainda não pode, nem com o código.
@@ -1148,6 +1170,7 @@ mod tests {
                 folder: folders[2].to_str().unwrap().to_owned(),
                 plays: Vec::new(),
                 key: String::new(),
+                language: "pt".into(),
             })
         };
         open();
@@ -1316,6 +1339,7 @@ mod tests {
             folder: folders[1].to_str().unwrap().to_owned(),
             plays: Vec::new(),
             key: String::new(),
+            language: "pt".into(),
         });
         assert!(on_phone().is_empty());
         let is_in = |it: &nekoyobu_mobile::Shown| it.stage == Step::InCall && it.people.len() == 2;

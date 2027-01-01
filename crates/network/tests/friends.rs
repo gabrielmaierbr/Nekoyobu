@@ -41,6 +41,8 @@ struct Friend {
     nap: nekoyobu_network::Nap,
     /// O amigo cochila, em um celular.
     asleep: bool,
+    /// O amigo é um celular: sumir pode ser só dormir.
+    trusts: bool,
 }
 
 impl Friend {
@@ -76,6 +78,7 @@ impl Friend {
             is_full: false,
             nap: nekoyobu_network::Nap::default(),
             asleep: false,
+            trusts: false,
         };
         friend.open();
         friend
@@ -168,6 +171,10 @@ impl Friend {
                 Some(Event::Unlinked(roster)) => self.unlinked = Some(*roster),
                 Some(Event::Over(end)) => {
                     let farewell = end == End::Closed;
+                    if self.trusts && end == End::Lost {
+                        self.asleep = true;
+                        self.desk.as_ref().unwrap().slept(*key);
+                    }
                     self.desk.as_ref().unwrap().ended(*key, *link, true, farewell);
                     self.ends.push(end);
                     self.room = None;
@@ -462,6 +469,21 @@ fn a_phone_that_naps_is_woken_by_a_friend() {
         leo.say("oi");
         until(&mut [&mut phone, &mut leo], "ler", |it| it[0].said.len() == turn);
     }
+    // A porta dele cai e se refaz, com ele ainda dormindo: isso não o liga a ninguém.
+    phone.doze();
+    until(&mut [&mut phone, &mut leo], "dormir", |it| it[1].asleep && it[1].room.is_none());
+    let links = (phone.links, leo.links);
+    server.cut();
+    let quiet = Instant::now();
+    while quiet.elapsed() < Duration::from_secs(9) {
+        phone.follow();
+        leo.follow();
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!((phone.links, leo.links), links, "a porta refeita procurou os amigos");
+    // E por ela ele ainda é acordado.
+    leo.desk.as_ref().unwrap().rouse(phone.identity.key());
+    until(&mut [&mut phone, &mut leo], "acordar pela porta nova", together);
     // Acordado pela pessoa, também procura quem não cochila.
     phone.doze();
     until(&mut [&mut phone, &mut leo], "de novo", |it| it[1].asleep && it[1].room.is_none());
@@ -474,6 +496,67 @@ fn a_phone_that_naps_is_woken_by_a_friend() {
     thread::sleep(Duration::from_millis(4000));
     leo.desk.as_ref().unwrap().rouse(phone.identity.key());
     until(&mut [&mut phone, &mut leo], "sumir", |it| !it[1].asleep);
+}
+
+/// Um recado qualquer acorda o celular por um instante, depois de mais de um minuto em silêncio. A porta dele não
+/// pode achar que caiu, nem procurar os amigos: cada um abriria uma ligação, e ele não dormiria mais.
+#[test]
+fn a_nap_that_is_disturbed_goes_on() {
+    let server = Server::start();
+    let (mut phone, mut leo) = pair(&[&server]);
+    phone.doze();
+    until(&mut [&mut phone, &mut leo], "cochilar", |it| it[1].asleep && it[1].room.is_none());
+    let links = (phone.links, leo.links);
+    let nap = phone.nap.clone();
+    let mut pass = |seconds| {
+        let quiet = Instant::now();
+        while quiet.elapsed() < Duration::from_secs(seconds) {
+            phone.follow();
+            leo.follow();
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!((phone.links, leo.links), links, "o celular procurou os amigos");
+    };
+    pass(62);
+    nap.set(false);
+    pass(6);
+    nap.set(true);
+    pass(3);
+}
+
+/// O Android faz o celular dormir antes de ele se despedir. Com a porta dele ainda aberta, continua aqui.
+#[test]
+fn a_phone_that_goes_silent_is_only_asleep() {
+    let server = Server::start();
+    let (mut phone, mut leo) = pair(&[&server]);
+    let (key, link, room) = phone.room.take().unwrap();
+    room.crash();
+    phone.desk.as_ref().unwrap().ended(key, link, true, false);
+    phone.nap.set(true);
+    phone.desk.as_ref().unwrap().doze(true);
+    leo.trusts = true;
+    // Por um tempo, a ligação ainda espera que ele volte.
+    let start = Instant::now();
+    while leo.room.is_some() {
+        phone.follow();
+        leo.follow();
+        assert!(start.elapsed() < Duration::from_secs(120), "a ligação não acabou");
+        thread::sleep(Duration::from_millis(20));
+    }
+    println!("esperou {:?}", start.elapsed());
+    assert_eq!(leo.ends, [End::Lost]);
+    let quiet = Instant::now();
+    while quiet.elapsed() < Duration::from_secs(12) {
+        phone.follow();
+        leo.follow();
+        assert!(leo.asleep && phone.room.is_none() && leo.room.is_none());
+        thread::sleep(Duration::from_millis(20));
+    }
+    // Sem a porta, ele se foi mesmo.
+    phone.desk = None;
+    thread::sleep(Duration::from_millis(4000));
+    leo.desk.as_ref().unwrap().rouse(phone.identity.key());
+    until(&mut [&mut phone, &mut leo], "ir embora", |it| !it[1].asleep);
 }
 
 /// Com o computador aberto, é ele que atende enquanto o celular cochila. O que ninguém lê lá acorda o celular, que

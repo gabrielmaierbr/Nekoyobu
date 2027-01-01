@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +50,8 @@ fun HubTalk(
     trouble: String?,
     onHeard: (Long) -> Unit,
     onSay: (String, List<Picked>, Long?) -> Unit,
+    onOrder: (String, Long?) -> Boolean,
+    onSettle: (Boolean) -> Unit,
     onRewrite: (Long, String) -> Unit,
     onErase: (Long) -> Unit,
     onBlock: (Message) -> Unit,
@@ -103,7 +107,7 @@ fun HubTalk(
             if (isMine || list.firstVisibleItemIndex <= 2) list.animateScrollToItem(0)
         }
         Line()
-        if (trouble != null) Words(trouble, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Dark.danger, size = 14)
+        (talk.wrong ?: trouble)?.let { Words(it, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Dark.danger, size = 14) }
         if (talk.canWrite) {
             talk.sending?.let { Going(it, onRetry) }
             val changing = find(changes)
@@ -114,7 +118,13 @@ fun HubTalk(
                 val name = answered.name.ifEmpty { stringResource(R.string.you) }
                 Above(Icons.reply, stringResource(R.string.replying, name)) { answers = null }
             }
-            Writer(talk.name, canAttach = true, talk.most, talk.sending != null, words.takeIf { changing != null }, changing?.id ?: answered?.id) { text, files ->
+            val order = { text: String ->
+                onOrder(text, answered?.id).also { stays -> if (!stays) answers = null }
+            }
+            Writer(
+                talk.name, canAttach = true, talk.most, talk.sending != null, words.takeIf { changing != null },
+                changing?.id ?: answered?.id, talk.orders, order,
+            ) { text, files ->
                 if (changing != null) {
                     onRewrite(changing.id, text)
                     changes = null
@@ -163,11 +173,47 @@ fun HubTalk(
             onErase(id)
         }
     }
+    talk.asks?.let { name ->
+        Sure(
+            stringResource(R.string.wipe_title),
+            stringResource(R.string.wipe_text, name),
+            stringResource(R.string.wipe_go),
+            { onSettle(false) },
+        ) { onSettle(true) }
+    }
+    talk.about?.let { Past(it) { onSettle(false) } }
     blocks?.let { message ->
         Blocking(message.name, { blocks = null }) {
             blocks = null
             onBlock(message)
         }
+    }
+}
+
+/** Desde quando alguém está no servidor, os cargos e as punições. */
+@Composable
+private fun Past(who: Someone, onClose: () -> Unit) = Sheet(onClose) {
+    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+        Words(who.name, size = 19, weight = FontWeight.Bold, lines = 1)
+        if (who.isWaiting) {
+            Words("…", color = Dark.muted)
+            return@Column
+        }
+        if (!who.only) {
+            val since = who.since?.let { stringResource(R.string.here_since, moment(it)) }
+            Words(since ?: stringResource(R.string.not_here), color = Dark.secondary, size = 15)
+            if (who.grades.isNotEmpty()) Words(who.grades.joinToString(" · "), color = Dark.accent, size = 14)
+        }
+        if (who.past.isEmpty()) Words(stringResource(R.string.no_penalties), color = Dark.secondary, size = 15)
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(who.past) { (words, at) ->
+                Column(Modifier, Arrangement.spacedBy(2.dp)) {
+                    Words(words, size = 15)
+                    Words(moment(at), color = Dark.muted, size = 12, lines = 1)
+                }
+            }
+        }
+        Press(stringResource(R.string.understood), Modifier.fillMaxWidth(), onPress = onClose)
     }
 }
 

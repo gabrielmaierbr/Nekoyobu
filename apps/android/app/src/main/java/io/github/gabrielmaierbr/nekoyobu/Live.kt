@@ -175,7 +175,7 @@ fun Wide(call: Shown, face: Face, screen: Feed, onBack: () -> Unit, onVolume: ()
                         lines = 1,
                     )
                 }
-                Mark(Icons.sound, stringResource(R.string.screen_volume), Color.White, onVolume)
+                Mark(Icons.gear, stringResource(R.string.screen_options), Color.White, onVolume)
             }
             Row(
                 // Um toque entre os botões não os esconde.

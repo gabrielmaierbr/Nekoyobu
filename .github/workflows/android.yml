@@ -85,7 +85,16 @@ jobs:
       - name: Exame do código
         run: cargo ndk -t arm64-v8a -P $LEVEL clippy --locked -p nekoyobu-mobile -p nekoyobu-audio -p nekoyobu-cage -- -D warnings
       - name: Compila o Rust
-        run: cargo ndk -t arm64-v8a -t x86_64 -P $LEVEL -o target/android/jniLibs build --release --locked -p nekoyobu-mobile
+        run: cargo ndk -t arm64-v8a -P $LEVEL -o target/android/jniLibs build --release --locked -p nekoyobu-mobile
+      # O do simulado procura a atualização em uma pasta dele, assinada por uma chave que só vale nesta prova. O dos
+      # celulares, compilado antes, não sabe de nada disto.
+      - name: E o do simulado
+        run: |
+          cargo run -q --release --locked -p nekoyobu-updater --example release -- key prova.key > prova.pub
+          export NEKO_TEST_KEY="$(tail -1 prova.pub)"
+          export NEKO_TEST_NEWS=file:///data/local/tmp/neko NEKO_TEST_RELEASES=file:///data/local/tmp/neko
+          cargo ndk -t x86_64 -P $LEVEL -o target/android/jniLibs build --release --locked -p nekoyobu-mobile
+          if grep -q "data/local/tmp/neko" target/android/jniLibs/arm64-v8a/*.so; then echo "a prova vazou"; exit 1; fi
       - name: Monta o app
         run: gradle -p apps/android --no-daemon assembleRelease
       - name: Uma sala para ele entrar, e um perfil para ele trazer

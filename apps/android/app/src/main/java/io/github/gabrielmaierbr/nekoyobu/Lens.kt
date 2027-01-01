@@ -1,6 +1,7 @@
 package io.github.gabrielmaierbr.nekoyobu
 
 import android.content.Context
+import android.media.Image
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -199,15 +200,19 @@ private class Encoder {
         val index = codec.dequeueInputBuffer(10_000)
         if (index >= 0) {
             at = now
-            val to = codec.getInputImage(index) ?: error("sem imagem")
-            for (plane in 0..2) {
-                val (width, height) = if (plane == 0) size.width to size.height else size.width / 2 to size.height / 2
-                val (from, into) = image.planes[plane] to to.planes[plane]
-                copy(from.buffer, from.rowStride, from.pixelStride, into.buffer, into.rowStride, into.pixelStride, width, height)
+            val to = (codec.getInputImage(index) ?: error("sem imagem")).planes
+            val from = image.planes
+            copy(from[0], to[0], size.width, size.height)
+            val (width, height) = size.width / 2 to size.height / 2
+            when (if (order == Order.Unknown) orderOf(to).also { order = it } else order) {
+                Order.BlueFirst -> blend(from[1], from[2], to[1], to[2], width, height)
+                Order.RedFirst -> blend(from[2], from[1], to[2], to[1], width, height)
+                else -> for (plane in 1..2) copy(from[plane], to[plane], width, height)
             }
             codec.queueInputBuffer(index, 0, size.width * size.height * 3 / 2, now, 0)
+            // Espera por ele um pouco: sem isto, cada quadro só sairia quando a câmera desse o seguinte.
+            send(codec, 12_000)
         }
-        send(codec)
     }
 
     private fun open(wanted: Size, wish: Wish) {
@@ -215,24 +220,42 @@ private class Encoder {
         size = wanted
         bitrate = wish.bitrate
         keyframes = wish.keyframes
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, wanted.width, wanted.height).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
-            setInteger(MediaFormat.KEY_BIT_RATE, bitrate.coerceAtLeast(300_000))
-            setInteger(MediaFormat.KEY_FRAME_RATE, Lens.RATE)
-            // Só quando alguém pede: uma completa a cada tanto gastaria a internet dos outros.
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 60)
-            setInteger(MediaFormat.KEY_PRIORITY, 0)
+        order = Order.Unknown
+        // Nem todo aparelho aceita o pedido de não guardar quadros.
+        if (runCatching { start(format(isPrompt = true)) }.isFailure) {
+            close()
+            start(format(isPrompt = false))
         }
+    }
+
+    private fun start(format: MediaFormat) {
         val made = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         codec = made
         made.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         made.start()
     }
 
-    private fun send(codec: MediaCodec) {
+    private fun format(isPrompt: Boolean) =
+        MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, size.width, size.height).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+            setInteger(MediaFormat.KEY_BIT_RATE, bitrate.coerceAtLeast(300_000))
+            setInteger(MediaFormat.KEY_FRAME_RATE, Lens.RATE)
+            // Só quando alguém pede: uma completa a cada tanto gastaria a internet dos outros.
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 60)
+            setInteger(MediaFormat.KEY_PRIORITY, 0)
+            if (isPrompt) {
+                setInteger(MediaFormat.KEY_LATENCY, 1)
+                setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+            }
+        }
+
+    /** `patience`: quanto esperar pelo primeiro, em milionésimos. */
+    private fun send(codec: MediaCodec, patience: Long = 0) {
         val about = MediaCodec.BufferInfo()
+        var wait = patience
         while (true) {
-            val index = codec.dequeueOutputBuffer(about, 0)
+            val index = codec.dequeueOutputBuffer(about, wait)
+            if (index >= 0) wait = 0
             if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) continue
             if (index < 0) return
             val data = ByteArray(about.size)
@@ -261,28 +284,76 @@ private class Encoder {
         head = ByteArray(0)
     }
 
+    /** Como este aparelho guarda as duas cores: separadas, ou uma amostra de cada, alternadas. */
+    private enum class Order { Unknown, Apart, BlueFirst, RedFirst }
+
+    private var order = Order.Unknown
+
+    /** Os dois lugares podem ser o mesmo, com um passo de diferença: escreve em um e olha no outro. */
+    private fun orderOf(to: Array<Image.Plane>): Order {
+        val (blue, red) = to[1].buffer to to[2].buffer
+        val isMixed = to[1].pixelStride == 2 && to[2].pixelStride == 2 && to[1].rowStride == to[2].rowStride
+        if (!isMixed || blue.capacity() < 2 || red.capacity() < 2) return Order.Apart
+        fun leads(first: ByteBuffer, second: ByteBuffer): Boolean {
+            first.put(1, 7)
+            second.put(0, 9)
+            return first.get(1).toInt() == 9
+        }
+        return if (leads(blue, red)) Order.BlueFirst else if (leads(red, blue)) Order.RedFirst else Order.Apart
+    }
+
     private var line = ByteArray(0)
     private var other = ByteArray(0)
+    private var both = ByteArray(0)
 
-    /** Cada aparelho guarda as linhas e as cores do seu jeito. */
-    private fun copy(
-        from: ByteBuffer, fromRow: Int, fromStep: Int, into: ByteBuffer, intoRow: Int, intoStep: Int, width: Int, height: Int,
+    /**
+     * As duas cores alternadas, em uma escrita por linha. Ler o que já estava lá, para pôr uma de cada vez, sairia
+     * caro: a memória do codificador é lenta de ler.
+     */
+    private fun blend(
+        one: ImageProxy.PlaneProxy, two: ImageProxy.PlaneProxy, first: Image.Plane, second: Image.Plane, width: Int, height: Int,
     ) {
+        val (readOne, readTwo) = (width - 1) * one.pixelStride + 1 to (width - 1) * two.pixelStride + 1
+        if (line.size < readOne) line = ByteArray(readOne)
+        if (other.size < readTwo) other = ByteArray(readTwo)
+        if (both.size < width * 2) both = ByteArray(width * 2)
+        for (row in 0 until height) {
+            one.buffer.position(row * one.rowStride)
+            one.buffer.get(line, 0, readOne)
+            two.buffer.position(row * two.rowStride)
+            two.buffer.get(other, 0, readTwo)
+            var (a, b) = 0 to 0
+            for (at in 0 until width) {
+                both[at * 2] = line[a]
+                both[at * 2 + 1] = other[b]
+                a += one.pixelStride
+                b += two.pixelStride
+            }
+            first.buffer.position(row * first.rowStride)
+            // A última amostra de todas só cabe no segundo.
+            val isLast = row == height - 1
+            first.buffer.put(both, 0, if (isLast) width * 2 - 1 else width * 2)
+            if (isLast) second.buffer.put(row * second.rowStride + (width - 1) * second.pixelStride, both[width * 2 - 1])
+        }
+    }
+
+    /** Uma cor no lugar só dela. Entre duas amostras pode haver algo que não é nosso, e fica como está. */
+    private fun copy(from: ImageProxy.PlaneProxy, into: Image.Plane, width: Int, height: Int) {
+        val (fromStep, intoStep) = from.pixelStride to into.pixelStride
         val (read, write) = (width - 1) * fromStep + 1 to (width - 1) * intoStep + 1
         if (line.size < read) line = ByteArray(read)
         if (other.size < write) other = ByteArray(write)
         for (row in 0 until height) {
-            from.position(row * fromRow)
-            from.get(line, 0, read)
-            into.position(row * intoRow)
+            from.buffer.position(row * from.rowStride)
+            from.buffer.get(line, 0, read)
+            into.buffer.position(row * into.rowStride)
             if (fromStep == 1 && intoStep == 1) {
-                into.put(line, 0, width)
+                into.buffer.put(line, 0, width)
                 continue
             }
-            // Entre duas amostras desta cor pode haver uma da outra, que fica como está.
             if (intoStep > 1) {
-                into.get(other, 0, write)
-                into.position(row * intoRow)
+                into.buffer.get(other, 0, write)
+                into.buffer.position(row * into.rowStride)
             }
             var (a, b) = 0 to 0
             repeat(width) {
@@ -290,7 +361,7 @@ private class Encoder {
                 a += fromStep
                 b += intoStep
             }
-            into.put(other, 0, write)
+            into.buffer.put(other, 0, write)
         }
     }
 }

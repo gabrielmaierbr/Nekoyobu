@@ -349,4 +349,18 @@
     <string name="medal_streamer">Streamer</string>
     <string name="medal_numbered">%1$s · No. %2$d</string>
     <string name="manages_from">You can link and unlink devices here from %s.</string>
+    <string name="wipe_title">Ban and delete everything?</string>
+    <string name="wipe_text">Everything %1$s wrote on this server will be deleted for good.</string>
+    <string name="wipe_go">Ban and delete</string>
+    <string name="here_since">Here since %1$s</string>
+    <string name="not_here">Not on the server</string>
+    <string name="no_penalties">No penalties</string>
+    <string name="understood">Got it</string>
+    <string name="screen_options">Stream settings</string>
+    <string name="skip_music">Skip song</string>
+    <string name="newer">Version %1$s is out</string>
+    <string name="getting">Downloading</string>
+    <string name="installing">Installing…</string>
+    <string name="newer_failed">Could not update</string>
+    <string name="update">Update</string>
 </resources>

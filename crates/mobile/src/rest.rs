@@ -65,6 +65,17 @@ impl App {
         (self.rest.is_on, self.rest.has_napped) = (true, true);
     }
 
+    /// A pessoa fez algo com o app fora da tela: volta tudo por um tempo, como se ele tivesse aberto.
+    pub(crate) fn rouse(&mut self) {
+        if let Some(account) = self.account.as_ref().filter(|_| self.rest.has_napped) {
+            account.nap.set(false);
+            self.hubs.doze(account, false);
+            self.circle.doze(false);
+            nekoyobu_clock::stir();
+        }
+        self.rest = Rest::default();
+    }
+
     /// Chegou algo: fica acordado até ver o que é.
     pub(crate) fn stir(&mut self) {
         if let Some(account) = self.account.as_ref().filter(|_| self.rest.is_on) {

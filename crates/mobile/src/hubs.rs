@@ -11,6 +11,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use nekoyobu_core::journal::now;
+use nekoyobu_core::orders::{self, Act, Scene};
 use nekoyobu_core::people::is_silenced;
 use nekoyobu_core::same_servers::read_place;
 use nekoyobu_core::{adult, marks, mention};
@@ -19,6 +20,7 @@ use nekoyobu_hub::{
     Post, Power, Role, Said, Shout, Sign, Smalls, Sound, State, Stream, VoiceChannel, is_pin,
     sha256, upload, upload_bytes, version,
 };
+use nekoyobu_i18n::Language;
 use nekoyobu_network::{
     About, Friends, Invite, Keeping, Key as RoomKey, Mood, Network, PublicKey, RelayPass, Roster,
     Ticket, Tunnel, Way, clean_name, clean_phrase, clean_text, hex, read_code, unhex,
@@ -174,6 +176,52 @@ pub struct Talk {
     pub most: u64,
     /// O que está indo para ele.
     pub sending: Option<Sending>,
+    /// Os comandos que posso dar aqui.
+    pub orders: Vec<Order>,
+    pub slip: Slip,
+}
+
+/// Um comando, para a lista que aparece ao escrever a barra.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Order {
+    pub name: String,
+    pub parts: String,
+    pub about: &'static str,
+}
+
+/// O que o último comando deixou.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Slip {
+    /// Por que ele não foi.
+    pub wrong: Option<String>,
+    /// Banir esta pessoa e apagar o que ela escreveu?
+    pub asks: Option<String>,
+    pub about: Option<Someone>,
+}
+
+/// O que se quis saber de alguém do servidor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Someone {
+    pub name: String,
+    /// Só as punições.
+    pub only: bool,
+    /// A resposta do servidor ainda não veio.
+    pub is_waiting: bool,
+    /// Em segundos desde 1970. `None`: não está mais nele.
+    pub since: Option<u64>,
+    pub grades: Vec<String>,
+    /// O que houve, e quando.
+    pub past: Vec<(String, u64)>,
+}
+
+/// O comando que espera uma resposta minha, ou o que ele mostra.
+#[derive(Default)]
+enum Held {
+    #[default]
+    Nothing,
+    Wrong(String),
+    Sure(Box<Ask>, PublicKey),
+    About(PublicKey, bool),
 }
 
 /// O canal de voz em que estou, para a tela da chamada.
@@ -621,6 +669,8 @@ impl Hub {
             asks_age,
             most: self.state.limits.map_or(0, |limits| limits.file),
             sending: self.sending.as_ref().filter(|it| it.channel == channel).map(Bound::shown),
+            orders: Vec::new(),
+            slip: Slip::default(),
         })
     }
 
@@ -788,6 +838,8 @@ pub struct Hubs {
     entered: Option<String>,
     /// O convite que veio com o endereço, ou o código de dono, até a primeira ligação.
     invited: Option<(String, String)>,
+    /// O último comando, e o servidor em que foi dado.
+    held: (String, Held),
     /// A conta deixou de valer neste celular.
     pub is_unlinked: bool,
 }
@@ -1112,12 +1164,20 @@ impl Hubs {
     }
 
     /// O canal de texto aberto.
-    pub fn talk(&self, account: &Account, pictures: &Pictures) -> Option<Talk> {
+    pub fn talk(&self, account: &Account, pictures: &Pictures, language: Language) -> Option<Talk> {
         let index = self.all.iter().position(|hub| self.page.as_ref() == Some(&hub.address))?;
         let saved = account.settings.servers.iter().filter(|it| !it.here).nth(index)?;
         let (me, blocked) = (account.key(), account.blocked());
         let view = View { me, pictures, saved, blocked: &blocked, here: None, has_left: false };
-        self.all[index].talk(self.text?, &view)
+        let (hub, channel) = (&self.all[index], self.text?);
+        let scene = Scene { state: &hub.state, me, channel, answers: None };
+        let all = orders::offer("/", scene, language).into_iter();
+        let all = all.map(|it| Order { name: it.name, parts: it.parts, about: it.about });
+        Some(Talk {
+            orders: all.collect(),
+            slip: self.slip(hub, language),
+            ..hub.talk(channel, &view)?
+        })
     }
 
     /// A minha foto animada, de um servidor em que ela esteja.
@@ -1135,6 +1195,9 @@ impl Hubs {
 
     /// O servidor que está na tela, e o canal de texto aberto nele.
     pub fn open(&mut self, index: Option<usize>, text: Option<i64>) {
+        if self.text != text {
+            self.held = Default::default();
+        }
         self.page = index.and_then(|index| self.all.get(index)).map(|hub| hub.address.clone());
         self.text = text.filter(|_| self.page.is_some());
         if let Some(hub) = index.and_then(|index| self.all.get_mut(index)) {
@@ -1264,12 +1327,34 @@ impl Hubs {
         Some(Here { hub: index, talk: talk.map(|talk| talk.id), unread, sounds: sounds.collect() })
     }
 
+    /// Pede a próxima música do canal em que estou.
+    pub fn skip_music(&self) {
+        if let Some((hub, seat)) = self.seated() {
+            hub.ask(Ask::Skip { voice: seat.channel });
+        }
+    }
+
+    /// A imagem parada do que esta pessoa transmite no canal em que estou.
+    pub fn glimpse(&self, key: PublicKey) -> Option<Arc<[u8]>> {
+        let (hub, seat) = self.seated()?;
+        let (voice, jpeg) = hub.state.glimpses.as_ref()?.get(&key)?;
+        (*voice == seat.channel).then(|| jpeg.clone())
+    }
+
     /// O que toca no canal em que estou, e por quem.
     pub fn playing(&self) -> Option<(Now<'_>, PublicKey)> {
         let (hub, seat) = self.seated()?;
         let (music, at) = hub.state.music(seat.channel).filter(|(it, _)| !it.is_paused())?;
         let stream: Option<&Stream> = hub.state.streams.get(&seat.channel).filter(|_| music.live);
         Some((Now { music, at, stream }, music.by))
+    }
+
+    /// Como esta pessoa aparece em um servidor em que nós dois estamos, e se é pelo celular.
+    pub fn seen(&self, key: PublicKey) -> Option<(Mood, bool)> {
+        let open = self.all.iter().filter(|hub| hub.state.phase == Phase::Open);
+        let mut members = open.flat_map(|hub| &hub.state.members);
+        let it = members.find(|it| it.key == key && it.online && it.mood.is_visible())?;
+        Some((it.mood, it.on_phone))
     }
 
     /// Como alguém do servidor em que estou aparece.
@@ -1355,6 +1440,100 @@ impl Hubs {
             && let Some(first) = hub.state.pages.get(&channel).and_then(|it| it.all.first())
         {
             hub.ask(Ask::History { channel, before: Some(first.id) });
+        }
+    }
+
+    /// Obedece a um comando escrito no canal aberto. Falso, se era só uma mensagem.
+    pub fn obeys(
+        &mut self,
+        account: &Account,
+        text: &str,
+        reply: Option<i64>,
+        language: Language,
+    ) -> bool {
+        self.held = Default::default();
+        let Some((hub, channel)) = self.opened() else { return false };
+        let scene = Scene { state: &hub.state, me: account.key(), channel, answers: reply };
+        let Some(read) = orders::read(text, scene, language) else { return false };
+        hub.trouble = None;
+        let held = match read {
+            Ok(Act::Do(ask)) => {
+                hub.ask(ask);
+                Held::Nothing
+            }
+            Ok(Act::Sure(ask, key)) => Held::Sure(Box::new(ask), key),
+            Ok(Act::Show(key, only)) => {
+                hub.ask(Ask::About(key));
+                Held::About(key, only)
+            }
+            Err(wrong) => Held::Wrong(wrong.words(&language.texts().orders)),
+        };
+        self.held = (hub.address.clone(), held);
+        true
+    }
+
+    /// Respondi ao que um comando perguntou, ou li o que ele mostrou.
+    pub fn settle(&mut self, yes: bool) {
+        let (address, held) = std::mem::take(&mut self.held);
+        let hub = self.all.iter_mut().find(|hub| hub.address == address);
+        if let (true, Held::Sure(ask, _), Some(hub)) = (yes, held, hub) {
+            hub.ask(*ask);
+        }
+    }
+
+    fn slip(&self, hub: &Hub, language: Language) -> Slip {
+        let (address, held) = &self.held;
+        let state = &hub.state;
+        let member = |key: PublicKey| {
+            state.members.iter().chain(&state.banned).find(|member| member.key == key)
+        };
+        let name = |key| member(key).map(|member| member.name.clone()).unwrap_or_default();
+        let none = Slip::default();
+        match held {
+            _ if *address != hub.address => none,
+            Held::Nothing => none,
+            Held::Wrong(words) => Slip { wrong: Some(words.clone()), ..none },
+            Held::Sure(_, key) => Slip { asks: Some(name(*key)), ..none },
+            Held::About(key, only) => {
+                let found = state.about.as_ref().filter(|(who, ..)| who == key);
+                let has = member(*key).map(|it| it.grades.as_slice()).unwrap_or_default();
+                let grades = state.grades.iter().filter(|grade| has.contains(&grade.id));
+                let past = found.into_iter().flat_map(|(.., records)| records).filter_map(|it| {
+                    let words = orders::sentenced(language.texts(), &it.deed)?;
+                    Some((format!("{} {words}", it.by.name), it.at / 1000))
+                });
+                let about = Someone {
+                    name: name(*key),
+                    only: *only,
+                    is_waiting: found.is_none(),
+                    since: found.and_then(|(_, since, _)| *since).map(|at| at / 1000),
+                    grades: grades.map(|grade| grade.name.clone()).collect(),
+                    past: past.collect(),
+                };
+                Slip { about: Some(about), ..none }
+            }
+        }
+    }
+
+    /// Responde em um canal sem o abrir. Um comando vale, menos o que pergunta ou mostra algo: esses pedem a tela.
+    pub fn reply(
+        &mut self,
+        account: &Account,
+        index: usize,
+        channel: i64,
+        text: &str,
+        language: Language,
+    ) {
+        let Some(hub) = self.all.get_mut(index).filter(|hub| hub.state.key.is_some()) else {
+            return;
+        };
+        let text = clean_text(text);
+        let scene = Scene { state: &hub.state, me: account.key(), channel, answers: None };
+        match orders::read(&text, scene, language) {
+            Some(Ok(Act::Do(ask))) => hub.ask(ask),
+            Some(_) => {}
+            None if text.is_empty() => {}
+            None => hub.write(account, (channel, text, None), Vec::new()),
         }
     }
 

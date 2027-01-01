@@ -2137,6 +2137,17 @@ impl Hub {
                 self.judge(&rights, ask)?;
             }
             Ask::Accept => self.judge(&rights, ask)?,
+            Ask::About(who) => {
+                can(Power::People)?;
+                let store = lock(&self.store);
+                let since = match store.standing(who).map_err(broken)? {
+                    Some(Standing::In(_)) => store.since(who).map_err(broken)?,
+                    _ => None,
+                };
+                let records = store.sentences_of(who).map_err(broken)?;
+                drop(store);
+                reply(Tell::About { who, since, records });
+            }
             Ask::Ban { key: other, on } => {
                 can(Power::People)?;
                 let theirs = self.rights_of(other);

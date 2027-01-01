@@ -1,7 +1,7 @@
 //! As fotos e imagens no celular. O Rust as traz e as salva pelo resumo, e a tela abre o arquivo.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -115,5 +115,73 @@ impl Pictures {
     /// Recebe as que chegaram.
     pub fn follow(&mut self) {
         self.ready.extend(std::mem::take(&mut *lock(&self.arrived)));
+    }
+}
+
+/// As imagens paradas do que os outros transmitem. Nada delas fica: o arquivo some com a transmissão, e o que
+/// sobrar de uma vez que o app foi fechado à força, ao abrir.
+#[derive(Default)]
+pub struct Peeks {
+    folder: Option<PathBuf>,
+    all: HashMap<PublicKey, (Arc<[u8]>, PathBuf)>,
+}
+
+impl Peeks {
+    pub fn at(folder: &Path) -> Self {
+        let folder = folder.join("Cache").join("olhadas");
+        let _ = std::fs::remove_dir_all(&folder);
+        let is_there = std::fs::create_dir_all(&folder).is_ok();
+        Self { folder: is_there.then_some(folder), all: HashMap::new() }
+    }
+
+    /// Onde está a desta pessoa.
+    pub fn show(&mut self, who: PublicKey, jpeg: &Arc<[u8]>) -> Option<String> {
+        let is_same = self.all.get(&who).is_some_and(|(old, _)| Arc::ptr_eq(old, jpeg));
+        if !is_same {
+            self.drop(who);
+            let path = self.folder.as_ref()?.join(format!("{}.jpg", sha256(jpeg)));
+            std::fs::write(&path, jpeg).ok()?;
+            self.all.insert(who, (jpeg.clone(), path));
+        }
+        self.all.get(&who)?.1.to_str().map(str::to_owned)
+    }
+
+    fn drop(&mut self, who: PublicKey) {
+        if let Some((_, path)) = self.all.remove(&who) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// Só estas continuam.
+    pub fn keep(&mut self, who: &[PublicKey]) {
+        let gone: Vec<_> = self.all.keys().filter(|key| !who.contains(key)).copied().collect();
+        gone.into_iter().for_each(|key| self.drop(key));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_peek_leaves_nothing_behind() {
+        let folder = std::env::temp_dir().join(format!("neko-olhadas-{}", std::process::id()));
+        let mut peeks = Peeks::at(&folder);
+        let count = || std::fs::read_dir(folder.join("Cache/olhadas")).unwrap().count();
+        let (ana, leo) = (PublicKey([1; 32]), PublicKey([2; 32]));
+        let (one, two): (Arc<[u8]>, Arc<[u8]>) =
+            (b"um".as_slice().into(), b"dois".as_slice().into());
+        let first = peeks.show(ana, &one).unwrap();
+        assert_eq!(peeks.show(ana, &one).unwrap(), first);
+        // A nova toma o lugar da outra.
+        assert!(peeks.show(ana, &two).unwrap() != first && count() == 1);
+        peeks.show(leo, &one).unwrap();
+        peeks.keep(&[leo]);
+        assert_eq!(count(), 1);
+        // Fechado à força, o que ficou some ao abrir.
+        drop(peeks);
+        Peeks::at(&folder);
+        assert_eq!(count(), 0);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

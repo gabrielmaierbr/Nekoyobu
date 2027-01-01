@@ -35,16 +35,7 @@ pub const fn name(t: &Texts, penalty: Penalty) -> &'static str {
     }
 }
 
-/// Um tempo em horas, na maior unidade que o diz inteiro.
-pub fn term(t: &Texts, hours: Option<u32>) -> String {
-    match hours {
-        None => t.justice.endless.to_owned(),
-        Some(hours) if hours > 24 && hours.is_multiple_of(24) => {
-            (t.hub.days)(&(hours / 24).to_string())
-        }
-        Some(hours) => span(u64::from(hours) * 3600),
-    }
-}
+pub use nekoyobu_core::orders::term;
 
 /// O que recebi, até eu dizer que li.
 pub fn sentence<'a>(

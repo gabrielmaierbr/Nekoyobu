@@ -361,8 +361,13 @@ impl Attendant {
         let now = Instant::now();
         let (mut heard, mut pinged) = (now, now);
         let (mut beats, mut knocked) = (self.nap.beats(), None);
+        let mut has_napped = false;
         while !closed.load(Ordering::Relaxed) {
             let naps = self.nap.is_on();
+            if std::mem::replace(&mut has_napped, naps) && !naps {
+                // O silêncio de antes era o combinado, e não uma ligação morta: o limite conta daqui.
+                heard = Instant::now();
+            }
             if self.deliver(socket, &to_send).is_err() {
                 break;
             }

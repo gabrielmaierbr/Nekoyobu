@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.RemoteInput
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -22,6 +23,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 
 /**
@@ -35,7 +37,7 @@ class WatchService : Service() {
     private val stamps by lazy { getSharedPreferences("avisos", MODE_PRIVATE) }
 
     /** Os que pus na tela, ou que a pessoa já viu, desde que o programa abriu. */
-    private val known = mutableMapOf<String, Long>()
+    private val known = ConcurrentHashMap<String, Long>()
     private val ringing = mutableSetOf<String>()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -45,7 +47,28 @@ class WatchService : Service() {
             val code = intent.getStringExtra(CODE).orEmpty()
             thread { Native.pickUp(code, false) }
         }
+        if (intent?.action == REPLY) answer(intent)
         return if (begin()) START_STICKY else START_NOT_STICKY
+    }
+
+    /** O que a pessoa escreveu no próprio aviso. Ele some, porque quem responde já leu. */
+    private fun answer(intent: Intent) {
+        val words = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(WORDS)?.toString().orEmpty()
+        val place = intent.getStringExtra(PLACE) ?: return
+        val hub = intent.getIntExtra(HUB, -1).takeIf { it >= 0 }
+        // Com o celular dormindo, a resposta ainda precisa de um instante para sair.
+        holder(this, "resposta").acquire(AWAKE)
+        thread {
+            // O Android pode ter fechado o app desde o aviso.
+            Native.open(this)
+            val now = Native.reply(
+                words, intent.getStringExtra(CODE).orEmpty(), hub, hub?.let { intent.getLongExtra(CHANNEL, 0) },
+            )
+            // Enquanto ela não sai dos avisos, o Android mostraria que ainda está enviando.
+            known.remove(place)
+            notices.cancel(place, ALERT)
+            if (!isVisible) follow(now.alerts.filter { it.place != place })
+        }
     }
 
     private fun begin(): Boolean {
@@ -120,6 +143,7 @@ class WatchService : Service() {
         super.onDestroy()
     }
 
+    @Synchronized
     private fun follow(alerts: List<Alert>) {
         for (alert in alerts) {
             if (known[alert.place] == alert.stamp) continue
@@ -194,10 +218,29 @@ class WatchService : Service() {
                     }
                 },
             )
+        if (alert.about != "wants") builder.addAction(reply(alert))
         if (alert.count > 1) builder.setNumber(alert.count).setSubText(getString(R.string.unread_count, alert.count))
         if (!isNew) builder.setGroup("lidos").setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
         alert.face?.let { Pictures.read(this, it) }?.let { builder.setLargeIcon(Icon.createWithBitmap(it)) }
         return builder.build()
+    }
+
+    /** Com a tela bloqueada, o Android pede para desbloquear antes. */
+    private fun reply(alert: Alert): Notification.Action {
+        val intent = Intent(this, WatchService::class.java).setAction(REPLY)
+            .setData(Uri.fromParts("nekoyobu", alert.place, null)).putExtra(PLACE, alert.place).putExtra(CODE, alert.code)
+        if (alert.hub != null && alert.channel != null) {
+            intent.putExtra(HUB, alert.hub).putExtra(CHANNEL, alert.channel)
+        }
+        // É o Android que põe o texto no pedido, e para isso ele precisa poder mudá-lo.
+        val changes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        val go = PendingIntent.getForegroundService(this, 0, intent, changes or PendingIntent.FLAG_UPDATE_CURRENT)
+        val words = RemoteInput.Builder(WORDS).setLabel(getString(R.string.write)).build()
+        val action = Notification.Action.Builder(null, getString(R.string.reply), go).addRemoteInput(words)
+            .setAllowGeneratedReplies(false)
+            .setSemanticAction(Notification.Action.SEMANTIC_ACTION_REPLY)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) action.setAuthenticationRequired(true)
+        return action.build()
     }
 
     private fun notice(ring: Ring): Notification {
@@ -262,6 +305,9 @@ class WatchService : Service() {
         var isVisible = false
 
         private const val REFUSE = "recusar"
+        private const val REPLY = "responder"
+        private const val WORDS = "texto"
+        private const val PLACE = "conversa"
         private const val ID = 2
         private const val ALERT = 3
         private const val PAUSE = 1000L

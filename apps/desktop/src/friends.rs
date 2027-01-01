@@ -114,6 +114,11 @@ pub struct Live {
     /// O celular dele cochila: como aparecia por último, e quando pedi que acordasse.
     pub asleep: Option<Person>,
     pub roused: Option<Instant>,
+    /// Como aparece agora em um servidor em que também estou, e se é pelo celular. A ligação entre nós pode demorar,
+    /// ou cair, e ele continua aqui.
+    pub seen: Option<(Mood, bool)>,
+    /// Quando o procurei por causa disso.
+    pub sought: Option<Instant>,
     /// Havia algo por ler, da última vez que olhei.
     pub had_unread: bool,
     /// Quem ele é nesta ligação.
@@ -130,13 +135,17 @@ impl Live {
 
     /// Como aparece agora. `None` sem ligação.
     pub fn mood(&self) -> Option<Mood> {
-        self.person().map(|person| person.mood)
+        let told = self.person().map(|person| person.mood);
+        // O que ele conta a mim vale mais. Só não vale mais do que estar à vista em outro lugar.
+        told.filter(|mood| mood.is_visible()).or(self.seen.map(|(mood, _)| mood)).or(told)
     }
 
     /// Ele agora ou, com o celular dele cochilando, como estava.
     fn person(&self) -> Option<&Person> {
         let here = self.snapshot.people.iter().find(|person| person.connected);
-        here.or(self.asleep.as_ref())
+        // Um celular que parou de responder quase sempre só dormiu: enquanto a ligação espera por ele, continua aqui.
+        let quiet = || self.snapshot.people.iter().find(|it| it.on_phone && self.link.is_some());
+        here.or(self.asleep.as_ref()).or_else(quiet)
     }
 
     /// Tenho algo para ele: acorda o celular, se for preciso. Uma vez a cada tanto.
@@ -151,7 +160,8 @@ impl Live {
 
     /// Só pelo celular.
     pub fn on_phone(&self) -> bool {
-        self.person().is_some_and(|person| person.on_phone)
+        let told = self.person().map(|person| person.on_phone);
+        told.or(self.seen.map(|(_, on_phone)| on_phone)).unwrap_or(false)
     }
 
     pub fn playing(&self) -> Option<&Playing> {

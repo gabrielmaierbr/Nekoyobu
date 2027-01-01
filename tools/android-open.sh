@@ -335,6 +335,21 @@ sleep 2
 photo 10b3-escrita
 look
 "$adb" shell cat /sdcard/tela.xml | grep -q "do-celular" || { echo "a mensagem não apareceu"; exit 1; }
+# Cuida do servidor pelo que escreve: a lista aparece com a barra, e o comando não vira mensagem.
+tap "Message"
+"$adb" shell input text "/in"
+sleep 2
+seen 'text="/info"' || { echo "a lista de comandos não apareceu"; photo nao-achei; exit 1; }
+photo 10b3g-comandos
+"$adb" shell input text "fo%sBia"
+tap "Send"
+fold
+sleep 3
+photo 10b3h-ficha
+seen "Here since" || { echo "a ficha não abriu"; photo nao-achei; exit 1; }
+tap "Got it"
+sleep 1
+seen 'text="/info Bia"' && { echo "o comando virou mensagem"; exit 1; }
 # Responde, muda e apaga.
 hold "do-celular" "Edit"
 photo 10b3b-escolhas
@@ -375,6 +390,19 @@ sleep 14
 "$adb" shell cmd statusbar expand-notifications
 sleep 2
 photo 10b4-avisos
+# Responde pelo próprio aviso.
+if seen '"(Reply|REPLY)"' || "$adb" shell cat /sdcard/tela.xml | grep -qE 'text="(Reply|REPLY)"'; then
+    tap "(Reply|REPLY)"
+    sleep 1
+    "$adb" shell input text "pelo-aviso"
+    sleep 1
+    photo 10b4b-respondendo
+    tap "Send"
+    sleep 12
+    grep -q "pelo-aviso" casa.txt && echo "respondeu pelo aviso" || echo "AVISO: a resposta pelo aviso não chegou"
+else
+    echo "AVISO: sem o botão de responder à vista"
+fi
 "$adb" shell cmd statusbar collapse
 last() { "$adb" shell dumpsys notification --noredact | grep -o "recado [0-9]*" | sort -V | tail -1; }
 "$adb" shell input keyevent KEYCODE_SLEEP
@@ -735,3 +763,34 @@ photo 16-de-volta
 alive "ao recuperar a conta"
 if "$adb" logcat -d | grep "o cofre do Android falhou"; then exit 1; fi
 "$adb" logcat -d | grep -iE "aaudio|nekoyobu" | grep -iE " [EWF] " | tail -30 || true
+
+# A versão nova, de uma pasta do simulado: aparece no alto, e o Android a instala por cima.
+news=/data/local/tmp/neko
+printf '{"version":"99.0.0","size":1,"sha256":"%064d"}' 0 > neko.json
+cargo run -q --release --locked -p nekoyobu-updater --example release -- android prova.key neko.json prova.apk
+"$adb" shell mkdir -p $news
+"$adb" push neko.json $news/neko.json > /dev/null
+"$adb" push neko.json.sig $news/neko.json.sig > /dev/null
+"$adb" push prova.apk $news/Nekoyobu-99.0.0-android.apk > /dev/null
+"$adb" shell chmod -R a+rX $news
+"$adb" shell appops set $id REQUEST_INSTALL_PACKAGES allow
+when() { "$adb" shell dumpsys package $id | grep -m1 lastUpdateTime; }
+before=$(when)
+sleep 2
+"$adb" shell am force-stop $id
+"$adb" shell am start -W -n $id/.MainActivity
+sleep 6
+seen "Version 99.0.0 is out" || { echo "a versão nova não apareceu"; photo nao-achei; "$adb" logcat -d | grep -i nekoyobu | tail -20; exit 1; }
+photo 17-versao-nova
+tap "Update"
+sleep 8
+photo 17b-o-android-pergunta
+if [ "$(when)" = "$before" ]; then tap "(Update|UPDATE)"; fi
+for _ in $(seq 15); do sleep 2; [ "$(when)" != "$before" ] && break; done
+[ "$(when)" != "$before" ] || { echo "a versão nova não entrou"; photo nao-achei; "$adb" logcat -d | grep -iE "nekoyobu|PackageInstaller" | tail -40; exit 1; }
+"$adb" shell am start -W -n $id/.MainActivity
+sleep 5
+tap "You"
+seen 'text="NinaRosa"' || { echo "a conta não sobreviveu à atualização"; photo nao-achei; exit 1; }
+photo 17c-depois
+alive "depois de se atualizar"

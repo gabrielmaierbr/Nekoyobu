@@ -4,6 +4,7 @@
 //! release key <chave>                          cria a chave, se ainda não existir
 //! release sign <chave> <versão> <pasta> <programa do Windows> <AppImage> <servidor do Windows> \
 //!     <servidor do Linux> <pasta .app do Mac> <outros arquivos>…    `-` no lugar do que ainda falta
+//! release android <chave> <neko.json> <apk>     junta o app de Android a uma descrição já feita
 //! release docker <pacote> <compose.yml> <outros arquivos>…
 //! ```
 
@@ -12,7 +13,7 @@ use std::fs;
 use std::path::Path;
 
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
-use nekoyobu_updater::{KEY, Manifest, Release, System, hex, pack};
+use nekoyobu_updater::{Contents, KEY, Manifest, Release, System, hex, pack};
 
 /// O que vai com o servidor, além do programa.
 const KIT: &str = "apps/server/docker";
@@ -33,6 +34,15 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
                 fs::write(key, pair.to_pkcs8v1()?.as_ref())?;
             }
             println!("{}", hex(open(key)?.public_key().as_ref()));
+        }
+        ["android", key, news, apk] => {
+            let pair = open(key)?;
+            let mut manifest: Manifest = serde_json::from_slice(&fs::read(news)?)?;
+            manifest.android = Some(Contents::of(Path::new(apk))?);
+            let text = serde_json::to_vec_pretty(&manifest)?;
+            fs::write(format!("{news}.sig"), pair.sign(&text))?;
+            fs::write(news, text)?;
+            println!("{} com o app de Android", manifest.version);
         }
         ["docker", package, compose, ref others @ ..] => {
             let others: Vec<_> = others.iter().map(Path::new).collect();

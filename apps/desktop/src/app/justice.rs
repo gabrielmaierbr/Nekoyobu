@@ -75,7 +75,7 @@ impl App {
             JusticeMessage::Punish(index, key) => {
                 let hours = mine.hours.filter(|_| mine.penalty.has_term());
                 let (penalty, reason) = (mine.penalty, mine.reason.clone());
-                ask(self, Some(index), Ask::Punish { key, penalty, hours, reason });
+                ask(self, Some(index), Ask::Punish { key, penalty, hours, reason, erase: false });
                 return self.hub(HubMessage::Open(None));
             }
             JusticeMessage::Pardon(index, key) => ask(self, Some(index), Ask::Pardon(key)),

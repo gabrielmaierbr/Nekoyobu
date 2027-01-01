@@ -76,6 +76,24 @@ fun picture(hash: String?): ImageBitmap? {
     return found.value
 }
 
+/** Uma imagem tão desfocada que não se lê nada nela. Encolhida e esticada: o desfoque do Android só existe desde o 12. */
+@Composable
+fun veiled(path: String?): ImageBitmap? {
+    val found = produceState<ImageBitmap?>(null, path) {
+        value = path?.let {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val whole = Pictures.open(File(it), 256)
+                    val high = maxOf(1, 20 * whole.height / maxOf(1, whole.width))
+                    val small = Bitmap.createScaledBitmap(whole, 20, high, true)
+                    Bitmap.createScaledBitmap(small, 320, 320 * high / 20, true)
+                }.getOrNull()
+            }
+        }?.asImageBitmap()
+    }
+    return found.value
+}
+
 /** A foto de alguém ou, sem ela, as letras do nome. */
 @Composable
 fun Portrait(name: String, index: Int, size: Dp, face: String?) {

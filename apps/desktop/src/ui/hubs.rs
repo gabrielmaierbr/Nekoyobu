@@ -2,13 +2,14 @@
 
 use iced::widget::image::Handle;
 use iced::widget::{Text, column, container, mouse_area, row, space, text};
-use iced::{Center, Element, Fill, Padding};
+use iced::{Center, Element, Fill, Length, Padding};
+use nekoyobu_core::orders::{self, Offer, Scene};
 pub use nekoyobu_hub::version;
 use nekoyobu_hub::{
     Access, Channel, Doing, Grade, Invitation, Member, Mode, Mood, Phase, Power, Refusal, Role,
     Said, Sign, VoiceChannel,
 };
-use nekoyobu_i18n::Texts;
+use nekoyobu_i18n::{Language, Texts};
 use nekoyobu_network::{FileId, PublicKey, Way, shown_id};
 use nekoyobu_storage::SavedServer;
 
@@ -138,6 +139,8 @@ const EXPELS: [u32; 3] = [0, 16, 0];
 const MOODS: [u32; 3] = [0, 16, 1];
 /// E desta, mudar uma mensagem já escrita.
 pub const EDITS: [u32; 3] = [0, 15, 3];
+/// A altura da lista de comandos.
+const ORDERS: f32 = 158.0;
 /// E desta, o efeito em volta da foto.
 pub const EFFECTS: [u32; 3] = [0, 23, 0];
 /// E desta, contar o que falta ler.
@@ -461,6 +464,8 @@ impl<'a> HubView<'a> {
             HubDialog::Enter => self.enter(),
             HubDialog::Host => self.host_folder(),
             HubDialog::Ban(index, key) => self.confirm_ban(index, key),
+            HubDialog::Wipe(index, key) => self.confirm_wipe(index, key),
+            HubDialog::About(index, key, only) => self.about(index, key, only),
             HubDialog::Punish(index, key) => self.punish_dialog(index, key),
             HubDialog::Order => self.order_dialog(),
             HubDialog::Delete(id) => self.confirm_delete(id),
@@ -650,6 +655,52 @@ impl<'a> HubView<'a> {
         let words = quiet(t.ban_text);
         let ask = text((t.ban_ask)(&name)).size(18).font(fonts::BOLD);
         column![ask, words, footer(self.cancel(), ban)].spacing(16).into()
+    }
+
+    fn confirm_wipe(self, index: usize, key: PublicKey) -> Element<'a, Message> {
+        let t = &self.t.orders;
+        let members = self.hubs.lives.get(index).map(|live| &live.state.members);
+        let member = members.and_then(|all| all.iter().find(|member| member.key == key));
+        let name = member.map_or_else(|| shown_id(key), |member| shorten(&member.name, 24));
+        let go = action(t.sure_go, Kind::Danger, theme::LARGE);
+        let go = go.on_press(send(HubMessage::Wipe(index, key)));
+        let ask = text(t.sure).size(18).font(fonts::BOLD);
+        column![
+            ask,
+            text((t.sure_text)(&name)).size(14).style(theme::tinted(|c| c.secondary)),
+            footer(self.cancel(), go)
+        ]
+        .spacing(16)
+        .into()
+    }
+
+    /// Os comandos que dá para dar, com o que se escreveu até agora.
+    fn orders(self, live: &HubLive) -> Vec<Offer> {
+        let Some((me, channel)) = self.me.zip(live.channel).filter(|_| live.rewriting.is_none())
+        else {
+            return Vec::new();
+        };
+        let scene = Scene { state: &live.state, me, channel, answers: None };
+        orders::offer(&live.talk.chat.draft, scene, Language::of(self.t))
+    }
+
+    fn orders_to_give(self, key: PublicKey, all: Vec<Offer>) -> Element<'a, Message> {
+        let rows = all.into_iter().enumerate().map(|(at, offer)| {
+            let name = text(offer.name.clone()).size(13).font(fonts::SEMIBOLD);
+            let name = row![name, caption(offer.parts)].spacing(6).align_y(Center);
+            let about = caption(offer.about).wrapping(text::Wrapping::None);
+            let line =
+                row![name.width(Length::FillPortion(5)), about.width(Length::FillPortion(6))];
+            button(line.spacing(10).align_y(Center))
+                .kind(if at == 0 { Kind::Selected } else { Kind::Quiet })
+                .padding([6, 8])
+                .width(Fill)
+                .on_press(Message::Hub(HubMessage::Order(key, offer.name)))
+                .into()
+        });
+        let list = rolling(container(column(rows).spacing(2)).padding(Padding::ZERO.right(10)));
+        let list = container(list.width(Fill)).max_height(ORDERS);
+        container(list).padding(6).width(Fill).style(theme::panel).into()
     }
 
     /// Quem leva alguém que está transmitindo escolhe se a transmissão vai junto.
@@ -1876,6 +1927,12 @@ impl<'a> HubView<'a> {
         let first = offered.first().map(|member| Some(member.key));
         let first = first.or_else(|| offers_all.then_some(None)).zip(live.state.key);
         let first = first.map(|(who, key)| Message::Hub(HubMessage::Mark(key, who)));
+        // E com a dos comandos, escolhe o primeiro. Um que já está inteiro, e não pede mais nada, vai.
+        let given = self.orders(live);
+        let is_whole = |it: &Offer| it.parts.is_empty() && it.name == chat.draft.trim();
+        let order = given.first().filter(|_| !given.iter().any(is_whole)).zip(live.state.key);
+        let order = order.map(|(it, key)| Message::Hub(HubMessage::Order(key, it.name.clone())));
+        let first = first.or(order);
         let ready = is_ready.then(|| send(ChatMessage::Send));
         // A de um canal de voz não tem o #.
         let channel = live.channel.filter(|id| live.state.voice_of(*id).is_none());
@@ -1910,7 +1967,9 @@ impl<'a> HubView<'a> {
         };
         let people =
             (!offered.is_empty() || offers_all).then(|| self.people_to_mark(live, &offered));
-        let above = [people, rewriting.map(Into::into), files, going.map(Into::into)];
+        let given =
+            live.state.key.filter(|_| !given.is_empty()).map(|key| self.orders_to_give(key, given));
+        let above = [people, given, rewriting.map(Into::into), files, going.map(Into::into)];
         let content = super::widgets::under(above, line);
         let key = live.state.key;
         let content = content.map(move |message| match key {

@@ -924,6 +924,11 @@ pub enum Deed {
     Pardoned {
         who: Named,
     },
+    /// Apagou tudo o que esta pessoa escreveu, ao bani-la.
+    Erased {
+        who: Named,
+        count: u32,
+    },
     /// O canal em que a rádio atende. `None`: qualquer um.
     RadioRoom {
         place: Option<String>,
@@ -959,6 +964,25 @@ pub struct Record {
     pub by: Named,
     pub deed: Deed,
 }
+
+impl Deed {
+    /// A quem foi, se foi uma punição, ou o fim de uma.
+    pub const fn sentenced(&self) -> Option<&Named> {
+        match self {
+            Self::Punished { who, .. }
+            | Self::Pardoned { who }
+            | Self::Banned { who }
+            | Self::Unbanned { who }
+            | Self::Expelled { who, .. }
+            | Self::Hushed { who, .. }
+            | Self::Erased { who, .. } => Some(who),
+            _ => None,
+        }
+    }
+}
+
+/// O primeiro servidor que conta sobre uma pessoa, e que apaga o que ela escreveu ao bani-la.
+pub const ABOUT: [u32; 3] = [0, 36, 4];
 
 impl Record {
     /// Por quantos dias fica.
@@ -1122,9 +1146,14 @@ pub enum Ask {
         /// `None`: até alguém mudar de ideia.
         hours: Option<u32>,
         reason: String,
+        /// Com um banimento, apaga também tudo o que a pessoa escreveu. Só para servidores desde [`ABOUT`].
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        erase: bool,
     },
     /// Volta a poder falar.
     Pardon(PublicKey),
+    /// Desde quando esta pessoa está aqui, e as punições que já teve. Só para servidores desde [`ABOUT`].
+    About(PublicKey),
     /// As regras do servidor, e por quantos dias quem chega não manda links nem arquivos.
     Order {
         text: String,
@@ -1383,6 +1412,13 @@ pub struct Limits {
 /// O que o servidor conta.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Tell {
+    /// A resposta a [`Ask::About`]. Do mais novo ao mais antigo.
+    About {
+        who: PublicKey,
+        /// Milésimos desde 1970. `None`: não é mais membro.
+        since: Option<u64>,
+        records: Vec<Record>,
+    },
     Welcome {
         server: String,
         role: Role,

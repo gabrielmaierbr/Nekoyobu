@@ -89,15 +89,21 @@ impl Room {
 
 type Rooms = Arc<Mutex<HashMap<String, Room>>>;
 
+/// Quanto a resposta a um sinal de vida demora.
+const FAR: Duration = Duration::from_millis(150);
+
 /// Descartar desliga, com todos os que estão nele.
 pub struct Server {
     pub address: String,
     closed: Arc<AtomicBool>,
+    /// O que derruba as ligações de agora.
+    lines: Arc<Mutex<Arc<AtomicBool>>>,
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
         self.closed.store(true, Ordering::Relaxed);
+        self.cut();
     }
 }
 
@@ -116,18 +122,27 @@ impl Server {
         let address = listener.local_addr().unwrap().to_string();
         let closed = Arc::new(AtomicBool::new(false));
         let (rooms, is_closed) = (Rooms::default(), closed.clone());
+        let lines = Arc::new(Mutex::new(Arc::new(AtomicBool::new(false))));
+        let current = lines.clone();
         thread::spawn(move || {
             while !is_closed.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        let (rooms, is_closed) = (rooms.clone(), is_closed.clone());
-                        thread::spawn(move || attend(stream, &rooms, &is_closed));
+                        let rooms = rooms.clone();
+                        let is_cut = current.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                        thread::spawn(move || attend(stream, &rooms, &is_cut));
                     }
                     Err(_) => thread::sleep(TURN),
                 }
             }
         });
-        Self { address, closed }
+        Self { address, closed, lines }
+    }
+
+    /// Derruba quem está ligado agora, como uma rede que caiu. Quem voltar é atendido.
+    pub fn cut(&self) {
+        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *lines).store(true, Ordering::Relaxed);
     }
 }
 
@@ -278,6 +293,8 @@ fn serve(
         }
         let data = match nekoyobu_patience::read(socket, |it| it, TURN) {
             Ok(Some(Message::Text(text))) if text.as_str() == "ping" => {
+                // Como de longe: quem conta com a resposta na hora só funciona neste computador.
+                thread::sleep(FAR);
                 let _ = socket.send(Message::text("pong"));
                 continue;
             }

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use nekoyobu_audio::{Music as Playing, Speakers, Volume, jingle, note};
-use nekoyobu_hub::{Music, Piece, Sound, Stream, fetch};
+use nekoyobu_hub::{Music, Piece, Sound, Stream, Verse, fetch};
 use nekoyobu_network::{PeerId, RadioNote};
 use serde::Serialize;
 
@@ -30,11 +30,55 @@ pub struct Tune {
     pub face: Option<String>,
     /// De 0 a 100, só para mim.
     pub volume: u8,
+    /// Dá para pedir a próxima. Com mais gente, o pedido é um voto.
+    pub skips: bool,
+    /// O verso de agora, se a música tem letra.
+    pub verse: Option<String>,
+    /// A letra toda, só com ela aberta na tela.
+    pub lyrics: Option<Lyrics>,
+}
+
+/// A letra, para a tela andar com ela sozinha. Enquanto a música é a mesma, isto não muda: o Android não precisa ler
+/// tudo de novo a cada olhada.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Lyrics {
+    /// Quando a música começou, no relógio deste celular: milésimos desde 1970.
+    pub start: u64,
+    pub lines: Vec<Verse>,
+}
+
+/// Quanto o começo pode variar sem se contar de novo: é só o tempo que um recado levou para chegar.
+const WOBBLES: u64 = 250;
+
+/// Onde a música está, para a letra.
+#[derive(Default)]
+pub struct Prompter {
+    start: Option<(String, u64)>,
+    /// A letra toda está na tela.
+    pub is_open: bool,
+}
+
+impl Prompter {
+    /// O verso de agora, e a letra toda. `at`: o ponto da música, e `now`, o relógio, em milésimos.
+    pub fn read(&mut self, music: &Music, at: u64, now: u64) -> (Option<String>, Option<Lyrics>) {
+        let sleeve = music.sleeve.as_ref().filter(|it| !it.verses.is_empty());
+        let Some(sleeve) = sleeve else { return (None, None) };
+        let at = sleeve.at.saturating_add(at);
+        let start = now.saturating_sub(at);
+        let is_same =
+            |(title, old): &&(String, u64)| *title == music.title && old.abs_diff(start) <= WOBBLES;
+        let start = self.start.as_ref().filter(is_same).map_or(start, |(_, old)| *old);
+        self.start = Some((music.title.clone(), start));
+        let verse = sleeve.verses.iter().rfind(|it| it.0 <= at);
+        let verse = verse.map(|it| it.text().trim().to_owned()).filter(|it| !it.is_empty());
+        let lyrics = self.is_open.then(|| Lyrics { start, lines: sleeve.verses.clone() });
+        (verse, lyrics)
+    }
 }
 
 /// A rádio de alguém desta sala. Uma por sala: a primeira.
 #[derive(Default)]
-pub struct Radio(Option<(PeerId, Music, Stream)>);
+pub struct Radio(Option<(PeerId, Music, Stream)>, Option<Instant>);
 
 impl Radio {
     pub fn heed(&mut self, from: PeerId, note: RadioNote) {
@@ -47,6 +91,7 @@ impl Radio {
                 let music = Music { live: true, sleeve, ..music }.tidy();
                 let stream = self.0.take().map(|(.., stream)| stream).unwrap_or_default();
                 self.0 = Some((from, music, stream));
+                self.1 = Some(Instant::now());
             }
             RadioNote::Sound(text) => {
                 if let (Some((.., stream)), Some(piece)) = (&self.0, Piece::read(&text)) {
@@ -61,6 +106,13 @@ impl Radio {
 
     pub fn keep_if(&mut self, is_here: impl Fn(PeerId) -> bool) {
         self.0.take_if(|(from, ..)| !is_here(*from));
+    }
+
+    /// Em que ponto está, em milésimos.
+    pub fn at(&self) -> u64 {
+        let music = self.0.as_ref().map_or(0, |(_, music, _)| music.at);
+        let since = self.1.map_or(0, |at| u64::try_from(at.elapsed().as_millis()).unwrap_or(0));
+        music.saturating_add(since)
     }
 
     pub fn now(&self) -> Option<(PeerId, &Music, &Stream)> {
@@ -223,6 +275,34 @@ impl Jukebox {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_verse_follows_the_song() {
+        let line = |at: u64, text: &str| Verse(at, at + 900, vec![(at, text.into())]);
+        let words = serde_json::json!({
+            "voice": 0, "by": nekoyobu_network::PublicKey([1; 32]), "title": "Samba", "sha256": "",
+            "size": 0, "lasts": 0,
+            "sleeve": { "at": 1000, "verses": [line(2000, "um"), line(4000, " dois "), line(6000, "")] },
+        });
+        let music: Music = serde_json::from_value(words).unwrap();
+        let mut prompter = Prompter::default();
+        let now = 1_790_000_000_000;
+        // Antes do primeiro verso não há nenhum, e o vazio é um silêncio.
+        assert_eq!(prompter.read(&music, 500, now), (None, None));
+        assert_eq!(prompter.read(&music, 1500, now + 1000).0.as_deref(), Some("um"));
+        assert_eq!(prompter.read(&music, 3900, now + 3400).0.as_deref(), Some("dois"));
+        assert_eq!(prompter.read(&music, 5500, now + 5000).0, None);
+        // Com a letra aberta, o começo não treme com o atraso de cada recado.
+        prompter.is_open = true;
+        let start =
+            |prompter: &mut Prompter, at, now| prompter.read(&music, at, now).1.unwrap().start;
+        let first = start(&mut prompter, 6000, now + 5500);
+        assert_eq!(start(&mut prompter, 6100, now + 5750), first);
+        // Quem pausou e voltou está em outro ponto.
+        assert_eq!(start(&mut prompter, 6000, now + 9500), now + 2500);
+        let plain = Music { sleeve: None, ..music.clone() };
+        assert_eq!(prompter.read(&plain, 0, now), (None, None));
+    }
 
     /// O que vem é de outra pessoa: só a primeira rádio vale, e um recado estragado não faz nada.
     #[test]

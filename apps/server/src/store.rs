@@ -234,6 +234,16 @@ const fn kind_of(penalty: Penalty) -> &'static str {
     }
 }
 
+/// `None` para um que não dá mais para ler.
+fn read_record(row: &rusqlite::Row<'_>) -> Answer<Option<Record>> {
+    let (at, key): (i64, String) = (row.get(1)?, row.get(2)?);
+    let by = key.parse().ok().zip(Some(row.get(3)?));
+    let deed = serde_json::from_str(&row.get::<_, String>(4)?).unwrap_or(Deed::Unknown);
+    let by = by.map(|(key, name)| Named { key, name });
+    let id = row.get(0)?;
+    Ok(by.map(|by| Record { id, at: at.unsigned_abs(), by, deed }))
+}
+
 fn read_sentence(row: &rusqlite::Row<'_>) -> Answer<Option<(Sentence, bool)>> {
     let kind: String = row.get(0)?;
     let penalty = Penalty::ALL.into_iter().find(|it| kind_of(*it) == kind);
@@ -1234,20 +1244,23 @@ impl Store {
         let query = "SELECT id, at, key, name, deed FROM log WHERE id < ? ORDER BY id DESC LIMIT ?";
         let mut query = self.0.prepare_cached(query)?;
         let values = params![before.unwrap_or(i64::MAX), PAGE + 1];
-        let rows = query.query_map(values, |row| {
-            let (at, key): (i64, String) = (row.get(1)?, row.get(2)?);
-            let by = key.parse().ok().zip(Some(row.get(3)?));
-            let deed = serde_json::from_str(&row.get::<_, String>(4)?).unwrap_or(Deed::Unknown);
-            let by = by.map(|(key, name)| Named { key, name });
-            Ok(by.map(|by| Record { id: 0, at: at.unsigned_abs(), by, deed }).zip(row.get(0)?))
-        })?;
-        let mut all = Vec::new();
-        for row in rows {
-            all.extend(row?.map(|(record, id): (Record, i64)| Record { id, ..record }));
-        }
+        let rows = query.query_map(values, read_record)?;
+        let mut all = rows.collect::<Answer<Vec<_>>>()?;
         let more = all.len() > PAGE;
         all.truncate(PAGE);
-        Ok((all, more))
+        Ok((all.into_iter().flatten().collect(), more))
+    }
+
+    /// As punições que esta pessoa já teve aqui, e quando acabaram, das mais novas às mais antigas.
+    pub fn sentences_of(&self, who: PublicKey) -> Answer<Vec<Record>> {
+        let query = "SELECT id, at, key, name, deed FROM log \
+            WHERE json_extract(deed, '$.who.key') = ? ORDER BY id DESC";
+        let mut query = self.0.prepare_cached(query)?;
+        let rows = query.query_map([who.to_string()], read_record)?;
+        let all = rows.filter_map(|row| row.transpose());
+        all.filter(|it| it.as_ref().map_or(true, |it| it.deed.sentenced().is_some()))
+            .take(PAGE)
+            .collect()
     }
 
     /// O segredo, até quando os códigos já foram usados, e os resumos das senhas de reserva.

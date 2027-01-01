@@ -2796,7 +2796,7 @@ dependencies = [
 
 [[package]]
 name = "nekoyobu"
-version = "0.36.3"
+version = "0.36.4"
 dependencies = [
  "base64 0.22.1",
  "brand",
@@ -2969,6 +2969,7 @@ dependencies = [
 name = "nekoyobu-mobile"
 version = "0.0.0"
 dependencies = [
+ "aws-lc-rs",
  "brand",
  "jni",
  "ndk",
@@ -3035,7 +3036,7 @@ dependencies = [
 
 [[package]]
 name = "nekoyobu-server"
-version = "0.36.3"
+version = "0.36.4"
 dependencies = [
  "aws-lc-rs",
  "brand",

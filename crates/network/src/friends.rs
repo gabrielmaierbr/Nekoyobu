@@ -821,6 +821,9 @@ impl Desk {
                 }
                 let is_fresh = self.swept.is_none_or(|at| now - at > REOPEN);
                 match status {
+                    // A porta de quem cochila só se refez. Procurar todos abriria uma ligação com cada um, e o
+                    // celular não dormiria mais.
+                    Status::Online if self.naps => {}
                     // Acabei de chegar, ou a internet voltou: os outros precisam saber.
                     Status::Online if is_fresh => {
                         self.swept = Some(now);

@@ -29,8 +29,20 @@ impl Hub {
     pub(super) fn judge(&self, rights: &Rights, ask: Ask) -> Answer {
         let is_admin = || (rights.role >= Role::Admin).then_some(()).ok_or(Trouble::NotAllowed);
         match ask {
-            Ask::Punish { key, penalty, hours, reason } => {
-                self.punish(rights, key, penalty, hours, &reason)
+            Ask::Punish { key, penalty, hours, reason, erase } => {
+                let erases = erase && penalty == Penalty::Ban;
+                if erases && !rights.can(Power::Messages) {
+                    return Err(Trouble::NotAllowed);
+                }
+                let who = self.named(key);
+                self.punish(rights, key, penalty, hours, &reason)?;
+                if erases {
+                    let gone = lock(&self.store).erase(key).map_err(broken)?;
+                    let count = u32::try_from(gone.len()).unwrap_or(u32::MAX);
+                    self.tell_deleted(gone);
+                    self.note(rights.key, &Deed::Erased { who, count });
+                }
+                Ok(())
             }
             Ask::Pardon(key) => {
                 self.is_under(rights, key)?;

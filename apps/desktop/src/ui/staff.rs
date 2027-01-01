@@ -2,8 +2,10 @@
 
 use iced::widget::{column, container, row, text};
 use iced::{Center, Element, Fill, Padding};
-use nekoyobu_hub::{Deed, Penalty, Record, Role};
+use nekoyobu_core::orders::sentenced;
+use nekoyobu_hub::{Deed, Record, Role};
 use nekoyobu_i18n::Texts;
+use nekoyobu_network::{PublicKey, shown_id};
 
 use super::fonts;
 use super::hubs::{HubView, when};
@@ -23,43 +25,21 @@ const fn send(message: HubMessage) -> Message {
     Message::Hub(message)
 }
 
-/// Um tempo curto, na maior unidade que o diz inteiro. As letras valem nos três idiomas.
-pub fn span(seconds: u64) -> String {
-    match seconds {
-        0..60 => format!("{seconds} s"),
-        _ if seconds.is_multiple_of(3600) => format!("{} h", seconds / 3600),
-        60..3600 if seconds.is_multiple_of(60) => format!("{} min", seconds / 60),
-        60..3600 => format!("{} min {} s", seconds / 60, seconds % 60),
-        _ => format!("{} h {} min", seconds / 3600, seconds % 3600 / 60),
-    }
-}
+pub use nekoyobu_core::orders::span;
 
 /// O que aconteceu, sem o nome de quem fez.
 fn deed(t: &Texts, deed: &Deed) -> String {
     let d = &t.deeds;
     let name = |who: &nekoyobu_hub::Named| shorten(&who.name, 24);
+    if let Some(words) = sentenced(t, deed) {
+        return words;
+    }
     match deed {
         Deed::Joined => d.joined.to_owned(),
         Deed::Left => d.left.to_owned(),
         Deed::Admitted { who } => (d.admitted)(&name(who)),
         Deed::TurnedAway { who } => (d.turned_away)(&name(who)),
-        Deed::Banned { who } => (d.banned)(&name(who)),
-        Deed::Punished { who, penalty, hours, reason } => {
-            let did = match penalty {
-                Penalty::Warn => d.warned,
-                Penalty::Mute => d.muted,
-                Penalty::Kick => d.kicked,
-                Penalty::Ban => d.banned,
-            };
-            let time = penalty.has_term().then(|| super::justice::term(t, *hours));
-            let time = time.map(|time| time.to_lowercase());
-            let reason = Some(reason.clone()).filter(|it| !it.is_empty());
-            let all = [Some(did(&name(who))), time, reason];
-            all.into_iter().flatten().collect::<Vec<_>>().join(" · ")
-        }
-        Deed::Pardoned { who } => (d.pardoned)(&name(who)),
         Deed::Ordered => d.ordered.to_owned(),
-        Deed::Unbanned { who } => (d.unbanned)(&name(who)),
         Deed::Role { who, role } => match role {
             Role::Owner => (d.gave)(&name(who)),
             Role::Admin => (d.promoted)(&name(who)),
@@ -67,12 +47,7 @@ fn deed(t: &Texts, deed: &Deed) -> String {
         },
         Deed::Granted { who, grades } if grades.is_empty() => (d.granted)(&name(who), d.no_grades),
         Deed::Granted { who, grades } => (d.granted)(&name(who), &grades.join(", ")),
-        Deed::Hushed { who, place, on } => {
-            let place = place.as_deref().unwrap_or(d.everywhere);
-            if *on { (d.hushed)(&name(who), place) } else { (d.unhushed)(&name(who), place) }
-        }
         Deed::Carried { who, place } => (d.carried)(&name(who), place),
-        Deed::Expelled { who, place } => (d.expelled)(&name(who), place),
         Deed::Deleted { who, place } => (d.deleted)(&name(who), place),
         Deed::ChannelNew { place } => (d.channel_new)(place),
         Deed::ChannelRenamed { from, to } => (d.channel_renamed)(from, to),
@@ -132,7 +107,7 @@ fn deed(t: &Texts, deed: &Deed) -> String {
             (d.limited)(&super::files::size(*total, t), &super::files::size(*file, t))
         }
         Deed::NewDevice => d.new_device.to_owned(),
-        Deed::Unknown => d.unknown.to_owned(),
+        _ => d.unknown.to_owned(),
     }
 }
 
@@ -243,27 +218,68 @@ impl<'a> HubView<'a> {
         column![title(t.spare), quiet(t.spare_text), list, footer(copy, done)].spacing(16).into()
     }
 
+    fn record(self, record: &'a Record) -> Element<'a, Message> {
+        let name = text(shorten(&record.by.name, 24)).size(13).font(fonts::BOLD);
+        let words = text(deed(self.t, &record.deed)).size(13).width(Fill);
+        let words = row![name, words].spacing(6);
+        container(column![words, caption(when(record.at))].spacing(2))
+            .padding([8, 12])
+            .width(Fill)
+            .style(theme::inset)
+            .into()
+    }
+
+    /// Desde quando esta pessoa está aqui, os cargos e as punições dela. `only`: só as punições.
+    pub fn about(self, index: usize, key: PublicKey, only: bool) -> Element<'a, Message> {
+        let t = &self.t.orders;
+        let state = self.hubs.lives.get(index).map(|live| &live.state);
+        let all = state.into_iter().flat_map(|it| it.members.iter().chain(&it.banned));
+        let member = all.into_iter().find(|member| member.key == key);
+        let name = member.map_or_else(|| shown_id(key), |member| shorten(&member.name, 24));
+        let heading = |name: String| text(name).size(18).font(fonts::BOLD);
+        let close = action(self.t.actions.dismiss, Kind::Secondary, theme::MEDIUM)
+            .on_press(send(HubMessage::Open(None)));
+        let close = container(close).align_right(Fill);
+        let found = state.and_then(|it| it.about.as_ref()).filter(|(who, ..)| *who == key);
+        let Some((_, since, records)) = found else {
+            return column![heading(name), quiet("…"), close].spacing(16).into();
+        };
+        let since = (!only).then(|| {
+            let words = since.map_or_else(|| t.gone.to_owned(), |at| (t.since)(&when(at)));
+            let grades = state.into_iter().flat_map(|it| &it.grades);
+            let has = |id: i64| member.is_some_and(|member| member.grades.contains(&id));
+            let grades = grades.filter(|it| has(it.id)).map(|it| {
+                let name = text(shorten(&it.name, 20)).size(12).font(fonts::SEMIBOLD);
+                name.style(theme::grade(it.color)).into()
+            });
+            let grades: Vec<_> = grades.collect();
+            let grades = (!grades.is_empty()).then(|| row(grades).spacing(10).wrap());
+            column![text(words).size(14).style(theme::tinted(|c| c.secondary))]
+                .push(grades)
+                .spacing(8)
+        });
+        let list = if records.is_empty() {
+            quiet(t.clean).into()
+        } else {
+            let list = column(records.iter().map(|record| self.record(record))).spacing(6);
+            let list = rolling(container(list).padding(Padding::ZERO.right(12)));
+            Element::from(container(list.width(Fill)).max_height(320))
+        };
+        column![heading(name)].push(since).push(list).push(close).spacing(16).into()
+    }
+
     /// Quem fez o quê, e quando.
     pub fn log(self) -> Element<'a, Message> {
         let t = &self.t.hub;
         let log = self.live().and_then(|live| live.state.log.as_ref());
         let (all, more) = log.map_or((&[][..], false), |(all, more)| (all, *more));
-        let line = |record: &'a Record| {
-            let name = text(shorten(&record.by.name, 24)).size(13).font(fonts::BOLD);
-            let words = text(deed(self.t, &record.deed)).size(13).width(Fill);
-            let words = row![name, words].spacing(6);
-            container(column![words, caption(when(record.at))].spacing(2))
-                .padding([8, 12])
-                .width(Fill)
-                .style(theme::inset)
-                .into()
-        };
         let older = more.then(|| {
             let older = small(t.older, Kind::Secondary, theme::LARGE);
             container(older.on_press(send(HubMessage::OlderLog))).center_x(Fill)
         });
         let empty = (log.is_some() && all.is_empty()).then(|| quiet(t.log_empty));
-        let list = column(all.iter().map(line)).push(empty).push(older).spacing(6);
+        let list =
+            column(all.iter().map(|record| self.record(record))).push(empty).push(older).spacing(6);
         let list = rolling(container(list).padding(Padding::ZERO.right(12)));
         let list = container(glide(list.width(Fill))).max_height(420);
         let close = action(self.t.actions.dismiss, Kind::Secondary, theme::MEDIUM)

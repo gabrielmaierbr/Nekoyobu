@@ -5,7 +5,7 @@ use std::net::Ipv4Addr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nekoyobu_hub::{
-    Address, Ask, Attached, Client, Face, Key, Phase, Post, Role, Setup, Sign, upload_bytes,
+    Address, Ask, Attached, Client, Event, Face, Key, Phase, Post, Role, Setup, Sign, upload_bytes,
 };
 use nekoyobu_server::Server;
 
@@ -60,6 +60,12 @@ fn main() {
             break;
         }
         say(format!("@Ana recado {number}"), Vec::new());
+        // O que os outros escreveram, para a prova conferir.
+        while let Some(event) = client.poll() {
+            if let Event::Said(said) = event {
+                println!("escrito: {}", said.text());
+            }
+        }
         // Quem chega vira da administração, para a prova de Gerenciar.
         let new = client.with(|it| {
             let new = it.members.iter().filter(|member| member.role == Role::Member);

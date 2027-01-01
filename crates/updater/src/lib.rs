@@ -225,6 +225,9 @@ pub struct Manifest {
     /// E para Mac, a partir da 0.22.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mac: Option<Release>,
+    /// E o app de Android, a partir da 0.36.4. Ele vai sem zip: é o próprio arquivo que o celular instala.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub android: Option<Contents>,
 }
 
 /// O que um sistema baixa: o programa, e o pacote em que ele vai.
@@ -265,6 +268,7 @@ impl Manifest {
             server,
             linux_server,
             mac: None,
+            android: None,
         }
     }
 
