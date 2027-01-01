@@ -40,7 +40,8 @@ wait_for() {
     for _ in $(seq "${3:-30}"); do [ "$(told "$1")" -gt "$2" ] && return; sleep 1; done
     fail "Leo não viu: $1"
 }
-calls() { "$adb" shell dumpsys telecom | sed -n '/^ *mCalls:/,/^ *mPendingAudio\|^ *mCallAudioManager/p'; }
+# As chamadas abertas no telefone do Android. As que já acabaram ficam no histórico dele, escritas de outro jeito.
+calls() { "$adb" shell dumpsys telecom | grep -E "\[(Call id=|TC@)" | grep "$id" || true; }
 if [ ! -f prova.apk ]; then
     keytool -genkeypair -keystore prova.jks -storepass prova-prova -alias prova -keyalg RSA -dname CN=prova 2> /dev/null
     signer=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
@@ -77,15 +78,14 @@ touch ligar
 wait_for tocando 0
 sleep 3
 photo 1-tocando
-"$adb" shell dumpsys telecom | grep -q "$id" || fail "o telefone do Android não soube da chamada"
-"$adb" shell dumpsys telecom | grep -iE "\[Call id=|^ *Call TC|RINGING|SIMULATED" | head -8 || true
+calls | grep -q RINGING || fail "o telefone do Android não soube da chamada"
 # O botão de atender do volante.
 "$adb" shell input keyevent KEYCODE_HEADSETHOOK
 wait_for atendida 0
 echo "carro: atendida"
 sleep 6
 photo 2-em-chamada
-"$adb" shell dumpsys telecom | grep -iE "\[Call id=|^ *Call TC|ACTIVE" | head -8 || true
+calls | grep -q ACTIVE || fail "o telefone do Android não soube que foi atendida"
 "$adb" shell dumpsys activity services $id | grep -iE "ServiceRecord|types=|isForeground|foregroundServiceType" | head -12 || true
 "$adb" shell appops get $id RECORD_AUDIO || true
 "$adb" shell dumpsys audio | grep -iE "mode owner|mMode|actual mode" | head -5 || true
@@ -103,7 +103,7 @@ wait_for desligada 0
 echo "carro: desligada"
 touch encerrar
 sleep 4
-"$adb" shell dumpsys telecom | grep -E "\[Call id=|^ *Call TC" && fail "a chamada ficou no telefone do Android" || true
+[ -z "$(calls)" ] || fail "a chamada ficou no telefone do Android"
 
 # Leo desiste antes de alguém atender: para de tocar, também no carro.
 touch ligar
@@ -112,7 +112,7 @@ sleep 3
 touch encerrar
 sleep 9
 photo 3-desistiu
-"$adb" shell dumpsys telecom | sed -n '/mCalls:/,/^ *m[A-Z]/p' | grep -q "$id" && fail "continuou tocando no carro" || true
+[ -z "$(calls)" ] || fail "continuou tocando no carro"
 "$adb" shell pidof $id > /dev/null || fail "o app caiu"
 
 # Atendida no celular, o carro acompanha.
@@ -126,7 +126,7 @@ tap "(Accept|Answer)"
 wait_for atendida 1
 sleep 5
 photo 5-atendida-no-app
-"$adb" shell dumpsys telecom | grep -q "$id" || fail "o carro perdeu a chamada atendida no celular"
+calls | grep -q ACTIVE || fail "o carro perdeu a chamada atendida no celular"
 tap "Leave"
 wait_for desligada 1
 touch encerrar
