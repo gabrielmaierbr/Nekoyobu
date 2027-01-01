@@ -404,6 +404,8 @@ impl Circle {
                     friend.name.clone_from(&contact.name);
                     friend.bond = Bond::Friends;
                     self.has_changed = true;
+                    // Já: a ligação com ele pode estar entre as próximas novidades.
+                    self.sync(account);
                 }
             }
             FriendEvent::Carry { to, data } => hubs.whisper(to, &data),
@@ -452,7 +454,12 @@ impl Circle {
                     live.is_apart = false;
                     self.has_stirred = true;
                 }
-                None => drop(room),
+                None => {
+                    drop(room);
+                    if let Some(desk) = &self.desk {
+                        desk.ended(key, link, false, false);
+                    }
+                }
             },
             FriendEvent::Delivered(_)
             | FriendEvent::Elsewhere(_)

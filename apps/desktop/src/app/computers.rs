@@ -994,6 +994,48 @@ mod tests {
         }
     }
 
+    /// O aceite e a ligação chegam juntos a um celular lento, que só olha as novidades de vez em quando. A ligação é
+    /// dele do mesmo jeito: jogada fora, o outro esperaria por ela à toa.
+    #[test]
+    fn a_slow_phone_keeps_the_link_of_a_new_friend() {
+        use nekoyobu_mobile::{App as Phone, Ask as Tap};
+        nekoyobu_audio::silence();
+        let folder = place("celular-lento");
+        let mut leo = someone("Leo", &folder.join("leo"));
+        let mut bia = someone("Bia", &folder.join("bia"));
+        let store = Store::at(&folder.join("app"));
+        store.adopt(&PublicKey([178; 32]).to_string()).unwrap();
+        let mut settings = nekoyobu_storage::Settings::default();
+        settings.interface.nickname = "Cel".into();
+        store.save(&settings).unwrap();
+        let mut phone = Phone::at(leo.servers[0].clone());
+        phone.answer(Tap::Open {
+            folder: folder.join("app").to_str().unwrap().to_owned(),
+            plays: Vec::new(),
+            key: String::new(),
+            language: "pt".into(),
+        });
+        phone.answer(Tap::Befriend { code: leo.code.clone().unwrap(), trusts: true });
+        let me = Identity::from_seed(&[178; 32]).unwrap().key();
+        until([&mut leo, &mut bia], "pedido", |leo, _| {
+            phone.answer(Tap::Look);
+            leo.settings.friends.iter().any(|it| it.bond == Bond::Wants)
+        });
+        let _ = leo.update(Message::Friends(Said::Answer(nekoyobu_network::code(me), true)));
+        let online = |leo: &App| leo.circle.lives.get(&me).is_some_and(|it| it.is_online());
+        until([&mut leo, &mut bia], "ligar", |leo, _| online(leo));
+        // Só agora o celular vê as duas novidades.
+        phone.answer(Tap::Look);
+        let start = std::time::Instant::now();
+        until([&mut leo, &mut bia], "ver o que ficou", |leo, _| {
+            phone.answer(Tap::Look);
+            start.elapsed() > std::time::Duration::from_secs(5) || !online(leo)
+        });
+        assert!(online(&leo), "o celular jogou a ligação fora");
+        drop((phone, leo, bia));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     /// Com o app fora da tela, o celular cochila: Leo o vê online sem nenhuma ligação, e o que ele escreve ou a
     /// chamada dele chegam como um aviso.
     #[test]

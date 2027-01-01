@@ -369,6 +369,8 @@ impl App {
                     if let Some(live) = self.circle.lives.get_mut(&key) {
                         live.is_apart = false;
                         live.relink(Some((link, room)), &name);
+                    } else if let Some(desk) = &self.circle.desk {
+                        desk.ended(key, link, false, false);
                     }
                 }
             }
