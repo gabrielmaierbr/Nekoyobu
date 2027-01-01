@@ -967,6 +967,8 @@ class MainActivity : ComponentActivity() {
                 onTake = { shown = Native.take(it) },
                 onRetry = { shown = Native.retry(it) },
                 onGrow = { shown = Native.grow(here.hub, here.talk, true) },
+                onPins = { shown = Native.pins(it) },
+                onUnpin = { id, isStaff -> shown = Native.unpin(id, isStaff) },
             ) { onChat(false) }
             return
         }
