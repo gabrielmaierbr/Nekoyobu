@@ -103,7 +103,7 @@ jobs:
           cargo ndk -t x86_64 -P $LEVEL -o target/android/jniLibs build --release --locked -p nekoyobu-mobile
           if grep -q "data/local/tmp/neko" target/android/jniLibs/arm64-v8a/*.so; then echo "a prova vazou"; exit 1; fi
       - name: Monta o app
-        run: gradle -p apps/android --no-daemon assembleRelease
+        run: gradle -p apps/android --no-daemon :app:assembleRelease :carro:assembleDebug
       - name: Uma sala para ele entrar, e um perfil para ele trazer
         run: cargo build --release --locked -p nekoyobu-network -p nekoyobu-core -p nekoyobu-server --example sala --example perfil --example ligacao --example casa
       - name: Liga o celular

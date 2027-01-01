@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Nekoyobu"
-include(":app")
+include(":app", ":carro")

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <package android:name="io.github.gabrielmaierbr.nekoyobu" />
+    </queries>
+    <application android:label="Carro">
+        <activity android:name=".CarActivity" android:exported="true" android:launchMode="singleTask" />
+    </application>
+</manifest>

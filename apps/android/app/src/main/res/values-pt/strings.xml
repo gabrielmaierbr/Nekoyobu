@@ -395,4 +395,6 @@
     <string name="unpin">Desafixar</string>
     <string name="close">Fechar</string>
     <string name="one_a_day">Só dá para criar uma conta por dia. Tente de novo amanhã.</string>
+    <string name="car_phone">Faça isso antes no celular.</string>
+    <string name="car_failed">Não foi possível entrar.</string>
 </resources>

@@ -123,6 +123,7 @@ Voz, telas e câmeras não são gravadas. Um arquivo só é recebido se você ac
 O app de Android segue esta mesma política. O que muda:
 
 - **Onde fica:** no espaço do próprio app, que os outros não leem. A chave que cifra está no cofre de chaves do Android. Fica fora da cópia de segurança do Google. Desinstalar apaga tudo.
+- **No carro:** desde a 0.37.2, com o celular ligado ao Android Auto, o app entrega a ele o nome das salas de voz, de quem está nelas e dos amigos online, com as fotos, para aparecerem na tela do carro. O Android Auto é do Google. Nenhum outro app recebe essa lista.
 - **Permissões:** microfone, para falar. Câmera, para aparecer em uma chamada e para ler o QR que traz a sua conta. Notificações, para avisar de mensagens e chamadas. Cada uma é pedida quando faz falta, e dá para negar.
 - **Com o app fechado,** ele continua ligado aos servidores de grupo e espera pelos seus amigos, para os avisos chegarem. Não usa o serviço de notificações do Google. Em uma chamada, o aviso dela aparece também na tela bloqueada.
 - **Versões novas** vêm do GitHub, como no computador, e só se instalam quando você toca.

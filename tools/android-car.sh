@@ -131,6 +131,48 @@ tap "Leave"
 wait_for desligada 1
 touch encerrar
 sleep 3
+# A tela do app no carro: as salas do servidor, e um toque que entra, com o app fora da tela.
+target/release/examples/casa 47812 600 > casa-carro.txt 2>&1 &
+for _ in $(seq 30); do grep -q "^aberto" casa-carro.txt && break; sleep 1; done
+"$adb" install -r apps/android/carro/build/outputs/apk/debug/carro-debug.apk
+heard() { "$adb" logcat -d -s carro:I | grep -qE "$1"; }
+hears() {
+    for _ in $(seq 30); do heard "$1" && return; sleep 1; done
+    "$adb" logcat -d -s carro:I | tail -40
+    fail "o carro não viu: $1"
+}
+car() { "$adb" shell am start -n $id.prova/.CarActivity "$@" > /dev/null; sleep 2; }
+tap "Home"
+tap "Join a server"
+tap "Address, code or invite"
+"$adb" shell input text "10.0.2.2:47812"
+tap "Join"
+sleep 6
+car
+hears "ligado"
+hears "item nekoyobu: Friends"
+hears "item amigos: Leo"
+hears "item salas: voz"
+photo 6-lista
+# A ligação direta com um amigo pede, antes, que a pessoa leia o aviso no celular.
+car -e toca Leo
+hears "estado 7 Do this on your phone first"
+car -e toca voz
+hears "estado 3 .*silenciar.*sair"
+photo 7-na-sala
+calls | grep -q ACTIVE || fail "a sala não foi ao telefone do Android"
+"$adb" shell dumpsys activity services $id | grep -q "CallService" || fail "a sala não segura o app"
+"$adb" shell dumpsys activity services $id | grep -iE "types=|foregroundServiceType" | head -6 || true
+car -e faz sair
+for _ in $(seq 10); do [ -z "$(calls)" ] && break; sleep 1; done
+[ -z "$(calls)" ] || fail "a sala ficou no telefone do Android"
+"$adb" shell pidof $id > /dev/null || fail "o app caiu na tela do carro"
 "$adb" logcat -d | grep -i "a chamada não foi ao telefone" && fail "o telefone do Android recusou" || true
+# Sem o carro de mentira, ninguém mais vê a lista.
 "$adb" shell settings delete global nekoyobu_carro > /dev/null
+"$adb" shell am force-stop $id.prova
+"$adb" logcat -c
+car
+hears "recusado"
+echo "carro: a lista funciona"
 echo "carro: tudo certo no Android $sdk"

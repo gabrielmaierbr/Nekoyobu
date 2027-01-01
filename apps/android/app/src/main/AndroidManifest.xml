@@ -42,6 +42,14 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Nekoyobu">
 
+        <!-- O app na tela do carro, com o Android Auto: ver CarScreen.kt. -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="androidx.car.app.TintableAttributionIcon"
+            android:resource="@drawable/notice" />
+
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
@@ -66,6 +74,16 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the direct connections to friends and self-hosted servers open, to notify about messages and calls without a push service." />
+        </service>
+
+        <!-- Aberto a outros apps porque quem o chama é o Android Auto. Os demais ele recusa. -->
+        <service
+            android:name=".CarScreen"
+            android:exported="true"
+            tools:ignore="ExportedService">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
         </service>
 
         <receiver

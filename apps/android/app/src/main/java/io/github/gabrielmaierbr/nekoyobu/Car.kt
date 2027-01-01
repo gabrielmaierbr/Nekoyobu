@@ -44,7 +44,7 @@ object Car {
     }
 
     /** Só no celular simulado das provas, que não tem carro. */
-    private fun isPretended(context: Context) = Build.SUPPORTED_ABIS.first() == "x86_64" &&
+    fun isPretended(context: Context) = Build.SUPPORTED_ABIS.first() == "x86_64" &&
         runCatching { Settings.Global.getInt(context.contentResolver, "nekoyobu_carro", 0) == 1 }.getOrDefault(false)
 }
 
@@ -82,6 +82,9 @@ object Line {
 
     /** Quem escolhe por onde se ouve a chamada é o telefone do Android. */
     val isOn get() = now?.isTaken == true
+
+    /** E ele já a tem. */
+    val isHeld get() = now?.control != null
 
     /** Toca no carro. */
     val isRinging get() = now?.isTaken == false
