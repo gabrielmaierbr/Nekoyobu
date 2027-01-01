@@ -154,6 +154,7 @@ photo 6-aviso-fixo
 # Em outro app, a chamada segue, com o aviso dela. O microfone também: a sala conta o que ouve.
 hears() { grep "Lia" sala.txt | tail -1 | sed -E 's/.*ouvidos=([0-9]+).*/\1/'; }
 call_notice() { "$adb" shell dumpsys notification --noredact | sed "/Notification[ _]*Archive\|mArchive/,\$d" | grep -c "channel=chamada\|mChannel.*chamada" || true; }
+fixed_notice() { "$adb" shell dumpsys notification --noredact | sed "/Notification[ _]*Archive\|mArchive/,\$d" | grep -c "channel=ligado\|mChannel.*ligado" || true; }
 "$adb" shell am start -W -a android.settings.SETTINGS > /dev/null
 sleep 3
 photo 6a-em-outro-app
@@ -459,13 +460,14 @@ sleep 8
 photo 10c-na-voz
 seen "Reinicio hoje" || { echo "o aviso não apareceu na chamada"; exit 1; }
 alive "no canal de voz"
-[ "$(service)" = 2 ] || { echo "o canal de voz não abriu"; cat casa.txt; exit 1; }
+# Com o app na tela, o aviso fixo de quem só espera mensagens não aparece.
+[ "$(service)" = 1 ] && [ "$(fixed_notice)" = 0 ] || { echo "o canal de voz não abriu, ou o aviso fixo ficou"; cat casa.txt; exit 1; }
 # Os recados da Bia descem sobre os botões de cima, e o toque abriria a resposta deles.
 "$adb" shell settings put global heads_up_notifications_enabled 0
 # Em outro app por mais tempo do que ele leva para cochilar: em chamada, não cochila.
 "$adb" shell am start -W -a android.settings.SETTINGS > /dev/null
 sleep 75
-[ "$(service)" = 2 ] && [ "$(call_notice)" -gt 0 ] || { echo "o canal de voz caiu em outro app"; exit 1; }
+[ "$(service)" = 2 ] && [ "$(call_notice)" -gt 0 ] && [ "$(fixed_notice)" -gt 0 ] || { echo "o canal de voz caiu em outro app"; exit 1; }
 "$adb" shell dumpsys power | grep -q "nekoyobu:chamada" || { echo "a chamada soltou o processador"; exit 1; }
 "$adb" shell am start -W -n $id/.MainActivity > /dev/null
 sleep 3
@@ -498,7 +500,7 @@ tap "Mute"
 tap "Friends"
 tap "Home"
 tap "Back"
-[ "$(service)" = 2 ] || { echo "a chamada caiu ao sair da tela dela"; exit 1; }
+[ "$(service)" = 1 ] && [ "$(fixed_notice)" = 0 ] || { echo "a chamada caiu ao sair da tela dela, ou o aviso fixo voltou"; exit 1; }
 tap "voz"
 tap "Leave"
 sleep 3

@@ -320,6 +320,7 @@ class MainActivity : ComponentActivity() {
         hand.removeCallbacks(goAway)
         Outbox.isPicking = false
         WatchService.isVisible = true
+        WatchService.leave(false)
         lacks = lacking()
         // Antes de a tela aparecer: o PIN pode ser pedido de novo.
         shown = Native.look()
@@ -330,6 +331,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        WatchService.leave(true)
         Lens.rest()
         // Quem sai no meio da escolha também sai da conversa, só que depois.
         if (Outbox.isPicking) hand.postDelayed(goAway, PICKING) else goAway.run()

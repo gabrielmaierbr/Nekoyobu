@@ -29,7 +29,7 @@ import kotlin.concurrent.thread
 
 /**
  * Continua ligado aos amigos e aos servidores com o app fechado, e avisa do que chegar. Não há um serviço
- * do Google no meio: o Android só deixa isso a quem mostra um aviso fixo.
+ * do Google no meio: o Android só deixa isso a quem mostra um aviso fixo. Com o app na tela, ele não aparece.
  */
 class WatchService : Service() {
     @Volatile
@@ -53,7 +53,21 @@ class WatchService : Service() {
             thread { Native.pickUp(code, false) }
         }
         if (intent?.action == REPLY) answer(intent)
-        return if (begin()) START_STICKY else START_NOT_STICKY
+        // Quem pediu já com o app fora da tela espera pelo aviso fixo, mesmo que ele tenha acabado de abrir.
+        val needsNotice = intent == null || intent.action == REPLY || intent.getBooleanExtra(FIXED, false)
+        if ((needsNotice || !isVisible) && !hold()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        begin()
+        if (isVisible) release()
+        return START_STICKY
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        channels()
+        here = this
     }
 
     /** O que a pessoa escreveu no próprio aviso. Ele some, porque quem responde já leu. */
@@ -76,9 +90,8 @@ class WatchService : Service() {
         }
     }
 
-    private fun begin(): Boolean {
-        if (isOn) return true
-        channels()
+    /** Põe o aviso fixo: sem ele, o Android fecha o app pouco depois de sair da tela. */
+    private fun hold(): Boolean {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startForeground(ID, fixed(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -88,12 +101,17 @@ class WatchService : Service() {
         } catch (error: IllegalStateException) {
             // Reaberto pelo Android em uma hora em que ele mesmo não deixa.
             Log.w("nekoyobu", "sem o aviso fixo", error)
-            stopSelf()
             return false
         }
+        return true
+    }
+
+    private fun release() = stopForeground(STOP_FOREGROUND_REMOVE)
+
+    private fun begin() {
+        if (isOn) return
         isOn = true
         thread(name = "avisos") { watch() }
-        return true
     }
 
     private fun watch() {
@@ -148,6 +166,7 @@ class WatchService : Service() {
 
     override fun onDestroy() {
         isOn = false
+        if (here === this) here = null
         super.onDestroy()
     }
 
@@ -343,6 +362,8 @@ class WatchService : Service() {
         @Volatile
         var isVisible = false
 
+        private var here: WatchService? = null
+
         private const val REFUSE = "recusar"
         private const val REPLY = "responder"
         private const val WORDS = "texto"
@@ -379,7 +400,15 @@ class WatchService : Service() {
 
         /** Já ligado, não muda nada. */
         fun start(context: Context) {
-            if (isWanted(context)) context.startForegroundService(Intent(context, WatchService::class.java))
+            if (!isWanted(context)) return
+            val intent = Intent(context, WatchService::class.java)
+            if (isVisible) context.startService(intent) else context.startForegroundService(intent.putExtra(FIXED, true))
+        }
+
+        /** O app saiu da tela, ou voltou a ela. Ao sair, logo: o Android só deixa pôr o aviso por um instante. */
+        fun leave(on: Boolean) {
+            val it = here ?: return
+            if (!on) it.release() else if (it.isOn) it.hold()
         }
     }
 }
