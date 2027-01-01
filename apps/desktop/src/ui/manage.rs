@@ -1263,7 +1263,9 @@ impl<'a> HubView<'a> {
     }
 
     /// Mudar um canal. O que se escolhe só vale ao salvar.
-    pub fn room_dialog(self, of: Sign) -> Element<'a, Message> {
+    pub fn room_dialog(self, of: Sign, window: iced::Size) -> Element<'a, Message> {
+        /// O nome, os botões de baixo e o que há em volta deles.
+        const REST: f32 = 150.0;
         let t = &self.t.hub;
         let live = self.shown();
         let Some((live, plan)) = live.zip(self.hubs.managing.plan.as_ref()) else {
@@ -1291,9 +1293,6 @@ impl<'a> HubView<'a> {
             return self.ask_drop(&name, text_of, never, sure);
         }
         let icon = if matches!(of, Sign::Voice(_)) { Icon::Sound } else { Icon::Hash };
-        let head = row![icons::icon(icon, 18.0, |c| c.accent)];
-        let head = head.push(text(shorten(&name, 34)).size(18).font(fonts::BOLD));
-        let head = head.spacing(10).align_y(Center);
 
         let door = live.door(of);
         let circle = door.0;
@@ -1309,37 +1308,42 @@ impl<'a> HubView<'a> {
                     move |access| Plan::Text(Channel { access: Some(access), ..channel.clone() });
                 (fields, access(now, Box::new(change)))
             }
-            Plan::Voice { id, access: now, rest } => {
+            Plan::Voice { id, name, access: now, rest } => {
                 let (id, rest) = (*id, *rest);
-                let change = move |access| Plan::Voice { id, access, rest };
+                let change = move |access| Plan::Voice { id, name: name.clone(), access, rest };
                 let away = live.state.is_newest.then(|| {
                     let all = std::iter::once(None).chain(Rest::TIMES.map(Some));
-                    let name = |it: &Option<u32>| {
+                    let label = |it: &Option<u32>| {
                         let time = it.map(|minutes| span(u64::from(minutes) * 60));
                         time.unwrap_or_else(|| t.rest_off.to_owned())
                     };
                     let pick = move |rest| {
-                        manage(ManageMessage::Plan(Plan::Voice { id, access: now.clone(), rest }))
+                        let (name, access) = (name.clone(), now.clone());
+                        manage(ManageMessage::Plan(Plan::Voice { id, name, access, rest }))
                     };
-                    field(t.rest, choose(all, rest, name, pick)).width(Fill)
+                    field(t.rest, choose(all, rest, label, pick)).width(Fill)
                 });
                 let fields = row![].push(away).push(self.sign_field(live, of)).spacing(12);
                 (fields.into(), access(now, Box::new(change)))
             }
         };
         let is_new = live.plan(of).as_ref() != Some(plan);
-        let save = action(t.save, Kind::Primary, theme::SMALL);
-        let save = save.on_press_maybe(is_new.then(|| manage(ManageMessage::Save)));
+        let ready = (is_new && !plan.name().trim().is_empty()).then(|| manage(ManageMessage::Save));
+        let write = |name| manage(ManageMessage::Plan(plan.named(name)));
+        let called = input(t.room_name, plan.name(), write).on_submit_maybe(ready.clone());
+        let head = row![icons::icon(icon, 18.0, |c| c.accent), called.width(Fill)];
+        let head = head.spacing(10).align_y(Center);
+        let save = action(t.save, Kind::Primary, theme::SMALL).on_press_maybe(ready);
         let cancel = action(self.t.actions.cancel, Kind::Secondary, theme::SMALL);
         let cancel = cancel.on_press(send(HubMessage::Open(None)));
         // O último canal de texto não se apaga: a conversa ficaria sem lugar.
         let is_last = matches!(of, Sign::Text(_)) && live.state.channels.len() < 2;
         let drop: Element<'a, Message> =
             if is_last { space().into() } else { drops(t.drop_channel, send(asks)) };
-        column![head, fields]
-            .push(access)
-            .push(self.age_mark(live, of))
-            .push(self.doors(live, of, door))
+        let body = column![fields].push(access);
+        let body = body.push(self.age_mark(live, of)).push(self.doors(live, of, door)).spacing(14);
+        let most = (super::dialog::room(window).height - REST).max(80.0);
+        column![head, up_to(most, body, most < 300.0)]
             .push(footer(drop, row![cancel, save].spacing(8)))
             .spacing(14)
             .into()

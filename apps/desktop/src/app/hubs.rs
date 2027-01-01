@@ -3128,6 +3128,37 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// Não só quem criou o servidor: quem administra também troca o nome, e o resto do canal fica como está.
+    #[test]
+    fn an_admin_renames_the_channels() {
+        use crate::app::{ManageMessage, Plan};
+        let (mut ana, mut leo, server, folder) = toca("renomear");
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        press(&mut leo, HubMessage::Go(Some(HubPage::Manage(0))));
+        let key = leo.identity.as_ref().unwrap().key();
+        press(&mut ana, HubMessage::SetRole(key, Role::Admin));
+        until([&mut ana, &mut leo], "administrar", |_, leo| {
+            leo.hubs.lives[0].state.role == Role::Admin
+        });
+        let state = &leo.hubs.lives[0].state;
+        let rooms = [Sign::Text(state.channels[0].id), Sign::Voice(state.voices[0].id)];
+        let plan = |app: &App, of| app.hubs.lives[0].plan(of).unwrap();
+        let old = rooms.map(|of| plan(&leo, of));
+        for (of, name) in rooms.into_iter().zip(["avisos", "  League of Legends "]) {
+            press(&mut leo, HubMessage::Open(Some(HubDialog::Room(of))));
+            let named: Plan = leo.hubs.managing.plan.as_ref().unwrap().named(name.into());
+            press(&mut leo, HubMessage::Manage(ManageMessage::Plan(named)));
+            press(&mut leo, HubMessage::Manage(ManageMessage::Save));
+            assert!(leo.hubs.dialog.is_none());
+        }
+        let new = [old[0].named("avisos".into()), old[1].named("League of Legends".into())];
+        until([&mut ana, &mut leo], "os nomes", |ana, leo| {
+            [ana, leo].iter().all(|app| rooms.map(|of| plan(app, of)) == new)
+        });
+        drop((ana, leo, server));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     /// A nova ordem aparece na hora para quem mexeu, e chega aos outros.
     #[test]
     fn a_new_order_of_channels_reaches_everyone() {

@@ -66,10 +66,27 @@ pub enum Plan {
     Text(Channel),
     Voice {
         id: i64,
+        name: String,
         access: Access,
         /// Se é o de quem está ausente, depois de quantos minutos.
         rest: Option<u32>,
     },
+}
+
+impl Plan {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Text(channel) => &channel.name,
+            Self::Voice { name, .. } => name,
+        }
+    }
+
+    pub fn named(&self, name: String) -> Self {
+        match self.clone() {
+            Self::Text(channel) => Self::Text(Channel { name, ..channel }),
+            Self::Voice { id, access, rest, .. } => Self::Voice { id, name, access, rest },
+        }
+    }
 }
 
 #[derive(Default)]
@@ -152,7 +169,7 @@ impl Live {
                 let voice = self.state.voices.iter().find(|it| it.id == id)?;
                 let access = voice.access.clone().unwrap_or_default();
                 let rest = self.state.rest.filter(|rest| rest.voice == id).map(|it| it.minutes);
-                Some(Plan::Voice { id, access, rest })
+                Some(Plan::Voice { id, name: voice.name.clone(), access, rest })
             }
         }
     }
@@ -221,20 +238,22 @@ impl App {
     /// Pede só o que mudou. O resto do canal pode ter mudado enquanto se escolhia, e fica como está.
     fn carry_out(&self, index: usize, plan: Plan) {
         let Some(live) = self.hubs.lives.get(index) else { return };
+        let plan = plan.named(plan.name().trim().to_owned());
         match plan {
             Plan::Text(plan) => {
                 let Some(Plan::Text(now)) = live.plan(Sign::Text(plan.id)) else { return };
-                let Channel { keep_days, slow, mode, access, .. } = plan;
-                let next = Channel { keep_days, slow, mode, access, ..now.clone() };
+                let Channel { name, keep_days, slow, mode, access, .. } = plan;
+                let next = Channel { name, keep_days, slow, mode, access, ..now.clone() };
                 if next != now {
                     live.ask(Ask::ChangeChannel(next));
                 }
             }
-            Plan::Voice { id, access, rest } => {
+            Plan::Voice { id, name, access, rest } => {
                 let now = live.plan(Sign::Voice(id));
-                let Some(Plan::Voice { access: old, rest: was, .. }) = now else { return };
-                let voice = live.state.voices.iter().find(|it| it.id == id);
-                if let Some(name) = voice.map(|it| it.name.clone()).filter(|_| access != old) {
+                let Some(Plan::Voice { name: before, access: old, rest: was, .. }) = now else {
+                    return;
+                };
+                if (&name, &access) != (&before, &old) {
                     live.ask(Ask::ChangeVoice { id, name, access });
                 }
                 if rest != was {

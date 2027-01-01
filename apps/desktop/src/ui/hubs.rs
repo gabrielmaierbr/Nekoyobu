@@ -489,7 +489,15 @@ impl<'a> HubView<'a> {
             HubDialog::Leave(index) => self.confirm_leave(index),
             HubDialog::Switch => self.confirm_switch(),
             HubDialog::Quit(is_erasing) => self.quit_dialog(is_erasing),
-            HubDialog::Room(of) => self.room_dialog(of),
+            // Muda com a altura da janela: os botões de baixo ficam sempre à vista.
+            HubDialog::Room(of) => {
+                let (frost, close) = (frost.cloned(), Some(send(HubMessage::Open(None))));
+                return iced::widget::responsive(move |space| {
+                    let content = card(self.room_dialog(of, space)).max_width(480);
+                    dialog::over(frost.as_ref(), content, close.clone())
+                })
+                .into();
+            }
             HubDialog::NewRoom => self.new_room_dialog(),
             HubDialog::Category(id) => self.category_dialog(id),
             HubDialog::NewGrade => self.new_grade_dialog(),
