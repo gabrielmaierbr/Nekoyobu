@@ -85,6 +85,8 @@ fn main() -> iced::Result {
     let result = bootstrap::run();
     nekoyobu_video::settle(std::time::Duration::from_secs(3));
     journal::settle(std::time::Duration::from_secs(3));
+    // O que os outros dispositivos da conta ainda não têm.
+    nekoyobu_core::same_talks::settle(std::time::Duration::from_secs(3));
     update::follow_through();
     result
 }

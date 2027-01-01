@@ -24,6 +24,9 @@ pub const MOST: usize = 500;
 /// Uma entrega normal leva bem menos. Antes disto não vale avisar.
 const PATIENCE: Duration = Duration::from_secs(3);
 
+/// No lugar do número de uma carta: a mensagem espera em outro dispositivo meu, e é ele que a manda.
+pub const ELSEWHERE: &str = "outro";
+
 /// Arquivos em uma mensagem só.
 pub const MOST_FILES: usize = 10;
 /// Por quanto tempo uma mensagem ainda recebe o que faltava dela.
@@ -413,6 +416,32 @@ impl Chat {
         self.lines.splice(0..0, lines.iter().cloned());
         let extra = self.lines.len().saturating_sub(MOST);
         self.lines.drain(..extra);
+    }
+
+    /// Põe no lugar certo o que foi dito em outro dispositivo meu. O que já está aqui fica como está.
+    pub fn join(&mut self, lines: &[Line]) {
+        for line in lines {
+            let at = line.moment();
+            let is_it = |old: &Line| {
+                old.moment() == at
+                    && old.text == line.text
+                    && matches!(old.author, Author::Me(_)) == matches!(line.author, Author::Me(_))
+                    && old.files.len() == line.files.len()
+            };
+            if self.lines.iter().any(is_it) {
+                continue;
+            }
+            let is_before = |old: &Line| old.waits_for.is_none() && old.moment() <= at;
+            let place = self.lines.iter().rposition(is_before).map_or(0, |it| it + 1);
+            self.lines.insert(place, line.clone());
+        }
+        let extra = self.lines.len().saturating_sub(MOST);
+        self.lines.drain(..extra);
+    }
+
+    /// Apagada em outro dispositivo até esta hora, em segundos desde 1970.
+    pub fn forget(&mut self, until: u64) {
+        self.lines.retain(|line| line.waits_for.is_some() || line.moment() > until);
     }
 
     /// Chegou com o painel fechado.

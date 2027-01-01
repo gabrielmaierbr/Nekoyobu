@@ -9,6 +9,7 @@ use nekoyobu_core::journal::{Who, seconds};
 use nekoyobu_core::luggage::Luggage;
 use nekoyobu_core::people::{blocked, known};
 use nekoyobu_core::same_list::{Account as State, News, SameList};
+use nekoyobu_core::same_talks::{self, SameTalks};
 use nekoyobu_core::trust;
 use nekoyobu_core::{looks, same_more, same_servers};
 use nekoyobu_hub::{Face, Key, sha256};
@@ -406,6 +407,27 @@ impl Account {
         if news.is_new {
             self.show();
         }
+    }
+
+    /// As conversas acompanham a conta. `talks` é de quem as mostra.
+    pub fn follow_talks(
+        &self,
+        talks: &mut SameTalks,
+        servers: &[String],
+        is_away: bool,
+    ) -> Vec<same_talks::News> {
+        let Some(linked) = self.linked.as_ref().filter(|_| !self.is_unlinked) else {
+            return Vec::new();
+        };
+        talks.follow(&same_talks::State {
+            me: &self.identity,
+            linked,
+            record: &self.record(),
+            store: &self.store,
+            servers,
+            friends: &self.settings.friends,
+            is_away,
+        })
     }
 
     /// Onde ficam as conversas.

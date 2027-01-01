@@ -768,7 +768,7 @@ pub(crate) static TEXTS: Texts = Texts {
         erase: "Apagar conversa",
         erase_text: |a0| {
             format!(
-                "Apagar deste computador a conversa com {a0}? Ela também deixa de servir de prova em uma denúncia."
+                "Apagar de todos os seus dispositivos a conversa com {a0}? Ela também deixa de servir de prova em uma denúncia."
             )
         },
         yes_erase: "Apagar",

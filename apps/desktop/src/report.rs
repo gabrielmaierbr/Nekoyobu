@@ -267,6 +267,7 @@ mod tests {
             call: 1_790_000_000_000,
             room: "Sala".into(),
             what,
+            came: None,
         };
         let entries = entries.into_iter().map(entry).collect();
         let (room, lines) = ("Sala".into(), Vec::new());

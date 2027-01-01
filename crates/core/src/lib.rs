@@ -18,6 +18,7 @@ pub mod same_more;
 pub mod same_people;
 pub mod same_rooms;
 pub mod same_servers;
+pub mod same_talks;
 pub mod shelf;
 #[doc(hidden)]
 pub mod trial;

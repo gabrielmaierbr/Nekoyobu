@@ -10,6 +10,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, UNIX_EPOCH};
 
 use aws_lc_rs::aead::{AES_256_GCM, Aad, NONCE_LEN, Nonce, RandomizedNonceKey};
 use base64::Engine;
@@ -198,6 +199,19 @@ impl Record {
     pub fn read(&self) -> Vec<String> {
         let all = self.files().into_iter().filter_map(|path| fs::read_to_string(path).ok());
         all.flat_map(|content| texts(&content)).collect()
+    }
+
+    /// As linhas dos arquivos em que se escreveu de `since` em diante, em segundos desde 1970. Podem vir outras junto.
+    pub fn read_since(&self, since: u64) -> Vec<String> {
+        // O relógio pode ter sido acertado nesse meio-tempo.
+        let since = UNIX_EPOCH + Duration::from_secs(since.saturating_sub(2 * DAY));
+        let is_touched = |path: &PathBuf| {
+            fs::metadata(path).and_then(|it| it.modified()).is_ok_and(|at| at >= since)
+        };
+        let all = self.files().into_iter().filter(is_touched);
+        all.filter_map(|path| fs::read_to_string(path).ok())
+            .flat_map(|content| texts(&content))
+            .collect()
     }
 
     /// Passa para o jeito de hoje o que foi escrito até a 0.14.0. Um arquivo em que algo não

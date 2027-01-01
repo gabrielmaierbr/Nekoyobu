@@ -2880,6 +2880,7 @@ dependencies = [
  "nekoyobu-hub",
  "nekoyobu-i18n",
  "nekoyobu-links",
+ "nekoyobu-meeting-point",
  "nekoyobu-network",
  "nekoyobu-storage",
  "serde",

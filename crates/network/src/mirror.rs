@@ -70,6 +70,8 @@ pub enum Own {
         heard: u32,
         missed: Vec<u32>,
     },
+    /// Das conversas com os amigos, o que falta a este dispositivo. Ver `same_talks`, no núcleo. Desde a 0.37.2.
+    Talks(String),
     /// A quem atende: faça isto na conversa com este amigo.
     Do(PublicKey, Act),
 }

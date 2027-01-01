@@ -14,7 +14,7 @@ use nekoyobu_storage::{Bond, SavedLetter};
 
 use super::hubs::Live as Hub;
 use super::{App, now};
-use crate::chat::{Author, Line};
+use crate::chat::{Author, ELSEWHERE, Line};
 use crate::friends::{Other, PAST};
 use crate::journal::{self, What, Who};
 
@@ -333,7 +333,8 @@ impl App {
             let line = live.link.as_ref().zip(live.peer).filter(|_| is_late);
             let Some(((_, room), peer)) = line else { continue };
             for line in &mut live.talk.chat.lines {
-                let Some(mark) = line.letter.take() else { continue };
+                let mark = line.letter.take_if(|mark| mark != ELSEWHERE);
+                let Some(mark) = mark else { continue };
                 line.waits_for = None;
                 line.number = room.say(Some(peer), line.text.clone());
                 line.author = Author::Me(line.number);

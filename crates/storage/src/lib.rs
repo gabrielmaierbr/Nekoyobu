@@ -873,6 +873,13 @@ struct LinksFile {
     unlinked: bool,
 }
 
+/// `talks.toml`.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct TalksFile {
+    hidden: String,
+}
+
 /// A lista de outra conta, em `rosters.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1163,6 +1170,21 @@ impl Store {
         };
         fs::create_dir_all(&self.0)?;
         self.write("links", &LinksFile { hidden, unlinked: false })
+    }
+
+    /// Até onde as conversas com os amigos já acompanham os outros dispositivos da conta. Não vai na cópia dela: é
+    /// só deste.
+    pub fn talks(&self) -> String {
+        secret::unprotect(&self.read::<TalksFile>("talks").hidden)
+    }
+
+    pub fn save_talks(&self, text: &str) -> io::Result<()> {
+        let hidden = secret::protect(text);
+        if hidden.is_empty() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        // Sem criar a pasta: se ela sumiu, a conta saiu daqui.
+        self.write("talks", &TalksFile { hidden })
     }
 
     /// A conta deixou de valer neste computador.

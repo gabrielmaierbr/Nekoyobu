@@ -4,10 +4,11 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use nekoyobu_core::journal::{Journal, What, Who, seconds};
+use nekoyobu_core::journal::{Entry, Journal, What, Who, seconds};
 use nekoyobu_core::marks;
 use nekoyobu_core::past::{entries, partner};
 use nekoyobu_core::people::set_checked;
+use nekoyobu_core::same_talks::{News, SameTalks, Waiting};
 use nekoyobu_core::trust;
 use nekoyobu_i18n::Language;
 use nekoyobu_network::{
@@ -63,6 +64,9 @@ pub struct Line {
     /// O arquivo dela nesta ligação, enquanto não chegou inteiro ao outro lado.
     #[serde(skip)]
     pub(crate) going: Option<FileId>,
+    /// Espera em outro dispositivo meu, e é ele que a manda.
+    #[serde(skip)]
+    pub(crate) is_beyond: bool,
 }
 
 impl Line {
@@ -79,6 +83,7 @@ impl Line {
             is_private: false,
             number: 0,
             going: None,
+            is_beyond: false,
         }
     }
 
@@ -198,6 +203,23 @@ impl Live {
         here.or(self.asleep.as_ref()).or_else(quiet)
     }
 
+    /// Põe no lugar certo o que foi dito em outro dispositivo meu. O que já está aqui fica como está.
+    fn join(&mut self, line: Line) {
+        let is_it = |old: &Line| {
+            let name = |it: &Line| it.file.as_ref().map(|file| file.name.clone());
+            (old.at, old.is_mine, &old.text) == (line.at, line.is_mine, &line.text)
+                && name(old) == name(&line)
+        };
+        if self.lines.iter().any(is_it) {
+            return;
+        }
+        let is_before = |old: &Line| !old.is_waiting && old.at <= line.at;
+        let place = self.lines.iter().rposition(is_before).map_or(0, |it| it + 1);
+        self.lines.insert(place, line);
+        let over = self.lines.len().saturating_sub(MOST);
+        self.lines.drain(..over);
+    }
+
     fn add(&mut self, line: Line) {
         self.lines.push(line);
         let over = self.lines.len().saturating_sub(MOST);
@@ -254,6 +276,10 @@ pub struct Circle {
     pub elsewhere: Option<String>,
     pub is_unlinked: bool,
     has_changed: bool,
+    /// As conversas, iguais em todos os dispositivos da conta.
+    talks: SameTalks,
+    /// O que escrevi em outro deles, e ainda espera por alguém lá.
+    beyond: Vec<Waiting>,
 }
 
 fn key_of(friend: &Friend) -> Option<PublicKey> {
@@ -269,6 +295,7 @@ impl Circle {
     /// Fica fora. As despedidas não seguram ninguém.
     pub fn close(&mut self) {
         self.desk = None;
+        self.talks.near(Vec::new());
         self.elsewhere = None;
         self.told = None;
         for live in self.lives.values_mut() {
@@ -320,6 +347,7 @@ impl Circle {
                 let journal = Journal::at(account.record(), Vec::new());
                 self.lives.insert(key, Live { lines, journal, ..Live::default() });
             }
+            self.show_beyond();
         }
         if let Some(desk) = &self.desk {
             desk.set_book(book(account));
@@ -338,6 +366,7 @@ impl Circle {
         if self.lives.is_empty() && !account.settings.friends.is_empty() {
             self.sync(account);
         }
+        self.follow_talks(account, network, is_away);
         // Sem avisos e sem chamada, nada fica ligado: é a bateria da pessoa.
         if is_deaf && room.is_none() {
             if self.desk.is_some() {
@@ -441,6 +470,8 @@ impl Circle {
             }
             FriendEvent::Note(page) => self.has_changed |= account.hear_note(page),
             FriendEvent::Met => account.meet(),
+            FriendEvent::Near(all) => self.talks.near(all),
+            FriendEvent::Talks { from, words } => self.talks.heard(from, words),
             FriendEvent::Unlinked(roster) => self.is_unlinked |= account.is_out(&roster),
             FriendEvent::Vanished(key) => {
                 if let Some(live) = self.lives.get_mut(&key) {
@@ -465,6 +496,57 @@ impl Circle {
             | FriendEvent::Elsewhere(_)
             | FriendEvent::Changing(_)
             | FriendEvent::Full(_) => {}
+        }
+    }
+
+    /// Saí da tela, e o Android pode fechar o app quando quiser. Ou voltei.
+    pub fn set_away(&self, on: bool) {
+        if on { self.talks.hurry() } else { self.talks.look() }
+    }
+
+    /// As conversas acompanham a conta: o que foi dito em outro dispositivo aparece aqui, e o daqui, nele.
+    fn follow_talks(&mut self, account: &Account, network: &Network, is_away: bool) {
+        for news in account.follow_talks(&mut self.talks, &network.meeting, is_away) {
+            match news {
+                News::Tell(to, words) => {
+                    if let Some(desk) = &self.desk {
+                        desk.tell_talks(to, words);
+                    }
+                }
+                News::Came(entries) => {
+                    for (key, lines) in gather(entries, account.key()) {
+                        if let Some(live) = self.lives.get_mut(&key) {
+                            lines.into_iter().for_each(|line| live.join(line));
+                        }
+                    }
+                }
+                News::Waits(all) => {
+                    self.beyond = all;
+                    self.show_beyond();
+                }
+                News::Erased(key, until) => {
+                    if let Some(live) = self.lives.get_mut(&key) {
+                        live.lines.retain(|line| line.is_waiting || line.at > until / 1000);
+                        live.unread = 0;
+                    }
+                }
+            }
+        }
+    }
+
+    /// O que escrevi em outro dispositivo e ainda espera pela pessoa. Quem manda é ele.
+    fn show_beyond(&mut self) {
+        for (key, live) in &mut self.lives {
+            let new = self.beyond.iter().filter(|it| it.to == *key).map(|it| &it.text);
+            let old = live.lines.iter().filter(|it| it.is_beyond).map(|it| &it.text);
+            if old.eq(new.clone()) {
+                continue;
+            }
+            live.lines.retain(|line| !line.is_beyond);
+            for text in new {
+                let line = Line::new(true, text.clone(), seconds());
+                live.add(Line { is_waiting: true, is_beyond: true, ..line });
+            }
         }
     }
 
@@ -580,7 +662,7 @@ impl Circle {
             live.peer = Some(person.id);
             live.asleep = None;
             // O que ficou pelo caminho na ligação anterior.
-            for line in live.lines.iter_mut().filter(|line| line.is_waiting) {
+            for line in live.lines.iter_mut().filter(|line| line.is_waiting && !line.is_beyond) {
                 line.is_waiting = false;
                 line.number = room.say(Some(person.id), line.text.clone());
             }
@@ -836,7 +918,7 @@ impl Circle {
         let Some((live, desk)) = self.lives.get_mut(&key).zip(self.desk.as_ref()) else { return };
         if live.asleep.is_none() || live.link.is_some() {
             live.roused = None;
-        } else if live.lines.iter().any(|line| line.is_waiting)
+        } else if live.lines.iter().any(|line| line.is_waiting && !line.is_beyond)
             && live.roused.is_none_or(|at| at.elapsed() > PRESSES)
         {
             live.roused = Some(Instant::now());
@@ -1117,9 +1199,15 @@ fn book(account: &Account) -> Book {
 
 /// O que já se conversou neste celular, com cada pessoa.
 fn recall(account: &Account) -> HashMap<PublicKey, Vec<Line>> {
-    let me = account.key();
+    let all = entries(&account.record()).collect();
+    gather(all, account.key())
+}
+
+/// As conversas destas linhas. As que vieram de outro dispositivo podem estar fora da ordem.
+fn gather(mut entries: Vec<Entry>, me: PublicKey) -> HashMap<PublicKey, Vec<Line>> {
+    entries.sort_by_key(|entry| entry.at);
     let mut all: HashMap<PublicKey, Vec<Line>> = HashMap::new();
-    for entry in entries(&account.record()) {
+    for entry in entries {
         let Some(key) = partner(&entry, me) else { continue };
         let (who, text, file) = match entry.what {
             What::Said { who, text, .. } => (who, text, None),

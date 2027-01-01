@@ -1681,8 +1681,13 @@ fn threat() -> (crate::journal::CallLog, crate::journal::Who) {
     };
     let said = What::Said { who: leo.clone(), to: None, text: "…".into(), proof: None };
     let bia = Who { name: "Bia".into(), key: Some(PublicKey([6; 32])), ..leo.clone() };
-    let entry =
-        |what| Entry { at: 1_790_000_000_000, call: 1, room: "Sala de Gabriel".into(), what };
+    let entry = |what| Entry {
+        at: 1_790_000_000_000,
+        call: 1,
+        room: "Sala de Gabriel".into(),
+        what,
+        came: None,
+    };
     let entries = [What::Here(leo.clone()), What::Here(bia), said.clone(), said];
     let entries = entries.into_iter().map(entry).collect();
     let call = 1_790_000_000_000;

@@ -16,5 +16,8 @@ nekoyobu-storage = { path = "../storage" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+[dev-dependencies]
+nekoyobu-meeting-point = { path = "../meeting-point" }
+
 [lints]
 workspace = true

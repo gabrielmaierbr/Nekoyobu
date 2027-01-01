@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 pub use nekoyobu_core::past::erase;
@@ -10,7 +11,7 @@ use nekoyobu_network::{FileId, PeerId, PublicKey};
 use nekoyobu_storage::Record;
 
 use crate::chat::{Author, FileCard, Line, MOST, MOST_FILES};
-use crate::journal::What;
+use crate::journal::{Entry, What};
 
 /// Dono dos arquivos de outros dias, de que só se sabe o nome. Nenhuma pessoa tem este número.
 pub const OLD: PeerId = PeerId(2);
@@ -19,6 +20,8 @@ const TOGETHER: u64 = 2000;
 
 /// Cada mensagem precisa de um instante só dela, para saber qual foi copiada.
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+/// E cada arquivo, de um número, venha do registro ou de outro dispositivo.
+static COUNT: AtomicU32 = AtomicU32::new(0);
 
 /// O que já se conversou com um amigo.
 #[derive(Debug, Clone, Default)]
@@ -31,16 +34,21 @@ pub struct Past {
 /// As últimas mensagens com cada pessoa, até `before`, em milésimos desde 1970. Demora: chame fora
 /// da janela.
 pub fn recall(record: &Record, me: PublicKey, before: u64) -> HashMap<PublicKey, Past> {
+    gather(entries(record).filter(|entry| entry.at < before).collect(), me)
+}
+
+/// As conversas destas linhas. As que vieram de outro dispositivo podem estar fora da ordem.
+pub fn gather(mut entries: Vec<Entry>, me: PublicKey) -> HashMap<PublicKey, Past> {
+    entries.sort_by_key(|entry| entry.at);
     let mut all: HashMap<PublicKey, (Past, u64)> = HashMap::new();
-    let mut number = 0;
-    for entry in entries(record).filter(|entry| entry.at < before) {
+    for entry in entries {
         let Some(key) = partner(&entry, me) else { continue };
         let (who, text, file) = match entry.what {
             What::Said { who, text, .. } => (who, text, None),
             What::File { who, name, size, .. } => (who, String::new(), Some((name, size))),
             _ => continue,
         };
-        number += 1;
+        let number = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
         let author = if who.key == Some(me) { Author::Me(0) } else { Author::Peer(OLD) };
         let file = file.map(|(name, size)| FileCard {
             id: FileId { owner: Some(OLD), number },
@@ -100,7 +108,7 @@ mod tests {
     use nekoyobu_i18n::Language;
 
     use super::*;
-    use crate::journal::{Entry, Who};
+    use crate::journal::Who;
 
     fn who(name: &str, key: u8) -> Who {
         Who { name: name.into(), key: Some(PublicKey([key; 32])), address: None, mine: key == 1 }
@@ -115,7 +123,7 @@ mod tests {
         let private = Language::Spanish.texts().friends.room;
         let start = 1_790_000_000_000;
         let note = |at: u64, call, room: &str, what| {
-            let entry = Entry { at: start + at, call, room: room.into(), what };
+            let entry = Entry { at: start + at, call, room: room.into(), what, came: None };
             record.write(entry.at / 1000, &serde_json::to_string(&entry).unwrap()).unwrap();
         };
         let said = |who: &Who, to: Option<&Who>, text: &str| What::Said {

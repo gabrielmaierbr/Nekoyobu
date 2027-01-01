@@ -22,7 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /** O mesmo número de `TERMS` em `apps/desktop/src/app.rs`: quando ele muda, todos leem de novo. */
-const val TERMS = 7
+const val TERMS = 8
 
 private const val PAGES = "https://github.com/gabrielmaierbr/Nekoyobu/blob/main"
 

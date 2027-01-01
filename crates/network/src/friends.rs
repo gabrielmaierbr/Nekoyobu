@@ -114,6 +114,10 @@ pub enum FriendEvent {
     Met,
     /// A lista da conta mudou agora em outro dispositivo meu: um pedaço dela.
     Note(Vec<u8>),
+    /// Os outros dispositivos da conta que estão ligados a este agora.
+    Near(Vec<PublicKey>),
+    /// Um deles conta algo das conversas com os amigos.
+    Talks { from: PublicKey, words: String },
     /// A um celular: um computador da conta está aberto, ou não há mais nenhum.
     Beside(bool),
     /// Este dispositivo não se liga direto ao que atende: o servidor de grupo precisa conhecer este caminho.
@@ -198,6 +202,8 @@ enum Ask {
     Speak(Option<String>),
     /// Mudei a lista da conta.
     Note(Vec<u8>),
+    /// A este dispositivo da conta, das conversas com os amigos.
+    Talks(PublicKey, String),
     /// Quem está em um servidor comigo, e se há algum em que se espera entrar.
     Reach(HashSet<PublicKey>, bool),
     /// O servidor trouxe um recado desta pessoa.
@@ -449,6 +455,7 @@ impl Friends {
             kin: Vec::new(),
             front: None,
             last_kin: 0,
+            near: Vec::new(),
             accepted: Vec::new(),
             misses: 0,
             empties: 0,
@@ -534,6 +541,11 @@ impl Friends {
     /// Conta aos meus outros dispositivos abertos o que mudou na lista da conta.
     pub fn note(&self, page: Vec<u8>) {
         let _ = self.asks.send(Ask::Note(page));
+    }
+
+    /// Conta a outro dispositivo da conta, ligado a este, algo das conversas com os amigos.
+    pub fn tell_talks(&self, to: PublicKey, words: String) {
+        let _ = self.asks.send(Ask::Talks(to, words));
     }
 
     /// Este celular vai cochilar, ou acordou para a pessoa. As conversas são de quem as recebeu: antes, cada uma
@@ -730,6 +742,8 @@ struct Desk {
     /// O que atende por mim, ou que procuro.
     front: Option<Kin>,
     last_kin: u64,
+    /// Os que contei que estão ligados a este.
+    near: Vec<PublicKey>,
     /// Quem aceitou o meu pedido, até o programa também saber: a lista dele pode vir de antes disso.
     accepted: Vec<(PublicKey, PublicKey)>,
     /// Quantas vezes procurei em vão quem atende.
@@ -930,6 +944,10 @@ impl Desk {
             // Só quem atende está ligado a todos.
             Ask::Note(page) => {
                 self.send_kin(self.front.iter().chain(&self.kin), &Own::Note(hex(&page)));
+            }
+            Ask::Talks(to, words) => {
+                let all = self.front.iter().chain(&self.kin);
+                self.send_kin(all.filter(|kin| kin.device == Some(to)), &Own::Talks(words));
             }
             Ask::Ended { key, link, connected, farewell } => {
                 if self.links.get(&key).is_none_or(|known| known.number != link) {
@@ -1134,6 +1152,7 @@ impl Desk {
             self.attend();
         }
         self.look_beside();
+        self.look_near();
         self.start_through(now);
         self.relieve();
         self.look_at_front(now);
@@ -1818,6 +1837,9 @@ impl Desk {
                         let _ = self.events.send(FriendEvent::Note(page));
                     }
                 }
+                Ok(Own::Talks(words)) => {
+                    let _ = self.events.send(FriendEvent::Talks { from: device, words });
+                }
                 Ok(own) if is_front => self.mirror(own),
                 // De uma versão mais nova.
                 _ => {}
@@ -2040,6 +2062,18 @@ impl Desk {
         }
     }
 
+    /// Conta ao programa quem está ligado a este.
+    fn look_near(&mut self) {
+        let mut now: Vec<_> =
+            self.front.iter().chain(&self.kin).filter_map(|kin| kin.device).collect();
+        now.sort_unstable();
+        now.dedup();
+        if self.near != now {
+            self.near.clone_from(&now);
+            let _ = self.events.send(FriendEvent::Near(now));
+        }
+    }
+
     /// Sou um celular: com um computador meu aberto, é ele que conta para os amigos.
     fn look_beside(&mut self) {
         if !self.network.is_phone {
@@ -2189,7 +2223,7 @@ impl Desk {
                 }
             }
             Own::Speaks(now) => self.set_speaker(now),
-            Own::Do(..) | Own::Note(_) | Own::Dozing { .. } => {}
+            Own::Do(..) | Own::Note(_) | Own::Talks(_) | Own::Dozing { .. } => {}
         }
     }
 

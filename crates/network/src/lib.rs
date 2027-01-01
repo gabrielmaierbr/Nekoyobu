@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 mod band;
 mod claim;
 mod courier;
+mod drawer;
 mod entrance;
 mod feed;
 mod flood;
@@ -41,6 +42,7 @@ mod vault;
 mod wire;
 
 pub use claim::{CLERK, Clerk, ask_medal, send_medal};
+pub use drawer::{Drawer, card_of, close_drawer, find_drawer, leave_drawer, squeeze, stretch};
 pub use feed::{Each, Feed};
 pub use friends::{Book, Bypass, Contact, Door, FriendEvent, Friends, hex, read_code, unhex};
 pub use identity::{Identity, code, read_card, shown_code, shown_id};

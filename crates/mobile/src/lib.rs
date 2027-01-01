@@ -695,6 +695,7 @@ impl App {
                 self.is_deaf = on && !listens;
                 self.leave_screen(on);
                 self.hubs.set_away(on, self.is_deaf);
+                self.circle.set_away(on);
             }
             Ask::Stir => self.stir(),
             Ask::Beat => self.beat(),

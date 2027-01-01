@@ -4,7 +4,7 @@ Informações para polícia, Ministério Público e Judiciário sobre o Nekoyobu
 
 **As pastas:** onde este texto diz `Nekoyobu`, procure também `BandoLargo`, no mesmo lugar. Quem usava o programa antes da 0.21.0 tem a pasta com o nome antigo até abrir a 0.33.0, que o troca.
 
-**Em resumo:** as conversas e os IPs de quem participou ficam salvos nos computadores dos próprios participantes, por 6 meses. O autor do projeto não os recebe e não tem como lê-los nem entregá-los.
+**Em resumo:** as conversas e os IPs de quem participou ficam salvos nos computadores dos próprios participantes, por 6 meses. O autor do projeto não tem como lê-los. Desde a 0.37.2, as mensagens particulares de quem usa a conta em mais de um dispositivo podem esperar pelos outros nos servidores do projeto, cifradas com chaves que só os dispositivos dessa pessoa têm.
 
 ## O que é o programa
 
@@ -44,7 +44,8 @@ Em `Data/Settings` ficam também a lista de amigos (`friends.toml`) e a das pess
 
 ### Cuidados ao preservar
 
-- **Não abra o programa** no computador apreendido: ele apaga o que passou de 6 meses.
+- **Não abra o programa** no computador apreendido: ele apaga o que passou de 6 meses e, ligado à internet, também as conversas particulares que a pessoa apagou em outro dispositivo da conta.
+- As conversas particulares podem estar também nos outros dispositivos da mesma conta.
 - Preserve a pasta de dados indicada acima e também a pasta do programa. No Windows, preserve também a conta do usuário, sem trocar a senha por fora dela. No Linux, também `~/.config/Nekoyobu`.
 - Sem isso, o registro pode não ser mais aberto.
 

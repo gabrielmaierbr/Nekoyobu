@@ -35,9 +35,18 @@ pub fn entries(record: &Record) -> impl Iterator<Item = Entry> {
 /// # Errors
 /// Quando algum arquivo não pôde ser escrito.
 pub fn erase(record: &Record, me: PublicKey, key: PublicKey) -> io::Result<()> {
+    erase_until(record, me, key, u64::MAX)
+}
+
+/// O mesmo, só até esta hora, em milésimos desde 1970.
+///
+/// # Errors
+/// Quando algum arquivo não pôde ser escrito.
+pub fn erase_until(record: &Record, me: PublicKey, key: PublicKey, until: u64) -> io::Result<()> {
     let ours = entries(record).filter(|entry| partner(entry, me) == Some(key));
     let calls: HashSet<_> = ours.map(|entry| entry.call).collect();
     record.erase(|line| {
-        serde_json::from_str::<Entry>(line).is_ok_and(|entry| calls.contains(&entry.call))
+        serde_json::from_str::<Entry>(line)
+            .is_ok_and(|entry| entry.at <= until && calls.contains(&entry.call))
     })
 }

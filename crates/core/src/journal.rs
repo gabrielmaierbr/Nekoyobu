@@ -18,6 +18,23 @@ pub struct Entry {
     pub call: u64,
     pub room: String,
     pub what: What,
+    /// Veio de outro dispositivo da conta. Ver [`crate::same_talks`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub came: Option<Came>,
+}
+
+/// Quando uma linha chegou a este dispositivo, em milésimos desde 1970, e de qual outro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Came {
+    pub at: u64,
+    pub from: PublicKey,
+}
+
+impl Entry {
+    /// Desde quando este dispositivo a tem.
+    pub fn arrival(&self) -> u64 {
+        self.came.map_or(self.at, |came| came.at)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,6 +220,12 @@ struct Chain {
 const GATHER: Duration = Duration::from_secs(600);
 /// Carimbos ainda a caminho.
 static ON_THE_WAY: AtomicUsize = AtomicUsize::new(0);
+/// Mensagens anotadas desde que o programa abriu, em qualquer conversa.
+static SAID: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn said() -> usize {
+    SAID.load(Ordering::SeqCst)
+}
 
 /// Espera os carimbos pedidos, para o programa não sair no meio.
 pub fn settle(limit: Duration) {
@@ -251,7 +274,7 @@ impl Journal {
     pub fn note(&self, room: &str, what: What) {
         let Some(record) = &self.record else { return };
         let is_said = matches!(what, What::Said { .. } | What::File { .. });
-        let entry = Entry { at: now(), call: self.call, room: room.to_owned(), what };
+        let entry = Entry { at: now(), call: self.call, room: room.to_owned(), what, came: None };
         // Sem disco, a chamada continua. O que já foi escrito fica.
         if let Ok(line) = serde_json::to_string(&entry)
             && record.write(entry.at / 1000, &line).is_ok()
@@ -263,6 +286,9 @@ impl Journal {
                 chain.since.get_or_insert_with(Instant::now);
             }
             self.chain.set(chain);
+            if is_said {
+                SAID.fetch_add(1, Ordering::SeqCst);
+            }
         }
     }
 
@@ -281,7 +307,7 @@ impl Journal {
         std::thread::spawn(move || {
             if let Some(stamp) = stamp(&servers, &chain.hash) {
                 let what = What::Stamped { lines: chain.lines, stamp };
-                let entry = Entry { at: now(), call, room: String::new(), what };
+                let entry = Entry { at: now(), call, room: String::new(), what, came: None };
                 if let Ok(line) = serde_json::to_string(&entry) {
                     let _ = record.write(entry.at / 1000, &line);
                 }

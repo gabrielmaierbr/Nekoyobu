@@ -491,6 +491,127 @@ mod tests {
         (file, code)
     }
 
+    /// O que se disse no computador aparece no celular, mesmo sem os dois abertos ao mesmo tempo, e o contrário.
+    #[test]
+    fn private_talks_reach_the_device_that_was_closed() {
+        use nekoyobu_core::same_talks;
+        use nekoyobu_mobile::{App as Phone, Ask as Tap, Shown};
+        let wait = std::time::Duration::from_secs(20);
+        nekoyobu_audio::silence();
+        let folders = ["mesa", "app", "leo"].map(|it| place(&format!("conversa-{it}")));
+        let open = |name: &str, at: usize| {
+            let mut app =
+                if name.is_empty() { again(&folders[at]) } else { someone(name, &folders[at]) };
+            app.talk.journal.record = Some(nekoyobu_storage::Record::at(&folders[at]));
+            app
+        };
+        let (mut ana, mut leo) = (open("Ana", 0), open("Leo", 2));
+        let (a, l) = (ana.identity.as_ref().unwrap().key(), leo.identity.as_ref().unwrap().key());
+        let id = |app: &App| app.code.clone().unwrap();
+        let (hers, his) = (id(&ana), id(&leo));
+        let _ = ana.update(Message::Friends(Said::Draft(his.clone())));
+        let _ = ana.update(Message::Friends(Said::Add));
+        let wants = |app: &App| app.settings.friends.iter().any(|it| it.bond == Bond::Wants);
+        until([&mut ana, &mut leo], "pedido", |_, leo| wants(leo));
+        let _ = leo.update(Message::Friends(Said::Answer(hers, true)));
+        let online = |app: &App, key| app.circle.lives.get(&key).is_some_and(|it| it.is_online());
+        until([&mut ana, &mut leo], "amigos", |ana, leo| online(ana, l) && online(leo, a));
+        let write = |app: &mut App, to, text: &str| {
+            for message in [ChatMessage::Draft(text.into()), ChatMessage::Send] {
+                let _ = app.update(Message::Friend(to, message));
+            }
+        };
+        let texts = |app: &App, with| -> Vec<String> {
+            let lines = app.circle.talk(with).unwrap().chat.lines.iter();
+            lines.map(|line| line.text.clone()).collect()
+        };
+        let (file, code) = link(&mut ana, "Celular");
+        assert!(Luggage::open(&file, &code).unwrap().settle(&Store::at(&folders[1])).is_some());
+        write(&mut ana, l, "antes do celular");
+        until([&mut ana, &mut leo], "a primeira", |_, leo| texts(leo, a).len() == 1);
+
+        let server = ana.servers[0].clone();
+        let phone = std::cell::RefCell::new(Phone::at(server.clone()));
+        let tap = |tap: Tap| phone.borrow_mut().answer(tap);
+        let start = || {
+            tap(Tap::Open {
+                folder: folders[1].to_str().unwrap().to_owned(),
+                plays: Vec::new(),
+                key: String::new(),
+                language: "pt".into(),
+            });
+            tap(Tap::Talk { code: his.clone() });
+        };
+        let shown = |it: &Shown| -> Vec<(String, bool)> {
+            it.lines.iter().map(|it| (it.text.clone(), it.is_waiting)).collect()
+        };
+        let sees = |all: &[&str]| {
+            let now = shown(&tap(Tap::Look));
+            now.iter().map(|it| it.0.as_str()).eq(all.iter().copied())
+        };
+        // O que houve antes de o celular entrar na conta também vai.
+        start();
+        until([&mut ana, &mut leo], "a de antes", |_, _| sees(&["antes do celular"]));
+        // Fechado, ele perde a conversa.
+        phone.replace(Phone::at(server.clone()));
+        same_talks::settle(wait);
+        until([&mut ana, &mut leo], "voltarem", |ana, leo| online(ana, l) && online(leo, a));
+        write(&mut ana, l, "sem o celular");
+        until([&mut ana, &mut leo], "a segunda", |_, leo| texts(leo, a).len() == 2);
+        write(&mut leo, a, "resposta");
+        until([&mut ana, &mut leo], "a resposta", |ana, _| texts(ana, l).len() == 3);
+        // Leo sai, e uma fica à espera dele. Ana fecha o computador.
+        leo.circle.close();
+        drop(leo);
+        let mut other = app("Ninguém");
+        until([&mut ana, &mut other], "Leo sair", |ana, _| !online(ana, l));
+        write(&mut ana, l, "espera por ele");
+        until([&mut ana, &mut other], "esperar", |ana, _| texts(ana, l).len() == 4);
+        ana.follow_talks();
+        ana.circle.close();
+        drop(ana);
+        same_talks::settle(wait);
+        // Só o celular aberto: está tudo lá, na ordem.
+        start();
+        let all = ["antes do celular", "sem o celular", "resposta", "espera por ele"];
+        let begun = std::time::Instant::now();
+        until([&mut other, &mut app("Outro")], "tudo no celular", |_, _| {
+            assert!(begun.elapsed() < wait, "{:?}", shown(&tap(Tap::Look)));
+            sees(&all)
+        });
+        assert!(shown(&tap(Tap::Look)).iter().map(|it| it.1).eq([false, false, false, true]));
+        // E o contrário: o que se diz só no celular chega ao computador ao abrir.
+        let mut leo = open("", 2);
+        until([&mut leo, &mut other], "Leo no celular", |_, _| {
+            tap(Tap::Look).friends.iter().any(|it| it.mood.is_some())
+        });
+        tap(Tap::Say { text: "do celular".into(), files: Vec::new() });
+        until([&mut leo, &mut other], "a do celular", |leo, _| {
+            tap(Tap::Look);
+            leo.circle.talk(a).unwrap().chat.lines.iter().any(|it| it.text == "do celular")
+        });
+        let spent = std::time::Instant::now();
+        until([&mut leo, &mut other], "ser anotada", |_, _| {
+            tap(Tap::Look);
+            spent.elapsed() > std::time::Duration::from_millis(500)
+        });
+        leo.circle.close();
+        drop(leo);
+        phone.replace(Phone::at(server));
+        same_talks::settle(wait);
+        let mut ana = open("", 0);
+        drop(ana.recall());
+        ana.circle.is_recalling = false;
+        until([&mut ana, &mut other], "no computador", |ana, _| {
+            ana.circle.talk(l).is_some_and(|talk| {
+                talk.chat.lines.iter().filter(|it| it.text == "do celular").count() == 1
+            })
+        });
+        ana.circle.close();
+        same_talks::settle(wait);
+        folders.iter().for_each(|it| std::fs::remove_dir_all(it).unwrap());
+    }
+
     /// Ana usa o computador e o celular. Leo é amigo dela, e Bia pede amizade.
     #[test]
     fn friends_and_talks_are_the_same_on_the_phone() {

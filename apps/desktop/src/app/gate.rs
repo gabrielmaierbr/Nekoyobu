@@ -370,6 +370,7 @@ impl App {
     /// Volta à escolha. O perfil de agora fica fechado, como se o programa tivesse saído.
     pub(super) fn leave_profile(&mut self) -> Task<Message> {
         self.persist();
+        self.follow_talks();
         let farewell = self.circle.close();
         if let Stage::Call(call) = std::mem::replace(&mut self.stage, Stage::Home) {
             call.leave();
@@ -377,6 +378,7 @@ impl App {
         farewell.into_iter().for_each(|thread| _ = thread.join());
         self.stop_hosting();
         crate::journal::settle(std::time::Duration::from_secs(2));
+        nekoyobu_core::same_talks::settle(std::time::Duration::from_secs(3));
         let float = self.float.take().map_or_else(Task::none, window::close);
         let float = Task::batch([float, self.overlay.close()]);
         pin::lock();

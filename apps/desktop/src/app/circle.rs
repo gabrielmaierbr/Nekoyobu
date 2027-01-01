@@ -5,6 +5,7 @@ use std::time::Instant;
 use iced::widget::{operation, responsive, space, stack};
 use iced::{Element, Task, clipboard};
 use nekoyobu_audio::Cue;
+use nekoyobu_core::same_talks::{News, State};
 use nekoyobu_core::trust;
 use nekoyobu_network::{
     Book, Contact, End, Event, FriendEvent, Friends, Mood, Network, Online, Person, PublicKey,
@@ -18,11 +19,11 @@ use super::{
     App, CallPlace, HubMessage, HubPage, Message, MoreMessage, ProfileMessage, Stage, TERMS, Which,
     in_background, line,
 };
-use crate::chat::{Author, ChatMessage, Line, Recipient};
+use crate::chat::{Author, ChatMessage, ELSEWHERE, Line, Recipient};
 use crate::friends::{Doubt, Live, Naming, Other, Talk, Trouble};
 use crate::journal::now;
 use crate::marks;
-use crate::past::{erase, recall};
+use crate::past::{erase, gather, recall};
 use crate::ui::call::Side;
 use crate::ui::chat::TO_FRIEND;
 use crate::ui::dialog;
@@ -249,6 +250,7 @@ impl App {
             }
             self.circle.lives.insert(key, Live { talk, ..Live::default() });
         }
+        self.show_beyond();
         self.circle.open = self.circle.open.filter(|key| self.circle.lives.contains_key(key));
         if let Some(desk) = &self.circle.desk {
             desk.set_book(book);
@@ -267,6 +269,7 @@ impl App {
             return Task::none();
         };
         let before = now();
+        self.circle.is_recalling = true;
         in_background(move || {
             record.renew();
             recall(&record, me, before)
@@ -274,10 +277,87 @@ impl App {
         .and_then(move |past| Task::done(Message::Friends(FriendsMessage::Recalled(me, past))))
     }
 
-    /// Apaga daqui a conversa com um amigo: da tela, do que espera por ele e do registro.
+    /// As conversas acompanham a conta: o que foi dito em outro dispositivo aparece aqui, e o daqui, nele.
+    pub(super) fn follow_talks(&mut self) {
+        // O que chegasse agora apareceria duas vezes.
+        if self.circle.is_recalling {
+            return;
+        }
+        let linked = self.computers.linked().filter(|_| !self.computers.is_out());
+        let record = self.talk.journal.record.clone();
+        let both = self.identity.as_ref().zip(linked).zip(self.store.as_ref().zip(record));
+        let Some(((me, linked), (store, record))) = both else { return };
+        let me_key = me.key();
+        let news = self.circle.talks.follow(&State {
+            me,
+            linked: &linked,
+            record: &record,
+            store,
+            servers: &self.servers,
+            friends: &self.settings.friends,
+            is_away: false,
+        });
+        for news in news {
+            match news {
+                News::Tell(to, words) => {
+                    if let Some(desk) = &self.circle.desk {
+                        desk.tell_talks(to, words);
+                    }
+                }
+                News::Came(entries) => {
+                    for (key, new) in gather(entries, me_key) {
+                        if let Some(live) = self.circle.lives.get_mut(&key) {
+                            live.talk.chat.join(&new.lines);
+                        }
+                        let past = self.circle.past.entry(key).or_default();
+                        past.call = past.call.max(new.call);
+                        past.lines.extend(new.lines);
+                        past.lines.sort_by_key(|line| line.since);
+                    }
+                }
+                News::Waits(all) => {
+                    self.circle.beyond = all;
+                    self.show_beyond();
+                }
+                News::Erased(key, until) => {
+                    let until = until / 1000;
+                    if let Some(live) = self.circle.lives.get_mut(&key) {
+                        live.talk.chat.forget(until);
+                    }
+                    if let Some(past) = self.circle.past.get_mut(&key) {
+                        past.lines.retain(|line| line.since.is_some_and(|at| at > until));
+                    }
+                }
+            }
+        }
+    }
+
+    /// O que escrevi em outro dispositivo e ainda espera pela pessoa. Quem manda é ele.
+    fn show_beyond(&mut self) {
+        for (key, live) in &mut self.circle.lives {
+            let chat = &mut live.talk.chat;
+            let is_beyond = |line: &Line| line.letter.as_deref() == Some(ELSEWHERE);
+            let new = self.circle.beyond.iter().filter(|it| it.to == *key).map(|it| &it.text);
+            if chat.lines.iter().filter(|it| is_beyond(it)).map(|it| &it.text).eq(new.clone()) {
+                continue;
+            }
+            chat.lines.retain(|line| !is_beyond(line));
+            let id = code(*key);
+            let friend = self.settings.friends.iter().find(|friend| friend.code == id);
+            let name = friend.map(|friend| friend.name.clone()).unwrap_or_default();
+            for text in new {
+                let line = waiting_line(text.clone(), name.clone(), None);
+                chat.add(Line { letter: Some(ELSEWHERE.to_owned()), ..line });
+            }
+        }
+    }
+
+    /// Apaga de todos os dispositivos da conta a conversa com um amigo: da tela, do que espera por ele e do registro.
     fn erase_talk(&mut self, key: PublicKey) -> Task<Message> {
         self.circle.past.remove(&key);
         self.circle.erased.insert(key);
+        self.circle.talks.erase(key);
+        self.circle.beyond.retain(|it| it.to != key);
         if let Some(friend) = self.settings.friends.iter_mut().find(|it| key_of(it) == Some(key)) {
             friend.waiting.clear();
             friend.letters.iter_mut().for_each(|letter| letter.gone = true);
@@ -354,6 +434,8 @@ impl App {
                 }
                 FriendEvent::Note(page) => self.heard_note(page),
                 FriendEvent::Met => self.computers.list.meet(),
+                FriendEvent::Near(all) => self.circle.talks.near(all),
+                FriendEvent::Talks { from, words } => self.circle.talks.heard(from, words),
                 FriendEvent::Unlinked(roster) => self.heard_unlinked(&roster),
                 FriendEvent::Changing(change) => self.heard_change(&change),
                 FriendEvent::Full(on) => self.meeting_is_full(on),
@@ -376,6 +458,7 @@ impl App {
             }
         }
         self.follow_notes();
+        self.follow_talks();
         self.follow_letters();
         let keys: Vec<_> = self.circle.lives.keys().copied().collect();
         let mut tasks = Vec::new();
@@ -997,6 +1080,7 @@ impl App {
                 self.news = Topic::done(done).tell(words);
             }
             FriendsMessage::Recalled(me, mut past) => {
+                self.circle.is_recalling = false;
                 // A conta pode ter mudado enquanto isso.
                 if self.identity.as_ref().is_some_and(|identity| identity.key() == me) {
                     past.retain(|key, _| !self.circle.erased.contains(key));

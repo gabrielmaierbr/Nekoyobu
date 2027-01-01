@@ -762,7 +762,7 @@ pub(crate) static TEXTS: Texts = Texts {
         erase: "Delete conversation",
         erase_text: |a0| {
             format!(
-                "Delete the conversation with {a0} from this computer? It can no longer be used as proof in a report either."
+                "Delete the conversation with {a0} from all your devices? It can no longer be used as proof in a report either."
             )
         },
         yes_erase: "Delete",

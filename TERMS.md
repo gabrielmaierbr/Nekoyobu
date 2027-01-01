@@ -32,7 +32,7 @@ Por isso, quem responde pelo que é dito, mostrado, enviado ou guardado é quem 
 
 Cada participante de uma sala, e cada amigo com quem você conversa, tem salvas no próprio computador, por 6 meses, as mensagens do chat, quem as escreveu, a hora, os nomes dos arquivos enviados e, quando a ligação é direta, o endereço de internet (IP) de cada um. Cada mensagem leva a assinatura do computador de quem a escreveu. Esse registro pode ser entregue às autoridades por qualquer participante. Voz, telas, câmeras, imagens e o conteúdo dos arquivos não são gravados pelo programa.
 
-O autor do projeto não recebe nem consegue ler nada disso. Veja a [política de privacidade](PRIVACY.md).
+Quem usa a conta em mais de um dispositivo tem as mensagens particulares em todos eles. O autor do projeto não consegue ler nada disso. Veja a [política de privacidade](PRIVACY.md).
 
 ## Se alguém fizer algo errado
 

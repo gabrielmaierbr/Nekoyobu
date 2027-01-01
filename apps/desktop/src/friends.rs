@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use nekoyobu_core::same_talks::{SameTalks, Waiting};
 use nekoyobu_network::{
     FileId, Friends, Listening, Look, Mood, PeerId, Person, Playing, PublicKey, Room, Snapshot,
 };
@@ -246,6 +247,12 @@ pub struct Circle {
     pub is_large: bool,
     /// O que se conversou antes de o programa abrir.
     pub past: HashMap<PublicKey, Past>,
+    /// Ainda estou lendo isso do registro.
+    pub is_recalling: bool,
+    /// As conversas, iguais em todos os dispositivos da conta.
+    pub talks: SameTalks,
+    /// O que escrevi em outro deles, e ainda espera por alguém lá.
+    pub beyond: Vec<Waiting>,
     /// As conversas apagadas desde então.
     pub erased: HashSet<PublicKey>,
     /// Alguém fora da lista com quem abri uma conversa. Só entra nela quando eu escrever.
@@ -323,6 +330,8 @@ impl Circle {
     /// Fica offline. Cada thread termina quando a despedida chegar, em um instante.
     pub fn close(&mut self) -> Vec<JoinHandle<()>> {
         self.desk = None;
+        self.talks.near(Vec::new());
+        self.talks.close();
         let links = self.lives.drain().filter_map(|(_, live)| live.link);
         links.map(|(_, room)| std::thread::spawn(move || room.leave())).collect()
     }
