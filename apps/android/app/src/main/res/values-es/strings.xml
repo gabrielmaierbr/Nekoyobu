@@ -364,4 +364,6 @@
     <string name="newer_failed">No se pudo actualizar</string>
     <string name="update">Actualizar</string>
     <string name="too_much">Este teléfono no puede abrir esta transmisión</string>
+    <string name="channel_news">Actualizaciones</string>
+    <string name="in_a_call">Llamada</string>
 </resources>

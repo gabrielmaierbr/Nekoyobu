@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.compose.foundation.background
@@ -54,10 +55,15 @@ object Renewal {
 
     private fun folder(context: Context) = File(context.cacheDir, "atualizacao").apply { mkdirs() }
 
-    /** Pergunta se há uma nova, de vez em quando e só com o app aberto: são poucos milhares de letras. */
-    fun look(context: Context) {
-        val now = System.currentTimeMillis()
-        if (now - looked < EVERY || !isBusy.compareAndSet(false, true)) return
+    /**
+     * Pergunta se há uma nova, de tempos em tempos: são poucos milhares de letras. Com o app na tela, mais vezes, e
+     * sem precisar fechá-lo.
+     */
+    fun look(context: Context, isVisible: Boolean = true) {
+        // O relógio que a pessoa não muda, e que conta também com o celular dormindo.
+        val now = SystemClock.elapsedRealtime()
+        val wait = if (isVisible) OFTEN else EVERY
+        if ((looked != 0L && now - looked < wait) || !isBusy.compareAndSet(false, true)) return
         looked = now
         val app = context.applicationContext
         thread(name = "versao") {
@@ -68,8 +74,8 @@ object Renewal {
                 // O que sobrou de uma já instalada não fica ocupando lugar.
                 if (Native.news(text, signature).renewal == null) File(folder(app), APP).delete()
             } catch (trouble: IOException) {
-                // Sem internet: pergunta de novo na próxima vez que o app abrir.
-                looked = 0
+                // Sem internet: pergunta de novo daqui a pouco.
+                looked = now - (wait - SOON)
                 Log.i("nekoyobu", "sem notícia de versão nova", trouble)
             } finally {
                 isBusy.set(false)
@@ -177,6 +183,8 @@ object Renewal {
     private const val PATIENCE = 20_000
     private const val MOST_NEWS = 8L * 1024
     private const val EVERY = 6L * 60 * 60 * 1000
+    private const val OFTEN = 15L * 60 * 1000
+    private const val SOON = 2L * 60 * 1000
 }
 
 /** O que o Android respondeu sobre a instalação. */

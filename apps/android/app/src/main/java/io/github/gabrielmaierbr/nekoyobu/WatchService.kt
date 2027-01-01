@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Person
 import android.app.RemoteInput
 import android.app.Service
 import android.content.BroadcastReceiver
@@ -39,6 +40,10 @@ class WatchService : Service() {
     /** Os que pus na tela, ou que a pessoa já viu, desde que o programa abriu. */
     private val known = ConcurrentHashMap<String, Long>()
     private val ringing = mutableSetOf<String>()
+
+    /** De quem são as chamadas que tocam. */
+    private var calls = emptySet<String>()
+    private var hasNews = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -106,6 +111,9 @@ class WatchService : Service() {
                 if (now.me == null) break
                 follow(now.alerts)
                 ring(now.rings)
+                // Já acordado por outra coisa: aproveita para ver se saiu uma versão nova.
+                Renewal.look(this, isVisible)
+                renew(now.renewal)
                 val rests = now.rests
                 if (isVisible || rests == null) {
                     if (!isVisible) awake.acquire(AWAKE)
@@ -166,6 +174,10 @@ class WatchService : Service() {
     }
 
     private fun ring(rings: List<Ring>) {
+        // No carro, toca lá também, mesmo com o app na tela do celular.
+        rings.firstOrNull()?.let { Line.ring(this, it) }
+        for (gone in calls - rings.map { it.code }.toSet()) Line.quiet(gone)
+        calls = rings.map { it.code }.toSet()
         val all = if (isVisible) emptyList() else rings
         for (ring in all) {
             if (ringing.add("ring:${ring.code}")) notices.notify("ring:${ring.code}", ALERT, notice(ring))
@@ -175,6 +187,25 @@ class WatchService : Service() {
             notices.cancel(gone, ALERT)
             ringing.remove(gone)
         }
+    }
+
+    /** Uma versão nova, uma vez só para cada uma, e em silêncio. Tocado, abre o app, que a oferece no alto. */
+    private fun renew(newer: Newer?) {
+        if (newer == null || isVisible) {
+            if (hasNews) notices.cancel(NEWER, ALERT)
+            hasNews = false
+            return
+        }
+        if (stamps.getString(NEWER, null) == newer.version) return
+        stamps.edit().putString(NEWER, newer.version).apply()
+        val notice = Notification.Builder(this, NEWS)
+            .setSmallIcon(R.drawable.notice)
+            .setContentTitle(getString(R.string.newer, newer.version))
+            .setContentIntent(open("versao"))
+            .setAutoCancel(true)
+            .build()
+        notices.notify(NEWER, ALERT, notice)
+        hasNews = true
     }
 
     private fun open(place: String, fill: Intent.() -> Unit = {}): PendingIntent {
@@ -251,16 +282,23 @@ class WatchService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val accept = open("atender:${ring.code}") { putExtra(PICK, ring.code).putExtra(TOKEN, token) }
-        return Notification.Builder(this, RINGS)
+        val builder = Notification.Builder(this, RINGS)
             .setSmallIcon(R.drawable.notice)
             .setContentTitle(ring.name)
             .setContentText(getString(R.string.calls_you))
             .setCategory(Notification.CATEGORY_CALL)
             .setOngoing(true)
             .setContentIntent(open("chamada:${ring.code}"))
-            .addAction(Notification.Action.Builder(null, getString(R.string.refuse), refuse).build())
-            .addAction(Notification.Action.Builder(null, getString(R.string.accept), accept).build())
-            .build()
+        if (Line.isRinging && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Com um carro, o Android só deixa atender com o app fechado a quem mostra um aviso de telefonema.
+            val who = Person.Builder().setName(ring.name).setImportant(true).build()
+            builder.setStyle(Notification.CallStyle.forIncomingCall(who, refuse, accept))
+                .setFullScreenIntent(open("chamada:${ring.code}"), true)
+        } else {
+            builder.addAction(Notification.Action.Builder(null, getString(R.string.refuse), refuse).build())
+                .addAction(Notification.Action.Builder(null, getString(R.string.accept), accept).build())
+        }
+        return builder.build()
             // Toca até a pessoa responder.
             .apply { this.flags = this.flags or Notification.FLAG_INSISTENT }
     }
@@ -285,6 +323,7 @@ class WatchService : Service() {
                 channel(MENTIONS, R.string.channel_mentions, high),
                 channel(HUBS, R.string.channel_hubs, NotificationManager.IMPORTANCE_DEFAULT),
                 channel(WANTS, R.string.channel_wants, NotificationManager.IMPORTANCE_DEFAULT),
+                channel(NEWS, R.string.channel_news, NotificationManager.IMPORTANCE_LOW),
                 fixed,
             ),
         )
@@ -319,6 +358,8 @@ class WatchService : Service() {
         private const val HUBS = "servidores"
         private const val WANTS = "pedidos"
         private const val FIXED = "ligado"
+        private const val NEWS = "versoes"
+        private const val NEWER = "versao"
         private const val WANTED = "avisos"
 
         /** Segura o processador acordado, por um tempo. */

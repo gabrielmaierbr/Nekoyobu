@@ -233,6 +233,7 @@ class MainActivity : ComponentActivity() {
                     life.repeatOnLifecycle(Lifecycle.State.STARTED) {
                         while (true) {
                             Native.glance()?.let { shown = it }
+                            Renewal.look(this@MainActivity)
                             // A conversa por cima da chamada não precisa de tanta pressa.
                             val wait = if (shown.isHome) 500L else if (shown.talk != null || !isLarge) 250 else 100
                             delay(if (Pictures.isSmall) wait * 3 / 2 else wait)

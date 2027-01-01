@@ -364,4 +364,6 @@
     <string name="newer_failed">Could not update</string>
     <string name="update">Update</string>
     <string name="too_much">This phone cannot open this stream</string>
+    <string name="channel_news">Updates</string>
+    <string name="in_a_call">Call</string>
 </resources>

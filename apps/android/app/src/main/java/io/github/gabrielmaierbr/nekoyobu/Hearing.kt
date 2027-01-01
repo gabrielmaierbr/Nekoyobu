@@ -42,6 +42,16 @@ object Hearing {
         AudioDeviceInfo.TYPE_USB_HEADSET,
     )
 
+    /** O que o telefone do Android oferece, no carro. */
+    fun offer(all: List<Out>) {
+        others = all.filterIsInstance<Out.Other>()
+    }
+
+    /** Por onde ele leva a chamada agora. */
+    fun told(new: Out) {
+        out = new
+    }
+
     fun begin(sound: AudioManager) {
         sound.mode = AudioManager.MODE_IN_COMMUNICATION
         others = found(sound)
@@ -78,19 +88,26 @@ object Hearing {
         }
     }
 
-    @Suppress("DEPRECATION")
     fun end(sound: AudioManager) {
+        letGo(sound)
+        sound.mode = AudioManager.MODE_NORMAL
+    }
+
+    /** A chamada continua, e outro cuida do som dela. */
+    @Suppress("DEPRECATION")
+    fun letGo(sound: AudioManager) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             sound.clearCommunicationDevice()
         } else {
             if (isWireless(out)) sound.stopBluetoothSco()
             sound.isSpeakerphoneOn = false
         }
-        sound.mode = AudioManager.MODE_NORMAL
     }
 
     @Suppress("DEPRECATION")
     fun choose(sound: AudioManager, new: Out) {
+        // No carro, quem troca é o telefone do Android, e ele conta quando trocou.
+        if (Line.isOn) return Line.choose(new)
         val old = out
         out = new
         chosenAt = SystemClock.elapsedRealtime()

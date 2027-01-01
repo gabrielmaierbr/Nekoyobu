@@ -98,12 +98,15 @@ jobs:
       - name: Monta o app
         run: gradle -p apps/android --no-daemon assembleRelease
       - name: Uma sala para ele entrar, e um perfil para ele trazer
-        run: cargo build --release --locked -p nekoyobu-network -p nekoyobu-core -p nekoyobu-server --example sala --example perfil --example casa
+        run: cargo build --release --locked -p nekoyobu-network -p nekoyobu-core -p nekoyobu-server --example sala --example perfil --example ligacao --example casa
       - name: Liga o celular
         run: tools/android-emulator.sh ${{ matrix.phone }} ${{ matrix.kind }}
       - name: Abre
         if: matrix.kind == 'comum'
         run: tools/android-open.sh
+      - name: No carro
+        if: matrix.kind == 'comum'
+        run: sh tools/android-car.sh
       - name: Abre em um celular bem fraco
         if: matrix.kind == 'fraco'
         run: tools/android-slow.sh
@@ -117,6 +120,7 @@ jobs:
           path: |
             apps/android/app/build/outputs/apk/release/*arm64*.apk
             sala.txt
+            ligacao.txt
             fotos
             assina
           retention-days: 7

@@ -16,6 +16,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import kotlin.concurrent.thread
 
 /**
@@ -33,6 +34,9 @@ class CallService : Service() {
 
     @Volatile
     private var isOn = false
+
+    /** O som da chamada está comigo, e não com o telefone do Android. */
+    private var hasSound = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -53,12 +57,10 @@ class CallService : Service() {
             CHANNEL, getString(R.string.call_channel), NotificationManager.IMPORTANCE_LOW,
         )
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        val notice = notice(Native.look())
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            startForeground(ID, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        } else {
-            startForeground(ID, notice)
-        }
+        val start = Native.look()
+        // Antes de tudo: com um carro, a chamada é do telefone do Android.
+        if (!start.isHome) Line.enter(this, name(start))
+        front(notice(start))
         val power = getSystemService(PowerManager::class.java)
         awake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nekoyobu:chamada")
         // O prazo é só para o caso de algo aqui falhar: a chamada o renova.
@@ -75,13 +77,14 @@ class CallService : Service() {
             .setAudioAttributes(voice)
             .build()
         sound.requestAudioFocus(focus)
-        Hearing.begin(sound)
+        followSound()
         thread(name = "chamada") {
             var last: Shown? = null
             while (isOn) {
                 val now = Native.look()
                 if (now.isHome) break
                 awake.acquire(AWAKE)
+                Line.enter(this, name(now))
                 followSound()
                 // Quem fala muda o tempo todo, e o aviso não mostra isso.
                 val plain = now.copy(people = now.people.map { it.copy(speaking = false, delay = 0) })
@@ -98,14 +101,42 @@ class CallService : Service() {
             isOn = false
             if (awake.isHeld) awake.release()
             letGoOfEar()
-            Hearing.end(sound)
+            Line.leave()
+            if (hasSound) Hearing.end(sound)
             sound.abandonAudioFocusRequest(focus)
         }
         super.onDestroy()
     }
 
+    private fun name(shown: Shown) = shown.calling?.name ?: shown.room
+
+    /** Atendida pelo carro com o app fechado, o Android pode não dar o microfone a este aviso: dá ao telefone dele. */
+    private fun front(notice: Notification) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return startForeground(ID, notice)
+        val voice = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        val phone = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+        if (!Line.isOn) return startForeground(ID, notice, voice)
+        try {
+            startForeground(ID, notice, voice or phone)
+        } catch (trouble: SecurityException) {
+            Log.w("nekoyobu", "só como telefonema", trouble)
+            startForeground(ID, notice, phone)
+        }
+    }
+
+    @Synchronized
     private fun followSound() {
-        Hearing.follow(sound)
+        when {
+            Line.isOn -> if (hasSound) {
+                Hearing.letGo(sound)
+                hasSound = false
+            }
+            hasSound -> Hearing.follow(sound)
+            else -> {
+                Hearing.begin(sound)
+                hasSound = true
+            }
+        }
         if (Hearing.out == Out.Ear) ear?.acquire(AWAKE) else letGoOfEar()
     }
 
