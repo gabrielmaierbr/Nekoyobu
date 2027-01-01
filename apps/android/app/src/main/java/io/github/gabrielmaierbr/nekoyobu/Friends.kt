@@ -173,6 +173,7 @@ fun Talk(
     onSay: (String, List<Picked>) -> Unit,
     onTake: (String) -> Unit,
     onCall: () -> Unit,
+    onTrust: (Boolean) -> Unit,
     onRemove: () -> Unit,
     onBlock: () -> Unit,
     onBack: () -> Unit,
@@ -181,6 +182,7 @@ fun Talk(
     var removes by remember { mutableStateOf(false) }
     var blocks by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
+    var trusts by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().imePadding()) {
         Top(
             friend.name,
@@ -206,6 +208,9 @@ fun Talk(
         }
         Line()
         if (trouble != null) Words(trouble, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Dark.danger, size = 14)
+        Unfold(friend.needsTrust.takeIf { it }) {
+            Press(stringResource(R.string.trust_go), Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), Icons.check) { trusts = true }
+        }
         // Um arquivo vai direto de um para o outro: só com os dois aqui.
         Writer(friend.code, friend.mood != null, 0, isSending = false, onSend = onSay)
     }
@@ -213,6 +218,10 @@ fun Talk(
     if (more) {
         Sheet({ more = false }) {
             Column(Modifier.fillMaxWidth()) {
+                Choice(Icons.check, stringResource(if (friend.isTrusted) R.string.trust_stop else R.string.trust_go)) {
+                    more = false
+                    if (friend.isTrusted) onTrust(false) else trusts = true
+                }
                 Choice(Icons.trash, stringResource(R.string.unfriend)) {
                     more = false
                     removes = true
@@ -225,6 +234,12 @@ fun Talk(
         }
     }
     if (blocks) Blocking(friend.name, { blocks = false }, onBlock)
+    if (trusts) {
+        Trusting(friend.name, { trusts = false }) {
+            trusts = false
+            onTrust(true)
+        }
+    }
     if (removes) {
         AlertDialog(
             onDismissRequest = { removes = false },
@@ -236,6 +251,16 @@ fun Talk(
         )
     }
 }
+
+/** Confiando um no outro, a conversa vai direto, e cada um pode ver o endereço do outro. Diz isso todas as vezes. */
+@Composable
+fun Trusting(name: String, onNo: () -> Unit, onYes: () -> Unit) = Sure(
+    stringResource(R.string.trust_title, name),
+    stringResource(R.string.trust_text),
+    stringResource(R.string.trust_yes),
+    onNo,
+    onYes,
+)
 
 @Composable
 private fun Bubble(line: Said, onTake: (String) -> Unit, onSee: (Attachment) -> Unit) {

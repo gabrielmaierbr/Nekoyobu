@@ -785,6 +785,8 @@ pub struct App {
     reach: (HashSet<PublicKey>, bool),
     /// O servidor que pode ligar os meus dispositivos entre si. O de fora é se já contei aos amigos.
     bridge: Option<Option<String>>,
+    /// Por onde passa a conversa com quem ainda não tem a confiança dos dois lados.
+    ways: HashMap<PublicKey, Vec<nekoyobu_network::Bypass>>,
     /// Já foi oferecido desde que entrei.
     code_offered: bool,
     /// Não fui eu quem entrou no outro computador.
@@ -1163,6 +1165,7 @@ impl App {
             likenesses: likeness::Likenesses::default(),
             reach: Default::default(),
             bridge: None,
+            ways: HashMap::new(),
             code_offered: false,
             invites_vault: false,
             keeper_seen: Instant::now(),
@@ -1751,6 +1754,8 @@ impl App {
                 // Vale já na chamada aberta, sem sair e entrar.
                 let close = self.close_ones();
                 self.with_room(|room| room.set_close(close));
+                // A conversa com um amigo também muda de caminho.
+                self.sync_friends();
                 self.persist();
             }
             Message::Stranger(yes) => {
@@ -3833,6 +3838,7 @@ impl App {
             relay: None,
             hidden: false,
             lent: None,
+            through: None,
             presence: self.standing().clone(),
             is_phone: false,
             phrase: self.phrase().to_owned(),
@@ -3851,14 +3857,10 @@ impl App {
         all
     }
 
-    /// Os amigos e quem conferi. Com eles a chamada vai direto, se também me tiverem assim, mesmo onde
-    /// os outros só me alcançam pelo servidor. Entre amigos, cada um já conhece o endereço do outro.
+    /// Em quem confio. Com eles a chamada vai direto, se também confiarem em mim, mesmo onde os outros só me
+    /// alcançam pelo servidor.
     fn close_ones(&self) -> Vec<PublicKey> {
-        let friends = self.settings.friends.iter().filter(|it| it.bond == Bond::Friends);
-        let friends = friends.map(|it| &it.key);
-        let checked = self.settings.people.iter().filter(|it| it.checked).map(|it| &it.key);
-        let mut all: Vec<PublicKey> =
-            friends.chain(checked).filter_map(|key| key.parse().ok()).collect();
+        let mut all = nekoyobu_core::trust::trusted(&self.settings);
         all.retain(|key| !self.blocked.iter().any(|(blocked, _)| blocked == key));
         all
     }
@@ -4508,9 +4510,13 @@ impl App {
                     }
                 };
                 let about = About { keeping, pin: sealed, ..room.as_str().into() };
-                // Com um servidor meu que sirva, ninguém da sala vê o IP de ninguém. Entre dois
-                // amigos não muda nada: os computadores deles já estão ligados direto.
-                let lent = if self.rings.is_private { None } else { self.new_lent() };
+                // Com um servidor meu que sirva, ninguém da sala vê o IP de ninguém. Entre dois amigos, a
+                // chamada vai por onde a conversa deles já vai.
+                let lent = if self.rings.is_private {
+                    self.rings.only().and_then(|key| self.friend_lent(key))
+                } else {
+                    self.new_lent()
+                };
                 let network = Network { lent, pin: new_pin.unwrap_or_default(), ..self.network() };
                 Call::host(engine, &name, about, muted, network)
             }
@@ -6074,6 +6080,11 @@ pub mod tests {
         assert!(leo.circle.lives.is_empty(), "antes de aceitar, nada aparece");
         let code = ana.code.clone().unwrap();
         let _ = leo.update(Message::Friends(Said::Answer(code, true)));
+        // Sem servidor em comum, ela espera Ana dizer que confia em Leo.
+        until([&mut ana, &mut leo], "faltar confiar", |ana, _| ana.circle.lives[&l].is_apart);
+        assert!(lines(&ana, l).iter().all(|(_, waits)| *waits));
+        let _ = ana.update(Message::Checked(l, true));
+        let _ = ana.update(Message::Caution(true));
         until([&mut ana, &mut leo], "chegar", |ana, leo| {
             leo.circle.lives.get(&a).is_some_and(|live| live.talk.chat.lines.len() == 2)
                 && lines(ana, l).iter().all(|(_, waits)| !waits)

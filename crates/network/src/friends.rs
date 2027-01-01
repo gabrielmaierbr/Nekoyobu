@@ -18,7 +18,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
-use nekoyobu_protocol::{Approach, Lent, PublicKey, Refusal, Request, Response, Roster, Ticket};
+use nekoyobu_protocol::{
+    Approach, Lent, PublicKey, Refusal, Request, Response, Roster, TRUSTS, Ticket, WARY,
+};
 
 use nekoyobu_transfer::clean_file_name;
 
@@ -32,7 +34,7 @@ use crate::peer::is_relayed;
 use crate::porter::{self, Porter, Taking, Upload, Want};
 use crate::room::newest_epoch;
 use crate::seal::Seal;
-use crate::snapshot::{End, Event, FileId, TransferState};
+use crate::snapshot::{End, Event, FileId, Path, TransferState};
 use crate::{Content, Identity, Linked, Look, Network, RelayPass, Room, Rosters, Standing};
 
 /// Tempo entre as voltas, quando nada acontece.
@@ -116,6 +118,9 @@ pub enum FriendEvent {
     Beside(bool),
     /// Este dispositivo não se liga direto ao que atende: o servidor de grupo precisa conhecer este caminho.
     Bridge(Lent),
+    /// Este amigo está aqui, mas não há como me ligar a ele: um dos dois ainda não confia no outro, e nenhum servidor
+    /// de grupo em comum pode levar a conversa.
+    Apart(PublicKey),
     /// Quem atende os amigos está mudando. Por um instante as conversas se refazem, e ninguém saiu.
     Moving,
     /// Uma insígnia que pedi, ou outra notícia delas.
@@ -133,6 +138,25 @@ pub struct Book {
     /// IDs a quem pedi amizade.
     pub asked: Vec<String>,
     pub blocked: Vec<PublicKey>,
+    /// Amigos em quem ainda não confio: não podem saber onde estou.
+    pub wary: Vec<PublicKey>,
+}
+
+/// Um servidor de grupo, longe de casa, que leva conversas entre dois membros.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bypass {
+    /// A chave dele. O endereço, cada um pode ter escrito de um jeito.
+    pub server: String,
+    /// Onde o alcanço, em UDP.
+    pub address: String,
+}
+
+/// Por onde um amigo e eu nos ligamos.
+enum Way {
+    Direct,
+    Through(Bypass),
+    /// Por lugar nenhum, até os dois confiarem.
+    Nowhere,
 }
 
 enum Ask {
@@ -146,6 +170,8 @@ enum Ask {
     Claim,
     /// O servidor de grupo que pode ligar os meus dispositivos entre si, se eles não se alcançarem.
     Bridge(Option<String>),
+    /// Os servidores em que estou com cada amigo, e que podem levar a nossa conversa.
+    Ways(HashMap<PublicKey, Vec<Bypass>>),
     /// Quem atende tem a porta aberta, e não responde.
     Deaf,
     /// Se o ponto de encontro respondeu, com quem atende em silêncio.
@@ -193,8 +219,8 @@ enum Target {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Outcome {
-    /// A pessoa está com o programa aberto.
-    Noted,
+    /// A pessoa está com o programa aberto. Se confia em mim, quando a versão dela sabe dizer.
+    Noted(Option<bool>),
     /// Não está, e o pedido espera por ela.
     Left,
     Absent,
@@ -211,6 +237,8 @@ pub struct Door {
     key: PublicKey,
     approach: Approach,
     pair: Seal,
+    /// O que só nós dois sabemos calcular.
+    secret: String,
     courier: Arc<Courier>,
 }
 
@@ -228,7 +256,15 @@ impl Door {
     ) -> Option<Self> {
         let code = code(key);
         let (approach, courier) = (me.approach(&code), courier.clone());
-        Some(Self { approach, code, key, pair: Seal::new(&me.pair(key, mailbox)?)?, courier })
+        let secret = me.pair(key, mailbox)?;
+        Some(Self { approach, code, key, pair: Seal::new(&secret)?, secret, courier })
+    }
+
+    /// O caminho entre nós por este servidor. Os dois calculam a mesma senha, e ninguém mais.
+    fn lent(&self, bypass: &Bypass) -> Lent {
+        let whole = digest(&SHA256, format!("{}ponte{}", self.secret, bypass.server).as_bytes());
+        let pass = whole.as_ref().first_chunk().copied().unwrap_or_default();
+        Lent { server: bypass.address.clone(), pass }
     }
 
     pub const fn pair(&self) -> &Seal {
@@ -284,6 +320,8 @@ pub fn empty(secret: &str, name: &str) -> Request {
         shy: false,
         token: None,
         pin: None,
+        trusts: None,
+        through: None,
     }
 }
 
@@ -397,6 +435,9 @@ impl Friends {
             last_kin: 0,
             misses: 0,
             empties: 0,
+            ways: HashMap::new(),
+            theirs: HashMap::new(),
+            starts: HashMap::new(),
             bridge: None,
             has_no_path: false,
             is_bridged: false,
@@ -448,6 +489,12 @@ impl Friends {
     /// Outro computador atende pela minha conta. Passa a ser este.
     pub fn claim(&self) {
         let _ = self.asks.send(Ask::Claim);
+    }
+
+    /// Os servidores de grupo em que estou com cada amigo. Por eles passa a conversa com quem ainda não tem a
+    /// confiança dos dois lados.
+    pub fn set_ways(&self, ways: HashMap<PublicKey, Vec<Bypass>>) {
+        let _ = self.asks.send(Ask::Ways(ways));
     }
 
     /// O servidor de grupo, longe de casa, em que estou agora: por ele os meus dispositivos se ligam quando não se
@@ -668,6 +715,11 @@ struct Desk {
     last_kin: u64,
     /// Quantas vezes procurei em vão quem atende.
     misses: usize,
+    ways: HashMap<PublicKey, Vec<Bypass>>,
+    /// Se cada amigo confia em mim, pelo que disse da última vez. Quem não sabe dizer não está aqui.
+    theirs: HashMap<PublicKey, bool>,
+    /// A quem vou ligar pelo servidor, que acaba de conhecer o caminho, e quando.
+    starts: HashMap<PublicKey, Instant>,
     /// Por onde os meus dispositivos podem se ligar, se não for direto.
     bridge: Option<String>,
     /// Direto não deu, desta vez.
@@ -813,6 +865,17 @@ impl Desk {
                     self.cross_bridge(now);
                 }
             }
+            Ask::Ways(ways) => {
+                let new: Vec<_> =
+                    ways.keys().filter(|key| !self.ways.contains_key(key)).copied().collect();
+                self.ways = ways;
+                for key in new {
+                    // Antes não havia por onde.
+                    if self.theirs.contains_key(&key) && !self.links.contains_key(&key) {
+                        self.due.insert(Target::Friend(key), now);
+                    }
+                }
+            }
             Ask::Deaf => {
                 let is_open = self.status.contains(&Status::Online);
                 if self.front.is_none() && !self.naps && !is_open {
@@ -955,13 +1018,18 @@ impl Desk {
                 }
                 let wait = match (&target, outcome) {
                     _ if is_back_soon => BACK_SOON,
-                    (Target::Friend(key), Outcome::Noted) => {
+                    (Target::Friend(key), Outcome::Noted(theirs)) => {
+                        self.learn(*key, theirs);
+                        self.tell_apart(*key);
                         self.start(*key);
                         // Quem começa é ele. Se a ligação não vier, o aviso se perdeu ou chegou cedo
                         // demais: repete, cada vez com menos pressa.
-                        if self.links.contains_key(key) { LOOK_AGAIN } else { self.fall(*key) }
+                        let is_settled = self.links.contains_key(key)
+                            || self.starts.contains_key(key)
+                            || matches!(self.way(*key), Way::Nowhere);
+                        if is_settled { LOOK_AGAIN } else { self.fall(*key) }
                     }
-                    (Target::Asked(code), Outcome::Noted | Outcome::Left) => {
+                    (Target::Asked(code), Outcome::Noted(_) | Outcome::Left) => {
                         let _ = self.events.send(FriendEvent::Delivered(code.clone()));
                         LOOK_AGAIN
                     }
@@ -1015,7 +1083,7 @@ impl Desk {
                 thread::spawn(move || meeting::leave(&servers, &code, &letter, None));
             }
         }
-        self.book = book;
+        let before = std::mem::replace(&mut self.book, book).wary;
         let (me, friends) = (&self.me, &self.book.friends);
         self.doors.retain(|key, _| friends.iter().any(|(friend, _)| friend == key));
         for (key, mailbox) in friends {
@@ -1026,6 +1094,7 @@ impl Desk {
             }
         }
         self.links.retain(|key, _| friends.iter().any(|(friend, _)| friend == key));
+        self.weigh(&before);
         let targets = self.targets();
         self.due.retain(|target, _| targets.contains(target));
         for target in targets {
@@ -1040,6 +1109,7 @@ impl Desk {
             self.attend();
         }
         self.look_beside();
+        self.start_through(now);
         self.relieve();
         self.look_at_front(now);
         self.look_at_quiet(now);
@@ -1087,6 +1157,10 @@ impl Desk {
             Target::Friend(key) => self.absent.get(key).copied(),
             Target::Asked(_) => None,
         };
+        let trusts = match &target {
+            Target::Friend(key) => Some(self.trusts(*key)),
+            Target::Asked(_) => None,
+        };
         let (me, asks) = (self.me.clone(), self.asks.clone());
         let peeks = matches!(&target, Target::Friend(key)
             if self.asleep.contains(key) && !self.roused.contains(key));
@@ -1105,7 +1179,8 @@ impl Desk {
             let answer = match (&target, door) {
                 (Target::Asked(code), _) => knock(&servers, code, me.approach(code), &name),
                 (_, Some(door)) => {
-                    let ask = |servers: &[String]| door.knock(servers, &empty(&door.code, &name));
+                    let request = Request { trusts, ..empty(&door.code, &name) };
+                    let ask = |servers: &[String]| door.knock(servers, &request);
                     // Pelo servidor de grupo, só se pergunta uma vez.
                     match absent.filter(|_| !door.courier.reaches(door.key)) {
                         Some(turn) => look_again(&servers, turn, ask),
@@ -1115,7 +1190,10 @@ impl Desk {
                 (_, None) => Err(io::ErrorKind::NotFound.into()),
             };
             let outcome = match (answer, &target) {
-                (Ok(Response::Noted), _) => Outcome::Noted,
+                (Ok(Response::Noted), _) => Outcome::Noted(None),
+                (Ok(Response::Come(word)), Target::Friend(_)) => {
+                    Outcome::Noted(Some(word == TRUSTS))
+                }
                 (Err(error), Target::Friend(_)) if error.kind() == io::ErrorKind::TimedOut => {
                     Outcome::Lost
                 }
@@ -1141,6 +1219,89 @@ impl Desk {
         Network { pair: true, reduced: 0, blocked: Vec::new(), ..self.network.clone() }
     }
 
+    fn trusts(&self, key: PublicKey) -> bool {
+        !self.book.wary.contains(&key)
+    }
+
+    /// O que ele disse da última vez. Uma versão que não sabe dizer trata todo amigo como de confiança.
+    fn learn(&mut self, key: PublicKey, theirs: Option<bool>) {
+        match theirs {
+            Some(theirs) => _ = self.theirs.insert(key, theirs),
+            None => _ = self.theirs.remove(&key),
+        }
+    }
+
+    /// Direto só com a confiança dos dois. Sem ela, por um servidor em que estamos os dois.
+    fn way(&self, key: PublicKey) -> Way {
+        let theirs = self.theirs.get(&key);
+        if self.trusts(key) && theirs != Some(&false) {
+            return Way::Direct;
+        }
+        // Quem não conhece este caminho responderia com o endereço dele.
+        let all = self.ways.get(&key).filter(|_| theirs.is_some());
+        let first = all.and_then(|all| all.iter().min_by(|a, b| a.server.cmp(&b.server)));
+        first.cloned().map_or(Way::Nowhere, Way::Through)
+    }
+
+    /// A conversa com ele por este servidor. Ninguém fica sabendo onde o outro está e, se os dois confiarem, ela
+    /// passa a ir direto no meio do caminho.
+    fn through(&self, key: PublicKey, bypass: &Bypass) -> Option<Network> {
+        let lent = self.doors.get(&key)?.lent(bypass);
+        let (server, pass) = (lent.server, Some(lent.pass));
+        let relay =
+            RelayPass { server, ticket: Ticket::random().ok()?, lent: pass, is_ample: true };
+        Some(Network {
+            relay: Some(relay),
+            hidden: true,
+            close: if self.trusts(key) { vec![key] } else { Vec::new() },
+            through: Some(bypass.server.clone()),
+            ..self.pair_network()
+        })
+    }
+
+    /// Mudei de ideia sobre alguém: a conversa aberta muda de caminho.
+    fn weigh(&mut self, before: &[PublicKey]) {
+        let now = Instant::now();
+        let changed = |key: &&PublicKey| before.contains(key) != self.book.wary.contains(key);
+        let all: HashSet<_> =
+            before.iter().chain(&self.book.wary).filter(changed).copied().collect();
+        for key in all {
+            let trusts = self.trusts(key);
+            let link = self.links.get(&key).filter(|link| link.mirror.is_none());
+            let is_relayed = link
+                .and_then(|link| link.tap.person())
+                .is_some_and(|it| it.path == Some(Path::Relayed));
+            match link {
+                Some(link) if trusts || is_relayed => {
+                    let close = if trusts { vec![key] } else { Vec::new() };
+                    let _ = link.commands.send(Command::Closest(close));
+                }
+                // Ia direto, e não pode mais.
+                Some(link) => {
+                    let _ = link.commands.send(Command::Leave);
+                    self.due.insert(Target::Friend(key), now + SOON);
+                }
+                None => _ = self.due.insert(Target::Friend(key), now),
+            }
+        }
+    }
+
+    /// O servidor já conhece o caminho: liga para quem esperava por isso.
+    fn start_through(&mut self, now: Instant) {
+        let ready: Vec<_> =
+            self.starts.iter().filter(|(_, at)| **at <= now).map(|(key, _)| *key).collect();
+        for key in ready {
+            self.starts.remove(&key);
+            let Way::Through(bypass) = self.way(key) else { continue };
+            let door = self.doors.get(&key).filter(|_| self.front.is_none() && !self.naps);
+            let Some(door) = door.cloned() else { continue };
+            let Some(network) = self.through(key, &bypass) else { continue };
+            let secret = door.code.clone();
+            let network = Network { door: Some(door), ..network };
+            self.add_link(key, Room::call_friend(secret, &self.name, network));
+        }
+    }
+
     /// O amigo está com o programa aberto: liga para ele, se couber a mim.
     fn start(&mut self, key: PublicKey) {
         // Já me ligo a quem atende: uma ligação minha tomaria o lugar da dele. Se não der, procuro de novo.
@@ -1150,8 +1311,17 @@ impl Desk {
         let Some(door) = self.doors.get(&key).filter(|_| self.i_start(key)).cloned() else {
             return;
         };
-        if self.is_forming(key) {
+        if self.is_forming(key) || self.starts.contains_key(&key) {
             return;
+        }
+        match self.way(key) {
+            Way::Direct => {}
+            Way::Through(bypass) => {
+                let _ = self.events.send(FriendEvent::Bridge(door.lent(&bypass)));
+                self.starts.insert(key, Instant::now() + SOON);
+                return;
+            }
+            Way::Nowhere => return,
         }
         let secret = door.code.clone();
         let network = Network { door: Some(door), ..self.pair_network() };
@@ -2087,18 +2257,40 @@ impl Desk {
         } else if request.secret != self.code {
             refuse(knock);
         } else if request.offer.is_empty() {
-            let _ = knock.note();
+            if request.trusts.is_some() {
+                let _ = knock.call_in(if self.trusts(key) { TRUSTS } else { WARY }.to_owned());
+            } else {
+                let _ = knock.note();
+            }
+            self.learn(key, request.trusts);
+            self.tell_apart(key);
             self.start(key);
         } else if self.i_start(key) {
             refuse(knock);
         } else {
-            match Room::receive_friend(self.code.clone(), &self.name, self.pair_network()) {
+            let network = if let Some(server) = &request.through {
+                let all = self.ways.get(&key).into_iter().flatten();
+                let bypass = all.clone().find(|it| it.server == *server);
+                bypass.and_then(|bypass| self.through(key, bypass))
+            } else {
+                // Ele conta onde está, e a minha resposta contaria onde estou.
+                self.trusts(key).then(|| self.pair_network())
+            };
+            let Some(network) = network else { return refuse(knock) };
+            match Room::receive_friend(self.code.clone(), &self.name, network) {
                 Ok(room) => {
                     let _ = room.sender().send(Command::Knock(Box::new(knock.with(request))));
                     self.add_link(key, room);
                 }
                 Err(_) => refuse(knock),
             }
+        }
+    }
+
+    /// Está aqui, e não há por onde nos ligarmos.
+    fn tell_apart(&self, key: PublicKey) {
+        if matches!(self.way(key), Way::Nowhere) && !self.links.contains_key(&key) {
+            let _ = self.events.send(FriendEvent::Apart(key));
         }
     }
 

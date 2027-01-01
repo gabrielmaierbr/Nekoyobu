@@ -1,6 +1,6 @@
 //! Quem está ligado agora, e o que cada um pode pedir.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::num::NonZeroU32;
 use std::path::Path;
@@ -60,6 +60,8 @@ const LOCKED: Duration = Duration::from_secs(15 * 60);
 const SPARE: usize = 8;
 /// Os caminhos entre os dispositivos de cada membro contam daqui, longe das salas emprestadas.
 const BRIDGES: i64 = 1 << 40;
+/// Quantos caminhos cada membro tem. Os mais velhos dão lugar.
+const MOST_BRIDGES: usize = 100;
 
 /// Por canal.
 const MOST_PINS: usize = 50;
@@ -108,6 +110,49 @@ pub struct Seat {
 /// De onde vem um pacote do repasse: a porta daqui em que chegou, e o endereço.
 pub type Origin = (usize, SocketAddr);
 
+/// Os caminhos emprestados aos membros. Dois amigos pedem o mesmo, e ele é um só.
+#[derive(Default)]
+struct Bridges {
+    /// De cada membro, do mais antigo ao mais novo.
+    asked: HashMap<PublicKey, Vec<LentPass>>,
+    /// O número de cada um, que não muda enquanto alguém o tiver.
+    ids: HashMap<LentPass, i64>,
+    last: i64,
+}
+
+impl Bridges {
+    /// Falso se nada mudou.
+    fn add(&mut self, key: PublicKey, pass: LentPass) -> bool {
+        let mine = self.asked.entry(key).or_default();
+        mine.retain(|it| *it != pass);
+        mine.push(pass);
+        let over = mine.len().saturating_sub(MOST_BRIDGES);
+        mine.drain(..over);
+        let is_new = !self.ids.contains_key(&pass);
+        if is_new {
+            self.last += 1;
+            self.ids.insert(pass, BRIDGES + self.last);
+        }
+        self.tidy() || is_new
+    }
+
+    fn drop_all(&mut self, key: PublicKey) -> bool {
+        self.asked.remove(&key).is_some() && self.tidy()
+    }
+
+    /// Esquece os que ninguém mais tem. Falso se não havia nenhum.
+    fn tidy(&mut self) -> bool {
+        let before = self.ids.len();
+        let all: HashSet<_> = self.asked.values().flatten().copied().collect();
+        self.ids.retain(|pass, _| all.contains(pass));
+        self.ids.len() != before
+    }
+
+    fn all(&self) -> Vec<(LentPass, i64)> {
+        self.ids.iter().map(|(pass, id)| (*pass, *id)).collect()
+    }
+}
+
 pub struct Hub {
     pub store: Mutex<Store>,
     pub files: Files,
@@ -122,8 +167,8 @@ pub struct Hub {
     approval: bool,
     /// `None` quando quem hospeda não quer.
     pub switch: Option<Mutex<Switch<Origin>>>,
-    /// O caminho entre os dispositivos de cada membro, e o número dele.
-    bridges: Mutex<HashMap<PublicKey, (LentPass, i64)>>,
+    /// Os caminhos que cada membro pediu: entre os dispositivos dele, e com os amigos.
+    bridges: Mutex<Bridges>,
     /// Só atende neste computador, e as pessoas chegam por um túnel. Os programas até a 0.15.4 não
     /// sabem mandar a voz por ele.
     is_inside: bool,
@@ -983,6 +1028,7 @@ impl Hub {
                         free: free.filter(|_| is_owner),
                     }),
                     bridges: relay && !self.is_home,
+                    paths: relay && !self.is_home,
                     radio_rules: Some(radio_rules.clone()),
                     radio_bot,
                 };
@@ -1184,7 +1230,7 @@ impl Hub {
     /// As salas emprestadas, e os caminhos entre dispositivos.
     fn lend_all(&self, switch: &Mutex<Switch<Origin>>) {
         let rooms = lent(&lock(&self.store));
-        let bridges: Vec<_> = lock(&self.bridges).values().copied().collect();
+        let bridges = lock(&self.bridges).all();
         lock(switch).lend(rooms.into_iter().chain(bridges));
     }
 
@@ -1196,8 +1242,8 @@ impl Hub {
         }
         if let Some(switch) = &self.switch {
             lock(switch).dismiss_all(key);
-            let bridge = lock(&self.bridges).remove(&key);
-            if bridge.is_some() {
+            let had = lock(&self.bridges).drop_all(key);
+            if had {
                 self.lend_all(switch);
             }
         }
@@ -2459,14 +2505,9 @@ impl Hub {
                 needs(Role::Member)?;
                 let switch = self.switch.as_ref().ok_or(Trouble::NotAllowed)?;
                 let pass = read_pass(&pass).ok_or(Trouble::NotAllowed)?;
-                let mut bridges = lock(&self.bridges);
-                if bridges.get(&key).is_some_and(|(known, _)| *known == pass) {
-                    return Ok(());
+                if lock(&self.bridges).add(key, pass) {
+                    self.lend_all(switch);
                 }
-                let next = bridges.values().map(|(_, id)| *id).max().unwrap_or(BRIDGES) + 1;
-                bridges.insert(key, (pass, next));
-                drop(bridges);
-                self.lend_all(switch);
             }
             Ask::Strict(on) => {
                 needs(Role::Owner)?;

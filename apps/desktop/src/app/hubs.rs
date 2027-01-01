@@ -4468,6 +4468,75 @@ mod tests {
         (ana, leo, server, folder)
     }
 
+    /// Uma amizade nova dentro de um servidor: conversam e se ligam por ele, sem ninguém ver o endereço de ninguém,
+    /// até os dois confiarem. Aí tudo passa a ir direto.
+    #[test]
+    fn new_friends_talk_through_the_server_until_both_trust() {
+        use crate::ui::friends::FriendsMessage as Said;
+        use nekoyobu_network::Path;
+        let (mut ana, mut leo, server, folder) = toca("confianca");
+        let [a, l] = [&ana, &leo].map(|app| app.identity.as_ref().unwrap().key());
+        for app in [&mut ana, &mut leo] {
+            app.circle.asks_trust = true;
+            app.settings.interface.friends = true;
+        }
+        let _ = leo.update(Message::Friends(Said::AddKey(a)));
+        assert!(leo.caution.is_none(), "com um servidor em comum, não há o que perguntar");
+        until([&mut ana, &mut leo], "pedido", |ana, _| !ana.settings.friends.is_empty());
+        let id = ana.settings.friends[0].code.clone();
+        let _ = ana.update(Message::Friends(Said::Answer(id, true)));
+        assert!(ana.caution.is_none());
+        let path = |app: &App, key| {
+            let people = &app.circle.lives.get(&key)?.snapshot.people;
+            people.iter().find(|it| it.connected)?.path
+        };
+        let both = |ana: &App, leo: &App| [path(ana, l), path(leo, a)];
+        until([&mut ana, &mut leo], "conversar pelo servidor", |ana, leo| {
+            both(ana, leo) == [Some(Path::Relayed); 2]
+        });
+        // A chamada também.
+        let _ = ana.update(Message::Friends(Said::Call(l)));
+        until([&mut ana, &mut leo], "tocar", |_, leo| {
+            leo.rings.called.iter().any(|it| it.key == a)
+        });
+        assert!(!leo.is_call_direct(a));
+        let _ = leo.update(Message::AnswerCall(a, true));
+        let in_call = |app: &App| match &app.stage {
+            Stage::Call(call) => call.snapshot.people.iter().find(|it| it.connected)?.path,
+            _ => None,
+        };
+        until([&mut ana, &mut leo], "falar pelo servidor", |ana, leo| {
+            [in_call(ana), in_call(leo)] == [Some(Path::Relayed); 2]
+        });
+        // Um só não basta.
+        let trust = |app: &mut App, key| {
+            let _ = app.update(Message::Checked(key, true));
+            let _ = app.update(Message::Caution(true));
+        };
+        trust(&mut ana, l);
+        for _ in 0..60 {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            let _ = (ana.update(Message::Tick), leo.update(Message::Tick));
+        }
+        assert_eq!(both(&ana, &leo), [Some(Path::Relayed); 2], "só um quis");
+        assert_eq!(in_call(&ana), Some(Path::Relayed));
+        trust(&mut leo, a);
+        let is_direct = |it: Option<Path>| it.is_some_and(|it| it != Path::Relayed);
+        until([&mut ana, &mut leo], "tudo direto", |ana, leo| {
+            both(ana, leo).into_iter().all(is_direct)
+                && is_direct(in_call(ana))
+                && is_direct(in_call(leo))
+        });
+        // E quem volta atrás sai do caminho direto.
+        let _ = (ana.update(Message::Leave), leo.update(Message::Leave));
+        let _ = ana.update(Message::Checked(l, false));
+        until([&mut ana, &mut leo], "de volta ao servidor", |ana, leo| {
+            both(ana, leo) == [Some(Path::Relayed); 2]
+        });
+        drop((ana, leo, server));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     /// Um amigo no mesmo servidor está online também na lista de amigos, mesmo sem a ligação entre os dois.
     #[test]
     fn a_friend_in_the_same_server_is_online_in_the_list() {

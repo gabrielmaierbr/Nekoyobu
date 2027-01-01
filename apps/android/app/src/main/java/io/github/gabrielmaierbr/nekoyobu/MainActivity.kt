@@ -101,6 +101,8 @@ private val TALKING = listOf("not_sent", "declined", "no_answer")
 /** O que se mostra na aba Você, ou fora da conta. */
 private val KEEPING = listOf("pin_wait", "pin_size", "wrong_recovery", "bad_file", "too_many_devices")
 private val ELSEWHERE = TALKING + KEEPING + "bad_server"
+/** Não é um erro: a pergunta aparece por cima. */
+private const val NEEDS_TRUST = "needs_trust"
 private val ADDING = listOf("bad_id", "own_id", "already")
 private val BRINGING = listOf("bad_code", "not_for_linking", "offline", "not_saved")
 
@@ -199,6 +201,9 @@ class MainActivity : ComponentActivity() {
 
     /** A chamada toma a tela. Senão, é uma barra embaixo das outras. */
     private var isLarge by mutableStateOf(true)
+
+    /** Uma amizade nova que espera eu dizer se confio na pessoa, e como ela se chama. */
+    private var vouches by mutableStateOf<Pair<String, () -> Shown>?>(null)
 
     /** Os termos já foram aceitos neste celular. */
     private var agreed by mutableStateOf(false)
@@ -671,8 +676,14 @@ class MainActivity : ComponentActivity() {
                                 onTalk(it.code)
                                 shown = Native.talk(it.code)
                             },
-                            onAdd = { shown = Native.befriend(it) },
-                            onAnswer = { one, yes -> shown = Native.answer(one.code, yes) },
+                            onAdd = { code ->
+                                shown = Native.befriend(code, false)
+                                if (shown.trouble == NEEDS_TRUST) vouches = code.trim() to { Native.befriend(code, true) }
+                            },
+                            onAnswer = { one, yes ->
+                                shown = Native.answer(one.code, yes)
+                                if (shown.trouble == NEEDS_TRUST) vouches = one.name to { Native.answer(one.code, true, true) }
+                            },
                         )
                     } else {
                         // Refeita a tela, a conversa continua aberta.
@@ -686,6 +697,7 @@ class MainActivity : ComponentActivity() {
                             onSay = { words, files -> shown = Native.say(words, files) },
                             onTake = { shown = Native.take(it) },
                             onCall = { if (saved.getBoolean("avisou", false)) ring(friend) else rings = friend.code },
+                            onTrust = { shown = Native.trust(friend.code, it) },
                             onRemove = {
                                 shown = Native.answer(friend.code, false)
                                 leaveTalk()
@@ -822,6 +834,12 @@ class MainActivity : ComponentActivity() {
             }
         }
         val room = hub?.groups?.firstNotNullOfOrNull { group -> group.rooms.find { it.id == peek && !it.isText } }
+        vouches?.let { (name, go) ->
+            Trusting(name, { vouches = null }) {
+                vouches = null
+                shown = go()
+            }
+        }
         rings?.let { code ->
             Caution(onNo = { rings = null }) {
                 rings = null

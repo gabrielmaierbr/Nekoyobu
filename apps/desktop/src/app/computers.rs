@@ -749,7 +749,7 @@ mod tests {
         until([&mut ana, &mut bia], "o pedido de Bia", |_, _| {
             sees(&|it| it.friends.iter().any(|it| it.bond == Tie::Wants && it.name == "Bia"))
         });
-        tap(Tap::Answer { code: id(&bia), yes: true });
+        tap(Tap::Answer { code: id(&bia), yes: true, trusts: true });
         until([&mut ana, &mut bia], "Bia online", |_, bia| {
             online(bia, a)
                 && sees(&|it| it.friends.iter().any(|it| it.name == "Bia" && it.mood.is_some()))
@@ -1017,7 +1017,7 @@ mod tests {
             key: String::new(),
             language: "pt".into(),
         });
-        phone.answer(Tap::Befriend { code: leo.code.clone().unwrap() });
+        phone.answer(Tap::Befriend { code: leo.code.clone().unwrap(), trusts: true });
         let me = Identity::from_seed(&[177; 32]).unwrap().key();
         let phone = std::cell::RefCell::new(phone);
         // Como o serviço do Android: dormindo, só acorda com o que chega.

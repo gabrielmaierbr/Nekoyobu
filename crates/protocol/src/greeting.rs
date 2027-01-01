@@ -51,7 +51,19 @@ pub struct Request {
     /// 0.24.2, que não sabem que há salas com PIN.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
+    /// Entre amigos: se confio nesta pessoa, e por isso pode ver onde estou. Falta nas versões até a 0.37.0, em que
+    /// bastava ser amigo, como o de baixo. Quem entende responde [`Response::Come`] com [`TRUSTS`] ou [`WARY`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trusts: Option<bool>,
+    /// A proposta vai pelo servidor de grupo com esta chave, em que estamos os dois.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through: Option<String>,
 }
+
+/// Também confio em quem perguntou.
+pub const TRUSTS: &str = "sim";
+/// Ainda não.
+pub const WARY: &str = "nao";
 
 /// O que se deixa na porta de alguém, que se acha pelo ID.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,6 +242,8 @@ mod tests {
             shy: true,
             token: Some("uma vez".into()),
             pin: Some("4321".into()),
+            trusts: Some(true),
+            through: Some("ab".into()),
         };
         let mut data = Vec::new();
         request.write(&mut data).unwrap();

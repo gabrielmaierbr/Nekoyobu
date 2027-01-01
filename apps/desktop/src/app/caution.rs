@@ -2,9 +2,11 @@
 
 use iced::Task;
 
+use nekoyobu_core::trust;
 use nekoyobu_network::PublicKey;
 
-use super::{App, Goal, Message, Stage};
+use super::{App, Goal, Message, Stage, now};
+use crate::ui::friends::FriendsMessage;
 
 /// À espera da resposta. Depois do sim, o pedido é feito outra vez.
 pub struct Caution {
@@ -33,6 +35,35 @@ impl App {
             self.caution = Some(Caution { again, never: false, trusts: Some(name) });
         }
         !self.is_warned
+    }
+
+    /// Uma amizade nova com quem não está em nenhum servidor comigo só conversa direto: pergunta se confio na pessoa.
+    /// Com um servidor em comum, a conversa passa por ele, e nada precisa ser dito.
+    pub(super) fn cautions_friend(&mut self, id: &str, again: &FriendsMessage) -> bool {
+        // Antes dela: esta já não é das que valiam só por serem amigas.
+        trust::settle(&mut self.settings, now());
+        // O que não é um ID tem o erro dele.
+        let Some(id) = nekoyobu_network::read_code(id) else { return false };
+        let is_me = self.code.as_ref() == Some(&id);
+        if is_me || self.has_bypass(&id) || trust::vouches(&self.settings, &id) {
+            return false;
+        }
+        #[cfg(test)]
+        let is_sure = self.is_warned || !self.circle.asks_trust;
+        #[cfg(not(test))]
+        let is_sure = self.is_warned;
+        if is_sure {
+            // Já disse que sim. O pedido ainda vai ser feito: a marca fica para ele.
+            self.circle.vouched = Some(id);
+            return false;
+        }
+        let mut friends = self.settings.friends.iter();
+        let known = friends.find(|it| it.code == id).map(|it| it.name.clone());
+        let name = known.filter(|name| !name.is_empty());
+        let name = name.unwrap_or_else(|| nekoyobu_network::shown_code(&id).to_owned());
+        let again = Box::new(Message::Friends(again.clone()));
+        self.caution = Some(Caution { again, never: false, trusts: Some(name) });
+        true
     }
 
     /// Nesta sala os computadores se ligam um ao outro. Em uma aberta pela VPS de alguém, não.
@@ -93,6 +124,24 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    /// Sem servidor em comum, uma amizade nova pergunta antes. Dizer que não a desfaz.
+    #[test]
+    fn a_new_friendship_asks_when_it_would_be_direct() {
+        use crate::ui::friends::FriendsMessage as Said;
+        let mut app = crate::app::tests::app("Ana");
+        app.circle.asks_trust = true;
+        let other = crate::app::tests::app("Leo").code.clone().unwrap();
+        let _ = app.update(Message::Friends(Said::Draft(other.clone())));
+        let _ = app.update(Message::Friends(Said::Add));
+        assert!(app.caution.is_some() && app.settings.friends.is_empty());
+        let _ = app.update(Message::Caution(false));
+        assert!(app.caution.is_none() && app.settings.friends.is_empty());
+        let _ = app.update(Message::Friends(Said::Add));
+        let _ = app.update(Message::Caution(true));
+        assert!(app.caution.is_none() && app.settings.friends[0].trusted);
+        assert_eq!(app.settings.friends[0].code, other);
+    }
+
     use super::super::tests::app;
     use super::*;
 

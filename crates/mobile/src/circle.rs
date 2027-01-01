@@ -7,11 +7,13 @@ use std::time::{Duration, Instant};
 use nekoyobu_core::journal::{Journal, What, Who, seconds};
 use nekoyobu_core::marks;
 use nekoyobu_core::past::{entries, partner};
+use nekoyobu_core::people::set_checked;
+use nekoyobu_core::trust;
 use nekoyobu_i18n::Language;
 use nekoyobu_network::{
-    Book, Contact, Content, End, Event, FileId, FriendEvent, Friends, Invite, Look, Mood, Network,
-    PeerId, Person, PublicKey, Room, Snapshot, Transfer, TransferState, clean_name, clean_text,
-    code, read_code, shown_code,
+    Book, Contact, Content, End, Event, FileId, FriendEvent, Friends, Invite, Lent, Look, Mood,
+    Network, Path as Way, PeerId, Person, PublicKey, Room, Snapshot, Transfer, TransferState,
+    clean_name, clean_text, code, read_code, shown_code,
 };
 use nekoyobu_storage::{Bond, Friend};
 use serde::Serialize;
@@ -139,6 +141,10 @@ pub struct Shown {
     /// O que joga, ou a frase dela.
     pub about: String,
     pub unread: u32,
+    /// Confio nela: a conversa pode ir direto de um ao outro.
+    pub is_trusted: bool,
+    /// Só falta isso para conversar.
+    pub needs_trust: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -169,6 +175,8 @@ struct Live {
     /// Quando pedi que acordasse.
     roused: Option<Instant>,
     peer: Option<PeerId>,
+    /// Está aqui, e só falta confiarmos um no outro para conversar.
+    is_apart: bool,
     /// A foto, desde que ela chegou.
     face: Option<String>,
     lines: Vec<Line>,
@@ -337,6 +345,10 @@ impl Circle {
             }
             return;
         }
+        let has_settled = trust::settle(&mut account.settings, seconds());
+        if trust::keep(&mut account.settings, seconds()) || has_settled {
+            self.has_changed = true;
+        }
         let news = account.follow_list(&network.meeting);
         self.has_changed |= news.is_new;
         if self.desk.is_none() {
@@ -352,6 +364,7 @@ impl Circle {
         }
         news.pages.into_iter().for_each(|page| desk.note(page));
         hubs.reach(desk);
+        hubs.pave(desk, account, |key| self.lives.contains_key(&key));
         let events: Vec<_> = std::iter::from_fn(|| desk.poll()).collect();
         for event in events {
             self.heed(event, account, hubs);
@@ -400,6 +413,11 @@ impl Circle {
                 self.tell_presence(account);
             }
             FriendEvent::Bridge(lent) => hubs.cross(&lent),
+            FriendEvent::Apart(key) => {
+                if let Some(live) = self.lives.get_mut(&key) {
+                    live.is_apart = true;
+                }
+            }
             // As conversas se refazem por outro dispositivo: até lá, todos aparecem como estavam.
             FriendEvent::Moving => {
                 self.woke = Some(Instant::now() + MOVES);
@@ -431,6 +449,7 @@ impl Circle {
                 Some(live) => {
                     Self::unlink(live);
                     live.link = Some((link, room));
+                    live.is_apart = false;
                     self.has_stirred = true;
                 }
                 None => drop(room),
@@ -690,6 +709,7 @@ impl Circle {
                     None => it.phrase.clone(),
                 });
                 let id = shown_code(&friend.code).to_owned();
+                let is_trusted = trust::vouches(&account.settings, &friend.code);
                 // Fora, a de um servidor em que os dois estão.
                 let face = live.and_then(|live| live.face.clone());
                 let face = face.or_else(|| hubs.face_of(key_of(friend)?, pictures));
@@ -704,6 +724,8 @@ impl Circle {
                     on_phone: person.map_or(seen.is_some_and(|it| it.1), |it| it.on_phone),
                     about: about.unwrap_or_default(),
                     unread: live.map_or(0, |live| live.unread),
+                    is_trusted,
+                    needs_trust: !is_trusted && live.is_some_and(|live| live.is_apart),
                 })
             })
             .collect();
@@ -974,12 +996,44 @@ impl Circle {
         })
     }
 
+    /// Uma amizade nova com quem não está em nenhum servidor comigo só conversa direto: antes, a pessoa diz se confia.
+    fn weighs(account: &mut Account, hubs: &Hubs, id: &str, trusts: bool) -> Result<(), Trouble> {
+        // Antes dela: esta já não é das que valiam só por serem amigas.
+        trust::settle(&mut account.settings, seconds());
+        let is_fine = trusts || hubs.has_bypass(id) || trust::vouches(&account.settings, id);
+        if is_fine { Ok(()) } else { Err(Trouble::NeedsTrust) }
+    }
+
+    /// Passo a confiar nesta pessoa, ou deixo de confiar. Vale também para a conversa aberta.
+    pub fn trust(&mut self, account: &mut Account, id: &str, on: bool) {
+        let Some(key) = Self::key(account, id) else { return };
+        let friend = account.settings.friends.iter().find(|it| it.code == id);
+        let name = friend.map(|it| it.name.clone()).unwrap_or_default();
+        set_checked(&mut account.settings.people, (key, &name), on, seconds());
+        account.save();
+        self.sync(account);
+    }
+
+    /// A sala em que vou chamar este amigo. Se a conversa com ele passa por um servidor, ela também.
+    pub fn lent(&self, account: &Account, hubs: &Hubs, id: &str) -> Option<Lent> {
+        let key = Self::key(account, id)?;
+        let person = self.lives.get(&key)?.snapshot.people.first()?;
+        let is_relayed = person.path == Some(Way::Relayed);
+        is_relayed.then(|| hubs.lend(account, key)).flatten()
+    }
+
     /// Pede amizade a quem tem este ID.
-    pub fn befriend(&mut self, account: &mut Account, words: &str) -> Result<(), Trouble> {
+    pub fn befriend(
+        &mut self,
+        account: &mut Account,
+        hubs: &Hubs,
+        (words, trusts): (&str, bool),
+    ) -> Result<(), Trouble> {
         let id = read_code(words).ok_or(Trouble::BadId)?;
         if id == code(account.key()) {
             return Err(Trouble::OwnId);
         }
+        Self::weighs(account, hubs, &id, trusts)?;
         let all = &mut account.settings.friends;
         let is_full = all.len() >= Friend::MOST;
         match all.iter_mut().find(|friend| friend.code == id) {
@@ -989,7 +1043,10 @@ impl Circle {
             }
             Some(_) => return Err(Trouble::Already),
             None if is_full => return Err(Trouble::NotSaved),
-            None => all.push(Friend { code: id, bond: Bond::Asked, ..Friend::default() }),
+            None => all.push(Friend { code: id.clone(), bond: Bond::Asked, ..Friend::default() }),
+        }
+        if trusts {
+            trust::vouch(&mut account.settings, &id);
         }
         account.save();
         self.sync(account);
@@ -997,18 +1054,32 @@ impl Circle {
     }
 
     /// Responde a um pedido, desiste do meu, ou desfaz a amizade.
-    pub fn answer(&mut self, account: &mut Account, id: &str, yes: bool) {
+    pub fn answer(
+        &mut self,
+        account: &mut Account,
+        hubs: &Hubs,
+        id: &str,
+        (yes, trusts): (bool, bool),
+    ) -> Result<(), Trouble> {
+        let all = &account.settings.friends;
+        let Some(at) = all.iter().position(|friend| friend.code == id) else { return Ok(()) };
+        if yes && all[at].bond == Bond::Wants {
+            Self::weighs(account, hubs, id, trusts)?;
+            if trusts {
+                trust::vouch(&mut account.settings, id);
+            }
+        }
         let all = &mut account.settings.friends;
-        let Some(at) = all.iter().position(|friend| friend.code == id) else { return };
         match (all[at].bond, yes) {
             (Bond::Wants, true) => all[at].bond = Bond::Friends,
             // Lembrado, para o mesmo pedido não voltar.
             (Bond::Wants, false) => all[at].bond = Bond::Refused,
             (Bond::Asked | Bond::Friends, false) => drop(all.remove(at)),
-            _ => return,
+            _ => return Ok(()),
         }
         account.save();
         self.sync(account);
+        Ok(())
     }
 
     /// Atende a chamada deste amigo, ou não. Devolve por onde entrar.
@@ -1032,6 +1103,7 @@ fn book(account: &Account) -> Book {
         friends: friends.collect(),
         asked: asked.map(|friend| friend.code.clone()).collect(),
         blocked: account.blocked(),
+        wary: trust::wary(&account.settings),
     }
 }
 

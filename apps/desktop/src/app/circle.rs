@@ -5,6 +5,7 @@ use std::time::Instant;
 use iced::widget::{operation, responsive, space, stack};
 use iced::{Element, Task, clipboard};
 use nekoyobu_audio::Cue;
+use nekoyobu_core::trust;
 use nekoyobu_network::{
     Book, Contact, End, Event, FriendEvent, Friends, Mood, Network, Online, Person, PublicKey,
     Room, clean_name, code, read_code,
@@ -198,6 +199,13 @@ impl App {
 
     /// Conta à rede quem está na lista, e esquece a conversa de quem saiu dela.
     pub(super) fn sync_friends(&mut self) {
+        let has_settled = trust::settle(&mut self.settings, now());
+        if let Some(id) = self.circle.vouched.take() {
+            trust::vouch(&mut self.settings, &id);
+        }
+        if trust::keep(&mut self.settings, now()) || has_settled {
+            self.persist();
+        }
         let all = &self.settings.friends;
         let friends: Vec<_> = all
             .iter()
@@ -209,6 +217,7 @@ impl App {
             asked: asked.map(|friend| friend.code.clone()).collect(),
             blocked: self.blocked.iter().map(|(key, _)| *key).collect(),
             friends: friends.clone(),
+            wary: trust::wary(&self.settings),
         };
         // Também quem ainda não aceitou, quem pediu e quem só está com a conversa aberta.
         let is_near = |friend: &&Friend| matches!(friend.bond, Bond::Asked | Bond::Wants);
@@ -337,6 +346,11 @@ impl App {
                 // Só a um celular.
                 FriendEvent::Beside(_) | FriendEvent::Moving => {}
                 FriendEvent::Bridge(lent) => self.cross(&lent),
+                FriendEvent::Apart(key) => {
+                    if let Some(live) = self.circle.lives.get_mut(&key) {
+                        live.is_apart = true;
+                    }
+                }
                 FriendEvent::Note(page) => self.heard_note(page),
                 FriendEvent::Met => self.computers.list.meet(),
                 FriendEvent::Unlinked(roster) => self.heard_unlinked(&roster),
@@ -352,6 +366,7 @@ impl App {
                 FriendEvent::Linked { key, link, room } => {
                     let name = self.name_of(key);
                     if let Some(live) = self.circle.lives.get_mut(&key) {
+                        live.is_apart = false;
                         live.relink(Some((link, room)), &name);
                     }
                 }
@@ -831,6 +846,13 @@ impl App {
                 }
                 self.computers.elsewhere = false;
             }
+            FriendsMessage::Add
+                if self.cautions_friend(&self.circle.draft.clone(), &FriendsMessage::Add) => {}
+            FriendsMessage::AddKey(key)
+                if self.cautions_friend(&code(key), &FriendsMessage::AddKey(key)) => {}
+            FriendsMessage::Answer(ref id, true)
+                if self.cautions_friend(&id.clone(), &FriendsMessage::Answer(id.clone(), true)) => {
+            }
             FriendsMessage::Add => {
                 self.circle.trouble = self.add_friend();
                 self.circle.adding = self.circle.trouble.is_some();
@@ -1031,6 +1053,7 @@ impl App {
             portraits: &self.portraits,
             friends: &self.settings.friends,
             folders: &self.settings.folders,
+            people: &self.settings.people,
             circle: &self.circle,
             elsewhere: self.computers.elsewhere,
             here: match &self.stage {

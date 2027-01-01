@@ -350,6 +350,11 @@ impl State {
         self.phase == Phase::Open && self.rules.as_ref().is_some_and(has)
     }
 
+    /// Leva a conversa entre dois membros que são amigos e ainda não confiam um no outro.
+    pub fn paths(&self) -> bool {
+        self.phase == Phase::Open && self.rules.as_ref().is_some_and(|rules| rules.paths)
+    }
+
     /// O pedido que apresenta a ele a senha deste caminho. Um de antes da 0.37.0 só atende o dono.
     pub fn bridge(&self, pass: &[u8; 12]) -> crate::Ask {
         let pass = pass.iter().map(|byte| format!("{byte:02x}")).collect();

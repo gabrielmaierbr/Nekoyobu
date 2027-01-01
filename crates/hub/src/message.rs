@@ -720,6 +720,8 @@ pub struct Rules {
     pub radio_bot: Option<PublicKey>,
     /// Liga entre si os dispositivos de um membro que não se alcançam. Ver [`Ask::Bridge`].
     pub bridges: bool,
+    /// E também um membro com cada amigo dele: um caminho para cada um. Desde a 0.37.1.
+    pub paths: bool,
 }
 
 /// O lugar dos arquivos.
@@ -1189,7 +1191,8 @@ pub enum Ask {
     /// Desde a 0.16.0.
     Lend(String),
     /// Dois dispositivos meus não se ligam direto: o que houver entre eles passa pelo servidor, com esta senha.
-    /// Um caminho por membro, esquecido quando o servidor fecha. Desde a 0.37.0.
+    /// O mesmo serve para um amigo meu, membro daqui, enquanto um de nós não confia no outro. Esquecido quando o
+    /// servidor fecha. Desde a 0.37.0, que só guardava um por membro: ver [`Rules::paths`].
     Bridge(String),
     /// Desde a 0.16.0, como os de baixo. Exige a segunda verificação de quem tem algum poder.
     Strict(bool),

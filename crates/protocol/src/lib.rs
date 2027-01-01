@@ -18,8 +18,8 @@ pub use control::{
 };
 pub use file::{Block, FileNote};
 pub use greeting::{
-    Approach, MAX_PHRASE, MAX_TEXT_LETTERS, Refusal, Reply, Request, Response, clean_name,
-    clean_phrase, clean_text,
+    Approach, MAX_PHRASE, MAX_TEXT_LETTERS, Refusal, Reply, Request, Response, TRUSTS, WARY,
+    clean_name, clean_phrase, clean_text,
 };
 pub use invite::{Invite, Lent, group_letters, is_local, random_secret, same_secret};
 pub use medal::{Award, License, Medal, Medals, Mint, Tidings, code};

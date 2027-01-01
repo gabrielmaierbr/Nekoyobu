@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use nekoyobu_hub::Switch;
 use nekoyobu_meeting_point as meeting_point;
 use nekoyobu_network::{
-    Book, End, Event, FriendEvent, Friends, Identity, Lent, Linked, Network, Pair, Path, PublicKey,
-    RelayPass, Room, Roster, Sink, Ticket, Why,
+    Book, Bypass, End, Event, FriendEvent, Friends, Identity, Lent, Linked, Network, Pair, Path,
+    PublicKey, RelayPass, Room, Roster, Sink, Ticket, Why,
 };
 
 /// Nos Macs emprestados do GitHub, uma espera de 10 ms dura 35: o relógio do computador virtual é
@@ -379,6 +379,100 @@ fn two_devices_that_cannot_reach_each_other_use_the_group_server() {
     println!("pediu em {asked:?}, ouviu em {:?}", start.elapsed());
     assert_eq!(heard.as_deref(), Some("Jogo"));
     assert!(asked.is_some(), "ligou-se direto, e não devia");
+}
+
+/// Dois amigos que ainda não confiam um no outro conversam pelo servidor em que estão, e nenhum pacote vai de uma
+/// casa à outra. Com a confiança dos dois, a mesma conversa passa a ir direto. Sem servidor, não há conversa.
+#[test]
+fn friends_go_direct_only_when_both_trust() {
+    let tickets = [Ticket::random().unwrap(), Ticket::random().unwrap()];
+    let world = World::start([Kind::Steady; 2], 29, tickets);
+    let meeting = meeting_point::Server::start();
+    let who =
+        [(); 2].map(|()| Arc::new(Identity::from_seed(&Identity::new_seed().unwrap()).unwrap()));
+    let open = |at: usize| {
+        let network = Network {
+            identity: Some(who[at].clone()),
+            meeting: vec![meeting.address.clone()],
+            stun: OUTSIDE.map(str::to_owned).to_vec(),
+            gateway: Some(world.doors[at]),
+            ..Network::default()
+        };
+        Friends::open(["Ana", "Leo"][at], network, Book::default()).unwrap()
+    };
+    let desks = [open(0), open(1)];
+    // Leo pede, e Ana aceita. Nenhum dos dois confia ainda.
+    let [ana, leo] = [who[0].key(), who[1].key()];
+    let asked =
+        Book { asked: vec![nekoyobu_network::code(ana)], wary: vec![ana], ..Book::default() };
+    desks[1].set_book(asked);
+    let start = Instant::now();
+    let (mut books, mut rooms) = ([Book::default(), Book::default()], [None, None]);
+    let mut apart = [false; 2];
+    let limit = Duration::from_secs(50) * SLACK;
+    let path = |rooms: &[Option<(u64, Room)>; 2], at: usize| {
+        let (_, room) = rooms[at].as_ref()?;
+        room.snapshot().people.iter().find(|it| it.connected && it.identity.is_some())?.path
+    };
+    let mut stage = 0;
+    let mut settled = Instant::now();
+    while stage < 4 {
+        assert!(start.elapsed() < limit, "parou na etapa {stage}: {apart:?}");
+        for at in 0..2 {
+            while let Some(event) = desks[at].poll() {
+                match event {
+                    FriendEvent::Wants(contact) | FriendEvent::Accepted(contact) => {
+                        let friends = vec![(contact.key, contact.mailbox)];
+                        books[at] = Book { friends, wary: vec![contact.key], ..Book::default() };
+                        desks[at].set_book(books[at].clone());
+                    }
+                    FriendEvent::Apart(_) => apart[at] = true,
+                    FriendEvent::Bridge(lent) => *world.lent.lock().unwrap() = Some(lent.pass),
+                    FriendEvent::Linked { link, room, .. } => rooms[at] = Some((link, room)),
+                    _ => {}
+                }
+            }
+            let over = rooms[at].as_ref().and_then(|(link, room)| {
+                let ended =
+                    std::iter::from_fn(|| room.poll()).any(|event| matches!(event, Event::Over(_)));
+                ended.then_some(*link)
+            });
+            if let Some(link) = over {
+                desks[at].ended([leo, ana][at], link, true, false);
+                rooms[at] = None;
+            }
+        }
+        let paths = [path(&rooms, 0), path(&rooms, 1)];
+        match stage {
+            // Sem servidor em comum, sabem um do outro e não se ligam.
+            0 if apart == [true; 2] => {
+                assert!(rooms.iter().all(Option::is_none), "ligaram-se sem confiança");
+                for (at, other) in [leo, ana].into_iter().enumerate() {
+                    // Cada um escreveu o endereço de um jeito: quem diz qual é, é a chave.
+                    let way = Bypass { server: "toca".into(), address: RELAY.into() };
+                    desks[at].set_ways([(other, vec![way])].into());
+                }
+                stage = 1;
+            }
+            1 if paths == [Some(Path::Relayed); 2] => {
+                (stage, settled) = (2, Instant::now());
+                // Só Ana confia: nada muda.
+                books[0].wary.clear();
+                desks[0].set_book(books[0].clone());
+            }
+            2 if settled.elapsed() > Duration::from_secs(4) => {
+                assert_eq!(paths, [Some(Path::Relayed); 2], "bastou um confiar");
+                assert_eq!(world.crossed.load(Ordering::Relaxed), 0, "um soube onde o outro está");
+                books[1].wary.clear();
+                desks[1].set_book(books[1].clone());
+                stage = 3;
+            }
+            3 if paths == [Some(Path::Internet); 2] => stage = 4,
+            _ => {}
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    println!("tudo em {:?}", start.elapsed());
 }
 
 /// Escondidos, tudo passa pelo servidor, mesmo que desse para ir direto. Ninguém conta o próprio

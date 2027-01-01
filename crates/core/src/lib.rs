@@ -21,3 +21,4 @@ pub mod same_servers;
 pub mod shelf;
 #[doc(hidden)]
 pub mod trial;
+pub mod trust;

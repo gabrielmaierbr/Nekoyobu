@@ -160,6 +160,7 @@ pub struct FriendsView<'a> {
     pub portraits: &'a Portraits,
     pub friends: &'a [Friend],
     pub folders: &'a [Folder],
+    pub people: &'a [KnownPerson],
     pub circle: &'a Circle,
     /// Estou em uma sala, e dá para chamar alguém.
     pub can_invite: bool,
@@ -683,7 +684,12 @@ impl<'a> FriendsView<'a> {
             portraits: None,
         };
         let chat = chat.view().map(move |message| to_friend(key, message));
-        column![head, edge, chat].into()
+        // Falta só isto para conversar.
+        let trust = (live.is_apart && !is_checked(self.people, key)).then(|| {
+            let trust = action(self.t.room.check, Kind::Open, theme::LARGE);
+            container(trust.on_press(Message::Checked(key, true))).center_x(Fill).padding([8, 10])
+        });
+        column![head, edge].push(trust).push(chat).into()
     }
 }
 

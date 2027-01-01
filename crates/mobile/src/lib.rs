@@ -344,11 +344,21 @@ pub enum Ask {
     /// Pede amizade.
     Befriend {
         code: String,
+        /// Já disse que confia na pessoa.
+        #[serde(default)]
+        trusts: bool,
     },
     /// Aceita ou recusa um pedido. Com `yes` falso, também desfaz a amizade ou desiste do meu.
     Answer {
         code: String,
         yes: bool,
+        #[serde(default)]
+        trusts: bool,
+    },
+    /// Confia neste amigo, ou deixa de confiar.
+    Trust {
+        code: String,
+        on: bool,
     },
     /// Atende a chamada de um amigo, ou não.
     PickUp {
@@ -516,6 +526,8 @@ pub enum Trouble {
     BadId,
     OwnId,
     Already,
+    /// Não há servidor em comum: a conversa iria direto, e a pessoa ainda não disse que confia.
+    NeedsTrust,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -727,14 +739,21 @@ impl App {
                     self.hubs.grow(account, hub, of);
                 }
             }
-            Ask::Befriend { code } => {
+            Ask::Befriend { code, trusts } => {
                 if let Some(account) = &mut self.account {
-                    self.trouble = self.circle.befriend(account, &code).err();
+                    let done = self.circle.befriend(account, &self.hubs, (&code, trusts));
+                    self.trouble = done.err();
                 }
             }
-            Ask::Answer { code, yes } => {
+            Ask::Answer { code, yes, trusts } => {
                 if let Some(account) = &mut self.account {
-                    self.circle.answer(account, &code, yes);
+                    let done = self.circle.answer(account, &self.hubs, &code, (yes, trusts));
+                    self.trouble = done.err();
+                }
+            }
+            Ask::Trust { code, on } => {
+                if let Some(account) = &mut self.account {
+                    self.circle.trust(account, &code, on);
                 }
             }
             Ask::PickUp { code, yes } => {
@@ -1028,7 +1047,9 @@ impl App {
             return;
         }
         let about = RoomAbout { keeping: Keeping::Nobody, ..room.into() };
-        let call = Call::host(about, &account.me.name, self.network(), &self.eyes);
+        let lent = self.circle.lent(account, &self.hubs, code);
+        let network = Network { lent, ..self.network() };
+        let call = Call::host(about, &account.me.name, network, &self.eyes);
         self.enter(false, call);
         self.visit.is_between_two = true;
         if self.call.is_none() {

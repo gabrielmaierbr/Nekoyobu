@@ -730,6 +730,8 @@ impl Visitor {
             shy,
             token,
             pin: Some(self.network.pin.clone()),
+            trusts: None,
+            through: self.network.through.clone(),
         };
         let waiting = || self.board.update(|snapshot| snapshot.phase = Phase::Waiting);
         // Sempre os nossos servidores: um convite não escolhe com quem este programa fala.

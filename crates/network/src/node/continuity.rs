@@ -342,6 +342,8 @@ impl Node {
             shy: false,
             token: None,
             pin: None,
+            trusts: None,
+            through: None,
         };
         let (commands, network) = (self.commands.clone(), self.network.clone());
         thread::spawn(move || {

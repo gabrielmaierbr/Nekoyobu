@@ -64,6 +64,8 @@ pub struct Interface {
     pub link_previews: bool,
     /// Avisar que uma ligação direta mostra o IP, antes de entrar nela.
     pub warn_direct: bool,
+    /// Ser amigo já não basta para saber onde estou: os de antes disso foram marcados como de confiança.
+    pub trust_apart: bool,
     /// Mostrar aos amigos quando estou online, e receber pedidos e mensagens deles.
     pub friends: bool,
     /// Nas salas que eu abrir, quem não conheço espera a minha resposta.
@@ -171,6 +173,7 @@ impl Default for Interface {
             guests_reopen: false,
             link_previews: true,
             warn_direct: true,
+            trust_apart: false,
             friends: true,
             approval: true,
             only_friends: false,
@@ -620,6 +623,9 @@ pub struct Friend {
     /// Avisa quando ela ficar online.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub tells: bool,
+    /// Confio nela desde o pedido de amizade. Depois de a chave dela chegar, quem sabe disso é [`KnownPerson`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub trusted: bool,
     /// Quando `bond` mudou, em segundos desde 1970. Zero até a 0.24.
     #[serde(skip_serializing_if = "is_zero")]
     pub changed: u64,
@@ -1458,6 +1464,7 @@ mod tests {
         let settings = Settings {
             stamps: BTreeMap::from([("s".to_owned(), 7)]),
             interface: Interface {
+                trust_apart: true,
                 look_at: 7,
                 vault_at: 1_800_000_000,
                 vault_mark: "resumo".into(),
@@ -1617,6 +1624,7 @@ mod tests {
                 pinned: true,
                 folder: "Time".into(),
                 tells: true,
+                trusted: true,
                 changed: 1_800_000_000,
             }],
             gone: vec![Gone { code: "DDDD-EEEE-FFFF".into(), at: 1_800_000_000 }],

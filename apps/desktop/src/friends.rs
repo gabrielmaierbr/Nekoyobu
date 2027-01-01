@@ -121,6 +121,8 @@ pub struct Live {
     pub sought: Option<Instant>,
     /// Havia algo por ler, da última vez que olhei.
     pub had_unread: bool,
+    /// Está aqui, e só falta confiarmos um no outro para conversar.
+    pub is_apart: bool,
     /// Quem ele é nesta ligação.
     pub peer: Option<PeerId>,
     /// Desde quando.
@@ -228,6 +230,11 @@ pub enum Part {
 
 #[derive(Default)]
 pub struct Circle {
+    /// Aceitei confiar na pessoa deste ID, e o pedido dela ainda vai ser feito.
+    pub vouched: Option<String>,
+    /// Nas provas, só a que é sobre isso pergunta antes de uma amizade nova.
+    #[cfg(test)]
+    pub asks_trust: bool,
     /// De onde vieram os últimos avisos.
     pub lights: crate::ui::glow::Lights,
     /// `None` com a lista desligada.

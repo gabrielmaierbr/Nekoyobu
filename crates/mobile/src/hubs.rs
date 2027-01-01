@@ -3,7 +3,7 @@
 mod manage;
 mod profile;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -22,8 +22,9 @@ use nekoyobu_hub::{
 };
 use nekoyobu_i18n::Language;
 use nekoyobu_network::{
-    About, Friends, Invite, Keeping, Key as RoomKey, Lent, Mood, Network, PublicKey, RelayPass,
-    Roster, Ticket, Tunnel, Way, clean_name, clean_phrase, clean_text, hex, read_code, unhex,
+    About, Bypass, Friends, Invite, Keeping, Key as RoomKey, Lent, Mood, Network, PublicKey,
+    RelayPass, Roster, Ticket, Tunnel, Way, clean_name, clean_phrase, clean_text, code, hex,
+    read_code, unhex,
 };
 use nekoyobu_storage::SavedServer;
 use serde::Serialize;
@@ -836,6 +837,8 @@ pub struct Hubs {
     reached: Option<(HashSet<PublicKey>, bool)>,
     /// O servidor que pode ligar os meus dispositivos entre si. O de fora é se já contei aos amigos.
     bridge: Option<Option<String>>,
+    /// Por onde passa a conversa com cada amigo. O de fora é se já contei a eles.
+    ways: Option<HashMap<PublicKey, Vec<Bypass>>>,
     /// O servidor em que a pessoa acabou de pedir para entrar, até a tela o abrir.
     entered: Option<String>,
     /// O convite que veio com o endereço, ou o código de dono, até a primeira ligação.
@@ -1668,6 +1671,48 @@ impl Hubs {
         }
     }
 
+    /// Os servidores que podem levar a conversa entre dois membros, cada um com a chave e o endereço dele.
+    fn bypasses(&self, account: &Account) -> Vec<(&Hub, Bypass)> {
+        let open = self.all.iter().filter(|hub| hub.tunnel.is_none() && hub.state.paths());
+        open.filter_map(|hub| {
+            let saved = account.settings.servers.iter().find(|it| it.address == hub.address)?;
+            let (server, address) = (saved.key.clone(), relay_address(&hub.place()?));
+            (!server.is_empty()).then_some((hub, Bypass { server, address }))
+        })
+        .collect()
+    }
+
+    /// Conta aos amigos por onde a nossa conversa pode passar, enquanto um de nós não confia no outro.
+    pub fn pave(&mut self, desk: &Friends, account: &Account, is_near: impl Fn(PublicKey) -> bool) {
+        let mut all: HashMap<_, Vec<_>> = HashMap::new();
+        for (hub, way) in self.bypasses(account) {
+            for member in hub.state.members.iter().filter(|it| !it.bot && is_near(it.key)) {
+                all.entry(member.key).or_default().push(way.clone());
+            }
+        }
+        if self.ways.as_ref() != Some(&all) {
+            desk.set_ways(all.clone());
+            self.ways = Some(all);
+        }
+    }
+
+    /// A pessoa deste ID está em um servidor comigo, que pode levar a nossa conversa.
+    pub fn has_bypass(&self, id: &str) -> bool {
+        let mut open = self.all.iter().filter(|hub| hub.tunnel.is_none() && hub.state.paths());
+        open.any(|hub| hub.state.members.iter().any(|it| !it.bot && code(it.key) == id))
+    }
+
+    /// Uma sala com este membro passa por um servidor em que estamos os dois.
+    pub fn lend(&self, account: &Account, key: PublicKey) -> Option<Lent> {
+        let all = self.bypasses(account);
+        let (hub, way) =
+            all.into_iter().find(|(hub, _)| hub.state.members.iter().any(|it| it.key == key))?;
+        let seed = nekoyobu_hub::Key::random_seed().ok()?;
+        let lent = Lent { server: way.address, pass: *seed.first_chunk()? };
+        hub.ask(hub.state.bridge(&lent.pass));
+        Some(lent)
+    }
+
     /// Os servidores longe de casa que podem ligar os meus dispositivos entre si.
     fn bridges(&self) -> impl Iterator<Item = (String, &Hub)> {
         let open = self.all.iter().filter(|hub| hub.tunnel.is_none() && hub.state.bridges());
@@ -1685,6 +1730,7 @@ impl Hubs {
     pub fn forget_reach(&mut self) {
         self.reached = None;
         self.bridge = None;
+        self.ways = None;
     }
 
     /// Manda um recado fechado por um servidor em que os dois estão.

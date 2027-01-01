@@ -1396,10 +1396,17 @@ fn a_member_gets_a_way_between_their_devices() {
     assert!(!answers([0x0b; 12]), "atendeu quem ainda não era membro");
     bia.ask(bia.with(|it| it.bridge(&[0x0c; 12])));
     assert!(answers([0x0c; 12]));
+    // Um com cada amigo, sem perder os de antes. O que Ana também pediu continua de pé sem Bia.
+    for pass in 1..=5 {
+        bia.ask(bia.with(|it| it.bridge(&[pass; 12])));
+    }
+    ana.ask(ana.with(|it| it.bridge(&[3; 12])));
+    assert!(answers([5; 12]) && answers([1; 12]) && answers([0x0c; 12]));
     // Bloqueada, o caminho dela acaba.
     ana.ask(Ask::Ban { key: key(2).public(), on: true });
     until(&ana, "bloquear", |it| !it.banned.is_empty());
-    assert!(!answers([0x0c; 12]), "o caminho continua de pé");
+    assert!(!answers([0x0c; 12]) && !answers([5; 12]), "o caminho continua de pé");
+    assert!(answers([3; 12]), "Ana perdeu o dela");
 }
 
 /// Quem cuida das pessoas leva alguém a outro canal de voz, e só a um que os dois veem.

@@ -571,6 +571,7 @@ fn friends<'a>(t: &'static Texts, circle: &'a Circle) -> FriendsView<'a> {
         portraits: portraits(),
         friends: &ALL,
         folders: &[],
+        people: &[],
         circle,
         can_invite: false,
         here: &[],

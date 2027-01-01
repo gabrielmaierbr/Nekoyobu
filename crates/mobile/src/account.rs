@@ -9,13 +9,14 @@ use nekoyobu_core::journal::{Who, seconds};
 use nekoyobu_core::luggage::Luggage;
 use nekoyobu_core::people::{blocked, known};
 use nekoyobu_core::same_list::{Account as State, News, SameList};
+use nekoyobu_core::trust;
 use nekoyobu_core::{looks, same_more, same_servers};
 use nekoyobu_hub::{Face, Key, sha256};
 use nekoyobu_network::{
     Award, Found, Identity, Linked, Look, Medals, Mood, Nap, Network, PublicKey, Roster, Rosters,
     Standing, Tidings, Vault, clean_name, clean_phrase, shown_id,
 };
-use nekoyobu_storage::{Bond, KnownRoster, Links, Record, Settings, Stamp, Store, pin};
+use nekoyobu_storage::{KnownRoster, Links, Record, Settings, Stamp, Store, pin};
 use serde::{Deserialize, Serialize};
 
 use crate::Trouble;
@@ -452,15 +453,11 @@ impl Account {
     /// Com ela, os outros sabem quem entrou.
     pub fn dress(&self, network: Network) -> Network {
         let blocked = self.blocked();
-        let friends = self.settings.friends.iter().filter(|it| it.bond == Bond::Friends);
-        let friends = friends.map(|it| &it.key);
-        let checked = self.settings.people.iter().filter(|it| it.checked).map(|it| &it.key);
-        let close = friends.chain(checked).filter_map(|key| key.parse().ok());
         Network {
             identity: Some(self.identity.clone()),
             linked: self.linked.clone(),
             known: known(&self.settings.people, &self.settings.friends),
-            close: close.filter(|key| !blocked.contains(key)).collect(),
+            close: trust::trusted(&self.settings),
             blocked,
             photo: self.photo.still.clone(),
             motion: self.photo.motion.clone(),

@@ -814,6 +814,8 @@ impl Digger {
             shy: false,
             token: None,
             pin: None,
+            trusts: None,
+            through: None,
         };
         let reply = match meeting::knock(&self.network.meeting, &self.code, &request, || {}) {
             Ok(Response::Accepted(reply)) => reply,

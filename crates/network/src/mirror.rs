@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::node::{Command, Outgoing, read_presence, write_presence};
 use crate::room::Room;
 use crate::snapshot::{
-    self, Board, End, Event, FileId, Person, Phase, Standing, Transfer, TransferState,
+    self, Board, End, Event, FileId, Path, Person, Phase, Standing, Transfer, TransferState,
 };
 use crate::{Content, MOST_PHOTO, Proof, photo};
 
@@ -79,6 +79,9 @@ pub struct Seen {
     pub name: String,
     pub presence: Presence,
     pub phrase: String,
+    /// A conversa com ele passa por um servidor: um dos dois ainda não confia no outro. Desde a 0.37.1.
+    #[serde(default)]
+    pub relayed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,7 +256,8 @@ pub const fn is_told(event: &Event) -> bool {
 pub fn see(person: &Person) -> Seen {
     let Person { mood, playing, listening, on_phone, .. } = person.clone();
     let presence = write_presence(&Standing { mood, playing, listening, on_phone });
-    Seen { name: person.name.clone(), presence, phrase: person.phrase.clone() }
+    let relayed = person.path == Some(Path::Relayed);
+    Seen { name: person.name.clone(), presence, phrase: person.phrase.clone(), relayed }
 }
 
 pub fn face(person: &Person) -> String {
@@ -320,6 +324,7 @@ impl Mirror {
             (person.name, person.phrase) = (seen.name, seen.phrase);
             (person.mood, person.playing, person.listening) = (mood, playing, listening);
             person.on_phone = on_phone;
+            person.path = seen.relayed.then_some(Path::Relayed);
         });
     }
 

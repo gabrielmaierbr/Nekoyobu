@@ -366,4 +366,9 @@
     <string name="too_much">Este celular não consegue abrir esta transmissão</string>
     <string name="channel_news">Atualizações</string>
     <string name="in_a_call">Chamada</string>
+    <string name="trust_go">Confiar no usuário</string>
+    <string name="trust_stop">Deixar de confiar</string>
+    <string name="trust_title">Confiar em %1$s?</string>
+    <string name="trust_text">Se vocês dois confiarem um no outro, a conexão entre vocês é direta (P2P), e cada um pode ver o endereço IP do outro.</string>
+    <string name="trust_yes">Confiar</string>
 </resources>

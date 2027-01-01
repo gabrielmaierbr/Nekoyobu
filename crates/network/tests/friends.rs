@@ -141,6 +141,7 @@ impl Friend {
                 | FriendEvent::Note(_)
                 | FriendEvent::Met
                 | FriendEvent::Moving
+                | FriendEvent::Apart(_)
                 | FriendEvent::Beside(_) => {}
                 FriendEvent::Bridge(lent) => self.bridge = Some(lent),
                 FriendEvent::Speaks(room) => self.speaks = room,

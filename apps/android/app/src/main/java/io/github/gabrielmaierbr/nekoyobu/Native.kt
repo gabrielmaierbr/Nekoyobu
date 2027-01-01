@@ -258,10 +258,14 @@ object Native {
 
     fun say(text: String, files: List<Picked>) = ask("say") { put("text", text).put("files", list(files)) }
 
-    fun befriend(code: String) = ask("befriend") { put("code", code) }
+    /** Com `trusts`, a pessoa já disse que confia: a conversa pode ir direto. */
+    fun befriend(code: String, trusts: Boolean) = ask("befriend") { put("code", code).put("trusts", trusts) }
+
+    fun trust(code: String, on: Boolean) = ask("trust") { put("code", code).put("on", on) }
 
     /** Responde a um pedido. Com `yes` falso, também desfaz a amizade. */
-    fun answer(code: String, yes: Boolean) = ask("answer") { put("code", code).put("yes", yes) }
+    fun answer(code: String, yes: Boolean, trusts: Boolean = false) =
+        ask("answer") { put("code", code).put("yes", yes).put("trusts", trusts) }
 
     /** Atende a chamada de um amigo, ou não. */
     fun pickUp(code: String, yes: Boolean) = ask("pick_up") { put("code", code).put("yes", yes) }
@@ -804,6 +808,9 @@ data class Friend(
     val onPhone: Boolean,
     val about: String,
     val unread: Int,
+    val isTrusted: Boolean,
+    /** Só falta confiar nela para conversar. */
+    val needsTrust: Boolean,
 )
 
 /** Uma mensagem. `at` em segundos desde 1970. */
@@ -978,6 +985,8 @@ data class Shown(
                         onPhone = one.getBoolean("on_phone"),
                         about = one.getString("about"),
                         unread = one.getInt("unread"),
+                        isTrusted = one.getBoolean("is_trusted"),
+                        needsTrust = one.getBoolean("needs_trust"),
                     )
                 },
                 lines = it.getJSONArray("lines").each(::readSaid),

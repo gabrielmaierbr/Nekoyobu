@@ -47,6 +47,13 @@ pub struct Rings {
     pub window: Option<window::Id>,
 }
 
+impl Rings {
+    /// O amigo para quem é a próxima sala.
+    pub fn only(&self) -> Option<PublicKey> {
+        self.next.first().copied()
+    }
+}
+
 impl App {
     /// As mensagens deste amigo não avisam agora.
     pub(super) fn is_quiet(&self, key: PublicKey) -> bool {

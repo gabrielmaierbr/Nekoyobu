@@ -42,7 +42,7 @@ mod wire;
 
 pub use claim::{CLERK, Clerk, ask_medal, send_medal};
 pub use feed::{Each, Feed};
-pub use friends::{Book, Contact, Door, FriendEvent, Friends, hex, read_code, unhex};
+pub use friends::{Book, Bypass, Contact, Door, FriendEvent, Friends, hex, read_code, unhex};
 pub use identity::{Identity, code, read_card, shown_code, shown_id};
 pub use letter::{Mailbox, close_letter, open_letter, sign_letter};
 pub use lock::{pin_fits, seal_pin};
@@ -195,6 +195,8 @@ pub struct Network {
     pub pin: String,
     /// O servidor por onde passa a sala que eu criar, e a senha dela. Vai no convite.
     pub lent: Option<Lent>,
+    /// O servidor de grupo em que estamos os dois, pela chave dele: o amigo para quem ligo precisa saber por onde vou.
+    pub through: Option<String>,
     /// Como apareço para os amigos.
     pub presence: Standing,
     /// Isto é um celular. Os amigos só ficam sabendo enquanto nenhum computador da conta estiver aberto.

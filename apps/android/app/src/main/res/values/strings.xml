@@ -366,4 +366,9 @@
     <string name="too_much">This phone cannot open this stream</string>
     <string name="channel_news">Updates</string>
     <string name="in_a_call">Call</string>
+    <string name="trust_go">Trust this user</string>
+    <string name="trust_stop">Stop trusting</string>
+    <string name="trust_title">Trust %1$s?</string>
+    <string name="trust_text">If you both trust each other, the connection between you is direct (P2P), and each of you can see the other\'s IP address.</string>
+    <string name="trust_yes">Trust</string>
 </resources>

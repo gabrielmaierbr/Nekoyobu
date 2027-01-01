@@ -366,4 +366,9 @@
     <string name="too_much">Este teléfono no puede abrir esta transmisión</string>
     <string name="channel_news">Actualizaciones</string>
     <string name="in_a_call">Llamada</string>
+    <string name="trust_go">Confiar en el usuario</string>
+    <string name="trust_stop">Dejar de confiar</string>
+    <string name="trust_title">¿Confiar en %1$s?</string>
+    <string name="trust_text">Si los dos confían el uno en el otro, la conexión entre ustedes es directa (P2P), y cada uno puede ver la dirección IP del otro.</string>
+    <string name="trust_yes">Confiar</string>
 </resources>
