@@ -178,8 +178,10 @@ class CarScreen : MediaBrowserService() {
         // O aviso sobre a ligação direta se lê no celular, com calma.
         val isWarned = getSharedPreferences("telas", Context.MODE_PRIVATE).getBoolean("avisou", false)
         val friend = now.friends.find { id(it) == wanted }
-        val hub = now.hubs.find { hub -> hub.groups.any { group -> group.rooms.any { id(hub, it) == wanted } } }
-        val room = if (hub == null) null else hub.groups.flatMap { it.rooms }.find { id(hub, it) == wanted }
+        // Um canal de texto pode ter o mesmo número de um de voz.
+        fun Hub.room() = groups.flatMap { it.rooms }.find { !it.isText && id(this, it) == wanted }
+        val hub = now.hubs.find { it.room() != null }
+        val room = hub?.room()
         val isIn = !now.isHome
         val started = when {
             friend != null -> {
