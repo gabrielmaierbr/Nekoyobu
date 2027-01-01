@@ -254,3 +254,57 @@ fn a_copy_belongs_to_whoever_left_it() {
     assert_eq!(end(go(Some("a")).unwrap(), Vec::new()), Some(4005));
     assert_eq!(go(None).err(), Some(404));
 }
+
+/// Como se viesse desta rede. Só o servidor dos testes acredita nisto.
+fn leave_from(network: &str, path: &str, header: &'static str, name: &str, data: &[u8]) -> u16 {
+    let address = format!("ws://{}/v1/{path}", server());
+    let mut request = address.into_client_request().unwrap();
+    request.headers_mut().insert(header, name.parse().unwrap());
+    request.headers_mut().insert("X-Test-Network", network.parse().unwrap());
+    // Quem tenta dizer a própria marca não escapa da conta.
+    let forged = name[56..].parse().unwrap();
+    request.headers_mut().insert("X-Network-Mark", forged);
+    let (mut socket, _) = connect(request).unwrap();
+    socket.send(Message::binary(data.to_vec())).unwrap();
+    close_code(&mut socket)
+}
+
+/// Quem tem o ID de alguém não consegue encher a fila dela e deixar os outros de fora.
+#[test]
+fn one_network_does_not_fill_the_queue_of_someone() {
+    let (room, net) = (room(), room());
+    let path = format!("room/{room}");
+    let name = |who: u32| format!("{who:08x}{}", "0".repeat(56));
+    let write = |network: &str, who: u32| {
+        let network = format!("{net} {network}");
+        leave_from(&network, &path, "X-Bando-Letter", &name(who), &who.to_be_bytes())
+    };
+    assert!((1..=32).all(|who| write("a", who) == 4005));
+    assert_eq!(write("a", 33), 4002);
+    // Trocar um que já está lá continua valendo.
+    assert_eq!(write("a", 1), 4005);
+    // Cheia. Quem chega de outra rede entra, no lugar do mais antigo de quem ocupa mais.
+    assert!((101..=103).all(|who| write("b", who) == 4005));
+    assert_eq!(write("c", 201), 4005);
+    assert_eq!(write("a", 33), 4002);
+    let mut host = join(&room, Some(("d", 1))).unwrap();
+    let mut from: Vec<u32> =
+        (0..32).map(|_| u32::from_be_bytes(*binary(&mut host).first_chunk().unwrap())).collect();
+    from.sort_unstable();
+    assert_eq!(from.iter().filter(|who| **who < 100).count(), 28);
+    assert!([1, 101, 102, 103, 201].iter().all(|who| from.contains(who)));
+}
+
+/// Uma rede não enche o espaço de todos com cópias de perfis inventados. Renovar continua valendo.
+#[test]
+fn one_network_leaves_few_new_copies_a_day() {
+    let net = room();
+    let places: Vec<_> = (0..21).map(|at| format!("vault/{at:02x}{}", &room()[2..])).collect();
+    let owner = "a".repeat(64);
+    let keep =
+        |network: &str, place: &str| leave_from(network, place, "X-Bando-Owner", &owner, b"copia");
+    assert!(places[..20].iter().all(|place| keep(&net, place) == 4005));
+    assert_eq!(keep(&net, &places[20]), 4002);
+    assert_eq!(keep(&net, &places[0]), 4005);
+    assert_eq!(keep(&format!("{net} outra"), &places[20]), 4005);
+}

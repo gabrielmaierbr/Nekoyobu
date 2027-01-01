@@ -29,6 +29,9 @@ const KEEP_LETTER = 30 * 24 * 60 * 60 * 1000;
  */
 const MAX_VAULT = 256 * 1024;
 const KEEP_VAULT = 365 * 24 * 60 * 60 * 1000;
+/** Quantas cópias novas uma rede deixa por dia. Renovar a que já existe não conta. */
+const MAX_NEW_VAULTS = 20;
+const DAY = 24 * 60 * 60 * 1000;
 
 /** Outro anfitrião assumiu a sala. */
 const REPLACED = 4001;
@@ -69,14 +72,20 @@ export default {
     // A Cloudflare sempre informa o endereço. Só em testes neste computador ele é local.
     const visitor = request.headers.get("CF-Connecting-IP") ?? "127.0.0.1";
     const isTest = visitor === "127.0.0.1" || visitor === "::1";
-    if (!isTest && !(await env.LIMIT.limit({ key: visitor })).success) {
+    if (!isTest && !(await env.LIMIT.limit({ key: networkOf(visitor) })).success) {
       return new Response(null, { status: 429, headers: HERE });
     }
     if (hash) return stamp(env, hash[1]);
+    // Só nos testes a rede vem de quem pede.
+    const network = isTest ? request.headers.get("X-Test-Network") : networkOf(visitor);
     try {
       if (isCount) return await env.ONLINE.get(env.ONLINE.idFromName("todos")).fetch(request);
-      if (vault) return await env.VAULTS.get(env.VAULTS.idFromName(vault[1])).fetch(request);
-      return await env.ROOMS.get(env.ROOMS.idFromName(path[1])).fetch(request);
+      if (vault) {
+        const marked = await mark(env, request, network, `cofre ${today()}`);
+        return await env.VAULTS.get(env.VAULTS.idFromName(vault[1])).fetch(marked);
+      }
+      const marked = await mark(env, request, network, `porta ${path[1]}`, 4);
+      return await env.ROOMS.get(env.ROOMS.idFromName(path[1])).fetch(marked);
     } catch (error) {
       // A cota grátis do dia acabou: o programa espera ela voltar, em vez de insistir.
       const isFull = /exceeded|limit/i.test(String(error?.message));
@@ -85,6 +94,40 @@ export default {
     }
   },
 };
+
+/** Em IPv6 uma casa tem uma faixa inteira de endereços, e trocaria de um para outro à vontade. */
+function networkOf(visitor) {
+  if (!visitor.includes(":")) return visitor;
+  const [start, end] = visitor.split("::");
+  const first = start === "" ? [] : start.split(":");
+  const last = end ? end.split(":") : [];
+  const zeros = end === undefined ? 0 : Math.max(0, 8 - first.length - last.length);
+  const groups = [...first, ...Array(zeros).fill("0"), ...last];
+  return groups.slice(0, 4).map((group) => Number.parseInt(group, 16).toString(16)).join(":");
+}
+
+function today() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+const MARK = "X-Network-Mark";
+
+/**
+ * Leva ao outro lado uma marca da rede de quem pede, no lugar do IP. Ela sai de um segredo e de
+ * `place`: não volta a ser o IP, e a mesma rede tem outra em cada lugar. Curta, serve a várias redes.
+ */
+async function mark(env, request, network, place, length = 64) {
+  const marked = new Request(request);
+  // O que veio de fora com este nome não vale.
+  marked.headers.delete(MARK);
+  const needs = said(request, "Letter") !== null || said(request, "Owner") !== null;
+  if (network === null || !needs) return marked;
+  const text = JSON.stringify(["Nekoyobu rede 1", env.STAMP_KEY ?? "", place, network]);
+  const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  const name = [...sum].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  marked.headers.set(MARK, name.slice(0, length));
+  return marked;
+}
 
 /** O que o programa mandou neste cabeçalho. Ele pode vir a trocar de nome: os dois valem. */
 function said(request, name) {
@@ -179,6 +222,21 @@ export class Presence extends DurableObject {
   }
 }
 
+/** Conta as cópias novas de uma rede em um dia. Só guarda o número, e o esquece depois. */
+export class Gate extends DurableObject {
+  async take() {
+    const made = (await this.ctx.storage.get("made")) ?? 0;
+    if (made >= MAX_NEW_VAULTS) return false;
+    await this.ctx.storage.put("made", made + 1);
+    if (made === 0) await this.ctx.storage.setAlarm(Date.now() + DAY);
+    return true;
+  }
+
+  async alarm() {
+    await this.ctx.storage.deleteAll();
+  }
+}
+
 /** Uma cópia só, que cada renovação troca. Lê quem sabe o endereço, e muda quem mostra a prova. */
 export class Vault extends DurableObject {
   async fetch(request) {
@@ -192,18 +250,18 @@ export class Vault extends DurableObject {
     }
     if (!OWNER.test(owner)) return new Response(null, { status: 400 });
     if (kept !== undefined && kept.owner !== owner) return new Response(null, { status: 409 });
-    return this.open(owner)[0];
+    return this.open(owner, request.headers.get(MARK))[0];
   }
 
-  open(owner) {
+  open(owner, network = null) {
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ owner, at: Date.now() });
+    server.serializeAttachment({ owner, network, at: Date.now() });
     return [new Response(null, { status: 101, webSocket: client }), server];
   }
 
   async webSocketMessage(socket, data) {
-    const { owner } = socket.deserializeAttachment();
+    const { owner, network } = socket.deserializeAttachment();
     if (owner === null || typeof data === "string" || data.byteLength > MAX_VAULT) {
       return close(socket, TOO_MUCH);
     }
@@ -214,6 +272,10 @@ export class Vault extends DurableObject {
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
     } else {
+      const isNew = kept === undefined && network !== null && this.env.GATES !== undefined;
+      if (isNew && !(await this.env.GATES.get(this.env.GATES.idFromName(network)).take())) {
+        return close(socket, TOO_MUCH);
+      }
       await this.ctx.storage.put("kept", { owner, at: Date.now(), data });
       await this.ctx.storage.setAlarm(Date.now() + KEEP_VAULT);
     }
@@ -244,8 +306,9 @@ export class Meeting extends DurableObject {
     if (owner !== null) return this.receiveHost(owner, request);
     const letter = said(request, "Letter");
     if (letter === null || !LETTER.test(letter)) return this.receiveGuest();
+    const network = request.headers.get(MARK) ?? undefined;
     // Só para desistir do pedido, ou para quem não está.
-    return this.host() ? this.receiveGuest(letter) : this.accept("writer", { letter });
+    return this.host() ? this.receiveGuest(letter, network) : this.accept("writer", { letter, network });
   }
 
   /** `leaving` está de saída, mesmo que ainda pareça aberto. */
@@ -290,22 +353,30 @@ export class Meeting extends DurableObject {
   }
 
   /** Grava, troca ou, sem conteúdo, apaga o pedido deste remetente. */
-  async write(letter, message) {
+  async write(letter, message, network) {
     const name = `letter:${letter}`;
     if (message.byteLength === 0) {
       await this.ctx.storage.delete(name);
       return true;
     }
     const all = await this.letters();
-    if (message.byteLength > MAX_LETTER || (all.size >= MAX_LETTERS && !all.has(name))) return false;
-    await this.ctx.storage.put(name, { at: Date.now(), data: message });
+    if (message.byteLength > MAX_LETTER) return false;
+    if (all.size >= MAX_LETTERS && !all.has(name)) {
+      // Cheio: a rede que ocupa mais lugares cede o mais antigo a quem ocupa menos.
+      const crowd = crowds(all);
+      const mine = crowd.get(network)?.length ?? 0;
+      const largest = [...crowd.values()].reduce((a, b) => (b.length > a.length ? b : a), []);
+      if (network === undefined || largest.length <= mine + 1) return false;
+      await this.ctx.storage.delete(largest[0]);
+    }
+    await this.ctx.storage.put(name, { at: Date.now(), data: message, network });
     await this.wakeIn(KEEP_LETTER);
     // Pode ter chegado enquanto isso gravava.
     if (this.host()) this.tellHost(numberOf(name), message);
     return true;
   }
 
-  async receiveGuest(letter) {
+  async receiveGuest(letter, network) {
     if (!this.host()) return new Response(null, { status: 404, headers: HERE });
     const isOpen = (socket) => socket.readyState === WebSocket.OPEN;
     if (this.ctx.getWebSockets("guest").filter(isOpen).length >= MAX_GUESTS) {
@@ -313,7 +384,7 @@ export class Meeting extends DurableObject {
     }
     const number = crypto.getRandomValues(new Uint32Array(1))[0];
     await this.wakeIn(GUEST_LIMIT);
-    return this.accept("guest", { number, since: Date.now(), sent: 0, letter });
+    return this.accept("guest", { number, since: Date.now(), sent: 0, letter, network });
   }
 
   accept(kind, details) {
@@ -330,8 +401,8 @@ export class Meeting extends DurableObject {
   async webSocketMessage(socket, message) {
     if (typeof message === "string") return;
     if (this.ctx.getTags(socket).includes("writer")) {
-      const { letter } = socket.deserializeAttachment();
-      return close(socket, (await this.write(letter, message)) ? LEFT : TOO_MUCH);
+      const { letter, network } = socket.deserializeAttachment();
+      return close(socket, (await this.write(letter, message, network)) ? LEFT : TOO_MUCH);
     }
     if (this.isHost(socket)) {
       if (message.byteLength > MAX_MESSAGE) return close(socket, TOO_MUCH);
@@ -357,7 +428,7 @@ export class Meeting extends DurableObject {
     }
     if (message.byteLength > 0) this.tellHost(details.number, message);
     else if (details.letter) {
-      await this.write(details.letter, message);
+      await this.write(details.letter, message, details.network);
       close(socket, LEFT);
     }
   }
@@ -431,6 +502,15 @@ export class Meeting extends DurableObject {
 // que tinham a esquecer.
 export class Room extends Meeting {}
 export class Online extends Presence {}
+
+/** Os nomes dos pedidos de cada rede, do mais antigo ao mais novo. Os de antes desta conta ficam de fora. */
+function crowds(letters) {
+  const all = new Map();
+  for (const [name, { network }] of [...letters].sort(([, a], [, b]) => a.at - b.at)) {
+    if (network !== undefined) all.set(network, [...(all.get(network) ?? []), name]);
+  }
+  return all;
+}
 
 /** O número de um pedido à espera sai do começo do nome dele, para a resposta achar o caminho. */
 function numberOf(name) {

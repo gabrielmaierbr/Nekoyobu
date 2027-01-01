@@ -23,6 +23,7 @@ const HOST_GONE: u16 = 4004;
 const LEFT: u16 = 4005;
 const MAX_LETTER: usize = 4 * 1024;
 const MAX_LETTERS: usize = 32;
+const MAX_NEW_VAULTS: u32 = 20;
 const MAX_VAULT: usize = 256 * 1024;
 const TURN: Duration = Duration::from_millis(5);
 
@@ -46,10 +47,19 @@ struct Room {
     owner: Option<String>,
     host: Option<Host>,
     guests: HashMap<u32, Sender<Out>>,
-    /// Pedidos à espera do anfitrião, por remetente. Aqui não vencem.
-    letters: HashMap<String, Vec<u8>>,
+    /// Pedidos à espera do anfitrião, do mais antigo ao mais novo. Aqui não vencem.
+    letters: Vec<Letter>,
     /// Se isto é o lugar da cópia de um perfil: a prova de dono, e o que há nele. Aqui não vence.
     kept: Option<(String, Vec<u8>)>,
+    /// Se isto é a conta de uma rede: quantas cópias novas ela já deixou.
+    made: u32,
+}
+
+struct Letter {
+    name: String,
+    data: Vec<u8>,
+    /// De que rede veio, se os testes disseram.
+    network: Option<String>,
 }
 
 /// O número de um pedido à espera sai do começo do nome dele, para a resposta achar o caminho.
@@ -72,18 +82,45 @@ impl Room {
     }
 
     /// Grava, troca ou, sem conteúdo, apaga o pedido deste remetente.
-    fn write(&mut self, letter: &str, data: &[u8]) -> bool {
+    fn write(&mut self, letter: &str, data: &[u8], network: Option<&str>) -> bool {
         if data.is_empty() {
-            self.letters.remove(letter);
+            self.letters.retain(|it| it.name != letter);
             return true;
         }
-        let is_full = self.letters.len() >= MAX_LETTERS && !self.letters.contains_key(letter);
-        if data.len() > MAX_LETTER || is_full {
+        if data.len() > MAX_LETTER {
             return false;
         }
-        self.letters.insert(letter.to_owned(), data.to_vec());
+        if self.letters.iter().any(|it| it.name == letter) {
+            self.letters.retain(|it| it.name != letter);
+        } else if !self.make_room(network) {
+            return false;
+        }
+        let network = network.map(str::to_owned);
+        self.letters.push(Letter { name: letter.to_owned(), data: data.to_vec(), network });
         self.tell(number_of(letter), data);
         true
+    }
+
+    /// Se cabe mais um desta rede. Cheio, a que ocupa mais lugares cede o mais antigo a quem ocupa menos.
+    fn make_room(&mut self, network: Option<&str>) -> bool {
+        if self.letters.len() < MAX_LETTERS {
+            return true;
+        }
+        let count = |network: &str| {
+            self.letters.iter().filter(|it| it.network.as_deref() == Some(network)).count()
+        };
+        let mine = network.map_or(0, count);
+        let sizes = self.letters.iter().map(|it| it.network.as_deref().map_or(0, count));
+        let sizes: Vec<_> = sizes.collect();
+        let most = sizes.iter().copied().max().unwrap_or_default();
+        let oldest = sizes.iter().position(|size| *size == most);
+        match oldest.filter(|_| network.is_some() && most > mine + 1) {
+            Some(oldest) => {
+                self.letters.remove(oldest);
+                true
+            }
+            None => false,
+        }
     }
 }
 
@@ -161,6 +198,12 @@ struct Visitor {
     is_writer: bool,
     /// Veio pela cópia de um perfil. Com a prova, para a trocar.
     vault: Option<Option<String>>,
+    network: Option<String>,
+}
+
+/// Aqui todos vêm deste computador: a rede é a que o teste disser.
+fn network_of(request: &Request) -> Option<String> {
+    Some(request.headers().get("X-Test-Network")?.to_str().ok()?.to_owned())
 }
 
 fn refuse(status: StatusCode) -> ErrorResponse {
@@ -188,6 +231,7 @@ fn admit(request: &Request, rooms: &Rooms, out: Sender<Out>) -> Result<Visitor, 
             letter: None,
             is_writer: false,
             vault: None,
+            network: None,
         });
     }
     if let Some(place) = request.uri().path().strip_prefix("/v1/vault/") {
@@ -221,7 +265,7 @@ fn admit(request: &Request, rooms: &Rooms, out: Sender<Out>) -> Result<Visitor, 
         for (_, guest) in place.guests.drain() {
             let _ = guest.send(Out::Close(HOST_GONE));
         }
-        place.letters.iter().for_each(|(name, data)| place.tell(number_of(name), data));
+        place.letters.iter().for_each(|it| place.tell(number_of(&it.name), &it.data));
     } else if is_writer {
         // Nada a fazer até o pedido chegar.
     } else if place.host.is_none() {
@@ -231,7 +275,8 @@ fn admit(request: &Request, rooms: &Rooms, out: Sender<Out>) -> Result<Visitor, 
     } else {
         place.guests.insert(id, out);
     }
-    Ok(Visitor { room: room.to_owned(), id, is_host, letter, is_writer, vault: None })
+    let network = network_of(request);
+    Ok(Visitor { room: room.to_owned(), id, is_host, letter, is_writer, vault: None, network })
 }
 
 /// Sem prova, recebe a cópia. Com ela, pode trocá-la ou apagá-la.
@@ -252,7 +297,8 @@ fn admit_to_vault(
         (Some(_), _) => {}
     }
     let vault = Some(owner.map(str::to_owned));
-    Ok(Visitor { room, id, is_host: false, letter: None, is_writer: true, vault })
+    let network = network_of(request);
+    Ok(Visitor { room, id, is_host: false, letter: None, is_writer: true, vault, network })
 }
 
 fn attend(stream: TcpStream, rooms: &Rooms, closed: &AtomicBool) {
@@ -336,6 +382,14 @@ fn pass(visitor: &Visitor, rooms: &Rooms, data: &[u8]) -> Option<u16> {
         return Some(TOO_MUCH);
     }
     let mut rooms = lock(rooms);
+    let is_new = visitor.vault.is_some() && rooms.get(&visitor.room)?.kept.is_none();
+    if let Some(network) = visitor.network.as_ref().filter(|_| is_new && !data.is_empty()) {
+        let gate = rooms.entry(format!("rede {network}")).or_default();
+        if gate.made >= MAX_NEW_VAULTS {
+            return Some(TOO_MUCH);
+        }
+        gate.made += 1;
+    }
     let room = rooms.get_mut(&visitor.room)?;
     if let Some(owner) = &visitor.vault {
         let Some(owner) = owner else { return Some(TOO_MUCH) };
@@ -343,7 +397,8 @@ fn pass(visitor: &Visitor, rooms: &Rooms, data: &[u8]) -> Option<u16> {
         return Some(LEFT);
     }
     if let Some(letter) = visitor.letter.as_ref().filter(|_| visitor.is_writer || data.is_empty()) {
-        return Some(if room.write(letter, data) { LEFT } else { TOO_MUCH });
+        let is_kept = room.write(letter, data, visitor.network.as_deref());
+        return Some(if is_kept { LEFT } else { TOO_MUCH });
     }
     if !visitor.is_host {
         if !data.is_empty() {
@@ -362,7 +417,7 @@ fn pass(visitor: &Visitor, rooms: &Rooms, data: &[u8]) -> Option<u16> {
         });
     } else if !content.is_empty() {
         // A resposta a um pedido que esperava: já foi lido.
-        room.letters.retain(|name, _| number_of(name) != number);
+        room.letters.retain(|it| number_of(&it.name) != number);
     }
     None
 }
