@@ -51,6 +51,21 @@ tap() {
     "$adb" shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
     sleep 1
 }
+# Escreve um convite no campo, e confere: o simulado, sobrecarregado, perde letras.
+invite() {
+    tap "Room invite"
+    for try in 1 2 3; do
+        "$adb" shell "input text '$1'"
+        sleep 1
+        look
+        "$adb" shell cat /sdcard/tela.xml | grep -qF "text=\"$1\"" && return
+        [ $try = 3 ] && return
+        echo "o simulado perdeu letras do convite: escrevo de novo"
+        "$adb" shell input keyevent KEYCODE_MOVE_END
+        "$adb" shell "input keyevent $(printf 'KEYCODE_DEL %.0s' $(seq $((${#1} + 5))))"
+        sleep 1
+    done
+}
 # Segura o dedo no que tem este texto, até aparecer a escolha que se quer. Uma mensagem que chega no meio move a
 # lista, e o dedo cai em outra.
 hold() {
@@ -107,8 +122,7 @@ invite=$(sed -n 's/^convite //p' sala.txt)
 "$adb" shell am start -W -n $id/.MainActivity
 sleep 3
 tap "Join with an invite"
-tap "Room invite"
-"$adb" shell "input text '$invite'"
+invite "$invite"
 "$adb" shell input keyevent KEYCODE_BACK
 sleep 1
 tap "Join"
@@ -545,8 +559,7 @@ tap "Back"
 target/release/examples/sala 200 imagens > sala2.txt 2>&1 &
 for _ in $(seq 30); do grep -q ^convite sala2.txt && break; sleep 1; done
 tap "Rooms"
-tap "Room invite"
-"$adb" shell "input text '$(sed -n 's/^convite //p' sala2.txt)'"
+invite "$(sed -n 's/^convite //p' sala2.txt)"
 "$adb" shell input keyevent KEYCODE_BACK
 sleep 1
 tap "Join"
