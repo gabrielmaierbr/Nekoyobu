@@ -2673,7 +2673,7 @@ mod tests {
             sees(&|it| it.talk.as_ref().is_some_and(|it| it.is_ready && it.orders.len() > 10))
         });
         let wrong = post("/bann @Ana").slip.wrong;
-        assert_eq!(wrong.as_deref(), Some(leo.t().orders.unknown));
+        assert_eq!(wrong.as_deref(), Some("Este comando não existe."));
         assert!(post("/trancar").slip.wrong.is_none());
         let is_shut = |app: &App| {
             app.hubs.lives[0].state.channels[0].mode == Some(nekoyobu_hub::Mode::Notices)
