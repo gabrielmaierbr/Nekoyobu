@@ -98,7 +98,8 @@ impl Luggage {
             rooms: settings.rooms.clone(),
             // O que fica aqui continua aqui. De lá, chega-se pelo código.
             servers: settings.servers.iter().cloned().map(away).collect(),
-            links,
+            // Uma cópia aberta muito depois não pode trazer de volta um pedido de que já se desistiu.
+            links: links.map(|links| Links { farewell: None, ..links }),
             is_copy,
             folders: settings.folders.clone(),
             stickers: stickers.into_iter().map(|(name, it)| (name, STANDARD.encode(it))).collect(),

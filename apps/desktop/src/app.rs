@@ -105,6 +105,7 @@ mod drawing;
 mod dress;
 pub mod extra;
 mod faces;
+mod farewell;
 mod games;
 mod gate;
 mod glimpses;
@@ -160,6 +161,7 @@ pub use doors::DoorMessage;
 pub use drawing::{Drawing, DrawingMessage, Stroke, TIMES};
 pub use dress::{DressMessage, FLAVORS, OWN};
 use faces::Faces;
+pub use farewell::{Danger, DangerMessage, DangerStep};
 pub use hosting::{Broken, Hosted, read_place};
 #[cfg(test)]
 pub use hubs::Guarding;
@@ -473,6 +475,7 @@ pub enum Message {
     /// Mostra ou recolhe o que fica registrado.
     ShowKept(bool),
     Recovery(recovery::RecoveryMessage),
+    Danger(DangerMessage),
     Vault(vault::VaultMessage),
     Cinema(CinemaMessage),
     Drawing(DrawingMessage),
@@ -775,6 +778,11 @@ pub struct App {
     recovery: Option<recovery::Recovery>,
     /// O código de um perfil perdido, ou o meu, para ligar a cópia.
     vault_form: Option<vault::VaultForm>,
+    /// A Área perigosa, aberta.
+    danger: Option<Danger>,
+    farewell: farewell::Watch,
+    /// O dia de excluir este perfil chegou.
+    parting: Option<farewell::Parting>,
     keeping: vault::Keeping,
     /// Quando tentei apagar o perfil que outro dispositivo leria.
     lent_tried: Option<Instant>,
@@ -1157,6 +1165,9 @@ impl App {
             unlinking: None,
             recovery: None,
             vault_form: None,
+            danger: None,
+            farewell: farewell::Watch::default(),
+            parting: None,
             keeping: vault::Keeping::default(),
             lent_tried: None,
             cinema: cinema::Cinema::default(),
@@ -1799,6 +1810,7 @@ impl App {
             Message::Drawing(message) => self.draw(message),
             Message::Cinema(message) => return self.cinema(message),
             Message::Recovery(message) => return self.recovery(message),
+            Message::Danger(message) => return self.danger(message),
             Message::Vault(message) => return self.vault(message),
             Message::OpenProfile => {
                 self.close_profile();
@@ -3724,6 +3736,7 @@ impl App {
             return Task::none();
         }
         if self.vault_form.take().is_some()
+            || self.danger.take().is_some()
             || self.report.take().is_some()
             || std::mem::take(&mut self.shows_calls)
             || self.guide.take().is_some()
@@ -4611,6 +4624,7 @@ impl App {
             self.follow_tune(),
             self.follow_claims(),
             self.follow_vault(),
+            self.follow_farewell(),
             self.follow_left_profile(),
             self.follow_mood(),
             self.follow_unlinked(),
@@ -5273,6 +5287,8 @@ impl App {
             Some(safety::terms(self.t(), frost))
         } else if let Some(form) = &self.vault_form {
             Some(crate::ui::vault::form(self.t(), form, frost))
+        } else if let Some(danger) = &self.danger {
+            Some(crate::ui::danger::view(self.t(), danger, self.about_danger(), frost))
         } else if let Some(draft) = &self.report {
             Some(safety::report(self.t(), draft, frost))
         } else if let Some(calls) = self.logs.as_deref().filter(|_| self.shows_calls) {

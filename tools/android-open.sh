@@ -630,6 +630,7 @@ down() {
 }
 down
 photo 10-conta-fim
+tap "Danger zone"
 tap "Remove from this phone"
 tap "Remove"
 sleep 1
@@ -719,6 +720,31 @@ photo 13c-quadradinhos
 down
 tap "Done"
 seen 'text="Tablet"' || { echo "o dispositivo não entrou na lista"; photo nao-achei; exit 1; }
+# Excluir o perfil: pede o código, espera, e dá para desistir.
+down
+tap "Danger zone"
+sleep 1
+photo 13e-perigo
+tap "Delete profile"
+tap "Recovery code"
+"$adb" shell input text "AAAA"
+fold
+tap "Request deletion"
+seen "This is not the code" || { echo "um código errado pediu a exclusão"; photo nao-achei; exit 1; }
+tap "AAAA"
+"$adb" shell input keyevent KEYCODE_MOVE_END
+for _ in 1 2 3 4; do "$adb" shell input keyevent KEYCODE_DEL; done
+"$adb" shell input text "$code"
+fold
+photo 13f-excluir
+tap "Request deletion"
+sleep 1
+seen "This profile is deleted on" || { echo "a exclusão não foi pedida"; photo nao-achei; exit 1; }
+tap "Danger zone"
+photo 13g-espera
+tap "Cancel deletion"
+sleep 1
+seen "This profile is deleted on" && { echo "a exclusão não foi cancelada"; photo nao-achei; exit 1; }
 # O PIN, com o app fechado e aberto de novo.
 down
 photo 13d-protecao
@@ -762,6 +788,7 @@ code=$(code_here)
 [ -n "$code" ] || { echo "o arquivo não foi salvo"; exit 1; }
 tap "Done"
 down
+tap "Danger zone"
 tap "Remove from this phone"
 photo 15c-tirar
 tap "Remove"

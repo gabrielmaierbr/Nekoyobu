@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use nekoyobu_core::devices::{self, Heard, linked};
+use nekoyobu_core::farewell::{self, Leaving};
 use nekoyobu_core::journal::{Who, seconds};
 use nekoyobu_core::luggage::Luggage;
 use nekoyobu_core::people::{blocked, known};
@@ -52,6 +53,8 @@ pub struct Me {
     /// Ainda não tem o código de recuperação.
     pub needs_code: bool,
     pub has_pin: bool,
+    /// Quando a conta some, em segundos desde 1970, se pediram a exclusão.
+    pub leaves_at: Option<u64>,
     pub phrase: String,
     /// O status que escolhi.
     pub mood: &'static str,
@@ -84,6 +87,8 @@ pub struct Account {
     pub nap: Nap,
     /// Outro me tirou dela.
     pub is_unlinked: bool,
+    /// O dia de excluir a conta chegou: daqui não sai mais nada para os outros dispositivos.
+    pub is_leaving: bool,
     /// A lista de amigos, igual em todos os dispositivos.
     list: SameList,
     pub medals: Medals,
@@ -112,6 +117,7 @@ impl Account {
             manages_from: None,
             needs_code: false,
             has_pin: pin::is_set(folder),
+            leaves_at: None,
             devices: Vec::new(),
             phrase: String::new(),
             mood: "",
@@ -137,6 +143,7 @@ impl Account {
             has_news: false,
             nap: Nap::default(),
             is_unlinked: false,
+            is_leaving: false,
             list: SameList::default(),
             medals,
             photo,
@@ -160,6 +167,11 @@ impl Account {
         self.linked.clone()
     }
 
+    /// O pedido para excluir a conta.
+    pub fn leaving(&self) -> Option<Leaving> {
+        farewell::leaving(self.links.as_ref()?, self.key())
+    }
+
     /// Os que podem usar a conta, e se este pode mudar a lista deles.
     fn show_devices(&mut self) {
         let here = self.linked.as_ref().map(|it| it.device.public().to_string());
@@ -170,6 +182,7 @@ impl Account {
         });
         self.me.devices = all.collect();
         self.me.is_main = self.me.devices.first().is_some_and(|it| it.is_here);
+        self.me.leaves_at = self.leaving().map(|it| it.due);
         self.me.needs_code = self.links.as_ref().is_some_and(|it| it.keeper.is_some());
         let from = self.links.as_ref().and_then(devices::manages_from);
         self.me.can_manage = from.is_some_and(|from| from <= seconds());
@@ -210,6 +223,10 @@ impl Account {
     pub fn hub_key(&self) -> Option<Key> {
         let me = Key::from_seed(self.seed)?.on_device(&self.device).on_phone();
         Some(me.linked_by(self.linked.clone()))
+    }
+
+    pub fn identity(&self) -> Arc<Identity> {
+        self.identity.clone()
     }
 
     pub fn key(&self) -> PublicKey {
@@ -373,7 +390,7 @@ impl Account {
     /// Lê o que mudou na lista em outro dispositivo, e deixa o que mudou aqui. O que devolve é para contar
     /// já aos que estão abertos.
     pub fn follow_list(&mut self, servers: &[String]) -> News {
-        let is_answering = self.linked.is_some();
+        let is_answering = self.linked.is_some() && !self.is_leaving;
         let (me, blocked) = (self.identity.clone(), blocked(&self.settings.people));
         let links = self.links.clone();
         let state = State {
@@ -403,6 +420,12 @@ impl Account {
         self.learn(news.medals.iter().filter_map(|text| serde_json::from_str(text).ok()));
         if let Some(words) = &news.devices {
             self.hear_devices(words);
+        }
+        let heard = news.farewell.as_ref().zip(self.links.as_ref());
+        if let Some(links) =
+            heard.and_then(|(words, links)| farewell::hear(links, self.key(), words))
+        {
+            let _ = self.set_links(&links);
         }
         if news.is_new {
             self.show();

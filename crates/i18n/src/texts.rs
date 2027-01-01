@@ -11,6 +11,7 @@ pub struct Texts {
     pub room: RoomTexts,
     pub end: EndTexts,
     pub settings: SettingsTexts,
+    pub danger: DangerTexts,
     pub vault: VaultTexts,
     pub update: UpdateTexts,
     pub about: AboutTexts,
@@ -436,6 +437,34 @@ pub struct SettingsTexts {
     pub link_type: &'static str,
     pub link_short: &'static str,
     pub link_making: &'static str,
+}
+
+/// O que não dá para desfazer em um perfil.
+#[derive(Debug)]
+pub struct DangerTexts {
+    pub title: &'static str,
+    pub open: &'static str,
+    pub here: &'static str,
+    pub here_short: &'static str,
+    pub here_text: &'static str,
+    pub here_alone: &'static str,
+    pub remove: &'static str,
+    pub removed: &'static str,
+    pub delete: &'static str,
+    pub delete_short: &'static str,
+    pub delete_text: &'static str,
+    pub delete_go: &'static str,
+    pub owner: &'static str,
+    pub erases: &'static str,
+    pub ask: &'static str,
+    pub asked: &'static str,
+    pub today: &'static str,
+    pub cancel: &'static str,
+    pub cancelled: &'static str,
+    pub parting: &'static str,
+    pub gone: &'static str,
+    pub failed: &'static str,
+    pub pending: fn(&str) -> String,
 }
 
 /// A cópia do perfil que volta com o código de recuperação.

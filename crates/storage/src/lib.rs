@@ -855,6 +855,9 @@ pub struct Links {
     /// O que passa a valer quando ele valer, em JSON. Só onde foi pedido.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
+    /// O último pedido para excluir a conta, ou a desistência dele, em JSON.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub farewell: Option<String>,
 }
 
 /// Sem os segredos, que não podem parar em um registro.

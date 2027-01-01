@@ -162,6 +162,15 @@ pub enum Ask {
     },
     /// Tira a conta daqui.
     Forget,
+    /// Pede a exclusão da conta, que espera 45 dias.
+    Depart {
+        code: String,
+        /// Apaga também o que escrevi nos servidores.
+        #[serde(default)]
+        erases: bool,
+    },
+    /// Desiste dela.
+    Stay,
     /// O app saiu da tela, ou voltou.
     Away {
         on: bool,
@@ -515,6 +524,8 @@ pub enum Trouble {
     Expelled,
     /// A conta foi desvinculada deste celular.
     Unlinked,
+    /// A conta foi excluída.
+    Departed,
     /// Não é o endereço nem o código de um servidor.
     BadServer,
     TooBig,
@@ -690,6 +701,8 @@ impl App {
                     self.forget();
                 }
             }
+            Ask::Depart { code, erases } => self.trouble = self.depart(&code, erases).err(),
+            Ask::Stay => self.trouble = self.stay().err(),
             Ask::Away { on, listens } => {
                 self.is_away = on;
                 self.is_deaf = on && !listens;
@@ -728,7 +741,7 @@ impl App {
             }
             Ask::Quit { hub } => {
                 if let Some(account) = &mut self.account
-                    && self.hubs.quit(account, hub)
+                    && self.hubs.quit(account, hub, false)
                 {
                     self.hang_up();
                 }
@@ -1026,7 +1039,7 @@ impl App {
         }
     }
 
-    fn forget(&mut self) {
+    pub(crate) fn forget(&mut self) {
         // Sem saber o PIN também se tira a conta daqui.
         let is_here = self.account.is_some() || self.is_locked();
         self.circle.stop_talks();
@@ -1130,7 +1143,7 @@ impl App {
     }
 
     fn follow_circle(&mut self, network: &Network) {
-        let Some(account) = &mut self.account else { return };
+        let Some(account) = self.account.as_mut().filter(|it| !it.is_leaving) else { return };
         // Já com o nome: contar de novo por causa dele tiraria a voz de quem a tomasse nesse instante. O de
         // um canal se sabe antes de entrar, e aí o outro dispositivo precisa sair para dar o lugar. Por um
         // convite, só depois de entrar: a chamada pode nem se formar.

@@ -263,6 +263,9 @@ class Care(
     val onLink: (name: String, code: String) -> String?,
     val onUnlink: (key: String, code: String) -> String?,
     val onPin: (old: String, new: String) -> String?,
+    /** Pede a exclusão da conta, e desiste dela. */
+    val onDepart: (code: String, erases: Boolean) -> String?,
+    val onStay: () -> Unit,
     val onCode: () -> Unit,
     val onExport: () -> Unit,
 )

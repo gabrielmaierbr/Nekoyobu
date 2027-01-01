@@ -211,6 +211,7 @@ impl App {
             }
             RecoveryMessage::Later => self.recovery = None,
             RecoveryMessage::Ask(out) => {
+                self.danger = None;
                 self.unlinking =
                     out.map(|out| Asking { out, typed: String::new(), is_wrong: false });
             }

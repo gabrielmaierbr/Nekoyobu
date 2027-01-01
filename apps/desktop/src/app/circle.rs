@@ -91,6 +91,7 @@ fn key_of(friend: &Friend) -> Option<PublicKey> {
 impl App {
     pub(super) fn wants_circle(&self) -> bool {
         self.settings.interface.friends
+            && self.parting.is_none()
             && self.settings.interface.terms >= TERMS
             && self.identity.is_some()
             && !self.settings.interface.nickname.trim().is_empty()

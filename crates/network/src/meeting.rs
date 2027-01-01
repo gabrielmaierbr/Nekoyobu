@@ -648,6 +648,23 @@ pub fn leave_notes(servers: &[String], me: &Identity, notes: &[Vec<u8>]) -> bool
     servers.iter().filter(|server| left(server)).count() > 0
 }
 
+/// Apaga os recados que deixei para mim mesmo. `last`: um que ainda fica, no lugar do primeiro.
+pub fn sweep_notes(servers: &[String], me: &Identity, last: Option<&[u8]>) {
+    /// Mais do que qualquer versão já deixou.
+    const MOST: usize = 12;
+    let Some(secret) = me.own_secret() else { return };
+    let Some(seal) = Seal::new(&secret) else { return };
+    let Some(room) = seal.room() else { return };
+    for at in 0..MOST {
+        let name = Seal::new(&format!("{secret}{at}")).and_then(|it| it.owner());
+        let note = last.filter(|_| at == 0).and_then(|it| Some(seal.close(it, None)?.0));
+        let Some(name) = name else { return };
+        for server in servers {
+            let _ = leave_at(server, &room, &name, note.as_deref().unwrap_or_default());
+        }
+    }
+}
+
 /// Lê os recados que os meus computadores deixaram, sem os tirar de lá. `None` se nenhum servidor
 /// respondeu.
 pub fn gather_notes(servers: &[String], me: &Identity) -> Option<Vec<Vec<u8>>> {

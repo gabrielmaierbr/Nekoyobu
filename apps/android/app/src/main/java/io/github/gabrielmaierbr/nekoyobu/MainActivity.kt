@@ -532,8 +532,9 @@ class MainActivity : ComponentActivity() {
             }
             else -> Column {
                 // A conta saiu daqui sem ninguém pedir.
-                if (shown.trouble == "unlinked") {
-                    Words(stringResource(R.string.unlinked), Modifier.padding(20.dp), color = Dark.danger)
+                if (shown.trouble == "unlinked" || shown.trouble == "departed") {
+                    val words = if (shown.trouble == "departed") R.string.departed else R.string.unlinked
+                    Words(stringResource(words), Modifier.padding(20.dp), color = Dark.danger)
                 }
                 Welcome(
                     onBring = {
@@ -733,6 +734,8 @@ class MainActivity : ComponentActivity() {
                                 again = null
                                 tried(Native.pin(old, new))
                             },
+                            onDepart = { code, erases -> tried(Native.depart(code, erases)) },
+                            onStay = { shown = Native.stay() },
                             onCode = { shown = Native.code() },
                             onExport = {
                                 Outbox.isPicking = true
@@ -1345,6 +1348,7 @@ class MainActivity : ComponentActivity() {
         "elsewhere" -> R.string.elsewhere
         "expelled" -> R.string.expelled
         "unlinked" -> R.string.unlinked
+        "departed" -> R.string.departed
         "bad_server" -> R.string.bad_server
         "too_big" -> R.string.too_big
         "too_fast" -> R.string.too_fast

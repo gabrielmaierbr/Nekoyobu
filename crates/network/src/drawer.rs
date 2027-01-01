@@ -166,6 +166,11 @@ pub fn leave_drawer(servers: &[String], me: &Identity, device: &Pair, sealed: &[
     servers.iter().filter(kept).count() > 0
 }
 
+/// Apaga a deste dispositivo.
+pub fn forget_drawer(servers: &[String], me: &Identity, device: &Pair) {
+    leave_drawer(servers, me, device, &[]);
+}
+
 /// A de outro dispositivo. `None` se nenhum servidor respondeu, e `Some(None)` se ele nunca deixou uma.
 pub fn find_drawer(
     servers: &[String],

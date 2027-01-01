@@ -218,28 +218,10 @@ fun AccountPage(
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Press(stringResource(R.string.forget), Modifier.fillMaxWidth(), Icons.exit, Kind.Danger) { asks = true }
+            leaving(me)?.let { Words(it, color = Dark.warning, size = 14) }
+            Press(stringResource(R.string.danger), Modifier.fillMaxWidth(), kind = Kind.Danger) { asks = true }
         }
     }
     unlinks?.let { Unlinking(it, me, care) { unlinks = null } }
-    if (asks) {
-        AlertDialog(
-            onDismissRequest = { asks = false },
-            containerColor = Dark.surface,
-            shape = RoundedCornerShape(16.dp),
-            title = { Words(stringResource(R.string.forget_title), size = 19, weight = FontWeight.Bold) },
-            text = {
-                // A última: só volta com o código de recuperação ou um arquivo.
-                val text = if (me.devices.size > 1) R.string.forget_text else R.string.forget_alone
-                Words(stringResource(text), color = Dark.secondary)
-            },
-            dismissButton = { Press(stringResource(R.string.cancel)) { asks = false } },
-            confirmButton = {
-                Press(stringResource(R.string.forget_go), kind = Kind.Danger) {
-                    asks = false
-                    onForget()
-                }
-            },
-        )
-    }
+    if (asks) Danger(me, care, onForget) { asks = false }
 }

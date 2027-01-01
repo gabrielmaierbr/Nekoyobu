@@ -5528,6 +5528,35 @@ fn photos() {
                 iced::widget::stack![below, super::vault::form(t, form, None)].into(),
             );
         }
+        {
+            use crate::app::{Danger, DangerStep};
+            use nekoyobu_core::farewell::Leaving;
+            let now = 1_800_000_000;
+            let about = super::danger::About {
+                leaving: None,
+                now,
+                has_others: true,
+                can_unlink: true,
+                is_locked: true,
+                owns: true,
+                in_call: false,
+            };
+            let soon = Leaving { due: now + 40 * 24 * 3600, erases: false };
+            let waits = super::danger::About { leaving: Some(soon), ..about };
+            for (name, t, dark, size, step, about) in [
+                ("perigo", pt, true, USUAL, DangerStep::Menu, about),
+                ("perigo-espera", pt, true, USUAL, DangerStep::Menu, waits),
+                ("perigo-aqui", pt, true, USUAL, DangerStep::Here, about),
+                ("perigo-excluir", pt, true, USUAL, DangerStep::Delete, about),
+                ("perigo-min-es", es, false, SMALLEST, DangerStep::Menu, waits),
+                ("perigo-excluir-min-es", es, false, SMALLEST, DangerStep::Delete, about),
+            ] {
+                let danger = Danger { step, ..Danger::default() };
+                let below = preferences(t, Tab::Profile, &sounds, &[]).view();
+                let ask = super::danger::view(t, &danger, about, None);
+                photo(name, dark, size, iced::widget::stack![below, ask].into());
+            }
+        }
         let computers = one_computer();
         for (name, t, dark, size, vault) in [
             ("cofre-ligado", pt, true, WIDE, VaultState::Kept(1_800_000_000 - 7300)),

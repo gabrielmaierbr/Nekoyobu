@@ -1915,7 +1915,7 @@ impl App {
         }
     }
 
-    fn leave_hub(&mut self, index: usize, erase: bool) {
+    pub(super) fn leave_hub(&mut self, index: usize, erase: bool) {
         self.hubs.dialog = None;
         if let Some(live) = self.hubs.lives.get_mut(index) {
             live.ask(Ask::Leave { erase });

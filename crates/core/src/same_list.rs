@@ -203,9 +203,15 @@ fn all_pages(settings: &Settings, account: &Account<'_>) -> Vec<Vec<u8>> {
     [friends, servers, rooms, people, rest].concat()
 }
 
+/// Só o pedido para excluir a conta, para quando o resto sai dos pontos de encontro.
+pub fn farewell_page(links: &Links) -> Option<Vec<u8>> {
+    pages(same_more::farewell(links).iter().map(same_more::Place::write), now()).pop()
+}
+
 fn more_places(settings: &Settings, account: &Account<'_>) -> Vec<same_more::Place> {
     let mut all = same_more::medals(account.medals, account.me.key());
     all.extend(account.links.and_then(same_more::devices));
+    all.extend(account.links.and_then(same_more::farewell));
     all.extend(same_more::places(settings, now()));
     all
 }
@@ -297,6 +303,8 @@ pub struct News {
     pub medals: Vec<String>,
     /// Os dispositivos dela: ver [`crate::devices::hear`].
     pub devices: Option<String>,
+    /// Um pedido para excluir a conta: ver [`crate::farewell::hear`].
+    pub farewell: Option<String>,
     /// Os IDs de quem saiu dela.
     pub gone: Vec<String>,
     /// Os servidores que devem sair dela: ver [`same_servers::leaves`].
@@ -510,6 +518,7 @@ impl SameList {
         news.has_rooms |= came.has_rooms;
         (news.has_looks, news.order) = (came.has_looks, came.order);
         (news.medals, news.devices) = (came.medals, came.devices);
+        news.farewell = came.farewell;
         news.leaves = leaves;
         if news.is_new {
             // Nada disto é uma mudança daqui.

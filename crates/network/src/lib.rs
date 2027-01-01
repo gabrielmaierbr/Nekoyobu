@@ -42,21 +42,25 @@ mod vault;
 mod wire;
 
 pub use claim::{CLERK, Clerk, ask_medal, send_medal};
-pub use drawer::{Drawer, card_of, close_drawer, find_drawer, leave_drawer, squeeze, stretch};
+pub use drawer::{
+    Drawer, card_of, close_drawer, find_drawer, forget_drawer, leave_drawer, squeeze, stretch,
+};
 pub use feed::{Each, Feed};
 pub use friends::{Book, Bypass, Contact, Door, FriendEvent, Friends, hex, read_code, unhex};
 pub use identity::{Identity, code, read_card, shown_code, shown_id};
 pub use letter::{Mailbox, close_letter, open_letter, sign_letter};
 pub use lock::{pin_fits, seal_pin};
 pub use luggage::{new_code, open_own, pack, seal_own, unpack};
-pub use meeting::{Online, check as check_meeting, gather_notes, is_open, leave_notes};
+pub use meeting::{
+    Online, check as check_meeting, gather_notes, is_open, leave_notes, sweep_notes,
+};
 pub use nekoyobu_clock::Nap;
 pub use nekoyobu_domain::{Action, Role};
 pub use nekoyobu_protocol::{
-    Approach, Award, CHANGE_WAIT, Change, Codec, GAME_ICON, Ink, Invite, Keeping, Lent, License,
-    Linked, MAX_PHRASE, MAX_TEXT_LETTERS, Medals, Mint, Mood, Pair, PeerId, Pens, PublicKey,
-    RadioNote, Reel, Refusal, Roster, Sketch, Stream, Taste, Ticket, Tidings, clean_name,
-    clean_phrase, clean_text,
+    Approach, Award, CHANGE_WAIT, Change, Codec, FAREWELL_WAIT, Farewell, GAME_ICON, Ink, Invite,
+    Keeping, Lent, License, Linked, MAX_PHRASE, MAX_TEXT_LETTERS, Medals, Mint, Mood, Pair, PeerId,
+    Pens, PublicKey, RadioNote, Reel, Refusal, Roster, Sketch, Stream, Taste, Ticket, Tidings,
+    clean_name, clean_phrase, clean_text,
 };
 /// A capa de uma faixa, em bytes, como ela vai aos amigos.
 pub const MOST_COVER: usize = nekoyobu_protocol::Tune::MOST_COVER;

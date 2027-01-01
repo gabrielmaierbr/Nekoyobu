@@ -161,6 +161,36 @@ fn an_account_is_born_on_the_phone_and_comes_back_to_it() {
     assert!(ana.answer(set("0000", "")).me.unwrap().has_pin);
     assert!(!ana.answer(set("1234", "")).me.unwrap().has_pin);
     assert!(!pin::is_set(&first));
+
+    // Excluir a conta pede o código, espera, e dá para desistir. Passado o prazo, não sobra nada aqui nem lá.
+    ana.answer(Ask::Code);
+    let recovery = ana.answer(Ask::Look).paper.unwrap().code;
+    ana.answer(protect(&recovery));
+    let kept = || matches!(Vault::of(&recovery).unwrap().find(&servers), Found::Here(_));
+    until(&mut ana, "a cópia da nova", |_| kept());
+    let depart = |code: &str| Ask::Depart { code: code.to_owned(), erases: false };
+    let shown = ana.answer(depart("AAAA-AAAA-AAAA-AAAA"));
+    assert!(shown.trouble == Some(Trouble::WrongRecovery) && shown.me.unwrap().leaves_at.is_none());
+    let due = ana.answer(depart(&recovery)).me.unwrap().leaves_at.unwrap();
+    let now = nekoyobu_core::journal::seconds();
+    assert!((due - now).abs_diff(45 * 24 * 60 * 60) < 60);
+    assert!(ana.answer(Ask::Look).me.is_some());
+    assert!(ana.answer(Ask::Stay).me.unwrap().leaves_at.is_none());
+    drop(ana);
+    let store = Store::at(&first);
+    let links = store.links().unwrap();
+    let keeper = nekoyobu_core::devices::unlock(&links, &recovery).unwrap();
+    let pair = |hex: &str| nekoyobu_core::devices::pair(hex).unwrap();
+    let account = pair(&store.secret().unwrap());
+    let old = now - nekoyobu_network::FAREWELL_WAIT - 60;
+    let asked = nekoyobu_network::Farewell::ask(&account, &pair(&keeper), old, true);
+    let farewell = Some(serde_json::to_string(&asked).unwrap());
+    store.save_links(Some(&nekoyobu_storage::Links { farewell, ..links })).unwrap();
+    let mut ana = phone();
+    ana.is_hasty = true;
+    assert!(ana.answer(open(&first)).me.is_some());
+    let shown = until(&mut ana, "sumir", |it| it.me.is_none());
+    assert!(shown.trouble == Some(Trouble::Departed) && !first.exists() && !kept());
     drop(ana);
     let _ = std::fs::remove_file(file);
     for folder in [first, second, third, fourth] {

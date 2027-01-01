@@ -9,8 +9,8 @@ use nekoyobu_window::Firewall;
 
 use super::managing::Section;
 use super::{
-    App, CallPlace, HubMessage, HubPage, Message, MoreMessage, RecoveryMessage, Stage, Strange,
-    VaultMessage,
+    App, CallPlace, DangerMessage, HubMessage, HubPage, Message, MoreMessage, RecoveryMessage,
+    Stage, Strange, VaultMessage, now,
 };
 use crate::people::is_namesake;
 use crate::ui::call::Side;
@@ -189,6 +189,17 @@ impl App {
                     .icon(Icon::Shield)
                     .action(t.vault.was_me, Kind::Secondary, answer(RecoveryMessage::Trust))
                     .action(t.vault.stop, Kind::Danger, answer(RecoveryMessage::Refuse)),
+            );
+        }
+        if let Some(leaving) = self.leaving().filter(|_| !self.farewell.is_hidden) {
+            let words = crate::ui::danger::when(t, leaving, now());
+            let cancel = Message::Danger(DangerMessage::Cancel);
+            all.push(
+                Topic::Trouble
+                    .toast(words)
+                    .icon(Icon::Warning)
+                    .close(Message::Danger(DangerMessage::Hide))
+                    .action(t.danger.cancel, Kind::Secondary, cancel),
             );
         }
         if self.invites_vault {

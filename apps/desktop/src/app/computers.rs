@@ -58,7 +58,8 @@ impl App {
         let computers = &mut self.computers;
         let links = computers.links.clone();
         // Outro pode atender os amigos agora: todos os que estão abertos cuidam da lista.
-        let is_answering = computers.links.is_some() && !computers.is_out();
+        let is_answering =
+            computers.links.is_some() && !computers.is_out() && self.parting.is_none();
         let account = Account {
             me,
             blocked: &self.blocked,
@@ -117,6 +118,9 @@ impl App {
         medals.for_each(|medal| self.hear_news(medal));
         if let Some(words) = &news.devices {
             self.heard_devices(words);
+        }
+        if let Some(words) = &news.farewell {
+            self.heard_farewell(words);
         }
         if news.is_new {
             // Um silenciado em outro dispositivo já não avisa aqui.
@@ -421,7 +425,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::{HubMessage, HubPage};
     use crate::chat::{Attachment, Author, ChatMessage};
     use nekoyobu_network::{Identity, Mood};
@@ -434,14 +438,14 @@ mod tests {
     use super::*;
     use crate::ui::friends::FriendsMessage as Said;
 
-    fn place(name: &str) -> std::path::PathBuf {
+    pub fn place(name: &str) -> std::path::PathBuf {
         let folder = std::env::temp_dir().join(format!("turma-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         folder
     }
 
     /// Alguém com onde salvar, e com os amigos ligados.
-    fn someone(name: &str, folder: &std::path::Path) -> App {
+    pub fn someone(name: &str, folder: &std::path::Path) -> App {
         let mut app = app(name);
         let store = Store::at(folder);
         let (identity, seed) = super::super::identity(Some(&store)).unwrap();

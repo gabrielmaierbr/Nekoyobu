@@ -361,6 +361,11 @@ impl App {
         Task::batch([begun, updates])
     }
 
+    /// A escolha, com quem sobrou.
+    pub(super) fn show_gate(&mut self, root: &std::path::Path) {
+        self.gate = Some(Gate { all: show(root), ..Gate::default() });
+    }
+
     /// Diz, no lugar da escolha, que a conta não vale mais aqui.
     pub(super) fn show_unlinked(&mut self) {
         let all = place::root().as_deref().map(show).unwrap_or_default();

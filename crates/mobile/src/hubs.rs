@@ -1244,14 +1244,23 @@ impl Hubs {
         Ok(())
     }
 
-    /// Sai de um servidor, ou só o tira da lista, se não estou nele. Verdadeiro se a chamada era de lá.
-    pub fn quit(&mut self, account: &mut Account, index: usize) -> bool {
+    /// A conta vai ser excluída: sai de todos em que sou membro. Verdadeiro enquanto algum ainda está ligando.
+    pub fn part(&mut self, account: &mut Account, erases: bool) -> bool {
+        let is_guest = |hub: &Hub| hub.state.phase == Phase::Open && hub.state.role != Role::Owner;
+        while let Some(index) = self.all.iter().position(is_guest) {
+            self.quit(account, index, erases);
+        }
+        self.all.iter().any(|hub| hub.state.phase == Phase::Connecting)
+    }
+
+    /// Sai de um servidor, ou só o tira da lista, se não estou nele. `erases`: com o que escrevi. Verdadeiro se a chamada era de lá.
+    pub fn quit(&mut self, account: &mut Account, index: usize, erases: bool) -> bool {
         let Some(hub) = self.all.get_mut(index) else { return false };
         if hub.state.phase == Phase::Open {
             if hub.state.role == Role::Owner {
                 return false;
             }
-            hub.ask(Ask::Leave { erase: false });
+            hub.ask(Ask::Leave { erase: erases });
         }
         let (client, tunnel) = (hub.client.take(), hub.tunnel.take());
         std::thread::spawn(move || {

@@ -103,7 +103,7 @@ impl App {
     /// Renova a cópia, se o perfil mudou ou se faz tempo.
     pub(super) fn follow_vault(&mut self) -> Task<Message> {
         let is_early = self.keeping.is_busy || Instant::now() < self.keeping.next;
-        if is_early || self.gate.is_some() {
+        if is_early || self.gate.is_some() || self.parting.is_some() {
             return Task::none();
         }
         let Some(vault) = self.my_vault() else { return Task::none() };

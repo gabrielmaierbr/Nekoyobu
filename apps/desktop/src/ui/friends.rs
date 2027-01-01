@@ -327,19 +327,21 @@ impl<'a> FriendsView<'a> {
             })
             .style(theme::tinted(|c| c.warning))
         });
-        let form = circle.adding.then(|| {
+        // Recolhido, continua ali: a busca desce e sobe aos poucos.
+        let form = {
             let ready = (!circle.draft.trim().is_empty()).then(|| send(FriendsMessage::Add));
             let field = input(t.add_hint, &circle.draft, |text| send(FriendsMessage::Draft(text)));
             let field = field.id(NEW_FRIEND).on_submit_maybe(ready.clone());
             let add = action(t.add, Kind::Primary, theme::SMALL).on_press_maybe(ready);
-            column![row![field, add].spacing(8)].push(trouble).spacing(6)
-        });
+            let form = column![row![field, add].spacing(8)].push(trouble).spacing(6);
+            let form = container(form).padding(Padding::ZERO.bottom(14));
+            super::motion::fold(!circle.adding, form)
+        };
         let seek =
             super::sheet::find(t.seek, &circle.seek, |text| send(FriendsMessage::Seek(text)));
         column![head.align_y(Center)]
             .push(elsewhere)
-            .push(form)
-            .push(seek)
+            .push(column![form, seek])
             .spacing(14)
             .padding(Padding::new(16.0).bottom(10))
             .into()

@@ -18,6 +18,7 @@ use crate::who::PublicKey;
 const LIST: &[u8] = b"BandoLargo computadores 1\0";
 const PROOF: &[u8] = b"BandoLargo este computador 1\0";
 const CHANGE: &[u8] = b"Nekoyobu guardia nova 1\0";
+const FAREWELL: &[u8] = b"Nekoyobu adeus 1\0";
 
 /// Quanto um pedido de guardiã nova espera, em segundos.
 pub const CHANGE_WAIT: u64 = 7 * 24 * 60 * 60;
@@ -197,6 +198,62 @@ impl Roster {
     }
 }
 
+/// Quanto um pedido para excluir a conta espera, em segundos.
+pub const FAREWELL_WAIT: u64 = 45 * 24 * 60 * 60;
+
+/// Um pedido para excluir a conta, ou a desistência dele. Pedir precisa da guardiã, e por isso do código de
+/// recuperação. Desistir, só de um dos computadores da lista.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Farewell {
+    /// Em segundos desde 1970. Vale o mais novo.
+    pub at: u64,
+    /// Apaga também o que a pessoa escreveu nos servidores de grupo.
+    pub erases: bool,
+    is_cancel: bool,
+    by: PublicKey,
+    by_account: String,
+    by_signer: String,
+}
+
+impl Farewell {
+    fn statement(at: u64, erases: bool, is_cancel: bool, by: PublicKey) -> Vec<u8> {
+        let flags = [u8::from(erases), u8::from(is_cancel)];
+        [FAREWELL, &at.to_be_bytes()[..], &flags, &by.0].concat()
+    }
+
+    fn signed(account: &Pair, signer: &Pair, at: u64, erases: bool, is_cancel: bool) -> Self {
+        let by = signer.public();
+        let statement = Self::statement(at, erases, is_cancel, by);
+        let (by_account, by_signer) = (account.sign(&statement), signer.sign(&statement));
+        Self { at, erases, is_cancel, by, by_account, by_signer }
+    }
+
+    pub fn ask(account: &Pair, keeper: &Pair, at: u64, erases: bool) -> Self {
+        Self::signed(account, keeper, at, erases, false)
+    }
+
+    pub fn cancel(account: &Pair, device: &Pair, at: u64) -> Self {
+        Self::signed(account, device, at, false, true)
+    }
+
+    /// É desta conta, e de quem podia.
+    pub fn is_for(&self, account: PublicKey, roster: &Roster) -> bool {
+        let statement = Self::statement(self.at, self.erases, self.is_cancel, self.by);
+        let can = if self.is_cancel {
+            roster.devices.contains(&self.by)
+        } else {
+            roster.keeper == self.by
+        };
+        can && is_signed(account, &statement, &self.by_account)
+            && is_signed(self.by, &statement, &self.by_signer)
+    }
+
+    /// Quando a conta some. `None` para uma desistência.
+    pub fn due(&self) -> Option<u64> {
+        (!self.is_cancel).then(|| self.at.saturating_add(FAREWELL_WAIT))
+    }
+}
+
 /// O que um computador vinculado mostra: a lista, e a prova de que é um dos que estão nela.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Badge {
@@ -296,6 +353,7 @@ mod tests {
     fn words_inside_the_math_never_change() {
         assert_eq!(brand::print(&[LIST, PROOF]), 0xa493_806f_d5a9_30a2);
         assert_eq!(CHANGE, b"Nekoyobu guardia nova 1\0");
+        assert_eq!(FAREWELL, b"Nekoyobu adeus 1\0");
     }
 
     fn pairs<const N: usize>() -> [Pair; N] {

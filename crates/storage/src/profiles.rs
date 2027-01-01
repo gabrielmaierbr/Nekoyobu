@@ -88,6 +88,43 @@ pub fn remove(root: &Path, id: &str) -> io::Result<()> {
     fs::remove_dir_all(folder(root, id))
 }
 
+/// Apaga desta pasta tudo o que é do perfil dela. Ficam os outros perfis, que moram dentro da do primeiro, e os
+/// servidores de grupo criados aqui, que são também de quem está neles.
+///
+/// # Errors
+/// Quando não é a pasta de um perfil, ou outro programa segura algum arquivo.
+pub fn wipe(data: &Path) -> io::Result<()> {
+    const KEPT: [&str; 2] = [FOLDER, "Servers"];
+    if !data.join("Settings").is_dir() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    let mut result = Ok(());
+    for entry in fs::read_dir(data)?.flatten() {
+        if KEPT.iter().any(|kept| entry.file_name() == *kept) {
+            continue;
+        }
+        let path = entry.path();
+        let remove = || {
+            if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) }
+        };
+        // Algo ainda pode estar se fechando.
+        let mut done = remove();
+        for _ in 0..10 {
+            if done.is_ok() || !path.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            done = remove();
+        }
+        if path.exists() {
+            result = result.and(done);
+        }
+    }
+    // Só some se não sobrou nada.
+    let _ = fs::remove_dir(data);
+    result
+}
+
 /// O último usado, se ainda existir.
 pub fn last(root: &Path) -> String {
     let id = fs::read_to_string(root.join(FOLDER).join(LAST)).unwrap_or_default();

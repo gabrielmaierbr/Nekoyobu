@@ -118,6 +118,10 @@ object Native {
 
     fun unlink(key: String, code: String) = ask("unlink") { put("key", key).put("code", code) }
 
+    fun depart(code: String, erases: Boolean) = ask("depart") { put("code", code).put("erases", erases) }
+
+    fun stay() = ask("stay")
+
     fun unseal(pin: String) = ask("unseal") { put("pin", pin) }
 
     /** Com `new` vazio, tira o PIN. */
@@ -345,6 +349,8 @@ data class Me(
     /** Ainda sem o código de recuperação. */
     val needsCode: Boolean,
     val hasPin: Boolean,
+    /** Quando a conta some, em segundos desde 1970, se pediram a exclusão. */
+    val leavesAt: Long?,
     val phrase: String,
     /** O status que escolhi, como o Rust o chama. */
     val mood: String,
@@ -955,6 +961,7 @@ data class Shown(
                         managesFrom = me.number("manages_from"),
                         needsCode = me.getBoolean("needs_code"),
                         hasPin = me.getBoolean("has_pin"),
+                        leavesAt = me.number("leaves_at"),
                         phrase = me.getString("phrase"),
                         mood = me.getString("mood"),
                         medals = me.getJSONArray("medals").let { all ->

@@ -496,7 +496,7 @@ impl<'a> Preferences<'a> {
         let left = [Some(who), Some(self.pictures()), self.my_medals(), Some(sheet(music).into())];
         let left = left.into_iter().flatten().collect();
         let wide = if is_wide { (room - BETWEEN) * 5.0 / 11.0 } else { room.min(ONE_COLUMN) };
-        let right = vec![self.card(wide), self.carry()];
+        let right = vec![self.card(wide), self.carry(), self.danger()];
         columns(is_wide, (6, 5), [left, right])
     }
 
@@ -667,7 +667,6 @@ impl<'a> Preferences<'a> {
                     copy.width(Fill).on_press(send(CarryMessage::Export))
                 });
                 let files = row![].push(copy).push(import).spacing(8);
-                let ask = Message::Recovery;
                 let vault = (is_main && !self.computers.all.is_empty()).then(|| self.vault());
                 let rescue = with_icon(
                     Icon::Shield,
@@ -679,11 +678,6 @@ impl<'a> Preferences<'a> {
                 let rescue = rescue.width(Fill).on_press_maybe(
                     (!self.in_call).then_some(Message::Vault(VaultMessage::Rescue)),
                 );
-                let others = (is_main && self.computers.all.len() > 1).then(|| {
-                    small(t.others, Kind::Danger, 0.0)
-                        .width(Fill)
-                        .on_press(ask(RecoveryMessage::Ask(Some(Out::Others))))
-                });
                 let switch = action(self.t.profiles.switch, Kind::Secondary, theme::MEDIUM)
                     .on_press_maybe((!self.in_call).then_some(Message::SwitchProfile));
                 let here = entry(p.this_computer, None, switch);
@@ -695,7 +689,6 @@ impl<'a> Preferences<'a> {
                     .push(all)
                     .push(files)
                     .push(rescue)
-                    .push(others)
                     .push(vault.is_some().then(super::shell::line))
                     .push(vault)
                     .push(super::shell::line())
@@ -773,6 +766,15 @@ impl<'a> Preferences<'a> {
             }
         };
         sheet(content.spacing(13)).into()
+    }
+
+    /// O que não dá para desfazer fica atrás de mais um clique.
+    fn danger(self) -> Element<'a, Message> {
+        let d = &self.t.danger;
+        let open = action(d.open, Kind::Danger, theme::MEDIUM);
+        let open = open.on_press(Message::Danger(crate::app::DangerMessage::Open));
+        let line = row![container(head(Icon::Warning, d.title)).width(Fill), open];
+        sheet(line.spacing(12).align_y(Center)).into()
     }
 
     /// A cópia do perfil para quem perder o computador: como está, e o botão que a liga ou desliga.

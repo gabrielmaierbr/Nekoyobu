@@ -3,6 +3,7 @@
 
 pub mod adult;
 pub mod devices;
+pub mod farewell;
 pub mod journal;
 pub mod looks;
 pub mod luggage;

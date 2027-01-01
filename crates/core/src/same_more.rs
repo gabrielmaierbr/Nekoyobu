@@ -30,6 +30,8 @@ const LOOK: char = 'l';
 const MEDAL: char = 'm';
 /// Os dispositivos da conta: ver [`crate::devices`].
 const DEVICES: &str = "d";
+/// O pedido para excluir a conta: ver [`crate::farewell`].
+const FAREWELL: &str = "x";
 /// As mudanças mais novas que vão.
 const MOST: usize = 300;
 const MOST_VALUE: usize = 3700;
@@ -59,6 +61,8 @@ pub struct Came {
     pub medals: Vec<String>,
     /// Os dispositivos dela: ver [`devices::hear`].
     pub devices: Option<String>,
+    /// Um pedido para excluir a conta: ver [`crate::farewell::hear`].
+    pub farewell: Option<String>,
 }
 
 fn short(text: &str) -> &str {
@@ -231,6 +235,12 @@ pub fn devices(links: &Links) -> Option<Place> {
     (value.len() <= MOST_VALUE).then(|| Place { at, name: DEVICES.to_owned(), value })
 }
 
+/// O pedido para excluir a conta, ou a desistência dele.
+pub fn farewell(links: &Links) -> Option<Place> {
+    let (at, value) = crate::farewell::tell(links)?;
+    (value.len() <= MOST_VALUE).then(|| Place { at, name: FAREWELL.to_owned(), value })
+}
+
 impl Place {
     pub fn says_the_same(&self, other: &Self) -> bool {
         if self.name.starts_with(MEDAL) {
@@ -274,6 +284,7 @@ impl Place {
 /// Fica com o mais novo de cada coisa.
 pub fn merge(settings: &mut Settings, theirs: &[Place], now: u64) -> Came {
     let mut came = Came::default();
+    let mut newest = None;
     let mut here = marks(settings, now);
     for Place { at, name, value } in theirs {
         if name.starts_with(MEDAL) {
@@ -282,6 +293,13 @@ pub fn merge(settings: &mut Settings, theirs: &[Place], now: u64) -> Came {
         }
         if name == DEVICES {
             came.devices = Some(value.clone());
+            continue;
+        }
+        if name == FAREWELL {
+            // Dois dispositivos podem ter deixado um cada: vale o mais novo.
+            if newest.is_none_or(|old| *at > old) {
+                (newest, came.farewell) = (Some(*at), Some(value.clone()));
+            }
             continue;
         }
         if let Some(part) = name.strip_prefix(LOOK) {

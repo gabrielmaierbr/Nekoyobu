@@ -371,4 +371,13 @@
     <string name="trust_title">Confiar em %1$s?</string>
     <string name="trust_text">Se vocês dois confiarem um no outro, a conexão entre vocês é direta (P2P), e cada um pode ver o endereço IP do outro.</string>
     <string name="trust_yes">Confiar</string>
+    <string name="danger">Área perigosa</string>
+    <string name="depart">Excluir perfil</string>
+    <string name="depart_text">O perfil some daqui a 45 dias, de todos os seus dispositivos e dos servidores em que você está. Até lá tudo funciona como sempre, e dá para cancelar em qualquer um deles. Um servidor seu fica sem dono: passe-o a outra pessoa antes.</string>
+    <string name="depart_keeps">Manter o que escrevi nos servidores</string>
+    <string name="depart_erases">Apagar o que escrevi nos servidores</string>
+    <string name="depart_go">Pedir exclusão</string>
+    <string name="depart_pending">Este perfil some em %1$s.</string>
+    <string name="depart_cancel">Cancelar exclusão</string>
+    <string name="departed">Perfil excluído.</string>
 </resources>

@@ -6,8 +6,10 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use nekoyobu_core::devices;
+use nekoyobu_core::farewell;
 use nekoyobu_core::journal::seconds;
 use nekoyobu_core::luggage::{Luggage, mark};
+use nekoyobu_core::same_list::farewell_page;
 use nekoyobu_network::{Pair, PublicKey, Roster, Vault, clean_name, new_code};
 use nekoyobu_storage::{Links, Settings, Store, pin};
 use serde::Serialize;
@@ -25,6 +27,8 @@ const AGAIN: Duration = Duration::from_secs(5 * 60);
 const SOON: Duration = Duration::from_secs(60);
 /// Sem mudar nada, a cópia é renovada: sem isto por um ano, o servidor a apaga.
 const RENEW: u64 = 30 * 24 * 60 * 60;
+/// Quanto se espera pelos servidores de grupo para sair deles.
+const PARTS: Duration = Duration::from_secs(60);
 /// Fora da tela por mais do que isto, o PIN é pedido de novo.
 const TRUST: Duration = Duration::from_secs(60);
 
@@ -84,6 +88,12 @@ pub struct Care {
     left: Option<Instant>,
     /// Voltei depois de um tempo, e falta o PIN.
     is_veiled: bool,
+    /// Perguntando a hora a um ponto de encontro: o prazo da exclusão passou? E quando perguntar de novo.
+    timing: Option<Receiver<bool>>,
+    time_at: Option<Instant>,
+    /// Excluindo a conta, desde quando, e a faxina nos pontos de encontro.
+    parting: Option<Instant>,
+    sweeping: Option<Receiver<bool>>,
 }
 
 impl Care {
@@ -333,11 +343,78 @@ impl App {
         if self.care.held.as_ref().is_some_and(is_old) {
             self.fold();
         }
+        self.follow_farewell();
         self.follow_lending();
         self.follow_returning();
-        if !self.is_deaf {
+        if !self.is_deaf && self.care.parting.is_none() {
             self.follow_copy();
         }
+    }
+
+    /// Pede a exclusão da conta.
+    pub(crate) fn depart(&mut self, code: &str, erases: bool) -> Answer {
+        let account = self.account.as_mut().ok_or(Trouble::NotSaved)?;
+        let links = account.links().ok_or(Trouble::NotSaved)?;
+        let links = farewell::ask(&links, account.seed, code, erases);
+        account.set_links(&links.ok_or(Trouble::WrongRecovery)?)
+    }
+
+    /// Desiste dela.
+    pub(crate) fn stay(&mut self) -> Answer {
+        let account = self.account.as_mut().filter(|it| !it.is_leaving).ok_or(Trouble::NotSaved)?;
+        let links = account.links().ok_or(Trouble::NotSaved)?;
+        account.set_links(&farewell::cancel(&links, account.seed).ok_or(Trouble::NotSaved)?)
+    }
+
+    /// No dia, sai dos servidores, apaga o que há nos pontos de encontro e, por último, o que há aqui.
+    fn follow_farewell(&mut self) {
+        if let Some(swept) = &self.care.sweeping {
+            if end(swept).is_some() {
+                self.forget();
+                if self.account.is_none() {
+                    self.trouble = Some(Trouble::Departed);
+                }
+            }
+            return;
+        }
+        let servers = self.network().meeting;
+        let Some(account) = &mut self.account else { return };
+        let Some(leaving) = account.leaving().filter(|it| it.due <= seconds()) else { return };
+        if let Some(since) = self.care.parting {
+            let waits = self.hubs.part(account, leaving.erases);
+            if waits && since.elapsed() < PARTS {
+                return;
+            }
+            self.circle.stop_talks();
+            self.circle.close();
+            let (me, links) = (account.identity(), account.links());
+            self.care.sweeping = Some(in_background(move || {
+                if let Some(links) = links {
+                    farewell::sweep(&servers, &me, &links, farewell_page(&links).as_deref());
+                }
+                // Dá tempo de a despedida sair para os servidores de grupo.
+                std::thread::sleep(Duration::from_secs(3));
+                true
+            }));
+            return;
+        }
+        if let Some(timing) = &self.care.timing {
+            let Some(has_passed) = end(timing) else { return };
+            self.care.timing = None;
+            if has_passed && self.call.is_none() {
+                account.is_leaving = true;
+                self.care.parting = Some(Instant::now());
+            }
+            return;
+        }
+        let is_early = self.care.time_at.is_some_and(|at| at.elapsed() < SOON);
+        if is_early || self.call.is_some() {
+            return;
+        }
+        self.care.time_at = Some(Instant::now());
+        let (due, trusts) = (leaving.due, self.is_hasty);
+        self.care.timing =
+            Some(in_background(move || trusts || farewell::has_passed(&servers, due)));
     }
 
     fn follow_lending(&mut self) {

@@ -91,7 +91,8 @@ pub fn without(links: &Links, account: [u8; 32], key: PublicKey, code: &str) -> 
 pub fn alone(links: &Links, account: [u8; 32], name: &str, code: &str) -> Option<Links> {
     let keeper = unlock(links, code)?;
     let (keeper_too, locked) = (links.keeper.clone(), links.locked.clone());
-    let mine = Links { keeper: keeper_too, locked, vault: links.vault.clone(), ..only(name)? };
+    let (vault, farewell) = (links.vault.clone(), links.farewell.clone());
+    let mine = Links { keeper: keeper_too, locked, vault, farewell, ..only(name)? };
     signed(mine, version(links) + 1, &keeper, &Pair::from_seed(account)?)
 }
 
