@@ -350,7 +350,7 @@ impl State {
         self.phase == Phase::Open && self.rules.as_ref().is_some_and(has)
     }
 
-    /// O pedido que apresenta a ele a senha deste caminho. Um de antes da 0.36.4 só atende o dono.
+    /// O pedido que apresenta a ele a senha deste caminho. Um de antes da 0.37.0 só atende o dono.
     pub fn bridge(&self, pass: &[u8; 12]) -> crate::Ask {
         let pass = pass.iter().map(|byte| format!("{byte:02x}")).collect();
         if self.rules.as_ref().is_some_and(|rules| rules.bridges) {

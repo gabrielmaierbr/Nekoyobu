@@ -12,7 +12,7 @@
 Grátis, sem cadastro e de código aberto.
 
 [![Versão](https://img.shields.io/github/v/release/gabrielmaierbr/Nekoyobu?label=vers%C3%A3o&color=FF0084&labelColor=1B1821&style=for-the-badge)](https://github.com/gabrielmaierbr/Nekoyobu/releases/latest)
-[![Sistemas](https://img.shields.io/badge/Windows%20%C2%B7%20Linux%20%C2%B7%20Mac-1B1821?style=for-the-badge)](https://github.com/gabrielmaierbr/Nekoyobu/releases/latest)
+[![Sistemas](https://img.shields.io/badge/Windows%20%C2%B7%20Linux%20%C2%B7%20Mac%20%C2%B7%20Android-1B1821?style=for-the-badge)](https://github.com/gabrielmaierbr/Nekoyobu/releases/latest)
 [![Licença](https://img.shields.io/badge/GPL--3.0-1B1821?style=for-the-badge)](LICENSE)
 
 ### [Baixar](https://github.com/gabrielmaierbr/Nekoyobu/releases/latest) &nbsp;·&nbsp; [Conhecer no site](https://nekoyobu.gmaier.com.br/)
@@ -49,6 +49,10 @@ Grátis, sem cadastro e de código aberto.
     <td>Peça músicas no chat e ouçam juntos, com a letra. Quem liga precisa do Windows. Quem ouve, não.</td>
   </tr>
   <tr>
+    <td><b>No&nbsp;celular</b></td>
+    <td>A mesma conta do computador, no Android: fale, converse, assista às telas e use a câmera. Os avisos chegam com o app fechado.</td>
+  </tr>
+  <tr>
     <td><b>Servidor&nbsp;do&nbsp;grupo</b></td>
     <td>Opcional. Canais, cargos, histórico, busca e <a href="BOTS.md">bots</a>, no seu computador ou em uma VPS. <a href="apps/server/docker/LEIA-ME.txt">Como hospedar</a>.</td>
   </tr>
@@ -63,16 +67,17 @@ Em português, inglês e espanhol.
 | **Windows** | `Nekoyobu_Setup.exe` | Windows 10 e 11 |
 | **Linux** | `linux-x64.zip` | Sistemas de 2022 em diante, com Vulkan e PipeWire |
 | **Mac** | `mac.zip` | macOS 13 em diante, Apple ou Intel |
+| **Android** | `android.apk` | Android 10 em diante, 64 bits |
 
 Está tudo na [página da versão mais nova](https://github.com/gabrielmaierbr/Nekoyobu/releases/latest), com o passo a passo de cada sistema. Depois, o programa se atualiza sozinho.
 
-> O Nekoyobu ainda não tem certificado da Microsoft nem da Apple, e o sistema pode avisar que não o conhece. No Windows: **Mais informações**, **Executar assim mesmo**. No Mac: Ajustes, Privacidade e Segurança, **Abrir Mesmo Assim**.
+> O Nekoyobu ainda não tem certificado da Microsoft nem da Apple, e o sistema pode avisar que não o conhece. No Windows: **Mais informações**, **Executar assim mesmo**. No Mac: Ajustes, Privacidade e Segurança, **Abrir Mesmo Assim**. No Android, permita instalar apps do navegador que baixou o arquivo.
 
 ## Privacidade
 
-- **Sem cadastro.** A sua conta é uma chave que fica no seu computador.
+- **Sem cadastro.** A sua conta é uma chave que fica com você, nos seus aparelhos.
 - **Cifrado de ponta a ponta.** Só quem está na conversa a lê.
-- **Conversas só com quem participou,** por até 6 meses, no computador de cada um.
+- **Conversas só com quem participou,** por até 6 meses, no aparelho de cada um.
 
 [Política de privacidade](PRIVACY.md) · [Termos de uso](TERMS.md) · [Para autoridades](AUTHORITIES.md)
 
@@ -84,7 +89,7 @@ Feito em Rust, com [Iced](https://iced.rs).
 cargo run --release -p nekoyobu
 ```
 
-No Windows, precisa das ferramentas de C++ do Visual Studio e do CMake. No [Linux](.github/workflows/linux.yml) e no [Mac](.github/workflows/mac.yml), o que falta está em cada receita.
+No Windows, precisa das ferramentas de C++ do Visual Studio e do CMake. No [Linux](.github/workflows/linux.yml) e no [Mac](.github/workflows/mac.yml), o que falta está em cada receita. O app de [Android](.github/workflows/android.yml) usa o mesmo núcleo em Rust, com telas em Kotlin.
 
 Achou um problema ou tem uma ideia? [Conte aqui](https://github.com/gabrielmaierbr/Nekoyobu/issues), sem dados pessoais: a página é pública.
 
@@ -103,6 +108,6 @@ A rádio usa o [Aeri](https://github.com/grapedjuice/aeri), de grapedjuice e col
 <img src="assets/brand/simbolo-fundo-claro.svg" alt="" width="56">
 
 <sub><b>English:</b> voice, screen and webcam among friends. Free, open source, no sign-up.<br>
-<a href="https://github.com/gabrielmaierbr/Nekoyobu/releases/latest">Download for Windows, Linux and Mac</a></sub>
+<a href="https://github.com/gabrielmaierbr/Nekoyobu/releases/latest">Download for Windows, Linux, Mac and Android</a></sub>
 
 </div>

@@ -10,6 +10,14 @@ val release = Regex("(?m)^version = \"(\\d+)\\.(\\d+)\\.(\\d+)\"")
     .find(root.resolve("apps/desktop/Cargo.toml").readText())!!
     .groupValues.drop(1).map(String::toInt)
 
+/** As licenças vão dentro do app, como vão ao lado do programa no computador. */
+val licenses = layout.buildDirectory.dir("licenses")
+val bringLicenses = tasks.register<Copy>("bringLicenses") {
+    from(root.resolve("LICENSE"), root.resolve("THIRD-PARTY-LICENSES.txt"))
+    into(licenses)
+}
+tasks.named("preBuild") { dependsOn(bringLicenses) }
+
 android {
     namespace = "io.github.gabrielmaierbr.nekoyobu"
     compileSdk {
@@ -52,6 +60,7 @@ android {
         // Feito pelo cargo-ndk, antes. A letra é a mesma do computador.
         jniLibs.directories.add(root.resolve("target/android/jniLibs").path)
         assets.directories.add(root.resolve("assets/fonts/figtree").path)
+        assets.directories.add(licenses.get().asFile.path)
     }
 
     compileOptions {

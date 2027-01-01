@@ -1189,7 +1189,7 @@ pub enum Ask {
     /// Desde a 0.16.0.
     Lend(String),
     /// Dois dispositivos meus não se ligam direto: o que houver entre eles passa pelo servidor, com esta senha.
-    /// Um caminho por membro, esquecido quando o servidor fecha. Desde a 0.36.4.
+    /// Um caminho por membro, esquecido quando o servidor fecha. Desde a 0.37.0.
     Bridge(String),
     /// Desde a 0.16.0, como os de baixo. Exige a segunda verificação de quem tem algum poder.
     Strict(bool),

@@ -116,6 +116,15 @@ No Windows, quem cifra é o próprio sistema, e só a sua conta abre. No Linux e
 
 Voz, telas e câmeras não são gravadas. Um arquivo só é recebido se você aceitar. A exceção são as imagens de até 10 MB que amigos e pessoas já conhecidas mandam no chat. Elas chegam sozinhas para aparecer na conversa, em uma pasta temporária apagada quando você sai da sala.
 
+### No celular
+
+O app de Android segue esta mesma política. O que muda:
+
+- **Onde fica:** no espaço do próprio app, que os outros não leem. A chave que cifra está no cofre de chaves do Android. Fica fora da cópia de segurança do Google. Desinstalar apaga tudo.
+- **Permissões:** microfone, para falar. Câmera, para aparecer em uma chamada e para ler o QR que traz a sua conta. Notificações, para avisar de mensagens e chamadas. Cada uma é pedida quando faz falta, e dá para negar.
+- **Com o app fechado,** ele continua ligado aos servidores de grupo e espera pelos seus amigos, para os avisos chegarem. Não usa o serviço de notificações do Google. Em uma chamada, o aviso dela aparece também na tela bloqueada.
+- **Versões novas** vêm do GitHub, como no computador, e só se instalam quando você toca.
+
 ## Seus direitos
 
 A LGPD (art. 18) garante que você possa confirmar, ver, corrigir, levar e apagar os seus dados. Como eles ficam com você, dá para fazer isso sem pedir a ninguém:
