@@ -10,6 +10,7 @@ use iced::widget::canvas::{
 use iced::{Color, Element, Fill, Point, Rectangle, Renderer, Theme};
 use nekoyobu_network::PeerId;
 
+use super::zoom::Zoom;
 use crate::app::{Drawing, DrawingMessage, Message};
 
 /// Grossura, em pixels lógicos, e a da beira escura.
@@ -24,35 +25,27 @@ struct Board<'a> {
     size: (u32, u32),
     /// Posso desenhar agora.
     is_open: bool,
+    zoom: Zoom,
 }
 
 /// Por cima da imagem de uma tela. `None` quando não há nada a mostrar nem a fazer.
 pub fn board<'a>(
     drawing: &'a Drawing,
     on: Option<PeerId>,
-    size: (u32, u32),
+    (size, zoom): ((u32, u32), Zoom),
     is_open: bool,
 ) -> Option<Element<'a, Message>> {
     let is_open = is_open && drawing.has_pencil && on.is_some();
     (is_open || drawing.has_on(on)).then(|| {
-        let board = Board { drawing, on, size, is_open };
+        let board = Board { drawing, on, size, is_open, zoom };
         canvas::Canvas::new(board).width(Fill).height(Fill).into()
     })
 }
 
 impl Board<'_> {
-    /// Onde a imagem está dentro da área.
-    #[allow(clippy::cast_precision_loss)]
+    /// Onde a imagem está dentro da área, também aproximada.
     fn picture(&self, bounds: Rectangle) -> Rectangle {
-        let (width, height) = (self.size.0.max(1) as f32, self.size.1.max(1) as f32);
-        let scale = (bounds.width / width).min(bounds.height / height);
-        let (width, height) = (width * scale, height * scale);
-        Rectangle {
-            x: (bounds.width - width) / 2.0,
-            y: (bounds.height - height) / 2.0,
-            width,
-            height,
-        }
+        self.zoom.picture(self.size, bounds.size())
     }
 
     fn place(&self, bounds: Rectangle, at: Point) -> (f32, f32) {
@@ -143,7 +136,9 @@ impl canvas::Program<Message> for Board<'_> {
         let all = self.drawing.strokes.iter().filter(|stroke| stroke.on == self.on);
         let (still, moving): (Vec<_>, Vec<_>) = all.partition(|stroke| stroke.is_still());
         let mut which = DefaultHasher::new();
-        self.size.hash(&mut which);
+        // Aproximada, os traços prontos mudam de lugar com ela.
+        let Rectangle { x, y, width, .. } = self.picture(bounds);
+        [x, y, width].map(f32::to_bits).hash(&mut which);
         still.iter().for_each(|stroke| stroke.mark().hash(&mut which));
         if kept.which.replace(which.finish()) != which.finish() {
             kept.still.clear();

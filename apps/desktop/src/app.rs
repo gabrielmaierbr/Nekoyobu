@@ -79,6 +79,7 @@ use crate::ui::theme::{self, Tone};
 use crate::ui::toast;
 use crate::ui::tray as ui_tray;
 use crate::ui::widgets::shorten;
+use crate::ui::zoom::Zoom;
 
 use crate::update::{self, ADOPT, Status};
 use crate::watching::next_picture;
@@ -707,6 +708,8 @@ pub struct App {
     /// Escolhendo a câmera.
     camera_page: Option<CameraPage>,
     focus: Option<Owner>,
+    /// Quanto a que está em destaque está aproximada.
+    zoom: Zoom,
     /// Em tela cheia, desde a última vez que o mouse andou.
     full_screen: Option<Instant>,
     maximized: bool,
@@ -1126,6 +1129,7 @@ impl App {
             faces: Vec::new(),
             camera_page: None,
             focus: None,
+            zoom: Zoom::default(),
             full_screen: None,
             maximized: false,
             main: None,
@@ -2540,7 +2544,8 @@ impl App {
     fn stage(&mut self, message: StageMessage) -> Task<Message> {
         let Stage::Call(call) = &mut self.stage else { return Task::none() };
         match message {
-            StageMessage::Focus(focus) => self.focus = focus,
+            StageMessage::Focus(focus) => (self.focus, self.zoom) = (focus, Zoom::default()),
+            StageMessage::Zoom(zoom) => self.zoom = zoom,
             StageMessage::Swap(one, other) => {
                 let mut order: Vec<_> = self.tiles.iter().map(|tile| tile.owner).collect();
                 let place = |owner| order.iter().position(|it| *it == owner);
@@ -2553,7 +2558,9 @@ impl App {
                 self.sizes.insert(owner, size.clamp(SIZES.0, SIZES.1));
             }
             StageMessage::Fill(owner) => {
-                self.focus = Some(owner);
+                if self.focus != Some(owner) {
+                    (self.focus, self.zoom) = (Some(owner), Zoom::default());
+                }
                 self.refresh_tiles();
                 return self.set_full_screen(true);
             }
@@ -5485,6 +5492,7 @@ impl App {
     fn call_view(&self) -> Option<CallView<'_>> {
         let Stage::Call(call) = &self.stage else { return None };
         Some(CallView {
+            zoom: self.zoom,
             home: self.home(),
             lasted: call.since.elapsed(),
             t: self.t(),

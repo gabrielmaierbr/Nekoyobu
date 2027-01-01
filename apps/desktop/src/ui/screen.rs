@@ -4,8 +4,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use iced::widget::shader;
-use iced::{Element, Fill, Rectangle, mouse, wgpu};
+use iced::{Element, Fill, Rectangle, Size, mouse, wgpu};
 use nekoyobu_video::{Frame, Screen, adapter, import, refresh};
+
+use super::zoom::Zoom;
 
 /// Texturas abertas ao mesmo tempo por tela. Cobre todas as que o decodificador e a minha prévia
 /// reutilizam: abrir de novo a cada imagem custaria caro.
@@ -29,11 +31,13 @@ const PATIENCE: u8 = 120;
 pub struct View {
     screen: Arc<Screen>,
     look: Look,
+    /// Aproximada por quem assiste. Só vale para a imagem inteira, sem corte nem espelho.
+    zoom: Zoom,
 }
 
 impl View {
     pub fn new(screen: Arc<Screen>) -> Self {
-        Self { screen, look: Look::default() }
+        Self { screen, look: Look::default(), zoom: Zoom::default() }
     }
 
     /// Nada à vista. Mas a janela só sabe em que placa é desenhada depois de preparar uma destas, e a
@@ -41,6 +45,11 @@ impl View {
     pub fn nothing() -> Self {
         static NOTHING: std::sync::LazyLock<Arc<Screen>> = std::sync::LazyLock::new(Arc::default);
         Self::new(NOTHING.clone())
+    }
+
+    pub const fn zoomed(mut self, zoom: Zoom) -> Self {
+        self.zoom = zoom;
+        self
     }
 
     pub const fn filling(mut self) -> Self {
@@ -68,7 +77,7 @@ impl<Message> shader::Program<Message> for View {
     type Primitive = Primitive;
 
     fn draw(&self, (): &(), _: mouse::Cursor, _: Rectangle) -> Primitive {
-        Primitive { id: (self.screen.id, self.look), frame: self.screen.latest() }
+        Primitive { id: (self.screen.id, self.look), frame: self.screen.latest(), zoom: self.zoom }
     }
 }
 
@@ -77,6 +86,7 @@ pub struct Primitive {
     /// De que tela é, e como aparece. A mesma pode estar em dois lugares.
     id: (u64, Look),
     frame: Option<Arc<Frame>>,
+    zoom: Zoom,
 }
 
 impl shader::Primitive for Primitive {
@@ -95,8 +105,13 @@ impl shader::Primitive for Primitive {
         let mut slots = lock(slots);
         let slot = slots.entry(self.id).or_insert_with(|| Slot::new(device));
         slot.idle = 0;
-        let scale = self.id.1.scale(frame.size, (bounds.width, bounds.height));
-        let bytes: Vec<u8> = scale.iter().flat_map(|value| value.to_ne_bytes()).collect();
+        let [width, height] = self.id.1.scale(frame.size, (bounds.width, bounds.height));
+        let place = if self.zoom.is_whole() {
+            [width, height, 0.0, 0.0]
+        } else {
+            placed(self.zoom.picture(frame.size, bounds.size()), bounds.size())
+        };
+        let bytes: Vec<u8> = place.iter().flat_map(|value| value.to_ne_bytes()).collect();
         queue.write_buffer(&slot.uniforms, 0, &bytes);
         if slot.current.as_ref().is_some_and(|current| Arc::ptr_eq(current, frame))
             || !slot.load((device, queue), render, sampler, frame)
@@ -227,7 +242,7 @@ impl Slot {
     fn new(device: &wgpu::Device) -> Self {
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("tela: proporção"),
-            size: 8,
+            size: 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -278,6 +293,17 @@ impl Slot {
     }
 }
 
+/// Este lugar da área como a placa o pede: a metade de cada lado, e o meio, com o alto positivo.
+fn placed(place: Rectangle, area: Size) -> [f32; 4] {
+    let middle = place.center();
+    [
+        place.width / area.width,
+        place.height / area.height,
+        middle.x / area.width * 2.0 - 1.0,
+        1.0 - middle.y / area.height * 2.0,
+    ]
+}
+
 impl Look {
     /// Fração da área usada em cada eixo, sem distorcer. Acima de um, sobra e é cortado.
     /// Negativa, inverte.
@@ -293,7 +319,19 @@ impl Look {
 
 #[cfg(test)]
 mod tests {
-    use super::Look;
+    use iced::{Rectangle, Size};
+
+    use super::{Look, placed};
+
+    #[test]
+    fn a_place_becomes_what_the_card_asks_for() {
+        let area = Size::new(1000.0, 500.0);
+        let at = |x, y, width, height| placed(Rectangle { x, y, width, height }, area);
+        assert_eq!(at(0.0, 0.0, 1000.0, 500.0), [1.0, 1.0, 0.0, 0.0]);
+        // O dobro, mostrando o canto de cima à esquerda.
+        assert_eq!(at(0.0, 0.0, 2000.0, 1000.0), [2.0, 2.0, 1.0, -1.0]);
+        assert_eq!(at(-1000.0, -500.0, 2000.0, 1000.0), [2.0, 2.0, -1.0, 1.0]);
+    }
 
     #[test]
     fn keeps_aspect_ratio() {

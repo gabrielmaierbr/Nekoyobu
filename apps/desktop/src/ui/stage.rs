@@ -17,6 +17,7 @@ use super::peek::{Whom, peek};
 use super::reach::{Press, reach};
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{action, avatar, caption, small};
+use super::zoom::{self, Zoom};
 use super::{fonts, screen, widgets};
 use crate::app::Message;
 use crate::ping::Pings;
@@ -58,6 +59,8 @@ pub enum StageMessage {
     NextPip,
     /// Salva os últimos segundos da tela desta pessoa.
     Keep(PeerId),
+    /// Quanto estou aproximando a que está em destaque, só para mim.
+    Zoom(Zoom),
     /// O mouse andou na tela cheia.
     Moved,
     /// Abre o perfil desta pessoa. Sem ela, o meu.
@@ -232,6 +235,8 @@ pub struct Stage<'a> {
     /// Volume mais alto que se pode escolher.
     pub limit: u16,
     pub drawing: &'a crate::app::Drawing,
+    /// Da que está em destaque.
+    pub zoom: Zoom,
 }
 
 impl<'a> Stage<'a> {
@@ -395,6 +400,15 @@ impl<'a> Stage<'a> {
         tile.screen.is_some() && self.person(Some(id)).is_some_and(|person| person.lets_draw)
     }
 
+    fn zoom_of(self, tile: &Tile) -> Zoom {
+        if zoom::allows(tile.owner) { self.zoom } else { Zoom::default() }
+    }
+
+    /// Quem recebe a roda e o arrastar, por cima da imagem em destaque.
+    fn lens(self, tile: &Tile, size: Option<(u32, u32)>) -> Option<Element<'a, Message>> {
+        size.filter(|_| zoom::allows(tile.owner)).map(|size| zoom::lens(self.zoom, size))
+    }
+
     /// Pega ou solta o lápis.
     fn pencil(self, tile: &Tile) -> Option<Element<'a, Message>> {
         let kind = if self.drawing.has_pencil { Kind::Selected } else { Kind::Quiet };
@@ -419,7 +433,8 @@ impl<'a> Stage<'a> {
             Owner::Peer(id) => Some(id),
             _ => return None,
         };
-        super::sketch::board(self.drawing, on, size?, is_big && self.may_draw(tile))
+        let zoom = if is_big { self.zoom_of(tile) } else { Zoom::default() };
+        super::sketch::board(self.drawing, on, (size?, zoom), is_big && self.may_draw(tile))
     }
 
     /// O botão que salva o que acabou de acontecer.
@@ -540,9 +555,11 @@ impl<'a> Stage<'a> {
                 // No mosaico o rosto preenche o cartão. Em destaque, aparece inteiro.
                 let fills = matches!(owner, Owner::Camera(_)) && !is_focused;
                 let view = if fills { view.filling() } else { view };
+                let view = if is_focused { view.zoomed(self.zoom_of(tile)) } else { view };
                 let size = shown.latest().map(|frame| frame.size);
+                let lens = is_focused.then(|| self.lens(tile, size)).flatten();
                 let sketches = self.sketches(tile, size, is_focused);
-                stack![view.view()].push(state).push(sketches).into()
+                stack![view.view()].push(state).push(lens).push(sketches).into()
             }
         }
     }
@@ -576,7 +593,9 @@ impl<'a> Stage<'a> {
         let view = screen::View::new(shown.clone());
         let view = if tile.owner == Owner::Camera(None) { view.mirrored() } else { view };
         let size = shown.latest().map(|frame| frame.size);
-        let view = stack![view.view()].push(self.sketches(tile, size, true));
+        let view = view.zoomed(self.zoom_of(tile));
+        let view = stack![view.view()].push(self.lens(tile, size));
+        let view = view.push(self.sketches(tile, size, true));
         let picture = container(view).center(Fill).style(theme::plain(|_| iced::Color::BLACK));
         let bar = controls.then(|| {
             // Um menu pequeno no canto: o que se assiste continua à vista embaixo.

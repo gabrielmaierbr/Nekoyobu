@@ -229,6 +229,15 @@ pub fn window_event(
                 }))
             }
         },
+        // Nekoyobu: a pinça do touchpad, no Mac e em alguns Linux. No Windows ela já chega como a roda.
+        WindowEvent::PinchGesture { delta, .. } if delta.is_finite() => {
+            Some(Event::Mouse(mouse::Event::WheelScrolled {
+                delta: mouse::ScrollDelta::Lines {
+                    x: 0.0,
+                    y: delta as f32 * 4.5,
+                },
+            }))
+        }
         // Ignore keyboard presses/releases during window focus/unfocus
         WindowEvent::KeyboardInput { is_synthetic, .. } if is_synthetic => None,
         WindowEvent::KeyboardInput { event, .. } => Some(Event::Keyboard({

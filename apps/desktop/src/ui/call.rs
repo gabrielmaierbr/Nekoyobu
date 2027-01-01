@@ -227,6 +227,8 @@ pub struct CallView<'a> {
     /// Telas à vista. Com alguma, o palco muda sozinho.
     pub tiles: &'a [stage::Tile],
     pub focus: Option<Owner>,
+    /// Quanto ela está aproximada.
+    pub zoom: super::zoom::Zoom,
     /// A minha câmera está no ar.
     pub camera_on: bool,
     /// Escolhendo a câmera.
@@ -426,6 +428,7 @@ impl<'a> CallView<'a> {
             limit: self.audio.limit(),
             pings: self.pings,
             drawing: self.drawing,
+            zoom: self.zoom,
         }
     }
 

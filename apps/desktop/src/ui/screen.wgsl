@@ -1,6 +1,8 @@
 struct Uniforms {
     // Parte da área ocupada pela imagem, para manter a proporção.
     scale: vec2<f32>,
+    // O meio dela, quando está aproximada.
+    middle: vec2<f32>,
 }
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -15,7 +17,7 @@ struct VertexOutput {
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
     let corner = vec2<f32>(f32(index & 1u), f32(index >> 1u));
-    let clip = (corner * 2.0 - 1.0) * uniforms.scale;
+    let clip = (corner * 2.0 - 1.0) * uniforms.scale + uniforms.middle;
     var out: VertexOutput;
     out.position = vec4<f32>(clip, 0.0, 1.0);
     out.uv = vec2<f32>(corner.x, 1.0 - corner.y);

@@ -7,10 +7,16 @@ import android.media.MediaFormat
 import android.os.Build
 import android.view.Surface
 import android.view.TextureView
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +36,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,12 +46,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** O maior lado, o menor e os pontos por segundo que o aparelho diz abrir em H.264. Nada, se ele não disser. */
 fun reach(): LongArray? = runCatching {
@@ -110,18 +120,73 @@ fun Live(person: Long, isCamera: Boolean, feed: Feed, fills: Boolean, modifier: 
     }
 }
 
-/** A tela de alguém no alto da chamada, com as pessoas embaixo. */
+/** Quanto uma tela está aproximada, e para onde foi levada. */
+class Near {
+    var by by mutableFloatStateOf(1f)
+        private set
+    var at by mutableStateOf(Offset.Zero)
+        private set
+
+    /** O que está entre os dedos fica entre eles. `around`: a partir do meio. */
+    fun change(zoom: Float, move: Offset, around: Offset, size: IntSize) {
+        val next = (by * zoom).coerceIn(1f, 8f)
+        val grown = next / by
+        val (x, y) = size.width * (next - 1) / 2 to size.height * (next - 1) / 2
+        val to = around + (at - around) * grown + move
+        by = next
+        at = Offset(to.x.coerceIn(-x, x), to.y.coerceIn(-y, y))
+    }
+
+    /** Aos poucos, até a imagem inteira. */
+    suspend fun leave() {
+        val (from, place) = by to at
+        animate(1f, 0f, animationSpec = tween(PACE)) { left, _ ->
+            by = 1 + (from - 1) * left
+            at = place * left
+        }
+    }
+}
+
+/** Dois dedos aproximam, e um leva a imagem. Inteira, um dedo só é de quem está em volta, como o rolar da página. */
+private fun Modifier.nears(near: Near) = pointerInput(near) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false)
+        do {
+            val event = awaitPointerEvent()
+            val fingers = event.changes.count { it.pressed }
+            if (fingers > 1 || near.by > 1f) {
+                val middle = event.calculateCentroid()
+                if (middle != Offset.Unspecified) {
+                    near.change(event.calculateZoom(), event.calculatePan(), middle - Offset(size.width / 2f, size.height / 2f), size)
+                }
+                event.changes.forEach { if (it.positionChanged()) it.consume() }
+            }
+        } while (event.changes.any { it.pressed })
+    }
+}
+
+private fun Modifier.shown(near: Near) = graphicsLayer {
+    scaleX = near.by
+    scaleY = near.by
+    translationX = near.at.x
+    translationY = near.at.y
+}
+
+/** A tela de alguém no alto da chamada, com as pessoas embaixo. Dois dedos a aproximam. */
 @Composable
 fun Watched(face: Face, screen: Feed, onWide: () -> Unit, onStop: () -> Unit) = Box(
-    Modifier.fillMaxWidth().background(Color.Black),
+    Modifier.fillMaxWidth().background(Color.Black).clipToBounds(),
     Alignment.Center,
 ) {
+    val near = remember(face.id) { Near() }
+    val scope = rememberCoroutineScope()
     Live(
         face.id,
         false,
         screen,
         fills = false,
-        Modifier.fillMaxWidth().heightIn(max = 420.dp).aspectRatio(screen.width.toFloat() / screen.height.coerceAtLeast(1)),
+        Modifier.fillMaxWidth().heightIn(max = 420.dp).aspectRatio(screen.width.toFloat() / screen.height.coerceAtLeast(1))
+            .nears(near).pointerInput(near) { detectTapGestures(onDoubleTap = { scope.launch { near.leave() } }) }.shown(near),
     )
     Words(
         stringResource(R.string.screen_of, face.name),
@@ -147,8 +212,8 @@ fun Watched(face: Face, screen: Feed, onWide: () -> Unit, onStop: () -> Unit) = 
 fun Wide(call: Shown, face: Face, screen: Feed, onBack: () -> Unit, onVolume: () -> Unit, tools: @Composable () -> Unit) {
     var shows by rememberSaveable { mutableStateOf(true) }
     var touched by remember { mutableStateOf(0) }
-    var near by remember { mutableFloatStateOf(1f) }
-    var at by remember { mutableStateOf(Offset.Zero) }
+    val near = remember(face.id) { Near() }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(shows, touched, call.muted, call.deafened) {
         if (shows) {
             delay(4000)
@@ -157,14 +222,10 @@ fun Wide(call: Shown, face: Face, screen: Feed, onBack: () -> Unit, onVolume: ()
     }
     Box(
         Modifier.fillMaxSize().background(Color.Black)
-            .pointerInput(Unit) {
-                detectTransformGestures { _, move, zoom, _ ->
-                    near = (near * zoom).coerceIn(1f, 5f)
-                    val (x, y) = size.width * (near - 1) / 2 to size.height * (near - 1) / 2
-                    at = Offset((at.x + move.x).coerceIn(-x, x), (at.y + move.y).coerceIn(-y, y))
-                }
-            }
-            .pointerInput(Unit) { detectTapGestures { shows = !shows } },
+            .nears(near)
+            .pointerInput(near) {
+                detectTapGestures(onDoubleTap = { scope.launch { near.leave() } }) { shows = !shows }
+            },
         Alignment.Center,
     ) {
         Live(
@@ -172,12 +233,7 @@ fun Wide(call: Shown, face: Face, screen: Feed, onBack: () -> Unit, onVolume: ()
             false,
             screen,
             fills = false,
-            Modifier.fillMaxSize().graphicsLayer {
-                scaleX = near
-                scaleY = near
-                translationX = at.x
-                translationY = at.y
-            },
+            Modifier.fillMaxSize().shown(near),
         )
         if (shows) {
             Row(

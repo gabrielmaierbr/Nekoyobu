@@ -1449,6 +1449,7 @@ fn call<'a>(t: &'static Texts, snapshot: &'a Snapshot, speaking: &'a [PeerId]) -
         menu: None,
         tiles: &[],
         focus: None,
+        zoom: Default::default(),
         camera_on: false,
         camera: None,
         video: video(),
@@ -2974,6 +2975,35 @@ fn photos_of_films_that_do_not_play() {
             let to = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/telas");
             shot.save(format!("{to}/filme-{part}-{width}.png")).unwrap();
         }
+    }
+}
+
+/// Uma imagem de verdade, inteira e aproximada no canto de baixo, como a placa a desenha: `NEKO_FILME=<vídeo>` e
+/// `WGPU_BACKEND=dx12`, que é o que o programa usa.
+#[cfg(windows)]
+#[test]
+#[ignore = "precisa de um vídeo e da placa de vídeo"]
+fn photos_of_a_closer_screen() {
+    use nekoyobu_network::FileId;
+    let path = std::path::PathBuf::from(std::env::var("NEKO_FILME").unwrap());
+    let size = std::fs::metadata(&path).unwrap().len();
+    let film = nekoyobu_video::Film::open(&path, size).unwrap();
+    let manner = nekoyobu_video::Manner::default();
+    let file = FileId { owner: None, number: 1 };
+    let showing = crate::film::Showing::start(file, film, None, 0, manner);
+    let area = Size::new(800.0, 600.0);
+    let view =
+        |zoom| super::screen::View::new(showing.screen().unwrap().clone()).zoomed(zoom).view();
+    // O vídeo só abre depois de a janela dizer em que placa é desenhada.
+    drop(real_shot(view(Default::default()), area, Tone::Oled, 1.0));
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let screen = showing.screen().unwrap();
+    assert!(screen.latest().is_some(), "{:?}", screen.failure());
+    for (name, near) in [("inteira", 1.0), ("perto", 3.0)] {
+        let zoom = super::zoom::Zoom::default().near(near, iced::Point::new(800.0, 525.0), area);
+        let shot = real_shot(view(zoom), area, Tone::Oled, 1.0);
+        let to = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/telas");
+        shot.save(format!("{to}/zoom-{name}.png")).unwrap();
     }
 }
 

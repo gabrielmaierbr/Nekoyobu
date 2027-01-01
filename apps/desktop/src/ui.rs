@@ -79,6 +79,7 @@ pub mod vault;
 pub mod veil;
 pub mod volume;
 pub mod widgets;
+pub mod zoom;
 
 #[cfg(test)]
 pub mod tests;
