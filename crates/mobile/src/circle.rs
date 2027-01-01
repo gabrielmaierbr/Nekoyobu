@@ -1104,6 +1104,7 @@ fn book(account: &Account) -> Book {
         asked: asked.map(|friend| friend.code.clone()).collect(),
         blocked: account.blocked(),
         wary: trust::wary(&account.settings),
+        vouched: trust::vouched(&account.settings),
     }
 }
 

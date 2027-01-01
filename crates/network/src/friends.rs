@@ -140,6 +140,22 @@ pub struct Book {
     pub blocked: Vec<PublicKey>,
     /// Amigos em quem ainda não confio: não podem saber onde estou.
     pub wary: Vec<PublicKey>,
+    /// Dos IDs em `asked`, os de confiança. Os outros, quando aceitarem, entram em `wary`.
+    pub vouched: Vec<String>,
+}
+
+impl Book {
+    /// De pedido a amigo. Falso se não havia pedido a esta pessoa.
+    fn befriend(&mut self, (key, mailbox): (PublicKey, PublicKey)) -> bool {
+        let code = code(key);
+        let Some(at) = self.asked.iter().position(|asked| *asked == code) else { return false };
+        self.asked.remove(at);
+        self.friends.push((key, mailbox));
+        if !self.vouched.contains(&code) {
+            self.wary.push(key);
+        }
+        true
+    }
 }
 
 /// Um servidor de grupo, longe de casa, que leva conversas entre dois membros.
@@ -433,6 +449,7 @@ impl Friends {
             kin: Vec::new(),
             front: None,
             last_kin: 0,
+            accepted: Vec::new(),
             misses: 0,
             empties: 0,
             ways: HashMap::new(),
@@ -713,6 +730,8 @@ struct Desk {
     /// O que atende por mim, ou que procuro.
     front: Option<Kin>,
     last_kin: u64,
+    /// Quem aceitou o meu pedido, até o programa também saber: a lista dele pode vir de antes disso.
+    accepted: Vec<(PublicKey, PublicKey)>,
     /// Quantas vezes procurei em vão quem atende.
     misses: usize,
     ways: HashMap<PublicKey, Vec<Bypass>>,
@@ -782,7 +801,12 @@ impl Desk {
     fn handle(&mut self, ask: Ask) {
         let now = Instant::now();
         match ask {
-            Ask::Book(book) => self.set_book(book),
+            Ask::Book(mut book) => {
+                let accepted = std::mem::take(&mut self.accepted);
+                // Quem não está nem entre os pedidos, desisti dele.
+                self.accepted = accepted.into_iter().filter(|it| book.befriend(*it)).collect();
+                self.set_book(book);
+            }
             Ask::Me(name, photo, banner, effect) => {
                 self.name = name;
                 (self.network.photo, self.network.motion) = (photo.still, photo.motion);
@@ -926,7 +950,8 @@ impl Desk {
                 // Com dois dispositivos meus chegando juntos, o amigo pode ter ficado com a ligação do outro, que
                 // já a largou para mim. Não foi ele quem fechou o programa.
                 let is_young = gone.is_some_and(|link| link.since.elapsed() < SETTLES);
-                let is_mixed = farewell && is_young && self.has_kin();
+                // O tchau de uma ligação que nem se formou é o de outra, que ela substituiu.
+                let is_mixed = farewell && is_young && (self.has_kin() || !connected);
                 if (connected || farewell) && !is_mixed {
                     self.falls.remove(&key);
                 }
@@ -2296,11 +2321,11 @@ impl Desk {
 
     /// Quem eu pedi respondeu que sim.
     fn accept(&mut self, contact: Contact) {
-        let code = code(contact.key);
         let mut book = self.book.clone();
-        book.asked.retain(|asked| *asked != code);
-        book.friends.push((contact.key, contact.mailbox));
-        self.set_book(book);
+        if book.befriend((contact.key, contact.mailbox)) {
+            self.accepted.push((contact.key, contact.mailbox));
+            self.set_book(book);
+        }
         let _ = self.events.send(FriendEvent::Accepted(contact));
     }
 }

@@ -857,6 +857,33 @@ fn a_request_waits_for_whoever_is_away() {
     until(&mut [&mut ana, &mut leo], "ligados", together);
 }
 
+/// A lista que o programa mandou antes de saber do aceite chega depois dele. Quem aceitou continua amigo.
+#[test]
+fn a_late_list_does_not_undo_a_new_friend() {
+    let server = Server::start();
+    let [mut ana, mut leo] = ["Ana", "Leo"].map(|name| Friend::new(name, &[&server]));
+    leo.ask(&ana);
+    until(&mut [&mut ana, &mut leo], "pedido", |all| !all[0].wants.is_empty());
+    let contact = ana.wants.remove(0);
+    ana.befriend(&contact);
+    let limit = Instant::now() + Duration::from_secs(60);
+    let contact = loop {
+        assert!(Instant::now() < limit, "ninguém aceitou");
+        ana.follow();
+        if let Some(FriendEvent::Accepted(contact)) = leo.desk.as_ref().unwrap().poll() {
+            break contact;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    // Duas vezes, com a ligação já a caminho.
+    for _ in 0..2 {
+        leo.desk.as_ref().unwrap().set_book(leo.book.clone());
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    leo.befriend(&contact);
+    until(&mut [&mut ana, &mut leo], "ligar", together);
+}
+
 #[test]
 fn a_request_given_up_never_arrives() {
     let server = Server::start();

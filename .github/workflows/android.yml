@@ -105,7 +105,7 @@ jobs:
         if: matrix.kind == 'comum'
         run: tools/android-open.sh
       - name: No carro
-        if: matrix.kind == 'comum'
+        if: ${{ !cancelled() && matrix.kind == 'comum' }}
         run: sh tools/android-car.sh
       - name: Abre em um celular bem fraco
         if: matrix.kind == 'fraco'

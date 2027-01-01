@@ -48,6 +48,12 @@ pub fn wary(settings: &Settings) -> Vec<PublicKey> {
     friends.filter(|key| !is_checked(&settings.people, *key)).collect()
 }
 
+/// Dos pedidos que fiz, os de quem confio.
+pub fn vouched(settings: &Settings) -> Vec<String> {
+    let asked = settings.friends.iter().filter(|it| it.bond == Bond::Asked);
+    asked.filter(|it| vouches(settings, &it.code)).map(|it| it.code.clone()).collect()
+}
+
 /// Quem pode saber onde estou.
 pub fn trusted(settings: &Settings) -> Vec<PublicKey> {
     let all = settings.people.iter().filter(|it| it.checked && !it.blocked);
@@ -97,5 +103,18 @@ mod tests {
         // Mudar de ideia vale.
         set_checked(&mut settings.people, (bia, ""), false, 9);
         assert!(wary(&settings) == [bia] && !vouches(&settings, &id));
+    }
+
+    /// Só vai de confiança para a rede o pedido que fiz assim. O resto, ao aceitarem, não conta onde estou.
+    #[test]
+    fn only_a_vouched_request_is_told_as_such() {
+        let mut settings = Settings::default();
+        for id in ["A", "B"] {
+            let friend = Friend { code: id.into(), bond: Bond::Asked, ..Friend::default() };
+            settings.friends.push(friend);
+        }
+        assert!(vouched(&settings).is_empty());
+        vouch(&mut settings, "B");
+        assert_eq!(vouched(&settings), ["B"]);
     }
 }

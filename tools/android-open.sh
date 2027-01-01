@@ -385,7 +385,8 @@ tap "Send"
 fold
 sleep 2
 photo 10b3e-respondida
-hold "resposta" "Delete message"
+# Editar só aparece no que é dela: um recado novo empurra a lista, e o toque pega o de baixo.
+hold "resposta" "Edit"
 tap "Delete message"
 photo 10b3f-apagar
 tap "Delete"
@@ -395,7 +396,13 @@ for turn in 1 2 3 4 5 6; do
     seen 'text="resposta"' || { gone=$turn; break; }
 done
 echo "apagada na leitura $gone"
-[ $gone != 0 ] || { echo "a mensagem não foi apagada"; photo nao-achei; exit 1; }
+if [ $gone = 0 ]; then
+    photo nao-achei
+    echo "a mensagem não foi apagada; o que o servidor viu por último:"
+    tail -15 casa.txt
+    "$adb" logcat -d | grep -iE "nekoyobu|ANR in|aierbr" | grep -v Accessibility | tail -25
+    exit 1
+fi
 # Fora da tela e com o celular dormindo, quem escreve continua a chegar.
 notices() { "$adb" shell dumpsys notification --noredact | sed "/Notification[ _]*Archive\|mArchive/,\$d" | grep -c "tag=hub:" || true; }
 "$adb" shell input keyevent KEYCODE_HOME
@@ -453,6 +460,8 @@ photo 10c-na-voz
 seen "Reinicio hoje" || { echo "o aviso não apareceu na chamada"; exit 1; }
 alive "no canal de voz"
 [ "$(service)" = 2 ] || { echo "o canal de voz não abriu"; cat casa.txt; exit 1; }
+# Os recados da Bia descem sobre os botões de cima, e o toque abriria a resposta deles.
+"$adb" shell settings put global heads_up_notifications_enabled 0
 # Em outro app por mais tempo do que ele leva para cochilar: em chamada, não cochila.
 "$adb" shell am start -W -a android.settings.SETTINGS > /dev/null
 sleep 75
@@ -467,6 +476,7 @@ photo 10c2-conversa-da-voz
 tap "Dismiss"
 sleep 2
 seen "Reinicio hoje" && { echo "o aviso não saiu"; exit 1; }
+"$adb" shell settings put global heads_up_notifications_enabled 1
 tap "Message"
 "$adb" shell input text "na-voz"
 tap "Send"

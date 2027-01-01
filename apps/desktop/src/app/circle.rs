@@ -218,6 +218,7 @@ impl App {
             blocked: self.blocked.iter().map(|(key, _)| *key).collect(),
             friends: friends.clone(),
             wary: trust::wary(&self.settings),
+            vouched: trust::vouched(&self.settings),
         };
         // Também quem ainda não aceitou, quem pediu e quem só está com a conversa aberta.
         let is_near = |friend: &&Friend| matches!(friend.bond, Bond::Asked | Bond::Wants);

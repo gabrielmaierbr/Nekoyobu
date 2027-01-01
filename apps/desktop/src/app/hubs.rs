@@ -2851,8 +2851,9 @@ mod tests {
         leo.reopen_hubs();
         until([&mut ana, &mut leo], "saber pelo servidor", |_, leo| {
             tap(Tap::Look);
+            let state = leo.hubs.lives.first().map(|it| &it.state);
             leo.settings.servers[0].seen.len() == 2
-                && !leo.hubs.lives.is_empty()
+                && state.is_some_and(|it| it.voices.iter().any(|it| it.id == voice))
                 && unread(leo) == 0
         });
 
@@ -5227,6 +5228,10 @@ mod tests {
         assert!(tap(Tap::Manage { hub: Some(0) }).desk.is_none());
         let deed = |what: Deed| tap(Tap::Deed { hub: 0, what });
         deed(Deed::NewChannel { name: "invasão".into(), is_text: true });
+        // A recusa volta antes de ela poder: senão, o pedido chegaria já como administradora.
+        until([&mut ana, &mut leo], "a recusa", |_, _| {
+            tap(Tap::Look).hubs[0].trouble == Some(nekoyobu_mobile::Trouble::NotAllowed)
+        });
 
         let key = |ana: &App, name: &str| {
             let members = &ana.hubs.lives[0].state.members;

@@ -403,8 +403,7 @@ fn friends_go_direct_only_when_both_trust() {
     let desks = [open(0), open(1)];
     // Leo pede, e Ana aceita. Nenhum dos dois confia ainda.
     let [ana, leo] = [who[0].key(), who[1].key()];
-    let asked =
-        Book { asked: vec![nekoyobu_network::code(ana)], wary: vec![ana], ..Book::default() };
+    let asked = Book { asked: vec![nekoyobu_network::code(ana)], ..Book::default() };
     desks[1].set_book(asked);
     let start = Instant::now();
     let (mut books, mut rooms) = ([Book::default(), Book::default()], [None, None]);
