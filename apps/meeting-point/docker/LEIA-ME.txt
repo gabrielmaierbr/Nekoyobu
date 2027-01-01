@@ -25,6 +25,10 @@ TROCAR SEM NINGUÉM ATUALIZAR O PROGRAMA
   VPS no DNS. O outro fica na Cloudflare, e atende se ela cair. Quem ligou a recuperação do perfil
   continua com a cópia na que ficou, e a renova aqui em até 30 dias: não desligue as duas juntas.
 
+NA MESMA VPS DE UM SERVIDOR DE GRUPO
+  Cada um na sua pasta e no seu contêiner. Este usa as portas 80 e 443, e os servidores de grupo, da
+  47800 em diante. Com a máquina cheia, este tem preferência no processador.
+
 O QUE FICA SALVO
   Em data/: pedidos de amizade à espera (até 30 dias) e cópias de perfis (até um ano sem renovar),
   tudo cifrado. Nenhum IP. Copiar data/ com o servidor parado é o backup.

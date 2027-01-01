@@ -154,7 +154,15 @@ impl Server {
     /// # Panics
     /// Quando o sistema não libera uma porta.
     pub fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        Self::at("127.0.0.1:0")
+    }
+
+    /// O mesmo endereço de um que se foi: ele voltou.
+    ///
+    /// # Panics
+    /// Quando o sistema não libera a porta.
+    pub fn at(address: &str) -> Self {
+        let listener = TcpListener::bind(address).unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let closed = Arc::new(AtomicBool::new(false));

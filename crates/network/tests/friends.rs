@@ -932,6 +932,40 @@ fn a_short_cut_does_not_end_the_talk() {
     assert_eq!((ana.links, leo.links), links, "trocou de conversa");
 }
 
+/// O de reserva só trabalha quando o principal cai, e para quando ele volta a responder.
+#[test]
+fn the_spare_meeting_point_only_works_when_the_main_one_is_down() {
+    let (main, spare) = (Server::start(), Server::start());
+    let (address, other) = (main.address.clone(), spare.address.clone());
+    let (mut ana, mut leo) = pair(&[&main, &spare]);
+    let is_at = |server: &str, who: &Friend| {
+        nekoyobu_network::is_open(&[server.to_owned()], &who.code()) == Some(true)
+    };
+    assert!(is_at(&address, &ana) && !is_at(&other, &ana) && !is_at(&other, &leo));
+    // Cai com os dois ligados: a conversa continua, e a porta aparece na reserva.
+    drop(main);
+    until(&mut [&mut ana, &mut leo], "a reserva", |it| {
+        is_at(&other, it[0]) && is_at(&other, it[1])
+    });
+    assert!(together(&[&mut ana, &mut leo]));
+    // Quem abre agora também se acha por ela.
+    leo.quit(false);
+    thread::sleep(Duration::from_millis(500));
+    leo.open();
+    until(&mut [&mut ana, &mut leo], "juntos pela reserva", together);
+    // O principal volta. Quem abre logo depois acha quem ainda estava na reserva.
+    let main = Server::at(&address);
+    leo.quit(false);
+    thread::sleep(Duration::from_millis(500));
+    leo.open();
+    until(&mut [&mut ana, &mut leo], "juntos de novo", together);
+    until(&mut [&mut ana, &mut leo], "de volta ao principal", |it| {
+        is_at(&address, it[0]) && is_at(&address, it[1])
+    });
+    assert!(!is_at(&other, &leo), "quem abriu com ele no ar nem usa a reserva");
+    drop(main);
+}
+
 #[test]
 fn whoever_opens_later_finds_the_other() {
     let (first, second) = (Server::start(), Server::start());

@@ -136,6 +136,8 @@ A LGPD (art. 18) garante que você possa confirmar, ver, corrigir, levar e apaga
 - **Corrigir:** nome, foto, banner e efeito em Preferências, Meu perfil.
 - **Apagar o registro:** feche o programa e apague a pasta `Record`, que fica com os outros dados. Não há botão para apagar tudo, para ninguém perder uma prova sem querer.
 - **Apagar a conversa com um amigo:** botão direito no amigo, Apagar conversa. Ela sai da tela e do registro de todos os seus dispositivos, de cada um quando ele abrir, e deixa de servir de prova.
+- **Remover o perfil de um dispositivo:** desde a 0.37.2, em Meu perfil, Área perigosa. Apaga dele o perfil e o registro das conversas.
+- **Excluir o perfil:** no mesmo lugar, com o código de recuperação. Ele some 45 dias depois, e até lá qualquer um dos seus dispositivos cancela. Quem faz isso é um dispositivo seu, na primeira vez que abrir com internet depois do prazo: sai dos servidores de grupo, apaga o que você escreveu neles, se você pedir, apaga o que há nos servidores do projeto e, por fim, tudo o que há nele. O pedido, cifrado, fica mais um mês nos servidores do projeto, para os seus outros dispositivos fazerem o mesmo ao abrir. Se nenhum abrir, o que está nos servidores do projeto some nos prazos de sempre, e o que está nos servidores de grupo continua neles. Os servidores que você criou e o que já chegou a outras pessoas não somem.
 - **Apagar tudo:** feche o programa e apague a pasta `Nekoyobu` indicada acima.
 
 Não é possível apagar, daqui, a cópia que está no computador de outra pessoa: ela some sozinha em 6 meses. Para pedidos sobre os servidores do projeto, use o contato acima. A resposta vem em até 15 dias. Você também pode reclamar à Autoridade Nacional de Proteção de Dados (ANPD).

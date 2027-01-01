@@ -5,6 +5,8 @@ services:
     image: nekoyobu-encontro
     container_name: nekoyobu-encontro
     restart: unless-stopped
+    # Ao lado de servidores de grupo, na mesma máquina cheia, este vem na frente: usa pouco, e serve a todos.
+    cpu_shares: 4096
     init: true
     environment:
       # Tire o # depois de pôr a chave ao lado deste arquivo. Sem ela, não carimba horários.
@@ -32,6 +34,7 @@ services:
     image: caddy:2
     container_name: nekoyobu-caddy
     restart: unless-stopped
+    cpu_shares: 4096
     # Direto na rede da máquina: por dentro do Docker, o endereço de quem chega por IPv6 se perderia, e o limite
     # por rede contaria todos como um só.
     network_mode: host

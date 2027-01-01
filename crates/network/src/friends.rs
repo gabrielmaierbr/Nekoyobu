@@ -82,6 +82,10 @@ const FRONT_QUIET: Duration = Duration::from_secs(10);
 const EMPTIES: u8 = 4;
 /// Até o outro dispositivo abrir a porta, ou o servidor conhecer a senha do caminho.
 const SOON: Duration = Duration::from_millis(1500);
+/// Sem o ponto de encontro principal por este tempo, atendo também nos de reserva. Com ele de volta por um bom tempo,
+/// só nele: a reserva tem uma cota por dia, que precisa estar inteira quando fizer falta.
+const SPARES: Duration = Duration::from_secs(3);
+const RESTS: Duration = Duration::from_secs(10 * 60);
 
 /// Quem alguém é, e onde deixar o que só ele pode ler.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -449,6 +453,9 @@ impl Friends {
             is_elsewhere: false,
             wanted: Vec::new(),
             meetings: Vec::new(),
+            has_spares: false,
+            lost: None,
+            back: None,
             door,
             asks: asks.clone(),
             events: sender,
@@ -715,7 +722,12 @@ struct Desk {
     is_elsewhere: bool,
     /// Quem já pediu amizade desde que o programa abriu.
     wanted: Vec<PublicKey>,
+    /// As minhas portas: a do ponto de encontro principal e, quando ele cai, as dos de reserva.
     meetings: Vec<Meeting>,
+    has_spares: bool,
+    /// Desde quando o principal não responde, ou voltou a responder.
+    lost: Option<Instant>,
+    back: Option<Instant>,
     courier: Arc<Courier>,
     /// Este celular está cochilando.
     naps: bool,
@@ -799,11 +811,16 @@ impl Desk {
         }
     }
 
-    /// Abre a porta em todos os pontos de encontro.
+    /// Abre a porta no ponto de encontro principal. Nos outros, só se ele não responde.
     fn open_doors(&mut self) {
         self.meetings.clear();
+        self.open_from(0, if self.has_spares { usize::MAX } else { 1 });
+    }
+
+    fn open_from(&mut self, first: usize, count: usize) {
         let pass = self.me.door_pass();
-        for server in self.network.meeting.iter().cloned().enumerate() {
+        let servers = self.network.meeting.iter().cloned().enumerate();
+        for server in servers.skip(first).take(count) {
             let code = self.code.clone();
             let nap = &self.network.nap;
             let door =
@@ -985,7 +1002,25 @@ impl Desk {
                     self.due.insert(Target::Friend(key), now + wait);
                 }
             }
+            // A porta de reserva já se fechou, e isto ainda estava a caminho.
+            Ask::Door(Command::Meeting(place, _)) if place > 0 && !self.has_spares => {}
             Ask::Door(Command::Meeting(place, status)) => {
+                // Quem abriu desde que ele voltou só me procurou nele, e não achou.
+                let is_main_back = place == 0 && status == Status::Online && self.lost.is_some();
+                if place == 0 {
+                    match status {
+                        // Ser trocado por outro dispositivo meu também prova que ele responde.
+                        Status::Online | Status::Taken => {
+                            self.lost = None;
+                            self.back.get_or_insert(now);
+                        }
+                        Status::Down | Status::Full => {
+                            self.back = None;
+                            self.lost.get_or_insert(now);
+                        }
+                        Status::Connecting => {}
+                    }
+                }
                 if let Some(known) = self.status.get_mut(place) {
                     *known = status;
                 }
@@ -1004,7 +1039,7 @@ impl Desk {
                     self.is_full = is_full;
                     let _ = self.events.send(FriendEvent::Full(is_full));
                 }
-                let is_fresh = self.swept.is_none_or(|at| now - at > REOPEN);
+                let is_fresh = is_main_back || self.swept.is_none_or(|at| now - at > REOPEN);
                 match status {
                     // A porta de quem cochila só se refez. Procurar todos abriria uma ligação com cada um, e o
                     // celular não dormiria mais.
@@ -1151,6 +1186,7 @@ impl Desk {
             self.reopen = None;
             self.attend();
         }
+        self.look_at_spares(now);
         self.look_beside();
         self.look_near();
         self.start_through(now);
@@ -1190,9 +1226,33 @@ impl Desk {
         }
     }
 
+    /// O principal caiu, ou voltou: as portas de reserva se abrem, ou se fecham.
+    fn look_at_spares(&mut self, now: Instant) {
+        if self.meetings.is_empty() || self.network.meeting.len() < 2 {
+            return;
+        }
+        let is_past =
+            |since: Option<Instant>, wait| since.is_some_and(|at| now.duration_since(at) >= wait);
+        if !self.has_spares && is_past(self.lost, SPARES) {
+            self.has_spares = true;
+            self.open_from(1, usize::MAX);
+        } else if self.has_spares && is_past(self.back, RESTS) {
+            self.has_spares = false;
+            self.meetings.truncate(1);
+            self.status[1..].fill(Status::Connecting);
+        }
+    }
+
+    /// Onde procurar os amigos: eles atendem onde eu atendo.
+    fn places(&self) -> Vec<String> {
+        let is_well = !self.has_spares && self.lost.is_none();
+        let count = if is_well { 1 } else { usize::MAX };
+        self.network.meeting.iter().take(count).cloned().collect()
+    }
+
     /// Conta que estou aqui, ou pede amizade, sem travar a mesa.
     fn look_for(&self, target: Target) {
-        let (servers, name) = (self.network.meeting.clone(), self.name.clone());
+        let (servers, name) = (self.places(), self.name.clone());
         let door = match &target {
             Target::Friend(key) => self.doors.get(key).cloned(),
             Target::Asked(_) => None,
