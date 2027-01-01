@@ -132,7 +132,7 @@ wait_for desligada 1
 touch encerrar
 sleep 3
 # A tela do app no carro: as salas do servidor, e um toque que entra, com o app fora da tela.
-target/release/examples/casa 47812 600 > casa-carro.txt 2>&1 &
+target/release/examples/casa 47812 600 internet > casa-carro.txt 2>&1 &
 for _ in $(seq 30); do grep -q "^aberto" casa-carro.txt && break; sleep 1; done
 "$adb" install -r apps/android/carro/build/outputs/apk/debug/carro-debug.apk
 heard() { "$adb" logcat -d -s carro:I | grep -qE "$1"; }

@@ -1,5 +1,5 @@
-//! Um servidor só deste computador, para as provas do celular simulado: `casa <porta> <segundos>`. Quem cuida
-//! dele se chama Bia, que escreve no canal de texto de tempos em tempos.
+//! Um servidor só deste computador, para as provas do celular simulado: `casa <porta> <segundos>`. Com `internet`
+//! no fim, é como um em VPS: a voz passa por ele. Quem cuida dele se chama Bia, que escreve no canal de texto de tempos em tempos.
 
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -15,13 +15,14 @@ fn main() {
     let mut words = std::env::args().skip(1);
     let port = words.next().and_then(|it| it.parse().ok()).expect("a porta");
     let seconds = words.next().and_then(|it| it.parse().ok()).unwrap_or(60);
+    let home = words.next().map(|it| it != "internet");
     let folder = std::env::temp_dir().join(format!("nekoyobu-casa-{}", std::process::id()));
     std::fs::create_dir_all(&folder).expect("a pasta de testes");
     // Sem um dono, todos ficariam esperando por ele.
     let seed = Key::random_seed().expect("sorteio");
     let bia = Key::from_seed(seed).expect("chave");
     let setup = Setup::new("Toca", Some(bia.public())).expect("a configuração");
-    let setup = Setup { port, approval: false, ..setup };
+    let setup = Setup { port, approval: false, home, ..setup };
     let server = Server::start(&folder, &setup, &[Ipv4Addr::LOCALHOST.into()]).expect("o servidor");
     println!("aberto em {}", server.address);
 

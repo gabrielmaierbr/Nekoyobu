@@ -222,7 +222,8 @@ class CarScreen : MediaBrowserService() {
         wrong = wrong?.takeIf { it.second > SystemClock.elapsedRealtime() && now.isHome }
         val name = now.calling?.name ?: now.room
         val who = if (now.calling != null) getString(R.string.calling) else now.people.joinToString(", ") { it.name }
-        val state = listOf(now.isHome, name, who, now.muted, wrong?.first)
+        // Com a hora: o mesmo aviso, em outro toque, precisa aparecer de novo.
+        val state = listOf(now.isHome, name, who, now.muted, wrong)
         if (state == told) return
         told = state
         session.setMetadata(
