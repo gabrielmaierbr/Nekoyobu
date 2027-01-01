@@ -11,12 +11,12 @@ pub use counted::{Decoder, Window};
 #[cfg(not(target_os = "android"))]
 mod counted {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     use nekoyobu_network::{Codec, Picture};
 
     #[derive(Clone, Default)]
-    pub struct Window(Arc<AtomicU32>);
+    pub struct Window(Arc<AtomicU32>, Arc<AtomicBool>);
 
     impl PartialEq for Window {
         fn eq(&self, other: &Self) -> bool {
@@ -25,22 +25,36 @@ mod counted {
     }
 
     impl Window {
+        /// Daqui em diante, nada aparece.
+        #[cfg(test)]
+        pub fn close_eyes(&self) {
+            self.1.store(true, Ordering::Relaxed);
+        }
+
         pub fn shown(&self) -> u32 {
             self.0.load(Ordering::Relaxed)
         }
     }
 
-    pub struct Decoder(Window);
+    pub struct Decoder(Window, bool);
 
     impl Decoder {
         #[allow(clippy::unnecessary_wraps)] // No Android, pode não abrir.
         pub fn open(_: Codec, _: (u32, u32), window: &Window) -> Option<Self> {
-            Some(Self(window.clone()))
+            Some(Self(window.clone(), false))
         }
 
         pub fn feed(&mut self, picture: &Picture) -> bool {
-            self.0.0.fetch_add(1, Ordering::Relaxed);
+            if !self.0.1.load(Ordering::Relaxed) {
+                self.0.0.fetch_add(1, Ordering::Relaxed);
+                self.1 = true;
+            }
             !picture.data.is_empty()
+        }
+
+        /// Algo apareceu desde a última vez que se perguntou.
+        pub const fn has_shown(&mut self) -> bool {
+            std::mem::replace(&mut self.1, false)
         }
 
         #[allow(clippy::unused_self)]

@@ -13,6 +13,7 @@ mod hubs;
 mod keeping;
 mod paint;
 mod pictures;
+mod reach;
 mod renewal;
 mod rest;
 mod rooms;
@@ -82,6 +83,8 @@ pub enum Ask {
         height: Option<u32>,
         fps: Option<u32>,
     },
+    /// O que este aparelho diz que abre.
+    Reach(reach::Reach),
     /// A tela de Gerenciar deste servidor abriu. Sem `hub`, fechou.
     Manage {
         hub: Option<usize>,
@@ -545,6 +548,8 @@ pub struct Face {
     pub screen_volume: u16,
     /// Uma imagem parada da tela a que ainda não assisto: o arquivo dela.
     pub glimpse: Option<String>,
+    /// Assisto a ela, e este celular não consegue abrir nem a menor.
+    pub is_dark: bool,
 }
 
 #[derive(Default)]
@@ -807,6 +812,7 @@ impl App {
                 }
             }
             Ask::PlaySound { id } => self.hubs.play(id),
+            Ask::Reach(reach) => self.eyes.reach = reach,
             Ask::Taste { height, fps } => self.taste = Taste { height, fps },
             Ask::Manage { hub } => {
                 if let Some(account) = &self.account {
@@ -1359,7 +1365,7 @@ pub fn call(words: &str) -> String {
     let ask = serde_json::from_str(words).unwrap_or(Ask::Look);
     let shown = app
         .get_or_insert_with(|| App {
-            eyes: Eyes { screens: SCREENS.clone(), plays: Vec::new() },
+            eyes: Eyes { screens: SCREENS.clone(), ..Eyes::default() },
             ..App::default()
         })
         .answer(ask);

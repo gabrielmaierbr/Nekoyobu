@@ -17,7 +17,8 @@ const KEY_FRAME: u32 = 1;
 #[derive(Clone, PartialEq, Eq)]
 pub struct Window(pub NativeWindow);
 
-pub struct Decoder(MediaCodec);
+/// E se algo apareceu.
+pub struct Decoder(MediaCodec, bool);
 
 impl Decoder {
     pub fn open(codec: Codec, (width, height): (u32, u32), window: &Window) -> Option<Self> {
@@ -38,7 +39,7 @@ impl Decoder {
         format.set_i32("priority", 0);
         decoder.configure(&format, Some(&window.0), MediaCodecDirection::Decoder).ok()?;
         decoder.start().ok()?;
-        Some(Self(decoder))
+        Some(Self(decoder, false))
     }
 
     /// Falso se o aparelho desistiu: é preciso outro, a partir de uma imagem completa.
@@ -66,6 +67,11 @@ impl Decoder {
         }
     }
 
+    /// Algo apareceu desde a última vez que se perguntou.
+    pub const fn has_shown(&mut self) -> bool {
+        std::mem::replace(&mut self.1, false)
+    }
+
     /// Põe na tela o que já abriu.
     pub fn look(&mut self) -> bool {
         loop {
@@ -74,6 +80,7 @@ impl Decoder {
                     if self.0.release_output_buffer(buffer, true).is_err() {
                         return false;
                     }
+                    self.1 = true;
                 }
                 Ok(DequeuedOutputBufferInfoResult::TryAgainLater) => return true,
                 Ok(_) => {}

@@ -78,6 +78,7 @@ object Native {
         isLost = key == null
         // Sem a chave, uma conta nova ficaria por cima da que está aqui.
         if (key == null) return Shown()
+        reach()?.let { (long, short, rate) -> ask("reach") { put("long", long).put("short", short).put("rate", rate) } }
         return ask("open") {
             put("folder", File(home, "Data").path).put("plays", JSONArray(plays())).put("key", key)
                 .put("language", Locale.getDefault().language)
@@ -312,6 +313,8 @@ data class Face(
     val screenFps: Int?,
     /** O arquivo de uma imagem parada da tela dela. */
     val glimpse: String?,
+    /** Assisto a ela, e este celular não consegue abrir nem a menor. */
+    val isDark: Boolean,
 )
 
 /** O tamanho de uma imagem que chega. */
@@ -923,6 +926,7 @@ data class Shown(
                         screenVolume = one.getInt("screen_volume"),
                         screenFps = one.number("screen_fps")?.toInt(),
                         glimpse = one.word("glimpse"),
+                        isDark = one.getBoolean("is_dark"),
                     )
                 },
                 muted = it.getBoolean("muted"),

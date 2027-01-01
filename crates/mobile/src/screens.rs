@@ -2,6 +2,7 @@
 //! tela que o Kotlin separou. Só se abre o que está à vista. E a minha câmera, no sentido contrário.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -24,6 +25,8 @@ const MOST_WAITING: usize = 30;
 const PEEK: Duration = Duration::from_millis(4);
 /// E por quanto tempo: depois disto, ele a segura até a próxima chegar.
 const HELD: Duration = Duration::from_millis(500);
+/// Chegam imagens completas, e por este tempo nenhuma aparece: o aparelho não as abre.
+const DARK: Duration = Duration::from_secs(4);
 
 type Id = (Feed, PeerId);
 
@@ -146,6 +149,13 @@ impl Screens {
         lock(&self.0).all.values().any(|it| it.blind.is_some_and(|at| at.elapsed() > BLIND))
     }
 
+    /// Ela chega e não aparece.
+    pub fn is_dark(&self, id: Id) -> bool {
+        let inside = lock(&self.0);
+        let painter = inside.all.get(&id).and_then(|it| it.painter.as_ref());
+        painter.is_some_and(|it| it.dark.load(Ordering::Relaxed))
+    }
+
     /// As que ainda não mandaram nada depois de um tempo. O pedido pode ter se perdido.
     pub fn overdue(&self) -> Vec<Id> {
         let mut inside = lock(&self.0);
@@ -167,7 +177,12 @@ impl Screens {
 }
 
 /// Abre os quadros de uma tela em uma thread. Descartar espera ela largar o lugar em que desenhava.
-struct Painter(Option<Sender<Picture>>, Option<JoinHandle<()>>);
+struct Painter {
+    sender: Option<Sender<Picture>>,
+    thread: Option<JoinHandle<()>>,
+    /// Ver [`DARK`].
+    dark: Arc<AtomicBool>,
+}
 
 impl Painter {
     fn start(id: Id, size: (u32, u32), window: Window, media: Option<Arc<MediaSender>>) -> Self {
@@ -177,12 +192,16 @@ impl Painter {
                 media.ask_keyframe(id.0, id.1);
             }
         };
-        let thread = std::thread::spawn(move || Brush::new(size, window, ask).run(&pictures));
-        Self(Some(sender), Some(thread))
+        let dark = Arc::new(AtomicBool::new(false));
+        let told = dark.clone();
+        let thread = std::thread::spawn(move || {
+            Brush { dark: told, ..Brush::new(size, window, ask) }.run(&pictures);
+        });
+        Self { sender: Some(sender), thread: Some(thread), dark }
     }
 
     fn send(&self, picture: Picture) {
-        if let Some(sender) = &self.0 {
+        if let Some(sender) = &self.sender {
             let _ = sender.send(picture);
         }
     }
@@ -190,8 +209,8 @@ impl Painter {
 
 impl Drop for Painter {
     fn drop(&mut self) {
-        self.0 = None;
-        if let Some(thread) = self.1.take() {
+        self.sender = None;
+        if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
     }
@@ -207,11 +226,24 @@ struct Brush<A> {
     asked: Option<Instant>,
     /// O último quadro que entrou, enquanto pode haver algum por sair.
     fed: Option<Instant>,
+    /// Desde que imagem completa nada aparece.
+    hungry: Option<Instant>,
+    dark: Arc<AtomicBool>,
 }
 
 impl<A: Fn()> Brush<A> {
-    const fn new(size: (u32, u32), window: Window, ask: A) -> Self {
-        Self { size, window, ask, decoder: None, is_lost: true, asked: None, fed: None }
+    fn new(size: (u32, u32), window: Window, ask: A) -> Self {
+        Self {
+            size,
+            window,
+            ask,
+            decoder: None,
+            is_lost: true,
+            asked: None,
+            fed: None,
+            hungry: None,
+            dark: Arc::default(),
+        }
     }
 
     fn run(mut self, pictures: &Receiver<Picture>) {
@@ -254,10 +286,25 @@ impl<A: Fn()> Brush<A> {
             (self.decoder, self.is_lost) = (None, true);
             self.repair();
         }
+        self.follow_dark();
+    }
+
+    /// Algo apareceu, ou já faz tempo demais que devia.
+    fn follow_dark(&mut self) {
+        if self.decoder.as_mut().is_some_and(|(_, decoder)| decoder.has_shown()) {
+            self.hungry = None;
+            self.dark.store(false, Ordering::Relaxed);
+        } else if self.hungry.is_some_and(|at| at.elapsed() > DARK) {
+            self.hungry = None;
+            self.dark.store(true, Ordering::Relaxed);
+        }
     }
 
     fn paint(&mut self, picture: &Picture) {
         self.is_lost = !picture.is_keyframe && (self.is_lost || !picture.contiguous);
+        if picture.is_keyframe {
+            self.hungry.get_or_insert_with(Instant::now);
+        }
         if !self.is_lost {
             if self.decoder.as_ref().is_none_or(|(codec, _)| *codec != picture.codec) {
                 self.decoder = None;
@@ -273,6 +320,7 @@ impl<A: Fn()> Brush<A> {
         if self.is_lost {
             self.repair();
         }
+        self.follow_dark();
     }
 
     fn repair(&mut self) {
@@ -285,7 +333,7 @@ impl<A: Fn()> Brush<A> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::AtomicU32;
 
     use super::*;
 
@@ -312,6 +360,25 @@ mod tests {
         assert_eq!(shown(), 2);
         brush.paint(&picture(true, false));
         assert_eq!(shown(), 3);
+    }
+
+    /// Chegam imagens completas e o aparelho não mostra nenhuma: quem assiste precisa pedir menos.
+    #[test]
+    fn a_picture_that_never_shows_is_told() {
+        let window = Window::default();
+        let mut brush = Brush::new((3840, 2160), window.clone(), || ());
+        let is_dark = |brush: &Brush<_>| brush.dark.load(Ordering::Relaxed);
+        brush.paint(&picture(true, true));
+        assert!(brush.hungry.is_none() && !is_dark(&brush));
+        window.close_eyes();
+        brush.paint(&picture(true, true));
+        brush.hungry = Instant::now().checked_sub(DARK);
+        brush.paint(&picture(false, true));
+        assert!(is_dark(&brush));
+        // Sem nenhuma completa, falta só ela chegar.
+        brush.dark.store(false, Ordering::Relaxed);
+        brush.paint(&picture(false, true));
+        assert!(brush.hungry.is_none() && !is_dark(&brush));
     }
 
     /// O lugar na tela pode chegar antes ou depois de alguém começar a transmitir, e sair a qualquer hora.

@@ -17,6 +17,7 @@ use serde::Serialize;
 use crate::Face;
 use crate::hubs::Entry;
 use crate::pictures::Pictures;
+use crate::reach::{Reach, below, least, sized};
 use crate::screens::Screens;
 
 /// De cada voz que chega, o quanto ela fala, e o volume que escolhi.
@@ -36,7 +37,12 @@ pub struct Eyes {
     pub screens: Screens,
     /// Além do H.264, que todos abrem.
     pub plays: Vec<Codec>,
+    /// Até onde o aparelho vai.
+    pub reach: Reach,
 }
+
+/// Quem transmite demora até dez segundos para baixar: antes disso, a que chega ainda é a de antes.
+const SETTLES: Duration = Duration::from_secs(14);
 
 /// O que os outros pedem da minha câmera.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -124,6 +130,13 @@ pub struct Call {
     hidden: HashSet<PeerId>,
     /// O máximo que quero receber de cada tela, como a rede já sabe.
     taste: Taste,
+    reach: Reach,
+    /// O máximo de linhas da tela a que assisto, depois de ela não aparecer com mais.
+    ceiling: Option<u32>,
+    /// Quando pedi menos por isso.
+    stepped: Option<Instant>,
+    /// Nem a menor aparece.
+    is_dark: bool,
     /// Já pedi a todos só H.264, até o fim da chamada.
     is_plain: bool,
     lens: Lens,
@@ -221,6 +234,10 @@ impl Call {
             watching: None,
             hidden: HashSet::new(),
             taste: Taste::default(),
+            reach: eyes.reach,
+            ceiling: None,
+            stepped: None,
+            is_dark: false,
             is_plain: false,
             lens: Lens::default(),
         })
@@ -293,6 +310,7 @@ impl Call {
     /// Assiste à tela desta pessoa, no lugar da que houver, ou para.
     pub fn watch(&mut self, person: PeerId, on: bool) {
         self.watching = on.then_some(person);
+        (self.ceiling, self.stepped, self.is_dark) = (None, None, false);
     }
 
     /// A minha câmera está no ar.
@@ -305,7 +323,32 @@ impl Call {
         self.room.radio(Some(from), nekoyobu_network::RadioNote::Skip);
     }
 
+    /// A tela a que assisto, como ela sai de lá.
+    fn watched(&self) -> Option<(PeerId, Stream, bool)> {
+        let people = self.room.snapshot().people;
+        let person = people.into_iter().find(|it| self.watching == Some(it.id))?;
+        Some((person.id, person.stream.screen?, person.has_tastes))
+    }
+
+    /// O que a pessoa escolheu, e nunca mais do que este celular abre.
     pub fn set_taste(&mut self, taste: Taste) {
+        let taste = match self.watched() {
+            Some((id, stream, can_ask)) => {
+                let most = self.reach.taste(stream.size, stream.fps, self.ceiling);
+                let now = least(taste, most);
+                let lines = now.height.unwrap_or(stream.size.1).min(stream.size.1);
+                let is_dark = self.screens.is_dark((Feed::Screen, id));
+                let next = below(lines).filter(|_| can_ask);
+                self.is_dark = is_dark && next.is_none();
+                let is_settled = self.stepped.is_none_or(|at| at.elapsed() > SETTLES);
+                if is_dark && is_settled && next.is_some() {
+                    // Chega, e nada aparece: pede a de um degrau abaixo.
+                    (self.ceiling, self.stepped) = (next, Some(Instant::now()));
+                }
+                least(taste, self.reach.taste(stream.size, stream.fps, self.ceiling))
+            }
+            None => taste,
+        };
         if std::mem::replace(&mut self.taste, taste) != taste {
             self.room.set_taste(taste);
         }
@@ -340,7 +383,11 @@ impl Call {
                     Feed::Camera => !is_small && !self.hidden.contains(&person.id),
                 };
                 if let Some(stream) = person.stream[feed].filter(|_| is_wanted && !is_hidden) {
-                    wanted.insert((feed, person.id), stream.size);
+                    // Quem abre a imagem precisa saber o tamanho em que ela vem, e não o de onde saiu.
+                    let lines =
+                        self.taste.height.filter(|_| feed == Feed::Screen && person.has_tastes);
+                    let size = lines.map_or(stream.size, |lines| sized(stream.size, lines));
+                    wanted.insert((feed, person.id), size);
                 }
             }
         }
@@ -474,6 +521,7 @@ impl Call {
             is_seen: false,
             screen_volume: 100,
             glimpse: None,
+            is_dark: false,
         };
         let voices = lock(&self.voices);
         let is_shown =
@@ -499,6 +547,7 @@ impl Call {
             is_seen: !self.hidden.contains(&person.id),
             screen_volume: settings.map_or(100, |it| screen_volume(it, person)),
             glimpse: None,
+            is_dark: self.is_dark && self.watching == Some(person.id),
         });
         std::iter::once(me).chain(others).collect()
     }

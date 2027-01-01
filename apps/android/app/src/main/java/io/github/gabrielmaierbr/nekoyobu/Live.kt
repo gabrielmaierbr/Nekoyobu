@@ -1,7 +1,9 @@
 package io.github.gabrielmaierbr.nekoyobu
 
 import android.graphics.SurfaceTexture
+import android.media.MediaCodec
 import android.media.MediaCodecList
+import android.media.MediaFormat
 import android.os.Build
 import android.view.Surface
 import android.view.TextureView
@@ -39,9 +41,25 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
+
+/** O maior lado, o menor e os pontos por segundo que o aparelho diz abrir em H.264. Nada, se ele não disser. */
+fun reach(): LongArray? = runCatching {
+    val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+    try {
+        val video = codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities ?: return null
+        val (wide, high) = video.supportedWidths.upper to video.supportedHeights.upper
+        // Os pontos por segundo, no tamanho em que o aparelho rende mais.
+        val sizes = listOf(3840 to 2160, 2560 to 1440, 1920 to 1080, 1280 to 720).filter { (w, h) -> video.isSizeSupported(w, h) }
+        val rate = sizes.maxOfOrNull { (w, h) -> (video.getSupportedFrameRatesFor(w, h).upper * w * h).toLong() } ?: return null
+        longArrayOf(maxOf(wide, high).toLong(), minOf(wide, high).toLong(), rate)
+    } finally {
+        codec.release()
+    }
+}.getOrNull()
 
 /** Os formatos de vídeo que este celular abre sem gastar o processador. O H.264, todos abrem. */
 fun plays(): List<String> {
@@ -113,6 +131,9 @@ fun Watched(face: Face, screen: Feed, onWide: () -> Unit, onStop: () -> Unit) = 
         weight = FontWeight.SemiBold,
         lines = 1,
     )
+    if (face.isDark) {
+        Words(stringResource(R.string.too_much), Modifier.align(Alignment.Center).padding(20.dp), color = Color.White, align = TextAlign.Center)
+    }
     Row(
         Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = .6f), RoundedCornerShape(10.dp)),
     ) {

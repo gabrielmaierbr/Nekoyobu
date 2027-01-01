@@ -363,4 +363,5 @@
     <string name="installing">Installing…</string>
     <string name="newer_failed">Could not update</string>
     <string name="update">Update</string>
+    <string name="too_much">This phone cannot open this stream</string>
 </resources>
