@@ -34,8 +34,10 @@ fn network(seed: [u8; 32]) -> Network {
 fn main() {
     let seconds = std::env::args().nth(1).and_then(|it| it.parse().ok()).unwrap_or(600);
     let [ana, leo, keeper, phone] = [(); 4].map(|()| Pair::random().expect("sorteio"));
+    let callee = ana.public();
     // Leo pede a amizade, para se saber como falar com ele.
-    let asked = Book { asked: vec![code_of(ana.public())], ..Book::default() };
+    let asked = vec![code_of(ana.public())];
+    let asked = Book { vouched: asked.clone(), asked, ..Book::default() };
     let door = Friends::open("Leo", network(leo.seed()), asked).expect("Leo");
     let hall = Friends::open("Ana", network(ana.seed()), Book::default()).expect("Ana");
     let start = Instant::now();
@@ -83,6 +85,7 @@ fn main() {
     let mut link: Option<(_, u64, Room)> = None;
     let mut call: Option<Room> = None;
     let (mut was_here, mut was_with) = (false, false);
+    let mut roused = Instant::now();
     while start.elapsed() < Duration::from_secs(seconds) {
         std::thread::sleep(Duration::from_millis(50));
         while let Some(event) = door.poll() {
@@ -125,6 +128,11 @@ fn main() {
             let room = Room::host("Leo", "Leo", (false, false), network(leo.seed()), sinks);
             call = Some(room.expect("a sala"));
             println!("abrindo");
+        }
+        // O celular cochila: acorda-o, como o programa faz.
+        if call.is_some() && link.is_none() && roused.elapsed() > Duration::from_secs(3) {
+            roused = Instant::now();
+            door.rouse(callee);
         }
         if let Some(room) = &call {
             let snapshot = room.snapshot();

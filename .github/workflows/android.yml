@@ -7,12 +7,17 @@ on:
   push:
     branches: [main, linux, android]
   workflow_dispatch:
+    inputs:
+      carro:
+        description: Só a prova da chamada no carro
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-${{ github.sha }}
+  group: android-${{ github.sha }}-${{ inputs.carro }}
   cancel-in-progress: true
 
 env:
@@ -25,6 +30,7 @@ env:
 
 jobs:
   celular:
+    if: ${{ !inputs.carro }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -41,6 +47,7 @@ jobs:
         run: cargo ndk -t arm64-v8a -P $LEVEL build --release --locked $BASE
 
   simulado:
+    if: ${{ !inputs.carro }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -102,13 +109,13 @@ jobs:
       - name: Liga o celular
         run: tools/android-emulator.sh ${{ matrix.phone }} ${{ matrix.kind }}
       - name: Abre
-        if: matrix.kind == 'comum'
+        if: matrix.kind == 'comum' && !inputs.carro
         run: tools/android-open.sh
       - name: No carro
         if: ${{ !cancelled() && matrix.kind == 'comum' }}
         run: sh tools/android-car.sh
       - name: Abre em um celular bem fraco
-        if: matrix.kind == 'fraco'
+        if: matrix.kind == 'fraco' && !inputs.carro
         run: tools/android-slow.sh
       # Quem assina é o dono do projeto, no computador dele, com a ferramenta que o Google fez para isso.
       - run: mkdir -p assina && cp "$(ls -d "$ANDROID_HOME"/build-tools/*/lib/apksigner.jar | sort -V | tail -1)" assina/

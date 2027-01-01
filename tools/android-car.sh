@@ -41,9 +41,17 @@ wait_for() {
     fail "Leo não viu: $1"
 }
 calls() { "$adb" shell dumpsys telecom | sed -n '/^ *mCalls:/,/^ *mPendingAudio\|^ *mCallAudioManager/p'; }
+if [ ! -f prova.apk ]; then
+    keytool -genkeypair -keystore prova.jks -storepass prova-prova -alias prova -keyalg RSA -dname CN=prova 2> /dev/null
+    signer=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+    "$signer" sign --ks prova.jks --ks-pass pass:prova-prova --out prova.apk \
+        apps/android/app/build/outputs/apk/release/app-x86_64-release-unsigned.apk
+    "$adb" install -r prova.apk
+    "$adb" shell dumpsys deviceidle whitelist +$id > /dev/null
+fi
 "$adb" shell am force-stop $id
 "$adb" shell pm clear $id > /dev/null
-for one in RECORD_AUDIO POST_NOTIFICATIONS; do "$adb" shell pm grant $id android.permission.$one 2> /dev/null || true; done
+for one in RECORD_AUDIO CAMERA POST_NOTIFICATIONS; do "$adb" shell pm grant $id android.permission.$one 2> /dev/null || true; done
 "$adb" shell settings put global nekoyobu_carro 1
 "$adb" logcat -c
 target/release/examples/ligacao 600 > ligacao.txt 2>&1 &
@@ -53,6 +61,7 @@ code=$(head -1 ligacao.txt)
 sleep 3
 tap "I read and accept"
 tap "I use it on my computer"
+sleep 3
 tap "Or type the code"
 "$adb" shell input text "$code"
 "$adb" shell input keyevent KEYCODE_BACK
