@@ -798,7 +798,7 @@ photo 17-versao-nova
 tap "Update"
 sleep 8
 photo 17b-o-android-pergunta
-if [ "$(when)" = "$before" ]; then tap "(Update|UPDATE)"; fi
+if [ "$(when)" = "$before" ]; then tap "(Update|UPDATE|Install|INSTALL)"; fi
 for _ in $(seq 15); do sleep 2; [ "$(when)" != "$before" ] && break; done
 [ "$(when)" != "$before" ] || { echo "a versão nova não entrou"; photo nao-achei; "$adb" logcat -d | grep -iE "nekoyobu|PackageInstaller" | tail -40; exit 1; }
 "$adb" shell am start -W -n $id/.MainActivity
