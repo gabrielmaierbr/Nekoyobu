@@ -4,10 +4,10 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use nekoyobu_hub::{
-    Access, Attached, Category, Channel, Deed, Edit, Face, Grade, Invitation, Letter, Likeness,
-    LinkPreview, Member, Mode, Named, Penalty, Poll, Post, Reaction, Record, Reply, Report, Rest,
-    Result, Role, Said, Sentence, Shout, Sieve, Sign, Smalls, Sort, Sound, Tally, VoiceChannel,
-    line_up,
+    Access, Attached, Brief, Category, Channel, Deed, Edit, Face, Grade, Invitation, Letter,
+    Likeness, LinkPreview, Member, Mode, Named, Penalty, Poll, Post, Reaction, Record, Reply,
+    Report, Rest, Result, Role, Said, Sentence, Shout, Sieve, Sign, Smalls, Sort, Sound, Tally,
+    VoiceChannel, line_up,
 };
 use nekoyobu_protocol::{Approach, PublicKey, Roster};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -81,6 +81,11 @@ CREATE TABLE IF NOT EXISTS access (
 CREATE TABLE IF NOT EXISTS voices (
     id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, secret TEXT NOT NULL,
     pass TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS hosted (
+    voice INTEGER PRIMARY KEY, key TEXT NOT NULL, last INTEGER NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS briefs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, key TEXT NOT NULL,
+    name TEXT NOT NULL, text TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS talks (
     voice INTEGER PRIMARY KEY, channel INTEGER NOT NULL REFERENCES channels (id)) STRICT;
 CREATE TABLE IF NOT EXISTS hushed (
@@ -953,10 +958,13 @@ impl Store {
                 locked: None,
                 doing: Vec::new(),
                 talk: None,
+                host: None,
             })
         })?;
         let mut all: Vec<_> = rows.collect::<Answer<_>>()?;
+        let hosted = self.hosted()?;
         for voice in &mut all {
+            voice.host = hosted.iter().find(|it| it.0 == voice.id).map(|it| it.1);
             voice.access = Some(self.access(Kind::Voice, voice.id)?);
             voice.talk = self.talk_of(voice.id)?;
         }
@@ -1021,6 +1029,63 @@ impl Store {
         let query = "INSERT INTO voices (name, secret, pass) VALUES (?, ?, ?)";
         self.0.execute(query, [name, secret, pass])?;
         self.open_talks()
+    }
+
+    /// A sala de um membro. Devolve o número dela.
+    pub fn open_room(
+        &self,
+        who: PublicKey,
+        (name, secret, pass): (&str, &str, &str),
+        now: u64,
+    ) -> Answer<i64> {
+        self.add_voice(name, secret, pass)?;
+        let id = self.0.query_row("SELECT max(id) FROM voices", [], |row| row.get(0))?;
+        let query = "INSERT INTO hosted VALUES (?, ?, ?)";
+        self.0.execute(query, params![id, who.to_string(), signed(now)])?;
+        Ok(id)
+    }
+
+    /// As salas dos membros: qual é, de quem, e quando houve algo nela por último.
+    pub fn hosted(&self) -> Answer<Vec<(i64, PublicKey, u64)>> {
+        let query = "SELECT hosted.voice, key, max(last, coalesce((SELECT max(arrived) FROM messages \
+            JOIN talks ON talks.channel = messages.channel WHERE talks.voice = hosted.voice), 0)) \
+            FROM hosted";
+        let mut query = self.0.prepare_cached(query)?;
+        let rows = query.query_map([], |row| {
+            let key: String = row.get(1)?;
+            Ok((row.get(0)?, key, row.get::<_, i64>(2)?.unsigned_abs()))
+        })?;
+        let all: Vec<(i64, String, u64)> = rows.collect::<Answer<_>>()?;
+        Ok(all.into_iter().filter_map(|(id, key, at)| Some((id, key.parse().ok()?, at))).collect())
+    }
+
+    /// Há alguém nela agora.
+    pub fn stir_room(&self, id: i64, now: u64) -> Answer<()> {
+        self.0
+            .execute("UPDATE hosted SET last = ? WHERE voice = ?", params![signed(now), id])
+            .map(drop)
+    }
+
+    /// Os lembretes da administração, do mais novo ao mais antigo.
+    pub fn briefs(&self) -> Answer<Vec<Brief>> {
+        let query = "SELECT id, at, key, name, text FROM briefs ORDER BY id DESC";
+        let mut query = self.0.prepare_cached(query)?;
+        let rows = query.query_map([], |row| {
+            let (key, at): (String, i64) = (row.get(2)?, row.get(1)?);
+            let (id, name, text) = (row.get(0)?, row.get(3)?, row.get(4)?);
+            let by = key.parse().ok().map(|key| Named { key, name });
+            Ok(by.map(|by| Brief { id, at: at.unsigned_abs(), by, text }))
+        })?;
+        Ok(rows.collect::<Answer<Vec<_>>>()?.into_iter().flatten().collect())
+    }
+
+    pub fn add_brief(&self, by: &Named, text: &str, now: u64) -> Answer<()> {
+        let query = "INSERT INTO briefs (at, key, name, text) VALUES (?, ?, ?, ?)";
+        self.0.execute(query, params![signed(now), by.key.to_string(), by.name, text]).map(drop)
+    }
+
+    pub fn drop_brief(&self, id: i64) -> Answer<bool> {
+        Ok(self.0.execute("DELETE FROM briefs WHERE id = ?", [id])? > 0)
     }
 
     /// Dá uma conversa escrita a cada canal de voz que ainda não tem.
@@ -1094,6 +1159,7 @@ impl Store {
             self.drop_channel(talk.id)?;
         }
         self.0.execute("DELETE FROM hushed WHERE voice = ?", [id])?;
+        self.0.execute("DELETE FROM hosted WHERE voice = ?", [id])?;
         self.set_sign(Sign::Voice(id), None)?;
         self.drop_doors(Kind::Voice, id)?;
         Ok(self.0.execute("DELETE FROM voices WHERE id = ?", [id])? > 0)

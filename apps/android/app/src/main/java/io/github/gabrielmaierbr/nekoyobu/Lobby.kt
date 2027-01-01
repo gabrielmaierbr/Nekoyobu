@@ -110,6 +110,7 @@ fun Lobby(
     trouble: String?,
     onClose: () -> Unit,
     onChat: () -> Unit,
+    onDrop: () -> Unit,
     onEnter: (Boolean, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
@@ -134,6 +135,7 @@ fun Lobby(
                     if (room.unread > 0) Unread(room.unread)
                     Mark(Icons.chat, stringResource(R.string.chat), onPress = onChat)
                 }
+                if (room.canClose) Mark(Icons.trash, stringResource(R.string.room_close), Dark.danger, onDrop)
             }
             room.player?.let {
                 Row(Modifier, Arrangement.spacedBy(11.dp), Alignment.CenterVertically) {

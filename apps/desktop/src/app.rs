@@ -4608,6 +4608,7 @@ impl App {
             Task::batch([self.follow_friends(), self.follow_firewall(), self.follow_rooms()]);
         let rings = self.follow_calls();
         self.follow_hubs();
+        let opened = self.follow_opening();
         self.follow_looks();
         self.follow_sounds();
         self.follow_music();
@@ -4618,6 +4619,7 @@ impl App {
         let friends = Task::batch([
             friends,
             rings,
+            opened,
             self.follow_shelves(),
             self.look_for_cameras(),
             self.follow_game(),

@@ -380,4 +380,19 @@
     <string name="depart_pending">This profile is deleted on %1$s.</string>
     <string name="depart_cancel">Cancel deletion</string>
     <string name="departed">Profile deleted.</string>
+    <string name="room_open">Create voice room</string>
+    <string name="room_pin_field">PIN (optional)</string>
+    <string name="room_idle">Closes by itself after 8 hours with nobody in it.</string>
+    <string name="create_room">Create</string>
+    <string name="room_close">Close room</string>
+    <string name="has_room">You already have a room open on this server.</string>
+    <string name="rooms_allow">Members can create voice rooms</string>
+    <string name="pins">Pinned messages</string>
+    <string name="pins_empty">Nothing pinned here.</string>
+    <string name="briefs">Staff only</string>
+    <string name="briefs_here">In this channel</string>
+    <string name="brief_drop">Delete</string>
+    <string name="unpin">Unpin</string>
+    <string name="close">Close</string>
+    <string name="one_a_day">Only one new account per day. Try again tomorrow.</string>
 </resources>

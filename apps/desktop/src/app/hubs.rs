@@ -285,6 +285,8 @@ pub enum HubDialog {
     Queue,
     /// Uma enquete nova.
     Poll,
+    /// Abrir uma sala de voz minha.
+    OpenRoom,
     /// Denunciar esta mensagem.
     Report(i64),
     /// As cópias automáticas do servidor à vista, que fica aqui.
@@ -486,6 +488,7 @@ pub struct Hubs {
     /// A enquete sendo escrita, e o motivo de uma denúncia.
     pub poll: Draft,
     pub reason: String,
+    pub opening: super::extra::Opening,
     pub jingles: Jingles,
     pub more: More,
     /// As cópias automáticas em andamento, pela chave do servidor, e a que está sendo mudada.
@@ -1066,6 +1069,7 @@ impl App {
                     Trouble::Muted => self.t().justice.muted_now.to_owned(),
                     Trouble::Unagreed => self.t().justice.agree_first.to_owned(),
                     Trouble::Fresh => self.t().justice.too_fresh.to_owned(),
+                    Trouble::HasRoom => t.room_has.to_owned(),
                 };
                 self.news = Topic::Trouble.tell(words);
             }
@@ -3126,6 +3130,71 @@ mod tests {
         assert_eq!(leo.settings.people[0].name, "Ana");
         drop((ana, leo, server));
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Um membro abre a sala dele com PIN e já entra nela. E o que se escreve à administração não vai ao canal.
+    #[test]
+    fn a_member_opens_a_room_and_staff_notes_stay_apart() {
+        let extra = |app: &mut App, message| press(app, HubMessage::Extra(message));
+        nekoyobu_audio::silence();
+        let (mut ana, mut leo, server, folder) = toca("sala");
+        press(&mut ana, HubMessage::Go(Some(HubPage::Talk(0))));
+        press(&mut leo, HubMessage::Go(Some(HubPage::Talk(0))));
+        let can = |app: &App| app.home().hub().can_open_room(&app.hubs.lives[0]);
+        assert!(!can(&leo), "só depois de a administração deixar");
+        extra(&mut ana, ExtraMessage::Rooms(true));
+        until([&mut ana, &mut leo], "poder abrir", |_, leo| can(leo));
+        press(&mut leo, HubMessage::Open(Some(HubDialog::OpenRoom)));
+        extra(&mut leo, ExtraMessage::RoomName("LoL".into()));
+        extra(&mut leo, ExtraMessage::RoomPin("12".into()));
+        extra(&mut leo, ExtraMessage::OpenRoom);
+        assert!(leo.hubs.dialog.is_some(), "um PIN curto demais não vai");
+        extra(&mut leo, ExtraMessage::RoomPin("1234".into()));
+        extra(&mut leo, ExtraMessage::OpenRoom);
+        let him = leo.identity.as_ref().unwrap().key();
+        let room = |app: &App| {
+            let mut all = app.hubs.lives[0].state.voices.iter();
+            all.find(|it| it.host == Some(him)).cloned()
+        };
+        until([&mut ana, &mut leo], "entrar nela", |ana, _| {
+            room(ana).is_some_and(|it| it.name == "LoL" && it.people == [him])
+        });
+        assert!(!can(&leo), "uma por pessoa");
+        let id = room(&leo).unwrap().id;
+        let closes = |app: &App| {
+            let items = app.home().hub().sign_options(0, Sign::Voice(id)).unwrap().1;
+            items.iter().any(|it| {
+                let close = |it: &Message| {
+                    matches!(it, Message::Hub(HubMessage::Extra(ExtraMessage::CloseRoom(0, at))) if *at == id)
+                };
+                matches!(it, crate::ui::menu::Item::Danger(_, message) if close(message))
+            })
+        };
+        assert!(closes(&leo) && closes(&ana));
+        let _ = leo.update(Message::Leave);
+        extra(&mut leo, ExtraMessage::CloseRoom(0, id));
+        until([&mut ana, &mut leo], "fechar", |ana, leo| {
+            room(ana).is_none() && room(leo).is_none()
+        });
+
+        say(&mut ana, "/admin-pin olho no Leo");
+        let briefs = |app: &App| app.hubs.lives[0].state.briefs.as_ref().map(Vec::len);
+        until([&mut ana, &mut leo], "o lembrete", |ana, _| briefs(ana) == Some(1));
+        say(&mut ana, "fim");
+        let said = |app: &App| -> Vec<String> {
+            let live = &app.hubs.lives[0];
+            let pages = live.channel.and_then(|id| live.state.pages.get(&id));
+            pages.into_iter().flat_map(|it| &it.all).map(|it| it.text().to_owned()).collect()
+        };
+        until([&mut ana, &mut leo], "o que é de todos", |_, leo| {
+            said(leo).contains(&"fim".into())
+        });
+        assert!(said(&leo) == ["fim"] && briefs(&leo).is_none());
+        let id = ana.hubs.lives[0].state.briefs.as_ref().unwrap()[0].id;
+        extra(&mut ana, ExtraMessage::DropBrief(id));
+        until([&mut ana, &mut leo], "apagar", |ana, _| briefs(ana) == Some(0));
+        drop((ana, leo, server));
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     /// Não só quem criou o servidor: quem administra também troca o nome, e o resto do canal fica como está.
@@ -5354,6 +5423,48 @@ mod tests {
         assert_eq!(desk().banned[0].key, leo_key);
         deed(Deed::Unban { key: leo_key.clone() });
         until([&mut ana, &mut leo], "liberado", |_, _| desk().banned.is_empty());
+
+        // O que só a administração lê, e o que está fixado no canal.
+        let post = |text: &str| {
+            tap(Tap::Post { text: text.into(), files: Vec::new(), reply: None });
+        };
+        let text = tap(Tap::Look).hubs[0].groups[0].rooms[0].id;
+        tap(Tap::Page { hub: Some(0), text: Some(text) });
+        assert!(tap(Tap::Look).talk.unwrap().pins.is_none());
+        tap(Tap::Pins { on: true });
+        let pins = || tap(Tap::Look).talk.unwrap().pins.unwrap();
+        post("/admin-pin Olho no spam");
+        until([&mut ana, &mut leo], "o lembrete", |_, _| pins().staff.len() == 1);
+        let all = pins();
+        assert!(all.staff[0].text == "Olho no spam" && all.here.is_empty() && all.can_drop);
+        assert!(tap(Tap::Look).talk.unwrap().messages.iter().all(|it| !it.text.contains("Olho")));
+        tap(Tap::Unpin { id: all.staff[0].id, is_staff: true });
+        until([&mut ana, &mut leo], "sem lembrete", |_, _| pins().staff.is_empty());
+        tap(Tap::Page { hub: Some(0), text: None });
+
+        // Uma sala dela, com PIN. Só uma por pessoa.
+        assert_eq!(desk().rooms, Some(false));
+        assert!(!tap(Tap::Look).hubs[0].can_open_room);
+        deed(Deed::Rooms { on: true });
+        until([&mut ana, &mut leo], "salas", |_, _| tap(Tap::Look).hubs[0].can_open_room);
+        let make =
+            |pin: &str| tap(Tap::OpenRoom { hub: 0, name: "Da Bia".into(), pin: pin.into() });
+        assert_eq!(make("12").hubs[0].trouble, Some(nekoyobu_mobile::Trouble::PinSize));
+        make("1234");
+        let room = || {
+            let groups = tap(Tap::Look).hubs[0].groups.clone();
+            groups.into_iter().flat_map(|it| it.rooms).find(|it| it.is_passing)
+        };
+        until([&mut ana, &mut leo], "a sala", |_, _| room().is_some());
+        let mine = room().unwrap();
+        assert!(mine.name == "Da Bia" && mine.can_close && !mine.is_locked);
+        assert!(!tap(Tap::Look).hubs[0].can_open_room);
+        make("");
+        until([&mut ana, &mut leo], "a segunda", |_, _| {
+            tap(Tap::Look).hubs[0].trouble == Some(nekoyobu_mobile::Trouble::HasRoom)
+        });
+        tap(Tap::CloseRoom { hub: 0, channel: mine.id });
+        until([&mut ana, &mut leo], "fechar a sala", |_, _| room().is_none());
 
         // Sem a administração, a tela fecha sozinha.
         press(&mut ana, HubMessage::SetRole(bia, Role::Member));

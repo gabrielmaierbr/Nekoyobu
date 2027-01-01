@@ -613,6 +613,14 @@ fn lively_hub() -> (Vec<SavedServer>, Hubs) {
     pages.all[1].reactions = vec![reaction("👍", &[me, leo, bia]), reaction("🔥", &[leo])];
     pages.all.push(asked);
     live.state.pins.insert(1, vec![first]);
+    let brief = |id, text: &str| nekoyobu_hub::Brief {
+        id,
+        at: 1_790_000_000_000,
+        by: Named { key: leo, name: "Leo".into() },
+        text: text.into(),
+    };
+    live.state.briefs =
+        Some(vec![brief(2, "Ver com a Bia o horário do campeonato."), brief(1, "Olho no spam.")]);
     let sound = |id, name: &str| Sound { id, name: name.into(), sha256: String::new() };
     let names = ["Buzina", "Aplausos", "Vitória", "Grilo", "Ó o cara aí"];
     live.state.sounds = (1..).zip(names).map(|(id, name)| sound(id, name)).collect();
@@ -1047,6 +1055,7 @@ fn hub(role: nekoyobu_hub::Role) -> (Vec<SavedServer>, Hubs) {
         access: None,
         allowed: Vec::new(),
         talk: None,
+        host: None,
         people: people.iter().map(|key| PublicKey([*key; 32])).collect(),
         doing: people
             .iter()
@@ -5859,6 +5868,7 @@ fn photos() {
     photo("conversa-menu", true, USUAL, iced::widget::stack![below, menu].into());
     for (name, dialog) in [
         ("conversa-fixadas", HubDialog::Pins),
+        ("conversa-sala-nova", HubDialog::OpenRoom),
         ("conversa-enquete-nova", HubDialog::Poll),
         ("conversa-denunciar", HubDialog::Report(1)),
     ] {

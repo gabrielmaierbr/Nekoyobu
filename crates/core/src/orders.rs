@@ -4,7 +4,7 @@
 //! Os nomes valem nos três idiomas, seja qual for o da pessoa.
 
 use nekoyobu_hub::{
-    ABOUT, Ask, Channel, Deed, Member, Mode, Penalty, Power, Role, Sentence, State, version,
+    ABOUT, Ask, Brief, Channel, Deed, Member, Mode, Penalty, Power, Role, Sentence, State, version,
 };
 use nekoyobu_i18n::{Language, OrderTexts, Texts};
 use nekoyobu_network::{PublicKey, code};
@@ -24,6 +24,8 @@ pub enum Kind {
     Nick,
     Grade,
     Pin,
+    /// Um lembrete só para a administração.
+    Brief,
     Shout,
     Close,
     Open,
@@ -70,6 +72,7 @@ const ORDERS: &[Order] = &[
     Order { kind: Kind::Close, names: &["trancar", "lock", "cerrar"], parts: &[], about: |t| t.close },
     Order { kind: Kind::Open, names: &["destrancar", "unlock", "abrir"], parts: &[], about: |t| t.open },
     Order { kind: Kind::Pin, names: &["fixar", "pin", "fijar"], parts: &[], about: |t| t.pin },
+    Order { kind: Kind::Brief, names: &[Brief::NAMES[0], Brief::NAMES[0], Brief::NAMES[0], Brief::NAMES[1]], parts: &[Part::Text], about: |t| t.brief },
     Order { kind: Kind::Shout, names: &["megafone", "megaphone", "megafono", "megáfono", "announce"], parts: &[Part::Text], about: |t| t.shout },
 ];
 
@@ -208,7 +211,7 @@ impl Scene<'_> {
             | Kind::Info => self.can(Power::People),
             Kind::Slow | Kind::Close | Kind::Open => self.can(Power::Channels),
             Kind::Pin => self.can(Power::Messages),
-            Kind::Grade => is_admin,
+            Kind::Grade | Kind::Brief => is_admin,
             Kind::Shout => is_admin && self.state.has_megaphone,
         }
     }
@@ -293,7 +296,9 @@ pub fn read(text: &str, scene: Scene<'_>, language: Language) -> Option<Result<A
     let order = ORDERS.iter().find(|order| order.names.iter().any(|name| same(name, word)));
     let Some(order) = order else {
         let is_staff = ORDERS.iter().any(|order| scene.lets(order.kind));
-        let is_word = !word.is_empty() && word.chars().all(char::is_alphabetic);
+        // Com um traço no meio também: /admin-pn não pode contar a todos o que era só para a administração.
+        let is_part = |part: &str| !part.is_empty() && part.chars().all(char::is_alphabetic);
+        let is_word = word.split('-').all(is_part);
         return (is_staff && is_word).then_some(Err(Wrong::Unknown));
     };
     if !scene.lets(order.kind) {
@@ -420,6 +425,15 @@ fn act(order: &Order, rest: &str, scene: Scene<'_>, language: Language) -> Resul
             let id = scene.answers.or_else(last).ok_or(Wrong::NothingToPin)?;
             done(Ask::Pin { id, on: true })
         }
+        Kind::Brief => {
+            if state.briefs.is_none() {
+                return Err(Wrong::OldServer);
+            }
+            if rest.is_empty() {
+                return Err(how);
+            }
+            done(Ask::Brief { text: rest.to_owned() })
+        }
         Kind::Shout => {
             let text = Some(rest.to_owned()).filter(|text| !text.is_empty());
             done(Ask::Shout { text, seconds: None })
@@ -503,6 +517,7 @@ mod tests {
             running: "0.36.4".into(),
             role: Role::Admin,
             has_megaphone: true,
+            briefs: Some(Vec::new()),
             order: Some(Default::default()),
             members: vec![
                 member(1, "Eu"),
@@ -632,9 +647,35 @@ mod tests {
         assert!(matches!(told("/info @Ana"), Ok(Act::Show(_, false))));
         assert!(matches!(told("/megafone"), Ok(Act::Do(Ask::Shout { text: None, .. }))));
         assert_eq!(told("/fixar").unwrap_err(), Wrong::NothingToPin);
-        let old = State { running: "0.36.3".into(), ..state() };
+        // Respondendo a uma mensagem, é ela que se fixa.
+        let state = state();
+        let answers = Scene { answers: Some(77), ..scene(&state) };
+        let pinned = read("/pin", answers, Language::English).unwrap();
+        assert!(matches!(pinned, Ok(Act::Do(Ask::Pin { id: 77, on: true }))));
+        let old = State { running: "0.36.3".into(), ..state };
         let old = read("/dban @Ana", scene(&old), Language::English).unwrap();
         assert_eq!(old.unwrap_err(), Wrong::OldServer);
+    }
+
+    /// O que é só para a administração nunca vira uma mensagem do canal: nem com um erro, nem em um servidor antigo,
+    /// nem escrito por quem não pode.
+    #[test]
+    fn a_staff_note_never_becomes_a_message() {
+        let pt = Language::PortugueseBrazil;
+        for text in ["/admin-pin olho no Rui", "/ADMIN-PIN olho no Rui", "/fixar-admin olho no Rui"]
+        {
+            assert!(
+                matches!(told(text), Ok(Act::Do(Ask::Brief { text })) if text == "olho no Rui")
+            );
+        }
+        assert!(matches!(told("/admin-pin"), Err(Wrong::Use(_))));
+        assert_eq!(told("/admin-pn olho no Rui").unwrap_err(), Wrong::Unknown);
+        let old = State { briefs: None, ..state() };
+        let old = read("/admin-pin x", scene(&old), pt).unwrap();
+        assert_eq!(old.unwrap_err(), Wrong::OldServer);
+        let member = State { role: Role::Member, ..state() };
+        let member = read("/admin-pin x", scene(&member), pt).unwrap();
+        assert_eq!(member.unwrap_err(), Wrong::NotAllowed);
     }
 
     #[test]

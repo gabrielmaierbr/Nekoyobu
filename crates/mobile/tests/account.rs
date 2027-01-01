@@ -23,7 +23,8 @@ fn until(app: &mut App, what: &str, done: impl Fn(&Shown) -> bool) -> Shown {
 fn place(name: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("neko-conta-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
-    folder
+    std::fs::create_dir_all(&folder).unwrap();
+    folder.join("Data")
 }
 
 fn open(folder: &Path) -> Ask {
@@ -156,6 +157,10 @@ fn an_account_is_born_on_the_phone_and_comes_back_to_it() {
     // Quem o esqueceu tira a conta daqui.
     let shown = ana.answer(Ask::Forget);
     assert!(!shown.is_locked && shown.me.is_none() && shown.trouble.is_none() && !first.exists());
+    // Outra nova, só no dia seguinte.
+    let shown = ana.answer(create("Bia"));
+    assert!(shown.me.is_none() && shown.trouble == Some(Trouble::OneADay));
+    std::fs::write(first.parent().unwrap().join("born.txt"), "1000").unwrap();
     assert!(ana.answer(create("Bia")).me.unwrap().id != me.id);
     ana.answer(set("", "1234"));
     assert!(ana.answer(set("0000", "")).me.unwrap().has_pin);

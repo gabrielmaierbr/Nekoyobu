@@ -84,6 +84,9 @@ pub enum Deed {
         code: String,
     },
     /// Quem chega precisa ser aceito.
+    Rooms {
+        on: bool,
+    },
     Approval {
         on: bool,
     },
@@ -206,6 +209,8 @@ pub struct Desk {
     pub has_invites: bool,
     pub approval: Option<bool>,
     pub channels: Vec<Spot>,
+    /// Se os membros podem abrir salas de voz. `None` se não cabe a mim, ou se o servidor não as conhece.
+    pub rooms: Option<bool>,
     pub rules: Option<String>,
     pub shout: Option<String>,
     pub has_megaphone: bool,
@@ -330,6 +335,7 @@ impl Hub {
             has_invites: can_people && state.is_newest,
             approval: state.approval.filter(|_| is_admin),
             channels: if can_channels { channels.collect() } else { Vec::new() },
+            rooms: state.rules.as_ref().filter(|_| is_admin).and_then(|it| it.rooms),
             rules: state.order.as_ref().filter(|_| is_admin).map(|it| it.text.clone()),
             shout: state.shout.as_ref().map(|it| it.text.clone()),
             has_megaphone: is_admin && state.has_megaphone,
@@ -393,6 +399,7 @@ impl Hub {
             Deed::Invite { hours, uses, grade } => Ask::Invite { hours, uses, grade },
             Deed::DropInvite { code } => Ask::DropInvite { code },
             Deed::Approval { on } => Ask::Approval(on),
+            Deed::Rooms { on } => Ask::Rooms(on),
             Deed::NewChannel { name, is_text: true } => Ask::NewChannel { name: named(&name)? },
             Deed::NewChannel { name, .. } => Ask::NewVoice { name: named(&name)? },
             Deed::RenameChannel { id, is_text: true, name } => {

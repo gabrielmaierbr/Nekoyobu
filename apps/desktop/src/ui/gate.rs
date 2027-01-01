@@ -34,6 +34,10 @@ pub fn trouble(t: &Texts, trouble: Trouble) -> String {
     }
 }
 
+pub fn one_a_day(t: &Texts, left: std::time::Duration) -> String {
+    (t.profiles.one_a_day)(&super::staff::span(left.as_secs().max(60)))
+}
+
 /// O nome de um perfil que ainda não tem um.
 fn name_of(t: &Texts, shown: &Shown) -> String {
     let name = shown.profile.name.trim();
@@ -130,7 +134,9 @@ fn choose<'a>(t: &'a Texts, dark: bool, gate: &'a Gate) -> Element<'a, Message> 
     let label = if gate.managing { p.done } else { p.manage };
     let manage = (gate.all.len() > 1 || gate.managing)
         .then(|| small(label, Kind::Quiet, theme::LARGE).on_press(send(GateMessage::Manage)));
-    let trouble = gate.trouble.map(|it| caption(trouble(t, it)).style(theme::tinted(|c| c.danger)));
+    let late = gate.late.map(|left| one_a_day(t, left));
+    let trouble = gate.trouble.map(|it| trouble(t, it)).or(late);
+    let trouble = trouble.map(|it| caption(it).style(theme::tinted(|c| c.danger)));
     let content = column![
         icons::symbol(dark, 64.0),
         text(p.who).size(26).font(fonts::BOLD),

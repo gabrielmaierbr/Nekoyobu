@@ -55,6 +55,15 @@ pub enum ExtraMessage {
     /// Só para mim, em Gerenciar.
     Hear(i64),
     SoundsVolume(u8),
+    /// Uma sala de voz minha: o nome, o PIN e abri-la.
+    RoomName(String),
+    RoomPin(String),
+    OpenRoom,
+    CloseRoom(usize, i64),
+    /// Se os membros podem abri-las.
+    Rooms(bool),
+    /// Apaga um lembrete da administração.
+    DropBrief(i64),
 }
 
 /// Por que um som não foi para o servidor.
@@ -63,6 +72,23 @@ pub enum Failed {
     Unknown,
     Empty,
     Sending,
+}
+
+/// A sala de voz que estou abrindo.
+#[derive(Debug, Clone, Default)]
+pub struct Opening {
+    pub name: String,
+    pub pin: String,
+    /// Já pedida, a este servidor: entro nela assim que aparecer.
+    asked: Option<(PublicKey, Instant)>,
+}
+
+impl Opening {
+    /// Dá para pedir.
+    pub fn is_ready(&self) -> bool {
+        let pin = self.pin.trim();
+        !self.name.trim().is_empty() && (pin.is_empty() || nekoyobu_hub::is_pin(pin))
+    }
 }
 
 /// A mensagem que estou respondendo.
@@ -198,6 +224,12 @@ impl App {
                 self.sound_sent(key, name, sent);
                 return Task::none();
             }
+            ExtraMessage::CloseRoom(index, id) => {
+                if let Some(live) = self.hubs.lives.get(index) {
+                    live.ask(Ask::DropVoice { id });
+                }
+                return Task::none();
+            }
             message => message,
         };
         let Some(index) = self.shown() else { return Task::none() };
@@ -253,14 +285,47 @@ impl App {
             ExtraMessage::CloseReport(id) => live.ask(Ask::CloseReport { id }),
             ExtraMessage::AddSound => return self.choose_sound(index),
             ExtraMessage::DropSound(id) => live.ask(Ask::DropSound { id }),
+            ExtraMessage::DropBrief(id) => live.ask(Ask::DropBrief { id }),
+            ExtraMessage::Rooms(on) => live.ask(Ask::Rooms(on)),
+            ExtraMessage::RoomName(name) => self.hubs.opening.name = name,
+            ExtraMessage::RoomPin(pin) => self.hubs.opening.pin = pin.chars().take(32).collect(),
+            ExtraMessage::OpenRoom => {
+                let opening = &self.hubs.opening;
+                let Some(server) = live.state.key.filter(|_| opening.is_ready()) else {
+                    return Task::none();
+                };
+                let pin = Some(opening.pin.trim().to_owned()).filter(|pin| !pin.is_empty());
+                live.ask(Ask::NewRoom { name: opening.name.clone(), pin });
+                self.hubs.opening =
+                    Opening { asked: Some((server, Instant::now())), ..Opening::default() };
+                self.hubs.dialog = None;
+            }
             ExtraMessage::Hear(id) => self.open_sound(index, id),
             // Já tratadas acima.
             ExtraMessage::PlaySound(_)
             | ExtraMessage::AddSoundHere
             | ExtraMessage::SoundsVolume(_)
+            | ExtraMessage::CloseRoom(..)
             | ExtraMessage::SoundSent(..) => {}
         }
         Task::none()
+    }
+
+    /// A sala que pedi apareceu: entro nela.
+    pub(super) fn follow_opening(&mut self) -> Task<Message> {
+        const LATE: std::time::Duration = std::time::Duration::from_secs(10);
+        let Some((server, at)) = self.hubs.opening.asked else { return Task::none() };
+        if at.elapsed() > LATE {
+            self.hubs.opening.asked = None;
+            return Task::none();
+        }
+        let me = self.my_key().map(|key| key.public());
+        let Some(index) = self.hub_index(server) else { return Task::none() };
+        let voices = &self.hubs.lives[index].state.voices;
+        let mine = voices.iter().find(|voice| voice.host.is_some() && voice.host == me);
+        let Some(id) = mine.map(|voice| voice.id) else { return Task::none() };
+        self.hubs.opening.asked = None;
+        self.hub(HubMessage::JoinVoice(index, id))
     }
 
     fn sound_sent(&mut self, key: PublicKey, name: String, sent: Result<String, Failed>) {
@@ -440,6 +505,7 @@ pub(super) fn open(app: &mut App, dialog: Option<HubDialog>) {
     match dialog {
         Some(HubDialog::Poll) => app.hubs.poll = Draft::default(),
         Some(HubDialog::Report(_)) => app.hubs.reason.clear(),
+        Some(HubDialog::OpenRoom) => app.hubs.opening = Opening::default(),
         Some(HubDialog::Pins) => {
             let live = app.shown().map(|index| &app.hubs.lives[index]);
             if let Some((live, channel)) = live.and_then(|live| Some((live, live.channel?))) {

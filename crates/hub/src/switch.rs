@@ -277,4 +277,53 @@ mod tests {
             .all(|step| switch.pass(0, &screen, start + Duration::from_millis(step)).is_some());
         assert!(all);
     }
+
+    /// Quantas telas de 1080p a 60 FPS um núcleo repassa, pela rede deste computador.
+    /// `cargo test --release -p nekoyobu-hub how_many_screens -- --ignored --nocapture`
+    #[test]
+    #[ignore = "mede a velocidade deste computador, por 5 segundos"]
+    fn how_many_screens_a_core_carries() {
+        use std::net::UdpSocket;
+        const BITS: f64 = 5_200_000.0;
+        let open = || UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (server, sender, viewer) = (open(), open(), open());
+        let [here, from, to] = [&server, &sender, &viewer].map(|it| it.local_addr().unwrap());
+        let start = Instant::now();
+        let mut switch = Switch::default();
+        let tickets = [Ticket::random().unwrap(), Ticket::random().unwrap()];
+        for (at, (ticket, place)) in tickets.iter().zip([from, to]).enumerate() {
+            switch.admit(*ticket, PublicKey([at as u8; 32]), 1, start);
+            switch.pass(place, &ticket.hello(), start).unwrap();
+        }
+        // Só a conta, sem o limite por pessoa, que aqui atrapalharia.
+        switch.rate = 1e12;
+        let packet = wrap_relayed(tickets[1].number(), &[0; 1150]);
+        server.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        let end = start + Duration::from_secs(5);
+        let flood = std::thread::spawn(move || {
+            while Instant::now() < end {
+                for _ in 0..64 {
+                    let _ = sender.send_to(&packet, here);
+                }
+            }
+        });
+        let (mut buffer, mut passed, mut bytes) = ([0; 2048], 0_u32, 0_usize);
+        while Instant::now() < end {
+            let Ok((len, place)) = server.recv_from(&mut buffer) else { continue };
+            // Mantém os dois lugares vivos, como na chamada.
+            if passed % 100_000 == 0 {
+                for (ticket, place) in tickets.iter().zip([from, to]) {
+                    switch.pass(place, &ticket.hello(), Instant::now());
+                }
+            }
+            if let Some((to, data)) = switch.pass(place, &buffer[..len], Instant::now()) {
+                server.send_to(&data, to).unwrap();
+                (passed, bytes) = (passed + 1, bytes + data.len());
+            }
+        }
+        flood.join().unwrap();
+        let rate = bytes as f64 * 8.0 / 5.0;
+        println!("{} pacotes/s, {:.0} Mb/s: {:.0} telas", passed / 5, rate / 1e6, rate / BITS);
+        assert!(passed > 0);
+    }
 }

@@ -380,4 +380,19 @@
     <string name="depart_pending">Este perfil desaparece el %1$s.</string>
     <string name="depart_cancel">Cancelar eliminación</string>
     <string name="departed">Perfil eliminado.</string>
+    <string name="room_open">Crear sala de voz</string>
+    <string name="room_pin_field">PIN (opcional)</string>
+    <string name="room_idle">Se cierra sola después de 8 horas sin nadie.</string>
+    <string name="create_room">Crear</string>
+    <string name="room_close">Cerrar sala</string>
+    <string name="has_room">Ya tienes una sala abierta en este servidor.</string>
+    <string name="rooms_allow">Los miembros pueden crear salas de voz</string>
+    <string name="pins">Mensajes fijados</string>
+    <string name="pins_empty">Nada fijado aquí.</string>
+    <string name="briefs">Solo de la administración</string>
+    <string name="briefs_here">En este canal</string>
+    <string name="brief_drop">Borrar</string>
+    <string name="unpin">Desfijar</string>
+    <string name="close">Cerrar</string>
+    <string name="one_a_day">Solo se puede crear una cuenta por día. Inténtalo mañana.</string>
 </resources>

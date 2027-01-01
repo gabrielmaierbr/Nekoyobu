@@ -20,7 +20,7 @@ use crate::justice::{Order, Sentence};
 use crate::line::Packet;
 use crate::lines::{Borrowed, borrow};
 use crate::{
-    Address, Ask, Attached, Bell, Channel, Doing, Edit, Face, Grade, Hello, Invitation, Key,
+    Address, Ask, Attached, Bell, Brief, Channel, Doing, Edit, Face, Grade, Hello, Invitation, Key,
     Letter, Likeness, Limits, Line, Member, Music, Piece, Post, Power, Purpose, Record, Refusal,
     Report, Rest, Result, Role, Rules, Said, Shout, Sign, Sound, Stream, Tell, Trouble, VERSION,
     VoiceChannel, connect, sha256,
@@ -158,6 +158,8 @@ pub struct State {
     pub shout: Option<Shout>,
     /// O servidor tem um.
     pub has_megaphone: bool,
+    /// Os lembretes da administração. `None` para quem não é dela, ou em um servidor que não os conhece.
+    pub briefs: Option<Vec<Brief>>,
     /// O que toca em cada canal de voz, e quando fiquei sabendo.
     pub musics: Vec<(Music, Instant)>,
     /// A última pessoa de quem se quis saber: desde quando está aqui, e as punições.
@@ -695,6 +697,7 @@ impl Worker {
             (state.keeps, state.kept, state.is_behind) = (false, None, false);
             state.reads = None;
             (state.is_newest, state.has_megaphone) = (false, false);
+            state.briefs = None;
             state.musics.clear();
             state.glimpses = None;
         }
@@ -918,6 +921,7 @@ impl Worker {
                 (state.rest, state.is_newest) = (rest, true);
             }
             Tell::Shout(shout) => (state.shout, state.has_megaphone) = (shout, true),
+            Tell::Briefs(all) => state.briefs = Some(all),
             Tell::Musics(all) => {
                 let now = Instant::now();
                 state.musics = all.into_iter().map(|music| (music, now)).collect();
@@ -959,7 +963,11 @@ impl Worker {
                 state.typing.push((channel, who, now));
             }
             Tell::Renamed { server } => state.server = server,
-            Tell::YourRole(role) => state.role = role,
+            Tell::YourRole(role) => {
+                state.role = role;
+                // Quem deixa a administração deixa de os ter.
+                state.briefs.take_if(|_| role < Role::Admin);
+            }
             Tell::Said { said, ticket } => {
                 state.unsent.retain(|(waiting, _)| Some(*waiting) != ticket);
                 // O que não tem a assinatura de quem diz ter escrito não aparece.

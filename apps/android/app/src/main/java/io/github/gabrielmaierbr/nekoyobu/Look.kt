@@ -103,6 +103,7 @@ object Icons {
             }
         }.build()
 
+    val pin = drawn("pin", "M9 3h6l-1 7 4 3v2H6v-2l4-3z", "M12 15v6")
     val mic = drawn(
         "mic",
         "M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z",

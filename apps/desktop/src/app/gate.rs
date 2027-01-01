@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use iced::widget::image::Handle;
 use iced::widget::{Id, operation};
@@ -59,6 +60,8 @@ pub struct Gate {
     pub step: Step,
     pub typed: String,
     pub trouble: Option<Trouble>,
+    /// Já nasceu um perfil hoje: falta isto para o próximo.
+    pub late: Option<Duration>,
     /// O código do arquivo não abriu.
     pub is_wrong: bool,
     /// Os botões de apagar estão à vista.
@@ -225,6 +228,9 @@ impl App {
                 let all = show(&root);
                 let managing = gate.managing && all.len() > 1;
                 *gate = Gate { managing, all, ..Gate::default() };
+            }
+            GateMessage::New if profiles::wait(&root).is_some() => {
+                (gate.trouble, gate.late) = (None, profiles::wait(&root));
             }
             GateMessage::New => match profiles::create(&root) {
                 Ok(id) => return self.enter_profile(&id),
@@ -575,7 +581,11 @@ mod tests {
         let names: Vec<_> =
             leo.gate.as_ref().unwrap().all.iter().map(|it| it.profile.name.clone()).collect();
         assert_eq!(names, ["Ana", "Leo"]);
-        let id = leo.gate.as_ref().unwrap().all[1].profile.id.clone();
+        // Outro novo, só no dia seguinte.
+        say(&mut leo, Message::Gate(GateMessage::New));
+        let gate = leo.gate.as_ref().unwrap();
+        assert!(gate.late.is_some() && profiles::all(&root).len() == 2);
+        let id = gate.all[1].profile.id.clone();
         say(&mut leo, Message::Gate(GateMessage::Pick(id.clone())));
         enter_text(&mut leo, "1111");
         assert_eq!(leo.gate.as_ref().unwrap().trouble, Some(Trouble::Wrong));

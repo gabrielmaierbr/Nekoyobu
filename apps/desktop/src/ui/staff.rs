@@ -96,6 +96,7 @@ fn deed(t: &Texts, deed: &Deed) -> String {
         Deed::Rested { place: Some(place) } => (d.rested)(place),
         Deed::Rested { place: None } => d.unrested.to_owned(),
         Deed::Shouted { on } => (if *on { d.shouted } else { d.unshouted }).to_owned(),
+        Deed::MemberRooms { on } => (if *on { d.rooms_on } else { d.rooms_off }).to_owned(),
         Deed::RadioRoom { place: Some(place) } => (d.radio_in)(place),
         Deed::RadioRoom { place: None } => d.radio_free.to_owned(),
         Deed::Adult { place: Some(place), on: true } => (d.adult_on)(place),

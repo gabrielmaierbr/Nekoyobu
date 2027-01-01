@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -137,13 +138,24 @@ fun HubPage(
     onAgree: () -> Unit,
     onQuit: () -> Unit,
     onManage: () -> Unit,
+    onMake: (String, String) -> Unit,
     onBack: () -> Unit,
 ) {
+    var makes by remember { mutableStateOf(false) }
+    // As salas que já havia quando pedi a minha: a que aparecer depois é ela, e já se abre.
+    var before by remember { mutableStateOf<Set<Long>?>(null) }
+    val passing = hub.groups.flatMap { it.rooms }.filter { it.isPassing }
+    LaunchedEffect(passing.map { it.id }, before) {
+        val mine = before?.let { old -> passing.find { it.canClose && it.id !in old } } ?: return@LaunchedEffect
+        before = null
+        onRoom(mine)
+    }
     var quits by remember { mutableStateOf(false) }
     var locked by remember { mutableStateOf<Room?>(null) }
     Column(Modifier.fillMaxSize().imePadding()) {
         val name = hub.name.ifEmpty { "Nekoyobu" }
         Top(name, onBack) {
+            if (hub.canOpenRoom) Mark(Icons.plus, stringResource(R.string.room_open)) { makes = true }
             if (hub.canManage) Mark(Icons.gear, stringResource(R.string.manage), onPress = onManage)
             if (!hub.isMine) Mark(Icons.exit, stringResource(R.string.hub_leave), Dark.muted) { quits = true }
         }
@@ -192,6 +204,13 @@ fun HubPage(
             },
         )
     }
+    if (makes) {
+        Making({ makes = false }) { name, pin ->
+            makes = false
+            before = passing.map { it.id }.toSet()
+            onMake(name, pin)
+        }
+    }
     locked?.let { room ->
         Pin(room.name, onNo = { locked = null }) {
             locked = null
@@ -222,6 +241,7 @@ private fun Channel(room: Room, isOpen: Boolean, onPress: () -> Unit) = Column(
             val color = if (room.banner == null) Dark.secondary else Dark.text
             Icon(icon, null, Modifier.size(19.dp), color)
             Words(room.name, Modifier.weight(1f), weight = FontWeight.SemiBold, size = 16, lines = 1)
+            if (room.isPassing) Icon(Icons.clock, null, Modifier.size(16.dp), Dark.muted)
             if (room.unread > 0) Unread(room.unread)
             // Toca música ali agora.
             room.player?.let {
@@ -283,6 +303,33 @@ private fun Prove(onProve: (String) -> Unit) {
     Press(stringResource(R.string.open), Modifier.fillMaxWidth(), kind = Kind.Main, enabled = code.isNotBlank()) {
         onProve(code.trim())
     }
+}
+
+/** Uma sala de voz minha, aberta ou com PIN. */
+@Composable
+private fun Making(onNo: () -> Unit, onMake: (String, String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var pin by rememberSaveable { mutableStateOf("") }
+    val isPin = pin.isBlank() || pin.trim().length >= 4
+    AlertDialog(
+        onDismissRequest = onNo,
+        containerColor = Dark.surface,
+        shape = RoundedCornerShape(16.dp),
+        title = { Words(stringResource(R.string.room_open), size = 19, weight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Field(stringResource(R.string.called), name) { name = it.take(32) }
+                Field(stringResource(R.string.room_pin_field), pin) { pin = it.take(32) }
+                Words(stringResource(R.string.room_idle), color = Dark.muted, size = 14)
+            }
+        },
+        dismissButton = { Press(stringResource(R.string.cancel), onPress = onNo) },
+        confirmButton = {
+            Press(stringResource(R.string.create_room), kind = Kind.Main, enabled = name.isNotBlank() && isPin) {
+                onMake(name.trim(), pin.trim())
+            }
+        },
+    )
 }
 
 @Composable

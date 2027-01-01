@@ -99,7 +99,7 @@ private const val PICKING = 60_000L
 /** O que se mostra na conversa com um amigo, e em mais nenhum lugar. */
 private val TALKING = listOf("not_sent", "declined", "no_answer")
 /** O que se mostra na aba Você, ou fora da conta. */
-private val KEEPING = listOf("pin_wait", "pin_size", "wrong_recovery", "bad_file", "too_many_devices")
+private val KEEPING = listOf("pin_wait", "pin_size", "wrong_recovery", "bad_file", "too_many_devices", "one_a_day")
 private val ELSEWHERE = TALKING + KEEPING + "bad_server"
 /** Não é um erro: a pergunta aparece por cima. */
 private const val NEEDS_TRUST = "needs_trust"
@@ -794,6 +794,8 @@ class MainActivity : ComponentActivity() {
                                 onTake = { shown = Native.take(it) },
                                 onRetry = { shown = Native.retry(it) },
                                 onGrow = { shown = Native.grow(at, channel ?: 0, true) },
+                                onPins = { shown = Native.pins(it) },
+                                onUnpin = { id, isStaff -> shown = Native.unpin(id, isStaff) },
                             ) { text = null }
                         } else {
                             HubPage(
@@ -818,6 +820,7 @@ class MainActivity : ComponentActivity() {
                                     shown = Native.quit(at)
                                 },
                                 onManage = { manages = true },
+                                onMake = { name, pin -> shown = Native.openRoom(at, name, pin) },
                             ) { onOpen(null) }
                         }
                     }
@@ -856,7 +859,10 @@ class MainActivity : ComponentActivity() {
             Sheet({ peek = null }) { Grown { shown = Native.grow(open ?: 0, room.id, false) } }
         } else if (hub != null && room != null && text == null && tab == Tab.Start) {
             val wrong = if (lacksMicrophone) stringResource(R.string.needs_microphone) else null
-            Lobby(room, hub.isDirect, shown.elsewhere != null, wrong, onClose = { peek = null }, onChat = { text = room.talk }) { muted, deafened ->
+            Lobby(room, hub.isDirect, shown.elsewhere != null, wrong, onClose = { peek = null }, onChat = { text = room.talk }, onDrop = {
+                peek = null
+                shown = Native.closeRoom(open ?: 0, room.id)
+            }) { muted, deafened ->
                 val at = open ?: 0
                 call {
                     peek = null
@@ -1340,6 +1346,8 @@ class MainActivity : ComponentActivity() {
         "room_pin" -> R.string.room_pin
         "wrong_pin" -> R.string.wrong_pin
         "pin_size" -> R.string.pin_size
+        "one_a_day" -> R.string.one_a_day
+        "has_room" -> R.string.has_room
         "wrong_recovery" -> R.string.wrong_recovery
         "bad_file" -> R.string.bad_file
         "too_many_devices" -> R.string.too_many_devices

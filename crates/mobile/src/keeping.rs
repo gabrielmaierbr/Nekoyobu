@@ -11,7 +11,7 @@ use nekoyobu_core::journal::seconds;
 use nekoyobu_core::luggage::{Luggage, mark};
 use nekoyobu_core::same_list::farewell_page;
 use nekoyobu_network::{Pair, PublicKey, Roster, Vault, clean_name, new_code};
-use nekoyobu_storage::{Links, Settings, Store, pin};
+use nekoyobu_storage::{Links, Settings, Store, pin, profiles};
 use serde::Serialize;
 
 use crate::account::{Account, Bringing};
@@ -158,6 +158,10 @@ impl App {
     /// Uma conta nova, que nasce neste celular.
     pub(crate) fn create(&mut self, name: &str, device: &str) -> Answer {
         let folder = self.empty().ok_or(Trouble::NotSaved)?.to_owned();
+        let place = folder.parent().ok_or(Trouble::NotSaved)?.to_owned();
+        if profiles::wait(&place).is_some() {
+            return Err(Trouble::OneADay);
+        }
         let store = Store::at(&folder);
         let made = || {
             let name = Some(clean_name(name)).filter(|it| !it.is_empty())?;
@@ -171,6 +175,7 @@ impl App {
             Account::open(&folder)
         };
         self.account = Some(made().ok_or(Trouble::NotSaved)?);
+        profiles::born(&place);
         self.settle(&folder);
         // Sem ele, perder o celular é perder a conta.
         self.show_code()

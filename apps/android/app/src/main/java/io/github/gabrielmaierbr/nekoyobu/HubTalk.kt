@@ -59,6 +59,8 @@ fun HubTalk(
     onTake: (String) -> Unit,
     onRetry: (Boolean) -> Unit,
     onGrow: () -> Unit,
+    onPins: (Boolean) -> Unit,
+    onUnpin: (Long, Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     // A imagem aberta na tela inteira.
@@ -74,7 +76,9 @@ fun HubTalk(
     val list = rememberLazyListState()
     val messages = remember(talk.messages) { talk.messages.asReversed() }
     Column(Modifier.fillMaxSize().imePadding()) {
-        Top("# ${talk.name}", onBack)
+        Top("# ${talk.name}", onBack) {
+            if (!talk.asksAge) Mark(Icons.pin, stringResource(R.string.pins)) { onPins(true) }
+        }
         Unfold(shout) { Band(it) { onHeard(it.id) } }
         if (talk.asksAge) return@Column Box(Modifier.fillMaxSize().padding(22.dp), Alignment.Center) { Grown(onGrow) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -182,11 +186,56 @@ fun HubTalk(
         ) { onSettle(true) }
     }
     talk.about?.let { Past(it) { onSettle(false) } }
+    talk.pins?.let { Pinned(it, onUnpin) { onPins(false) } }
     blocks?.let { message ->
         Blocking(message.name, { blocks = null }) {
             blocks = null
             onBlock(message)
         }
+    }
+}
+
+/** O que está fixado: primeiro os lembretes que só a administração lê, e depois as mensagens do canal. */
+@Composable
+private fun Pinned(pins: Pins, onDrop: (Long, Boolean) -> Unit, onClose: () -> Unit) = Sheet(onClose) {
+    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+        Words(stringResource(R.string.pins), size = 19, weight = FontWeight.Bold)
+        if (pins.staff.isEmpty() && pins.here.isEmpty()) Words(stringResource(R.string.pins_empty), color = Dark.muted)
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (pins.staff.isNotEmpty()) {
+                item(key = "administração") {
+                    Words(stringResource(R.string.briefs), moves(), color = Dark.warning, size = 14, weight = FontWeight.SemiBold)
+                }
+                items(pins.staff, key = { "a${it.id}" }) { note ->
+                    Box(moves()) { Fixed(note, R.string.brief_drop) { onDrop(note.id, true) } }
+                }
+                if (pins.here.isNotEmpty()) {
+                    item(key = "canal") {
+                        Words(stringResource(R.string.briefs_here), moves(), color = Dark.muted, size = 14, weight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            items(pins.here, key = { it.id }) { note ->
+                Box(moves()) { Fixed(note, R.string.unpin, onDrop.takeIf { pins.canDrop }?.let { { it(note.id, false) } }) }
+            }
+        }
+        Press(stringResource(R.string.close), Modifier.fillMaxWidth(), onPress = onClose)
+    }
+}
+
+@Composable
+private fun Fixed(note: Note, drop: Int, onDrop: (() -> Unit)?) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        Modifier.fillMaxWidth().background(Dark.inset, shape).border(BorderStroke(2.dp, Dark.edge), shape)
+            .padding(start = 14.dp, top = 6.dp, bottom = 10.dp, end = 4.dp),
+    ) {
+        Column(Modifier.weight(1f).padding(top = 6.dp), Arrangement.spacedBy(3.dp)) {
+            Words(note.name, size = 14, weight = FontWeight.Bold, lines = 1)
+            Words(note.text, size = 15)
+            Words(moment(note.at), color = Dark.muted, size = 12, lines = 1)
+        }
+        if (onDrop != null) Mark(Icons.trash, stringResource(drop), Dark.muted, onDrop)
     }
 }
 

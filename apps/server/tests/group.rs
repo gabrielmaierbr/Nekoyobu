@@ -1369,6 +1369,133 @@ fn someone_can_be_expelled_from_a_voice_channel() {
     }
 }
 
+/// O lembrete da administração não passa por canal nenhum: nem um membro, nem quem deixa de administrar o lê.
+#[test]
+fn staff_notes_are_only_for_the_staff() {
+    let place = Place::new("lembretes");
+    let (server, [ana, bia, leo]) = three(&place);
+    until(&ana, "ser da administração", |it| it.briefs.is_some());
+    ana.ask(Ask::SetRole { key: key(2).public(), role: Role::Admin });
+    until(&bia, "Bia administrar", |it| it.briefs.as_ref().is_some_and(Vec::is_empty));
+    bia.ask(Ask::Brief { text: "  olho no Leo ".into() });
+    let has = |it: &State, count| it.briefs.as_ref().is_some_and(|all| all.len() == count);
+    until(&ana, "o lembrete", |it| has(it, 1));
+    until(&bia, "o lembrete dela", |it| has(it, 1));
+    let note = ana.with(|it| it.briefs.clone().unwrap().remove(0));
+    assert_eq!((note.text.as_str(), note.by.name.as_str()), ("olho no Leo", "Bia"));
+    // Um programa antigo mandaria o texto inteiro para o canal: o servidor recusa.
+    for text in ["/admin-pin segredo", " /ADMIN-PIN segredo", "/fixar-admin segredo"] {
+        say(&ana, 1, 90, text);
+        assert_eq!(trouble(&ana), Trouble::NotAllowed);
+    }
+    leo.ask(Ask::Brief { text: "eu também".into() });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    leo.ask(Ask::DropBrief { id: note.id });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    say(&ana, 1, 91, "fim");
+    find(&leo, "fim");
+    assert!(leo.with(|it| it.briefs.is_none()));
+    assert!(!format!("{:?}", leo.state()).contains("segredo"));
+    assert!(!format!("{:?}", leo.state()).contains("olho no"));
+    // Quem deixa a administração deixa de o ver, também ao voltar.
+    ana.ask(Ask::SetRole { key: key(2).public(), role: Role::Member });
+    until(&bia, "sair da administração", |it| it.briefs.is_none() && it.role == Role::Member);
+    drop(bia);
+    let bia = enter(&server, 2, "Bia", None);
+    until(&bia, "voltar", |it| it.phase == Phase::Open && !it.voices.is_empty());
+    assert!(bia.with(|it| it.briefs.is_none()));
+    ana.ask(Ask::DropBrief { id: note.id });
+    until(&ana, "apagar", |it| has(it, 0));
+}
+
+/// Um membro abre a sala dele, cuida dela, e ela fecha sozinha depois de oito horas sem nada.
+#[test]
+fn a_member_opens_a_room_that_closes_by_itself() {
+    let place = Place::new("salas");
+    let (server, [ana, bia, leo]) = three(&place);
+    let open = |client: &Client, name: &str, pin: Option<&str>| {
+        client.ask(Ask::NewRoom { name: name.into(), pin: pin.map(Into::into) });
+    };
+    // Só depois de a administração deixar.
+    until(&bia, "as regras", |it| it.rules.as_ref().is_some_and(|it| it.rooms == Some(false)));
+    open(&bia, "Lol", None);
+    assert_eq!(trouble(&bia), Trouble::NotAllowed);
+    bia.ask(Ask::Rooms(true));
+    assert_eq!(trouble(&bia), Trouble::NotAllowed);
+    ana.ask(Ask::Rooms(true));
+    until(&bia, "poder abrir", |it| it.rules.as_ref().is_some_and(|it| it.rooms == Some(true)));
+    open(&bia, "Lol", Some("12"));
+    assert_eq!(trouble(&bia), Trouble::NotAllowed, "um PIN curto demais");
+    open(&bia, "Lol", Some("1234"));
+    let room = |it: &State, who: u8| {
+        it.voices.iter().find(|it| it.host == Some(key(who).public())).cloned()
+    };
+    // Com o PIN, só quem a abriu entra sem digitá-lo.
+    until(&bia, "a sala", |it| room(it, 2).is_some_and(|it| it.locked == Some(false)));
+    until(&leo, "a porta dela", |it| room(it, 2).is_some_and(|it| it.locked == Some(true)));
+    assert!(room(&leo.state(), 2).unwrap().secret.is_empty());
+    let id = room(&bia.state(), 2).unwrap().id;
+    open(&bia, "Outra", None);
+    assert_eq!(trouble(&bia), Trouble::HasRoom);
+    // Os outros não mexem nela. Quem a abriu muda o nome, o PIN e quem está lá.
+    let access = Access::Only(vec![]);
+    leo.ask(Ask::ChangeVoice { id, name: "minha".into(), access: access.clone() });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    leo.ask(Ask::DropVoice { id });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    leo.ask(Ask::Lock { of: Sign::Voice(id), pin: None });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+    bia.ask(Ask::ChangeVoice { id, name: "LoL".into(), access });
+    until(&leo, "o nome novo", |it| room(it, 2).is_some_and(|it| it.name == "LoL"));
+    bia.ask(Ask::Lock { of: Sign::Voice(id), pin: None });
+    until(&leo, "sem PIN", |it| room(it, 2).is_some_and(|it| it.locked.is_none()));
+    let come = |client: &Client, channel| {
+        let ticket = Ticket::random().unwrap().to_string();
+        client.ask(Ask::Voice { channel: Some(channel), ticket, doing: Doing::default() });
+    };
+    for client in [&leo, &ana] {
+        come(client, id);
+    }
+    until(&bia, "os dois nela", |it| room(it, 2).is_some_and(|it| it.people.len() == 2));
+    bia.ask(Ask::Expel(key(1).public()));
+    assert_eq!(trouble(&bia), Trouble::NotAllowed, "a dona do servidor fica");
+    bia.ask(Ask::Expel(key(3).public()));
+    until(&bia, "Leo fora", |it| room(it, 2).is_some_and(|it| it.people.len() == 1));
+    // Fora da sala dela, quem a abriu não manda em ninguém.
+    let fixed = ana.with(|it| it.voices.iter().find(|it| it.host.is_none()).unwrap().id);
+    come(&leo, fixed);
+    until(&bia, "Leo em outro canal", |it| {
+        it.voices.iter().any(|it| it.id == fixed && it.people.len() == 1)
+    });
+    bia.ask(Ask::Expel(key(3).public()));
+    assert_eq!(trouble(&bia), Trouble::NotAllowed);
+    open(&leo, "Papo", None);
+    until(&bia, "a de Leo", |it| room(it, 3).is_some());
+    let other = room(&bia.state(), 3).unwrap();
+    let talk = other.talk.clone().unwrap().id;
+    drop((ana, bia, leo));
+    drop(server);
+
+    // Oito horas depois: a de Bia ficou parada, e na de Leo alguém escreveu faz pouco.
+    let old = now() - nekoyobu_hub::IDLE - 60_000;
+    let base = rusqlite::Connection::open(place.0.join(nekoyobu_server::DATABASE)).unwrap();
+    base.execute("UPDATE hosted SET last = ?", [old as i64]).unwrap();
+    let query = "INSERT INTO messages (channel, author, name, at, arrived, text, signature) \
+        VALUES (?, ?, 'Leo', 0, ?, 'oi', 'x')";
+    let author = key(3).public().to_string();
+    base.execute(query, rusqlite::params![talk, author, now() as i64]).unwrap();
+    drop(base);
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let ana = enter(&server, 1, "Ana", None);
+    until(&ana, "fechar só a parada", |it| {
+        it.phase == Phase::Open && room(it, 2).is_none() && room(it, 3).is_some()
+    });
+    assert!(ana.with(|it| it.voices.iter().any(|it| it.id == fixed)), "os do servidor ficam");
+    ana.ask(Ask::DropVoice { id: other.id });
+    until(&ana, "a administração fecha", |it| room(it, 3).is_none());
+}
+
 /// Um membro comum pede um caminho entre os dispositivos dele, e o servidor o atende. De fora, não.
 #[test]
 fn a_member_gets_a_way_between_their_devices() {

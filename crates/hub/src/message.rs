@@ -98,6 +98,7 @@ impl Letter {
 }
 
 impl Hello {
+    /// 16: os lembretes da administração e as salas dos membros. Desde a 0.37.2.
     /// 15: um celular que cochila. Desde a 0.36.3.
     /// 14: o megafone. Desde a 0.35.0.
     /// 13: o que cada um já leu, igual em todos os dispositivos. Desde a 0.34.0.
@@ -113,7 +114,7 @@ impl Hello {
     /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.18.0.
     /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
-    pub const LEVEL: u32 = 15;
+    pub const LEVEL: u32 = 16;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -356,6 +357,35 @@ pub struct VoiceChannel {
     /// antes da 0.15.2 não a mostrar como um deles.
     #[serde(default)]
     pub talk: Option<Channel>,
+    /// Uma sala que um membro abriu, e quem foi. Fecha sozinha depois de [`IDLE`] sem ninguém. Desde a 0.37.2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<PublicKey>,
+}
+
+/// Quanto uma sala de um membro fica aberta sem ninguém nela, nem nada escrito, em milésimos.
+pub const IDLE: u64 = 8 * 60 * 60 * 1000;
+
+/// Um lembrete que só a administração do servidor lê. Nunca passa por um canal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Brief {
+    pub id: i64,
+    /// Milésimos desde 1970.
+    pub at: u64,
+    pub by: Named,
+    pub text: String,
+}
+
+impl Brief {
+    pub const MOST: usize = 50;
+    /// Como se escreve um. Um programa antigo mandaria isto para o canal, e o servidor recusa.
+    pub const NAMES: [&str; 2] = ["admin-pin", "fixar-admin"];
+
+    /// Se este texto era para ser um.
+    pub fn is_order(text: &str) -> bool {
+        let word = text.trim_start().split(char::is_whitespace).next().unwrap_or_default();
+        let word = word.strip_prefix('/').unwrap_or_default();
+        Self::NAMES.iter().any(|name| name.eq_ignore_ascii_case(word))
+    }
 }
 
 impl VoiceChannel {
@@ -722,6 +752,8 @@ pub struct Rules {
     pub bridges: bool,
     /// E também um membro com cada amigo dele: um caminho para cada um. Desde a 0.37.1.
     pub paths: bool,
+    /// Os membros podem abrir salas de voz. `None` em um servidor de antes da 0.37.2, que não as conhece.
+    pub rooms: Option<bool>,
 }
 
 /// O lugar dos arquivos.
@@ -953,6 +985,10 @@ pub enum Deed {
     Ordered,
     /// Pôs um aviso no megafone, ou o tirou.
     Shouted {
+        on: bool,
+    },
+    /// Deixou os membros abrirem salas de voz, ou não.
+    MemberRooms {
         on: bool,
     },
     /// De um servidor mais novo que este programa.
@@ -1248,6 +1284,20 @@ pub enum Ask {
     DropVoice {
         id: i64,
     },
+    /// Abre uma sala de voz minha, com ou sem PIN. Uma por pessoa. Só se [`Rules::rooms`] deixa, como o de baixo.
+    NewRoom {
+        name: String,
+        pin: Option<String>,
+    },
+    /// Se os membros podem abri-las.
+    Rooms(bool),
+    /// Deixa um lembrete para a administração. Só depois de o servidor mandar [`Tell::Briefs`], como o de baixo.
+    Brief {
+        text: String,
+    },
+    DropBrief {
+        id: i64,
+    },
     ChangeVoice {
         id: i64,
         name: String,
@@ -1506,6 +1556,8 @@ pub enum Tell {
     Rest(Option<Rest>),
     /// O que está no megafone. Só para programas de nível 14.
     Shout(Option<Shout>),
+    /// Os lembretes, só à administração. Só para programas de nível 16.
+    Briefs(Vec<Brief>),
     /// O que toca em cada canal de voz que a pessoa vê.
     Musics(Vec<Music>),
     /// O cartão que se pediu. Quem recebe confere a assinatura.
@@ -1706,6 +1758,8 @@ pub enum Trouble {
     Unagreed,
     /// Quem acabou de chegar ainda não manda links nem arquivos.
     Fresh,
+    /// Já tenho uma sala aberta. Só para o nível 16.
+    HasRoom,
 }
 
 #[cfg(test)]

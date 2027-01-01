@@ -171,6 +171,14 @@ object Native {
     fun fresh(app: File) = ask("fresh") { put("path", app.path) }
 
     /** Respondi ao que um comando perguntou, ou li o que ele mostrou. */
+    fun openRoom(hub: Int, name: String, pin: String) = ask("open_room") { put("hub", hub).put("name", name).put("pin", pin) }
+
+    fun closeRoom(hub: Int, channel: Long) = ask("close_room") { put("hub", hub).put("channel", channel) }
+
+    fun pins(on: Boolean) = ask("pins") { put("on", on) }
+
+    fun unpin(id: Long, isStaff: Boolean) = ask("unpin") { put("id", id).put("is_staff", isStaff) }
+
     fun settle(yes: Boolean) = ask("settle") { put("yes", yes) }
 
     /** Responde de um aviso, sem abrir a conversa. */
@@ -388,6 +396,9 @@ data class Room(
     val isLocked: Boolean,
     val asksAge: Boolean,
     val isHere: Boolean,
+    /** A sala de um membro, que fecha sozinha. */
+    val isPassing: Boolean,
+    val canClose: Boolean,
 )
 
 /** Uma categoria, ou os canais soltos de um tipo. */
@@ -495,7 +506,14 @@ data class TextTalk(
     /** Banir esta pessoa, e apagar o que ela escreveu? */
     val asks: String?,
     val about: Someone?,
+    /** O que está fixado, com a lista aberta. */
+    val pins: Pins?,
 )
+
+/** `staff`: os lembretes que só a administração lê. */
+data class Pins(val staff: List<Note>, val here: List<Note>, val canDrop: Boolean)
+
+data class Note(val id: Long, val name: String, val text: String, val at: Long)
 
 /** Uma versão nova do app. `isReady`: já está aqui, inteira e conferida. */
 data class Newer(val version: String, val place: String, val size: Long, val isReady: Boolean)
@@ -532,6 +550,7 @@ data class Hub(
     val isMine: Boolean,
     /** Cuido de algo nele. */
     val canManage: Boolean,
+    val canOpenRoom: Boolean,
     val trouble: String?,
 ) {
     val isOpen get() = standing == "open"
@@ -600,6 +619,8 @@ data class Desk(
     /** `null` quando não cabe a mim. */
     val approval: Boolean?,
     val channels: List<Spot>,
+    /** Os membros podem abrir salas de voz. `null` quando não cabe a mim. */
+    val rooms: Boolean?,
     val rules: String?,
     val shout: String?,
     val hasMegaphone: Boolean,
@@ -639,6 +660,7 @@ private fun readDesk(it: JSONObject) = Desk(
     },
     hasInvites = it.getBoolean("has_invites"),
     approval = if (it.isNull("approval")) null else it.getBoolean("approval"),
+    rooms = if (it.isNull("rooms")) null else it.getBoolean("rooms"),
     channels = it.getJSONArray("channels").each { one ->
         Spot(one.getLong("id"), one.getBoolean("is_text"), one.getString("name"))
     },
@@ -702,6 +724,8 @@ private fun readHub(it: JSONObject) = Hub(
                     isLocked = room.getBoolean("is_locked"),
                     asksAge = room.getBoolean("asks_age"),
                     isHere = room.getBoolean("is_here"),
+                    isPassing = room.getBoolean("is_passing"),
+                    canClose = room.getBoolean("can_close"),
                 )
             },
         )
@@ -710,6 +734,7 @@ private fun readHub(it: JSONObject) = Hub(
     shout = it.optJSONObject("shout")?.let { Shout(it.getLong("id"), it.getString("text"), it.getString("by")) },
     isMine = it.getBoolean("is_mine"),
     canManage = it.getBoolean("can_manage"),
+    canOpenRoom = it.getBoolean("can_open_room"),
     trouble = it.word("trouble"),
 )
 
@@ -773,7 +798,12 @@ private fun readTalk(it: JSONObject) = TextTalk(
             },
         )
     },
+    pins = it.optJSONObject("pins")?.let { one -> Pins(one.notes("staff"), one.notes("here"), one.getBoolean("can_drop")) },
 )
+
+private fun JSONObject.notes(name: String) = getJSONArray(name).each {
+    Note(it.getLong("id"), it.getString("name"), it.getString("text"), it.getLong("at"))
+}
 
 /** O que há por ler. `stamp` muda a cada mensagem nova. */
 data class Alert(

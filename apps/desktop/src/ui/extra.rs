@@ -355,11 +355,32 @@ impl<'a> HubView<'a> {
         })
     }
 
-    pub fn pins(self) -> Element<'a, Message> {
+    /// O botão de fechar fica sempre à vista, com a janela deste tamanho.
+    pub fn pins(self, window: iced::Size) -> Element<'a, Message> {
         let t = &self.t.hub;
         let live = self.shown();
         let all = live.and_then(|live| live.state.pins.get(&live.channel?));
         let all = all.map_or(&[][..], |all| all);
+        // Os da administração vêm antes, e só para ela.
+        let briefs = live.and_then(|live| live.state.briefs.as_ref()).filter(|it| !it.is_empty());
+        let briefs = briefs.map(|briefs| {
+            let rows = briefs.iter().map(|brief| {
+                let name = text(shorten(&brief.by.name, 24)).size(13).font(fonts::BOLD);
+                let drop = small(t.brief_drop, Kind::Secondary, theme::SMALL)
+                    .on_press(extra(ExtraMessage::DropBrief(brief.id)));
+                let head = row![name, caption(when(brief.at)), space::horizontal(), drop];
+                let words = text(&brief.text).size(13).wrapping(text::Wrapping::WordOrGlyph);
+                let content = column![head.spacing(8).align_y(Center), words].spacing(6);
+                container(content).padding(12).width(Fill).style(theme::inset).into()
+            });
+            let lock = icons::icon(Icon::Shield, 14.0, |c| c.warning);
+            let head = text(t.briefs).size(13).font(fonts::BOLD);
+            let head = row![lock, head.style(theme::tinted(|c| c.warning))].spacing(7);
+            let list = column(rows).spacing(8);
+            let here = text(t.briefs_here).size(13).font(fonts::BOLD);
+            column![head.align_y(Center), list, here.style(theme::tinted(|c| c.secondary))]
+                .spacing(10)
+        });
         let list: Element<'a, Message> = if all.is_empty() {
             container(quiet(t.pins_empty)).center_x(Fill).padding([28, 0]).into()
         } else {
@@ -382,9 +403,41 @@ impl<'a> HubView<'a> {
                 let content = content.extend(files).spacing(6);
                 container(content).padding(12).width(Fill).style(theme::inset).into()
             });
-            up_to(420.0, column(rows).spacing(8), all.len() > 2)
+            column(rows).spacing(8).into()
         };
-        column![title(t.pins), list, self.dismiss()].spacing(16).into()
+        let most = (super::dialog::room(window).height - 150.0).clamp(80.0, 460.0);
+        // Com a barra de rolagem, ela não fica por cima de nada.
+        let count = all.len() + live.map_or(0, |it| it.state.briefs.as_ref().map_or(0, Vec::len));
+        let body = column![].push(briefs).push(list).spacing(14);
+        let body = up_to(most, body, count > 1);
+        column![title(t.pins), body, self.dismiss()].spacing(16).into()
+    }
+
+    /// Os membros podem, e o servidor sabe fazer.
+    pub fn can_open_room(self, live: &HubLive) -> bool {
+        let lets = live.state.rules.as_ref().and_then(|it| it.rooms);
+        let mine = |it: &nekoyobu_hub::VoiceChannel| it.host.is_some() && it.host == self.me;
+        live.state.phase == Phase::Open && lets == Some(true) && !live.state.voices.iter().any(mine)
+    }
+
+    /// Uma sala de voz minha, com ou sem PIN.
+    pub fn open_room(self) -> Element<'a, Message> {
+        let t = &self.t.hub;
+        let draft = &self.hubs.opening;
+        let ready = draft.is_ready().then(|| extra(ExtraMessage::OpenRoom));
+        let name =
+            input(self.t.room.room_name, &draft.name, |text| extra(ExtraMessage::RoomName(text)));
+        let pin = input(t.room_pin, &draft.pin, |text| extra(ExtraMessage::RoomPin(text)));
+        let create = action(t.room_open, Kind::Primary, theme::LARGE).on_press_maybe(ready.clone());
+        column![
+            title(t.room_open),
+            name.on_submit_maybe(ready.clone()),
+            pin.on_submit_maybe(ready),
+            quiet(t.room_idle),
+            footer(self.cancel(), create)
+        ]
+        .spacing(14)
+        .into()
     }
 
     fn dismiss(self) -> Element<'a, Message> {

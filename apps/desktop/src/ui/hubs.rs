@@ -474,9 +474,9 @@ impl<'a> HubView<'a> {
             HubDialog::CarryLive(index, key, channel) => self.ask_carry(index, key, channel),
             HubDialog::Guard => self.guard_dialog(),
             HubDialog::Log => self.log(),
-            HubDialog::Pins => self.pins(),
             HubDialog::Queue => self.queue(),
             HubDialog::Poll => self.new_poll(),
+            HubDialog::OpenRoom => self.open_room(),
             HubDialog::Backup => self.backup(),
             HubDialog::Restore => self.restore(),
             HubDialog::Report(id) => self.report(id),
@@ -489,11 +489,14 @@ impl<'a> HubView<'a> {
             HubDialog::Leave(index) => self.confirm_leave(index),
             HubDialog::Switch => self.confirm_switch(),
             HubDialog::Quit(is_erasing) => self.quit_dialog(is_erasing),
-            // Muda com a altura da janela: os botões de baixo ficam sempre à vista.
-            HubDialog::Room(of) => {
+            // Mudam com a altura da janela: os botões de baixo ficam sempre à vista.
+            HubDialog::Room(_) | HubDialog::Pins => {
                 let (frost, close) = (frost.cloned(), Some(send(HubMessage::Open(None))));
                 return iced::widget::responsive(move |space| {
-                    let content = card(self.room_dialog(of, space)).max_width(480);
+                    let content = match dialog {
+                        HubDialog::Room(of) => card(self.room_dialog(of, space)).max_width(480),
+                        _ => card(self.pins(space)).max_width(620),
+                    };
                     dialog::over(frost.as_ref(), content, close.clone())
                 })
                 .into();
@@ -508,7 +511,6 @@ impl<'a> HubView<'a> {
         let is_wide = matches!(
             dialog,
             HubDialog::Log
-                | HubDialog::Pins
                 | HubDialog::Queue
                 | HubDialog::Order
                 | HubDialog::Report(_)
@@ -1041,7 +1043,12 @@ impl<'a> HubView<'a> {
         let lens = lens.on_press(send(HubMessage::SeekRoom(press)));
         let lens = hint::hint(lens, t.find_channel, hint::Side::Below);
         let name = text(t.channels).size(15).font(fonts::BOLD).width(Fill);
-        let head = row![name, lens].align_y(Center);
+        let add = self.can_open_room(live).then(|| {
+            let add = tool(Icon::Add, Kind::Quiet);
+            let add = add.on_press(send(HubMessage::Open(Some(HubDialog::OpenRoom))));
+            hint::hint(add, t.room_open, hint::Side::Below)
+        });
+        let head = row![name].push(add).push(lens).align_y(Center);
         let field = seek.map(|seek| {
             let field = input(t.find_channel, seek, |text| send(HubMessage::SeekRoom(Some(text))));
             super::sheet::within(Icon::Search, field.id(SEEK_ROOM).size(13), None)
@@ -1112,7 +1119,21 @@ impl<'a> HubView<'a> {
             }
             _ => None,
         };
-        let mine: Vec<_> = shut.into_iter().chain(quiet).collect();
+        // A sala que eu abri, eu fecho. Quem cuida dos canais, as de todos.
+        let host = match of {
+            Sign::Voice(id) => state.voices.iter().find(|it| it.id == id).and_then(|it| it.host),
+            _ => None,
+        };
+        let may_close = |host| Some(host) == self.me || state.can(self.me, Power::Channels);
+        let close = host.filter(|host| may_close(*host)).and_then(|_| match of {
+            Sign::Voice(id) => {
+                let close =
+                    send(HubMessage::Extra(crate::app::extra::ExtraMessage::CloseRoom(index, id)));
+                Some(Item::Danger(t.room_close, close))
+            }
+            _ => None,
+        });
+        let mine: Vec<_> = shut.into_iter().chain(quiet).chain(close).collect();
         let Some((_, mut items)) = self.channel_options(index) else {
             // Quem não cuida dos canais só escolhe o que vê e se eles avisam.
             return (!mine.is_empty()).then(|| (shorten(&name, 24), mine));
@@ -1167,6 +1188,15 @@ impl<'a> HubView<'a> {
         if may_name && live.state.is_newest {
             let nick = HubMessage::More(MoreMessage::Nick(index, key));
             items.push(Item::Action(self.t.hub.nick, send(nick)));
+        }
+        // Na sala que eu abri, tiro quem está nela. O servidor não deixa com quem o administra.
+        let is_my_guest = !is_mine
+            && self.me.is_some()
+            && live.state.voices.iter().any(|it| it.host == self.me && it.people.contains(&key));
+        let can_rule = member.is_some_and(|member| self.can_rule(live, member));
+        if is_my_guest && !can_rule && member.is_some_and(|it| it.role == Role::Member) {
+            let out = send(HubMessage::Expel(index, key));
+            items.push(Item::Danger(self.t.hub.room_out, out));
         }
         let Some(member) = member.filter(|member| self.can_rule(live, member)) else {
             return items;
@@ -1314,7 +1344,9 @@ impl<'a> HubView<'a> {
         let lock = lock(voice.access.as_ref(), voice.circle.as_ref(), voice.locked);
         let live = self.hubs.lives.get(index);
         let age = live.is_some_and(|live| super::adult::is_marked(live, Sign::Voice(voice.id)));
-        let line = line.push(super::adult::tag(age)).push(lock);
+        // A de um membro, que um dia fecha sozinha.
+        let passing = voice.host.map(|_| super::icons::icon(Icon::Clock, 12.0, |c| c.secondary));
+        let line = line.push(super::adult::tag(age)).push(passing).push(lock);
         let talk = voice.talk.as_ref();
         let known = self.servers.get(index).zip(self.hubs.lives.get(index));
         let count = talk.zip(known).map_or((0, 0), |(talk, (saved, live))| {

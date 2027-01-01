@@ -6,6 +6,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::{Store, pin};
 
@@ -13,6 +14,9 @@ const FOLDER: &str = "Profiles";
 /// O nome da pasta do último perfil usado. Vazio é o primeiro.
 const LAST: &str = "last.txt";
 pub const MOST: usize = 12;
+/// Quando nasceu o último perfil novo neste dispositivo. Trazer de volta um que já existe não conta.
+const BORN: &str = "born.txt";
+const DAY: u64 = 24 * 60 * 60;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
@@ -94,7 +98,7 @@ pub fn remove(root: &Path, id: &str) -> io::Result<()> {
 /// # Errors
 /// Quando não é a pasta de um perfil, ou outro programa segura algum arquivo.
 pub fn wipe(data: &Path) -> io::Result<()> {
-    const KEPT: [&str; 2] = [FOLDER, "Servers"];
+    const KEPT: [&str; 3] = [FOLDER, "Servers", BORN];
     if !data.join("Settings").is_dir() {
         return Err(io::ErrorKind::NotFound.into());
     }
@@ -123,6 +127,24 @@ pub fn wipe(data: &Path) -> io::Result<()> {
     // Só some se não sobrou nada.
     let _ = fs::remove_dir(data);
     result
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |it| it.as_secs())
+}
+
+/// Quanto falta para poder nascer outro perfil neste dispositivo. `place` é a pasta que fica depois de ele ser apagado.
+/// É um freio, e não uma tranca: o código é aberto, e o arquivo é de quem usa.
+pub fn wait(place: &Path) -> Option<Duration> {
+    let born: u64 = fs::read_to_string(place.join(BORN)).ok()?.trim().parse().ok()?;
+    // Com o relógio que voltou no tempo, não prende ninguém.
+    let past = now().checked_sub(born)?;
+    DAY.checked_sub(past).filter(|left| *left > 0).map(Duration::from_secs)
+}
+
+/// Um perfil novo acaba de nascer.
+pub fn born(place: &Path) {
+    let _ = fs::write(place.join(BORN), now().to_string());
 }
 
 /// O último usado, se ainda existir.

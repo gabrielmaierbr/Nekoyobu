@@ -570,6 +570,9 @@ private fun Channels(desk: Desk, onDo: (Deed) -> Unit) {
             Go(if (spot.isText) Icons.text else Icons.sound, spot.name) { chosen = spot }
         }
     }
+    desk.rooms?.let { on ->
+        Rows { Tick(stringResource(R.string.rooms_allow), on) { onDo(Deed("rooms", "on" to !on)) } }
+    }
     Press(stringResource(R.string.new_text), Modifier.fillMaxWidth(), Icons.plus) { makes = true }
     Press(stringResource(R.string.new_voice), Modifier.fillMaxWidth(), Icons.plus) { makes = false }
     chosen?.let { spot ->

@@ -365,6 +365,22 @@ seen "Here since" || { echo "a ficha não abriu"; photo nao-achei; exit 1; }
 tap "Got it"
 sleep 1
 seen 'text="/info Bia"' && { echo "o comando virou mensagem"; exit 1; }
+# Um lembrete só da administração: não vira mensagem, e fica no alto das fixadas.
+tap "Message"
+"$adb" shell input text "/admin-pin%sOlho-aberto"
+tap "Send"
+fold
+sleep 2
+seen "Olho-aberto" && { echo "o lembrete foi para a conversa"; photo nao-achei; exit 1; }
+tap "Pinned messages"
+sleep 2
+photo 10b3i-fixadas
+seen 'text="Olho-aberto"' && seen 'text="Staff only"' || { echo "o lembrete não apareceu"; photo nao-achei; exit 1; }
+tap "Delete"
+sleep 3
+seen 'text="Olho-aberto"' && { echo "o lembrete não saiu"; photo nao-achei; exit 1; }
+tap "Close"
+sleep 1
 # Responde, muda e apaga.
 hold "do-celular" "Edit"
 photo 10b3b-escolhas
@@ -519,6 +535,8 @@ tap "Save"
 sleep 3
 seen 'text="novidades"' || { echo "o canal não foi criado"; exit 1; }
 photo 10d3-canais
+tap "Members can create voice rooms"
+sleep 2
 tap "Back"
 tap "Roles"
 tap "New role"
@@ -552,6 +570,18 @@ photo 10d8-megafone
 tap "Back"
 tap "Back"
 alive "em Gerenciar"
+# Uma sala minha: abre-se sozinha, e eu a fecho.
+tap "Create voice room"
+tap "Name"
+"$adb" shell input text "Cantinho"
+fold
+photo 10d9-sala-nova
+tap "Create"
+sleep 4
+photo 10d10-minha-sala
+tap "Close room"
+sleep 3
+seen 'text="Cantinho"' && { echo "a sala não fechou"; photo nao-achei; exit 1; }
 # Sai do servidor, e entra nele outra vez pelo endereço.
 tap "Leave server"
 photo 10e-sair-do-servidor
@@ -840,6 +870,8 @@ photo 17b-o-android-pergunta
 if [ "$(when)" = "$before" ]; then tap "(Update|UPDATE|Install|INSTALL)"; fi
 for _ in $(seq 15); do sleep 2; [ "$(when)" != "$before" ] && break; done
 [ "$(when)" != "$before" ] || { echo "a versão nova não entrou"; photo nao-achei; "$adb" logcat -d | grep -iE "nekoyobu|PackageInstaller" | tail -40; exit 1; }
+# O Android ainda fecha o app uma vez, ao terminar de pôr a versão nova.
+sleep 8
 "$adb" shell am start -W -n $id/.MainActivity
 sleep 5
 tap "You"

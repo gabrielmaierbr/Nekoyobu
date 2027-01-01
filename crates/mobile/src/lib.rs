@@ -200,6 +200,27 @@ pub enum Ask {
         is_text: bool,
         pin: String,
     },
+    /// Abre uma sala de voz minha. `pin` vazio, sem PIN.
+    OpenRoom {
+        hub: usize,
+        name: String,
+        #[serde(default)]
+        pin: String,
+    },
+    CloseRoom {
+        hub: usize,
+        channel: i64,
+    },
+    /// A lista das fixadas do canal aberto.
+    Pins {
+        on: bool,
+    },
+    /// Solta uma, ou apaga um lembrete da administração.
+    Unpin {
+        id: i64,
+        #[serde(default)]
+        is_staff: bool,
+    },
     /// O servidor que está na tela, e o canal de texto aberto nele.
     Page {
         hub: Option<usize>,
@@ -509,6 +530,10 @@ pub enum Trouble {
     WrongPin,
     PinWait,
     PinSize,
+    /// Já nasceu uma conta neste celular há menos de um dia.
+    OneADay,
+    /// Já tenho uma sala aberta neste servidor.
+    HasRoom,
     /// O código de recuperação não é este.
     WrongRecovery,
     /// O arquivo não é de um perfil, ou o código dele é outro.
@@ -789,6 +814,10 @@ impl App {
                 let of = if is_text { Sign::Text(channel) } else { Sign::Voice(channel) };
                 self.hubs.unlock(hub, of, pin);
             }
+            Ask::OpenRoom { hub, name, pin } => self.hubs.open_room(hub, name, &pin),
+            Ask::CloseRoom { hub, channel } => self.hubs.close_room(hub, channel),
+            Ask::Pins { on } => self.hubs.show_pins(on),
+            Ask::Unpin { id, is_staff } => self.hubs.unpin(id, is_staff),
             Ask::Page { hub, text } => self.hubs.open(hub, text),
             Ask::Older => self.hubs.older(),
             Ask::Post { text, files, reply } => {

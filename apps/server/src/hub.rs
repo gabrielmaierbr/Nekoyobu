@@ -12,11 +12,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use aws_lc_rs::pbkdf2;
 use nekoyobu_hub::{
-    Apart, Ask, Bell, Category, Channel, Circles, Deed, Doing, Edit, Face, Glimpse, Grade, Guard,
-    Hello, Invitation, Letter, Likeness, Limits, LinkPreview, MOST_COUNTED, Mode, Music, Named,
-    Penalty, Piece, Poll, Post, Power, Proposal, Reaction, Refusal, Report, Result, Role, Rules,
-    Said, Setup, Shout, Sign, Smalls, Sound, Space, Switch, Tell, Trouble, VoiceChannel,
-    clean_title, is_pin, sha256,
+    Apart, Ask, Bell, Brief, Category, Channel, Circles, Deed, Doing, Edit, Face, Glimpse, Grade,
+    Guard, Hello, IDLE, Invitation, Letter, Likeness, Limits, LinkPreview, MOST_COUNTED, Mode,
+    Music, Named, Penalty, Piece, Poll, Post, Power, Proposal, Reaction, Refusal, Report, Result,
+    Role, Rules, Said, Setup, Shout, Sign, Smalls, Sound, Space, Switch, Tell, Trouble,
+    VoiceChannel, clean_title, is_pin, sha256,
 };
 use nekoyobu_protocol::{
     Badge, Change, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text,
@@ -45,6 +45,10 @@ const STRICT: &str = "exigir-verificacao";
 const RADIO: &str = "radio";
 /// O que está marcado como +18, e o que o dono escolheu para os arquivos, em bytes.
 const ADULT: &str = "adultos";
+/// Se os membros abrem salas de voz. Só se alguém ligou.
+const ROOMS: &str = "salas-dos-membros";
+/// Quantas delas ao mesmo tempo, além dos canais do servidor.
+const MOST_ROOMS: usize = 100;
 const MOST_FILE: &str = "arquivo";
 const MOST_TOTAL: &str = "espaco";
 /// O menor limite: 1 MB. Com menos, nem uma foto caberia.
@@ -794,6 +798,7 @@ impl Hub {
             let is_letter = matches!(tell, Tell::Letters(_) | Tell::MyLetters(_));
             let is_known = (seat.level > 13 || !matches!(tell, Tell::Shout(_)))
                 && (seat.level > 9 || !matches!(tell, Tell::Rooms(_)))
+                && (seat.level > 15 || !matches!(tell, Tell::Briefs(_)))
                 && (seat.level > 7 || !is_letter)
                 && (seat.level > 8 || !is_glimpse)
                 && (seat.knows_voice || !is_new)
@@ -1031,6 +1036,7 @@ impl Hub {
                     paths: relay && !self.is_home,
                     radio_rules: Some(radio_rules.clone()),
                     radio_bot,
+                    rooms: Some(self.lets_rooms()),
                 };
                 self.tell_seats(&Tell::Rules(rules), |seat| {
                     seat.key == key && (seat.level > 5) == knows
@@ -1478,6 +1484,7 @@ impl Hub {
     /// Os prazos que acabaram. Chamar algumas vezes por minuto.
     pub fn tick(&self) {
         self.end_terms();
+        self.close_idle();
     }
 
     /// Tira do ar o aviso do megafone que venceu. Barato: chamar a cada segundo.
@@ -1540,9 +1547,16 @@ impl Hub {
     }
 
     /// Tira alguém do canal de voz em que está. Devolve o canal.
-    fn expel(&self, mine: &Rights, other: PublicKey) -> std::result::Result<i64, Trouble> {
+    /// `is_guest`: está em uma sala que eu abri.
+    fn expel(
+        &self,
+        mine: &Rights,
+        other: PublicKey,
+        is_guest: bool,
+    ) -> std::result::Result<i64, Trouble> {
         let theirs = self.rights_of(other).ok_or(Trouble::Gone)?;
-        if other == mine.key || !mine.is_above(&theirs) {
+        let is_below = mine.is_above(&theirs) || (is_guest && !theirs.can(Power::People));
+        if other == mine.key || !is_below {
             return Err(Trouble::NotAllowed);
         }
         let by = self.named(mine.key).name;
@@ -1629,6 +1643,10 @@ impl Hub {
         match ask {
             Ask::Say { ticket, post } => {
                 sees(Kind::Text, post.channel)?;
+                // De um programa que não conhece isto: o que era só para a administração não vai a ninguém.
+                if role >= Role::Admin && Brief::is_order(&post.text) {
+                    return Err(Trouble::NotAllowed);
+                }
                 self.may_speak(&rights, is_new)?;
                 self.may_share(&rights, &post.text, !post.files.is_empty())?;
                 self.say(&rights, ticket, post, reply)?;
@@ -1920,11 +1938,14 @@ impl Hub {
                 self.show_reports();
             }
             Ask::Lock { of, pin } => {
-                can(Power::Channels)?;
                 let room = room_of(of)?;
+                let is_mine = room.0 == Kind::Voice && self.host_of(room.1) == Some(key);
+                if !is_mine {
+                    can(Power::Channels)?;
+                }
                 sees(room.0, room.1)?;
                 self.has_channel(room.0, room.1)?;
-                self.lock_room(room, pin.as_deref())?;
+                self.lock_room(room, pin.as_deref(), is_mine.then_some(key))?;
                 let (place, on) = (self.room_name(room), pin.is_some());
                 self.note(key, &Deed::Locked { place, on });
             }
@@ -2165,8 +2186,18 @@ impl Hub {
                 self.show_members();
             }
             Ask::Expel(other) => {
-                can(Power::People)?;
-                let channel = self.expel(&rights, other)?;
+                // Quem abriu uma sala cuida de quem está nela, menos da administração.
+                let rooms = lock(&self.store).hosted().map_err(broken)?;
+                let mine = rooms.iter().find(|(_, host, _)| *host == key).map(|it| it.0);
+                let is_guest = mine.is_some_and(|mine| {
+                    let seats = lock(&self.seats);
+                    let mut theirs = seats.values().filter(|it| it.key == other);
+                    theirs.any(|seat| seat.voice == Some(mine))
+                });
+                if !is_guest {
+                    can(Power::People)?;
+                }
+                let channel = self.expel(&rights, other, is_guest)?;
                 let (who, place) = (self.named(other), self.voice_name(channel));
                 self.note(key, &Deed::Expelled { who, place });
                 self.show_voices(|_| true);
@@ -2193,6 +2224,7 @@ impl Hub {
                     self.tell(&Tell::YourRole(Role::Admin), |it| it == key);
                 }
                 self.note(key, &Deed::Role { who: self.named(other), role });
+                self.show_briefs(|it| it == other || it == key);
                 self.settle_wishes();
             }
             Ask::Punish { .. } | Ask::Pardon(_) | Ask::Order { .. } | Ask::ApprovalFor(_) => {
@@ -2364,7 +2396,10 @@ impl Hub {
                 can(Power::Channels)?;
                 let name = title(&name)?;
                 let store = lock(&self.store);
-                if store.voices().map_err(broken)?.len() >= self.setup.most_voices {
+                // As salas dos membros têm o limite delas.
+                let own = |it: &VoiceChannel| it.host.is_none();
+                let count = store.voices().map_err(broken)?.iter().filter(|it| own(it)).count();
+                if count >= self.setup.most_voices {
                     return Err(Trouble::Full);
                 }
                 let secret = || random_secret().map_err(|_| Trouble::Broken);
@@ -2373,8 +2408,76 @@ impl Hub {
                 self.note(key, &Deed::ChannelNew { place: name });
                 self.show_voices(|_| true);
             }
+            Ask::NewRoom { name, pin } => {
+                if !self.lets_rooms() {
+                    return Err(Trouble::NotAllowed);
+                }
+                self.may_speak(&rights, is_new)?;
+                let name = title(&name)?;
+                if pin.as_deref().is_some_and(|pin| !is_pin(pin)) {
+                    return Err(Trouble::NotAllowed);
+                }
+                let secret = || random_secret().map_err(|_| Trouble::Broken);
+                let (secret, pass) = (secret()?, secret()?);
+                let id = {
+                    let store = lock(&self.store);
+                    let rooms = store.hosted().map_err(broken)?;
+                    if rooms.iter().any(|(_, host, _)| *host == key) {
+                        return Err(Trouble::HasRoom);
+                    }
+                    if rooms.len() >= MOST_ROOMS {
+                        return Err(Trouble::Full);
+                    }
+                    store.open_room(key, (&name, &secret, &pass), now()).map_err(broken)?
+                };
+                self.note(key, &Deed::ChannelNew { place: name });
+                if let Some(pin) = pin {
+                    let locked = self.lock_room((Kind::Voice, id), Some(&pin), Some(key));
+                    if locked.is_err() {
+                        // Aberta a todos não era o que a pessoa queria.
+                        let _ = self.close_voice(id);
+                    }
+                    locked?;
+                }
+                self.show_voices(|_| true);
+            }
+            Ask::Rooms(on) => {
+                needs(Role::Admin)?;
+                lock(&self.store).set_fact(ROOMS, if on { "1" } else { "0" }).map_err(broken)?;
+                self.note(key, &Deed::MemberRooms { on });
+                self.show_rules(|_| true);
+            }
+            Ask::Brief { text } => {
+                needs(Role::Admin)?;
+                let text = clean_text(&text);
+                if text.is_empty() {
+                    return Err(Trouble::NotAllowed);
+                }
+                let by = self.named(key);
+                {
+                    let store = lock(&self.store);
+                    if store.briefs().map_err(broken)?.len() >= Brief::MOST {
+                        return Err(Trouble::Full);
+                    }
+                    store.add_brief(&by, &text, now()).map_err(broken)?;
+                }
+                self.show_briefs(|_| true);
+            }
+            Ask::DropBrief { id } => {
+                needs(Role::Admin)?;
+                if !lock(&self.store).drop_brief(id).map_err(broken)? {
+                    return Err(Trouble::Gone);
+                }
+                self.show_briefs(|_| true);
+            }
             Ask::ChangeVoice { id, name, access } => {
-                can(Power::Channels)?;
+                // Quem abriu a sala muda o nome dela, e não quem a vê.
+                let access = if self.host_of(id) == Some(key) && !rights.can(Power::Channels) {
+                    lock(&self.store).access(Kind::Voice, id).map_err(broken)?
+                } else {
+                    can(Power::Channels)?;
+                    access
+                };
                 sees(Kind::Voice, id)?;
                 let name = title(&name)?;
                 let from = self.voice_name(id);
@@ -2443,18 +2546,13 @@ impl Hub {
                 self.note(key, &Deed::Granted { who: self.named(other), grades });
             }
             Ask::DropVoice { id } => {
-                can(Power::Channels)?;
+                if self.host_of(id) != Some(key) {
+                    can(Power::Channels)?;
+                }
                 drops(Kind::Voice, id)?;
                 let place = self.voice_name(id);
-                if !lock(&self.store).drop_voice(id).map_err(broken)? {
-                    return Err(Trouble::Gone);
-                }
+                self.close_voice(id)?;
                 self.note(key, &Deed::ChannelGone { place });
-                self.quiet_down(|music| music.voice == id);
-                self.show_rest(|_| true);
-                self.show_voices(|_| true);
-                self.show_signs(|_| true);
-                self.drop_loose();
             }
             Ask::Voice { channel, ticket, doing } => {
                 self.voice((seat, key), channel, &ticket, doing)?;
@@ -2675,6 +2773,7 @@ impl Hub {
     fn show_newest(&self, key: PublicKey) {
         self.show_rest(|other| other == key);
         self.show_shout(|other| other == key);
+        self.show_briefs(|other| other == key);
         self.show_order(|other| other == key);
         self.show_sentences(key);
         self.show_musics(|other| other == key);
@@ -2756,6 +2855,54 @@ impl Hub {
         let shout = lock(&self.store).shout().unwrap_or_default();
         let inside: Vec<_> = self.inside().into_iter().map(|(key, _)| key).collect();
         self.tell(&Tell::Shout(shout), |key| wants(key) && inside.contains(&key));
+    }
+
+    /// Os lembretes, só à administração.
+    fn show_briefs(&self, wants: impl Fn(PublicKey) -> bool) {
+        let _turn = lock(&self.turn);
+        let all = lock(&self.store).briefs().unwrap_or_default();
+        let staff = self.inside().into_iter().filter(|(_, role)| *role >= Role::Admin);
+        let staff: Vec<_> = staff.map(|(key, _)| key).collect();
+        self.tell(&Tell::Briefs(all), |key| wants(key) && staff.contains(&key));
+    }
+
+    fn lets_rooms(&self) -> bool {
+        lock(&self.store).fact(ROOMS).ok().flatten().is_some_and(|it| it == "1")
+    }
+
+    /// De quem é esta sala, se foi um membro que a abriu.
+    fn host_of(&self, voice: i64) -> Option<PublicKey> {
+        let all = lock(&self.store).hosted().unwrap_or_default();
+        all.into_iter().find(|(id, ..)| *id == voice).map(|(_, host, _)| host)
+    }
+
+    /// Um canal de voz acaba, com a conversa dele.
+    fn close_voice(&self, id: i64) -> Answer {
+        if !lock(&self.store).drop_voice(id).map_err(broken)? {
+            return Err(Trouble::Gone);
+        }
+        self.quiet_down(|music| music.voice == id);
+        self.show_rest(|_| true);
+        self.show_voices(|_| true);
+        self.show_signs(|_| true);
+        self.drop_loose();
+        Ok(())
+    }
+
+    /// Fecha as salas dos membros em que não há nada faz tempo.
+    fn close_idle(&self) {
+        /// Com gente nela, basta anotar de vez em quando.
+        const NOTES: u64 = 5 * 60 * 1000;
+        let rooms = lock(&self.store).hosted().unwrap_or_default();
+        let now = now();
+        for (id, _, last) in rooms {
+            let has_people = lock(&self.seats).values().any(|seat| seat.voice == Some(id));
+            if has_people && now.saturating_sub(last) > NOTES {
+                let _ = lock(&self.store).stir_room(id, now);
+            } else if !has_people && now.saturating_sub(last) >= IDLE {
+                let _ = self.close_voice(id);
+            }
+        }
     }
 
     /// Conta que alguém está escrevendo, só a quem vai poder ler. Quem está invisível não aparece.
@@ -3125,7 +3272,8 @@ impl Hub {
         if kind == Kind::Text { self.place(id) } else { self.voice_name(id) }
     }
 
-    fn lock_room(&self, room: Room, pin: Option<&str>) -> Answer {
+    /// `host`: quem abriu a sala não precisa digitar o PIN dela.
+    fn lock_room(&self, room: Room, pin: Option<&str>, host: Option<PublicKey>) -> Answer {
         let sealed = match pin {
             Some(pin) if is_pin(pin) => {
                 let mut salt = [0; 16];
@@ -3140,6 +3288,7 @@ impl Hub {
             .values()
             .filter(|seat| room.0 == Kind::Voice && seat.voice == Some(room.1))
             .map(|seat| seat.key)
+            .chain(host)
             .collect();
         self.regroup(|store| store.set_lock(room, sealed.as_ref(), &inside).map_err(broken))
     }

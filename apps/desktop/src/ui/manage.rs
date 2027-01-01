@@ -1101,6 +1101,13 @@ impl<'a> HubView<'a> {
         let mut above: Vec<Element<'a, Message>> = Vec::new();
         above.extend(self.wishes(live).map(|it| container(it).max_width(ONE_COLUMN).into()));
         above.extend([tabs.into(), seek]);
+        let rooms = state.rules.as_ref().and_then(|it| it.rooms);
+        let rooms = rooms.filter(|_| it.rooms == Rooms::Voices && state.role >= Role::Admin);
+        above.extend(rooms.map(|on| {
+            option(t.rooms_allow, t.room_idle, on, |on| {
+                send(HubMessage::Extra(crate::app::extra::ExtraMessage::Rooms(on)))
+            })
+        }));
         let names = (!has_none).then(|| heads(names, 10.0, MARK));
         let apart = (it.rooms != Rooms::Categories).then(|| self.apart(live)).flatten();
         let list = column![rows(list, none)].push(apart).spacing(20);

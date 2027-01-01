@@ -103,6 +103,10 @@ pub struct Room {
     pub asks_age: bool,
     /// A minha voz está nele, por este celular.
     pub is_here: bool,
+    /// Uma sala de um membro, que fecha sozinha depois de um tempo sem ninguém.
+    pub is_passing: bool,
+    /// E que eu posso fechar.
+    pub can_close: bool,
 }
 
 /// Um bot, e o que ele toca.
@@ -180,6 +184,26 @@ pub struct Talk {
     /// Os comandos que posso dar aqui.
     pub orders: Vec<Order>,
     pub slip: Slip,
+    /// As fixadas, com a lista delas aberta.
+    pub pins: Option<Pins>,
+}
+
+/// O que está fixado: os lembretes da administração, só para ela, e as mensagens do canal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Pins {
+    pub staff: Vec<Note>,
+    pub here: Vec<Note>,
+    /// Posso soltar as do canal.
+    pub can_drop: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Note {
+    pub id: i64,
+    pub name: String,
+    pub text: String,
+    /// Em segundos desde 1970.
+    pub at: u64,
 }
 
 /// Um comando, para a lista que aparece ao escrever a barra.
@@ -264,6 +288,8 @@ pub struct Shown {
     pub is_mine: bool,
     /// Cuido de algo nele.
     pub can_manage: bool,
+    /// Posso abrir uma sala de voz minha.
+    pub can_open_room: bool,
     /// O último pedido não deu certo.
     pub trouble: Option<Trouble>,
 }
@@ -512,6 +538,10 @@ impl Hub {
             is_locked: voice.locked == Some(true),
             asks_age: self.asks_age(view.saved, Sign::Voice(voice.id)),
             is_here: view.here == Some(voice.id),
+            is_passing: voice.host.is_some(),
+            can_close: voice.host.is_some_and(|host| {
+                host == view.me || self.state.can(Some(view.me), Power::Channels)
+            }),
         }
     }
 
@@ -542,7 +572,16 @@ impl Hub {
             is_locked: channel.locked == Some(true),
             asks_age: self.asks_age(view.saved, Sign::Text(channel.id)),
             is_here: false,
+            is_passing: false,
+            can_close: false,
         }
+    }
+
+    /// Os membros podem, e ainda não tenho uma.
+    fn can_open_room(&self, me: PublicKey) -> bool {
+        self.state.phase == Phase::Open
+            && self.state.rules.as_ref().and_then(|it| it.rooms) == Some(true)
+            && !self.state.voices.iter().any(|voice| voice.host == Some(me))
     }
 
     /// Os canais na ordem do servidor: primeiro os soltos, por tipo, e depois cada categoria.
@@ -672,7 +711,34 @@ impl Hub {
             sending: self.sending.as_ref().filter(|it| it.channel == channel).map(Bound::shown),
             orders: Vec::new(),
             slip: Slip::default(),
+            pins: None,
         })
+    }
+
+    fn pins(&self, channel: i64, view: &View<'_>) -> Pins {
+        let briefs = self.state.briefs.iter().flatten().map(|it| Note {
+            id: it.id,
+            name: it.by.name.clone(),
+            text: it.text.clone(),
+            at: it.at / 1000,
+        });
+        let here = self.state.pins.get(&channel).into_iter().flatten();
+        let here = here.filter(|said| !view.blocked.contains(&said.author)).map(|said| {
+            let files = said.post.files.iter().map(|file| file.name.as_str());
+            let words = marks::plain(said.text());
+            let words = Some(words).filter(|it| !it.is_empty());
+            Note {
+                id: said.id,
+                name: said.name.clone(),
+                text: words.unwrap_or_else(|| files.collect::<Vec<_>>().join(", ")),
+                at: said.post.at / 1000,
+            }
+        });
+        Pins {
+            staff: briefs.collect(),
+            here: here.collect(),
+            can_drop: self.state.can(Some(view.me), Power::Messages),
+        }
     }
 
     /// Pede a conversa do canal aberto e as que têm algo por ler, e marca a aberta como lida. Devolve se
@@ -845,6 +911,8 @@ pub struct Hubs {
     invited: Option<(String, String)>,
     /// O último comando, e o servidor em que foi dado.
     held: (String, Held),
+    /// A lista das fixadas está na tela.
+    shows_pins: bool,
     /// A conta deixou de valer neste celular.
     pub is_unlinked: bool,
 }
@@ -1039,6 +1107,7 @@ impl Hubs {
                 Event::Trouble(trouble) => {
                     hub.trouble = Some(match trouble {
                         nekoyobu_hub::Trouble::WrongPin => Trouble::WrongPin,
+                        nekoyobu_hub::Trouble::HasRoom => Trouble::HasRoom,
                         nekoyobu_hub::Trouble::WrongCode => Trouble::WrongCode,
                         nekoyobu_hub::Trouble::TooBig => Trouble::TooBig,
                         nekoyobu_hub::Trouble::Slow(_) | nekoyobu_hub::Trouble::TooFast => {
@@ -1103,6 +1172,7 @@ impl Hubs {
                 }),
                 is_mine: hub.state.role == Role::Owner,
                 can_manage: hub.can_manage(me),
+                can_open_room: hub.can_open_room(me),
                 name: saved.name.clone(),
                 standing: hub.standing(),
                 online: hub.state.online(),
@@ -1181,6 +1251,7 @@ impl Hubs {
         Some(Talk {
             orders: all.collect(),
             slip: self.slip(hub, language),
+            pins: self.shows_pins.then(|| hub.pins(channel, &view)),
             ..hub.talk(channel, &view)?
         })
     }
@@ -1202,6 +1273,7 @@ impl Hubs {
     pub fn open(&mut self, index: Option<usize>, text: Option<i64>) {
         if self.text != text {
             self.held = Default::default();
+            self.shows_pins = false;
         }
         self.page = index.and_then(|index| self.all.get(index)).map(|hub| hub.address.clone());
         self.text = text.filter(|_| self.page.is_some());
@@ -1253,7 +1325,8 @@ impl Hubs {
         self.all.iter().any(|hub| hub.state.phase == Phase::Connecting)
     }
 
-    /// Sai de um servidor, ou só o tira da lista, se não estou nele. `erases`: com o que escrevi. Verdadeiro se a chamada era de lá.
+    /// Sai de um servidor, ou só o tira da lista, se não estou nele. `erases`: com o que escrevi. Verdadeiro se a
+    /// chamada era de lá.
     pub fn quit(&mut self, account: &mut Account, index: usize, erases: bool) -> bool {
         let Some(hub) = self.all.get_mut(index) else { return false };
         if hub.state.phase == Phase::Open {
@@ -1440,6 +1513,39 @@ impl Hubs {
         if let Some((hub, _)) = self.opened() {
             hub.trouble = None;
             hub.ask(Ask::Delete { id });
+        }
+    }
+
+    /// Abre a lista das fixadas, ou a fecha.
+    pub fn show_pins(&mut self, on: bool) {
+        self.shows_pins = on;
+        if let Some((hub, channel)) = self.opened().filter(|_| on) {
+            hub.ask(Ask::Pins { channel });
+        }
+    }
+
+    /// Solta uma mensagem do canal ou, com `is_staff`, apaga um lembrete da administração.
+    pub fn unpin(&mut self, id: i64, is_staff: bool) {
+        if let Some((hub, _)) = self.opened() {
+            hub.ask(if is_staff { Ask::DropBrief { id } } else { Ask::Pin { id, on: false } });
+        }
+    }
+
+    /// Uma sala de voz minha, com ou sem PIN.
+    pub fn open_room(&mut self, index: usize, name: String, pin: &str) {
+        let Some(hub) = self.all.get_mut(index) else { return };
+        let pin = Some(pin.trim().to_owned()).filter(|pin| !pin.is_empty());
+        let is_wrong = pin.as_deref().is_some_and(|pin| !is_pin(pin));
+        hub.trouble = is_wrong.then_some(Trouble::PinSize);
+        if !is_wrong {
+            hub.ask(Ask::NewRoom { name, pin });
+        }
+    }
+
+    pub fn close_room(&mut self, index: usize, id: i64) {
+        if let Some(hub) = self.all.get_mut(index) {
+            hub.trouble = None;
+            hub.ask(Ask::DropVoice { id });
         }
     }
 

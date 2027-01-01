@@ -5,9 +5,12 @@ use iced::widget::{Id, column, container, operation, row, text};
 use iced::{Center, Element, Fill, Task};
 use nekoyobu_i18n::Texts;
 use nekoyobu_network::clean_name;
+use nekoyobu_storage::{place, profiles};
+use std::time::Duration;
 
 use super::{App, HubDialog, HubMessage, Message};
 use crate::ui::button::{button, mark};
+use crate::ui::gate::one_a_day;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme::{self, Kind};
 use crate::ui::widgets::{action, caption, card, footer, input, small, title};
@@ -22,6 +25,8 @@ pub struct Guide {
     /// Já escolheu o nome, e agora vê por onde começar.
     is_named: bool,
     name: String,
+    /// Já nasceu um perfil hoje: falta isto para o próximo.
+    wait: Option<Duration>,
     /// O que a pessoa queria fazer quando faltou o nome.
     then: Option<Box<Message>>,
 }
@@ -90,6 +95,14 @@ impl App {
                 if name.is_empty() {
                     return Task::none();
                 }
+                // Um perfil nasce quando ganha o nome.
+                if let Some(root) = place::root() {
+                    guide.wait = profiles::wait(&root);
+                    if guide.wait.is_some() {
+                        return Task::none();
+                    }
+                    profiles::born(&root);
+                }
                 guide.is_named = true;
                 let then = guide.then.take();
                 self.settings.interface.nickname = name;
@@ -149,7 +162,9 @@ impl Guide {
             action(g.later, Kind::Secondary, theme::MEDIUM).on_press(send(GuideMessage::Later)),
             action(g.next, Kind::Primary, theme::LARGE).on_press_maybe(ready),
         );
-        let field = column![title(g.name_title), name].spacing(10);
+        let wait =
+            self.wait.map(|left| caption(one_a_day(t, left)).style(theme::tinted(|c| c.danger)));
+        let field = column![title(g.name_title), name].push(wait).spacing(10);
         // Quem trocou de computador, ou formatou o de antes.
         let rescue = is_first.then(|| {
             let rescue = small(t.vault.rescue, Kind::Quiet, 0.0).width(Fill);

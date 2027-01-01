@@ -380,4 +380,19 @@
     <string name="depart_pending">Este perfil some em %1$s.</string>
     <string name="depart_cancel">Cancelar exclusão</string>
     <string name="departed">Perfil excluído.</string>
+    <string name="room_open">Criar sala de voz</string>
+    <string name="room_pin_field">PIN (opcional)</string>
+    <string name="room_idle">Fecha sozinha depois de 8 horas sem ninguém.</string>
+    <string name="create_room">Criar</string>
+    <string name="room_close">Fechar sala</string>
+    <string name="has_room">Você já tem uma sala aberta neste servidor.</string>
+    <string name="rooms_allow">Membros podem criar salas de voz</string>
+    <string name="pins">Mensagens fixadas</string>
+    <string name="pins_empty">Nada fixado aqui.</string>
+    <string name="briefs">Só da administração</string>
+    <string name="briefs_here">Neste canal</string>
+    <string name="brief_drop">Apagar</string>
+    <string name="unpin">Desafixar</string>
+    <string name="close">Fechar</string>
+    <string name="one_a_day">Só dá para criar uma conta por dia. Tente de novo amanhã.</string>
 </resources>
