@@ -594,8 +594,8 @@ pub enum End {
 pub(crate) struct Board {
     snapshot: Arc<Mutex<Snapshot>>,
     events: Sender<Event>,
-    /// Quem mais quer saber do que acontece.
-    ears: Arc<Mutex<Vec<Ear>>>,
+    /// Quem mais quer saber do que acontece, e como acabou, se já acabou.
+    ears: Arc<Mutex<(Vec<Ear>, Option<End>)>>,
     /// Quantos já contei, e quantos a tela já leu.
     told: Arc<AtomicU32>,
     read: Arc<AtomicU32>,
@@ -635,14 +635,22 @@ impl Board {
         self.snapshot.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// `ear` ouve tudo daqui em diante, na thread de quem conta.
+    /// `ear` ouve tudo daqui em diante, na thread de quem conta. O que acabou antes disso, ele ouve já: senão,
+    /// esperaria para sempre.
     pub fn listen(&self, ear: impl Fn(&Event) + Send + 'static) {
-        self.ears.lock().unwrap_or_else(PoisonError::into_inner).push(Box::new(ear));
+        let mut ears = self.ears.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(end) = &ears.1 {
+            ear(&Event::Over(end.clone()));
+        }
+        ears.0.push(Box::new(ear));
     }
 
     pub fn tell(&self, event: Event) {
-        let ears = self.ears.lock().unwrap_or_else(PoisonError::into_inner);
-        ears.iter().for_each(|ear| ear(&event));
+        let mut ears = self.ears.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Event::Over(end) = &event {
+            ears.1 = Some(end.clone());
+        }
+        ears.0.iter().for_each(|ear| ear(&event));
         drop(ears);
         self.told.fetch_add(1, Ordering::Relaxed);
         let _ = self.events.send(event);
@@ -668,5 +676,21 @@ impl View {
         let event = self.events.try_recv().ok()?;
         self.read.fetch_add(1, Ordering::Relaxed);
         Some(event)
+    }
+}
+
+#[cfg(test)]
+mod ears_tests {
+    use super::*;
+
+    /// A ligação pode falhar antes de alguém começar a escutar.
+    #[test]
+    fn whoever_listens_late_still_hears_the_end() {
+        let (board, _view) = board();
+        board.finish(End::Unreachable);
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let ear = heard.clone();
+        board.listen(move |event| ear.lock().unwrap().push(format!("{event:?}")));
+        assert_eq!(*heard.lock().unwrap(), ["Over(Unreachable)"]);
     }
 }

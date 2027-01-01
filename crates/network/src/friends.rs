@@ -76,6 +76,8 @@ const REOPEN: Duration = Duration::from_secs(60);
 /// O dispositivo que atende sumiu por este tempo, e a internet daqui funciona: ele foi suspenso, ou trocou de
 /// rede. Não se espera mais por ele.
 const FRONT_QUIET: Duration = Duration::from_secs(10);
+/// Quantas vezes seguidas uma porta vazia ainda não conta como um desencontro.
+const EMPTIES: u8 = 4;
 /// Até o outro dispositivo abrir a porta, ou o servidor conhecer a senha do caminho.
 const SOON: Duration = Duration::from_millis(1500);
 
@@ -394,7 +396,7 @@ impl Friends {
             front: None,
             last_kin: 0,
             misses: 0,
-            found_empty: false,
+            empties: 0,
             bridge: None,
             has_no_path: false,
             is_bridged: false,
@@ -674,8 +676,8 @@ struct Desk {
     is_bridged: bool,
     /// Desde quando quem atende não responde, e se já fui conferir.
     quiet: Option<(Instant, bool)>,
-    /// Já procurei quem atende e não havia ninguém, desde a última vez que me liguei a um.
-    found_empty: bool,
+    /// Quantas vezes procurei quem atende e não havia ninguém, desde a última vez que me liguei a um.
+    empties: u8,
     /// Um computador da conta está aberto, ligado a este dispositivo.
     is_beside: bool,
     /// O dispositivo da conta que está em uma chamada, e a sala.
@@ -1349,6 +1351,10 @@ impl Desk {
         };
         self.meetings.clear();
         self.status.fill(Status::Connecting);
+        // Se eu atendia, quem me ouvia precisa procurar o novo: daqui não sai mais nada.
+        for kin in std::mem::take(&mut self.kin) {
+            thread::spawn(move || kin.room.leave());
+        }
         let network = Network { door: Some(Arc::new(door)), ..self.kin_network() };
         let network = if self.is_bridged { self.bridged(network) } else { network };
         let room = Room::call_friend(self.code.clone(), &self.name, network);
@@ -1543,10 +1549,16 @@ impl Desk {
                     if matches!(end, End::Unreachable) {
                         self.check_deaf();
                     }
-                    // Ninguém atendia. Se outro chegar junto comigo, ainda vale me ligar a ele na hora.
-                    // Uma vez só: dois que não se entendem não podem disputar a porta sem parar.
-                    let is_empty = matches!(end, End::Refused(Refusal::WrongInvite));
-                    if !is_empty || std::mem::replace(&mut self.found_empty, true) {
+                    // Ninguém atendia, ou a porta mudava de mãos neste instante. Se outro chegar junto comigo,
+                    // ainda vale me ligar a ele na hora. Poucas vezes: dois que não se entendem não podem
+                    // disputar a porta sem parar.
+                    let is_moving = matches!(
+                        end,
+                        End::Closed | End::Refused(Refusal::WrongInvite | Refusal::Denied)
+                    );
+                    if is_moving && self.empties < EMPTIES {
+                        self.empties += 1;
+                    } else {
                         self.misses += 1;
                     }
                     self.open_doors();
@@ -1560,7 +1572,7 @@ impl Desk {
                 self.kin.retain(|kin| kin.number != number);
             }
             Event::Own(device, None) if is_front => {
-                (self.misses, self.found_empty) = (0, false);
+                (self.misses, self.empties) = (0, 0);
                 self.front.iter_mut().for_each(|kin| kin.device = Some(device));
                 let _ = self.events.send(FriendEvent::Met);
                 let me = self.my_device();

@@ -649,6 +649,54 @@ fn a_computer_takes_over_from_a_phone() {
     assert_eq!(desk.links - before, 1);
 }
 
+/// Um celular que atendia e dois computadores que chegam juntos: os dois querem o lugar dele. Em instantes, um só
+/// atende, e os três se ouvem.
+#[test]
+fn three_devices_settle_on_one() {
+    let server = Server::start();
+    let seed = Identity::new_seed().unwrap();
+    let account = Pair::from_seed(seed).unwrap();
+    let [keeper, one, two, phone] = [(); 4].map(|()| Pair::random().unwrap());
+    let all = vec![one.public(), two.public(), phone.public()];
+    let roster = Roster::new(&account, &keeper, 1, all);
+    for turn in 0..4 {
+        let devices = [&phone, &one, &two].map(|device| {
+            let mut ana = Friend::new("Ana", &[&server]);
+            ana.quit(false);
+            ana.identity = Arc::new(Identity::from_seed(&seed).unwrap());
+            let device = Pair::from_seed(device.seed()).unwrap();
+            ana.linked = Some(Arc::new(Linked { device, roster: roster.clone(), change: None }));
+            ana
+        });
+        let [mut phone, mut one, mut two] = devices;
+        phone.is_phone = true;
+        phone.open();
+        thread::sleep(Duration::from_millis(300 * turn));
+        one.open();
+        two.open();
+        for (at, room) in ["Jogo", "Filme", "Aula"].into_iter().enumerate() {
+            let (start, mut told) = (Instant::now(), None);
+            loop {
+                [&mut phone, &mut one, &mut two].into_iter().for_each(Friend::follow);
+                // No primeiro segundo ainda se acertam, e quem falava antes o repete ao se ligar.
+                if told.is_none_or(|at: Instant| at.elapsed() > Duration::from_secs(3)) {
+                    told = Some(Instant::now());
+                    let speaker = [&phone, &one, &two][at].desk.as_ref().unwrap();
+                    speaker.speak(Some(room.to_owned()));
+                }
+                let heard = [&phone, &one, &two].map(|it| it.speaks.clone());
+                let others = heard.iter().enumerate().filter(|(it, _)| *it != at);
+                if others.clone().all(|(_, it)| it.as_deref() == Some(room)) {
+                    break;
+                }
+                let waited = start.elapsed();
+                assert!(waited < Duration::from_secs(20), "volta {turn}, {room}: {heard:?}");
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
 /// O computador é suspenso com a porta aberta. O celular não espera por ele, e os dois se acertam quando ele volta.
 #[test]
 fn a_suspended_computer_does_not_hold_the_friends() {
