@@ -1,0 +1,30 @@
+PONTO DE ENCONTRO DO NEKOYOBU EM UMA VPS
+
+O mesmo que hoje roda na Cloudflare, em meeting-point. Os programas não percebem a diferença.
+Apresenta uma pessoa à outra. Voz, tela, câmera e arquivos não passam por aqui.
+
+O QUE PRECISA
+  Uma VPS com Linux e Docker, 2 GB de memória ou mais, com as portas 80 e 443 livres.
+  Um endereço (domínio) apontado para ela, sem o modo de proxy da Cloudflare (nuvem cinza).
+
+ABRIR
+  1. Copie esta pasta para a VPS, com os executáveis em amd64 e arm64, feitos pelo GitHub
+     (fluxo Encontro).
+  2. Ao lado do compose.yml, um arquivo chamado .env com uma linha:
+       DOMINIO=endereco.exemplo.com
+  3. docker compose up -d --build
+  4. Abra https://endereco.exemplo.com em um navegador. Aparece "Ponto de encontro do Nekoyobu".
+
+CARIMBO DE HORÁRIO
+  Precisa da mesma chave dos servidores de hoje (o segredo STAMP_KEY, em JSON). Salve-a como
+  carimbo.json ao lado do compose.yml, com permissão só para o dono (chmod 600), e tire o # das
+  duas linhas dela. Nunca a ponha no repositório.
+
+TROCAR SEM NINGUÉM ATUALIZAR O PROGRAMA
+  Os programas procuram dois endereços fixos, o principal e o reserva. Basta apontar um deles para a
+  VPS no DNS. O outro fica na Cloudflare, e atende se ela cair. Quem ligou a recuperação do perfil
+  continua com a cópia na que ficou, e a renova aqui em até 30 dias: não desligue as duas juntas.
+
+O QUE FICA SALVO
+  Em data/: pedidos de amizade à espera (até 30 dias) e cópias de perfis (até um ano sem renovar),
+  tudo cifrado. Nenhum IP. Copiar data/ com o servidor parado é o backup.

@@ -1,0 +1,66 @@
+# Compila o ponto de encontro para uma VPS e prova que ele se comporta como o da Cloudflare. Não publica nada.
+name: Encontro
+on:
+  push:
+    branches: [linux]
+    paths: ['apps/meeting-point/**', 'crates/meeting-point/**', 'crates/network/tests/meeting.rs', '.github/workflows/encontro.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compilar:
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { arch: arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with: { key: "encontro-${{ matrix.arch }}" }
+      - run: cargo test --locked -p nekoyobu-encontro
+      - run: cargo build --release --locked --target ${{ matrix.target }} -p nekoyobu-encontro
+      - run: |
+          mkdir -p pronto/${{ matrix.arch }}
+          cp target/${{ matrix.target }}/release/nekoyobu-encontro pronto/${{ matrix.arch }}/
+          strip pronto/${{ matrix.arch }}/nekoyobu-encontro; ls -la pronto/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: "encontro-${{ matrix.arch }}", path: pronto }
+  provar:
+    needs: compilar
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { pattern: 'encontro-*', path: apps/meeting-point/docker, merge-multiple: true }
+      - run: chmod +x apps/meeting-point/docker/*/nekoyobu-encontro && cp LICENSE THIRD-PARTY-LICENSES.txt apps/meeting-point/docker/
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with: { key: encontro-prova }
+      - name: Três mil pessoas
+        run: |
+          cargo build --release --locked -p nekoyobu-encontro --example carga
+          ulimit -n 65536; mkdir dados
+          NEKO_ENDERECO=127.0.0.1:8790 NEKO_DATA=dados apps/meeting-point/docker/amd64/nekoyobu-encontro &
+          sleep 1; target/release/examples/carga 127.0.0.1:8790 3000
+          grep -E 'VmRSS|VmHWM' /proc/$!/status; ps -o time= -p $!
+          kill $!
+      - name: Com o compose e o HTTPS de verdade
+        run: |
+          cd apps/meeting-point/docker
+          echo DOMINIO=localhost > .env
+          docker compose up -d --build; sleep 8; docker compose ps; docker compose logs
+          curl -sk https://localhost/ | grep -q Nekoyobu
+          docker exec nekoyobu-encontro /encontro saude
+          number=$(printf 'a%.0s' $(seq 64))
+          ask() { curl -sk --http1.1 -m 5 -o /dev/null -w '%{http_code}' -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "$@" || true; }
+          [ "$(ask https://localhost/v1/room/$number)" = 404 ]
+          [ "$(ask https://localhost/v1/online)" = 101 ]
+          # Depois de sessenta em um minuto, recusa. E de fora ninguém escolhe de onde vem.
+          for turn in $(seq 60); do last=$(ask -H "X-Forwarded-For: 192.0.2.$turn" https://localhost/v1/room/$number); done
+          echo "depois de muitas: $last"; [ "$last" = 429 ]
+          # Reinicia, e o que esperava continua lá.
+          sudo ls -la data; docker compose restart encontro; sleep 3; docker exec nekoyobu-encontro /encontro saude
+          docker stats --no-stream; docker compose down

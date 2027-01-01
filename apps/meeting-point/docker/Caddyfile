@@ -1,0 +1,28 @@
+{
+	# Nada das visitas fica registrado.
+	log {
+		output stderr
+		level ERROR
+	}
+	servers {
+		timeouts {
+			read_header 10s
+		}
+		max_header_size 16KB
+	}
+}
+
+{$DOMINIO} {
+	# Quem não fala a nossa língua não chega ao programa.
+	@nosso {
+		path /v1/*
+		header Connection *Upgrade*
+		header Upgrade websocket
+	}
+	handle @nosso {
+		reverse_proxy 127.0.0.1:8787
+	}
+	handle {
+		respond "Ponto de encontro do Nekoyobu" 200
+	}
+}

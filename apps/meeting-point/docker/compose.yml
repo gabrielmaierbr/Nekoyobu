@@ -1,0 +1,54 @@
+# O ponto de encontro do Nekoyobu em uma VPS. Ver LEIA-ME.txt.
+services:
+  encontro:
+    build: .
+    image: nekoyobu-encontro
+    container_name: nekoyobu-encontro
+    restart: unless-stopped
+    init: true
+    environment:
+      # Tire o # depois de pôr a chave ao lado deste arquivo. Sem ela, não carimba horários.
+      # NEKO_CARIMBO: /carimbo.json
+      # Ligações ao mesmo tempo. Cada pessoa usa umas quatro.
+      NEKO_LIGACOES: "60000"
+    ports:
+      # Só para o Caddy, neste mesmo computador. De fora, ninguém chega sem HTTPS.
+      - "127.0.0.1:8787:8787"
+    volumes:
+      # Os pedidos de amizade à espera e as cópias de perfis, tudo cifrado.
+      - ./data:/data
+      # - ./carimbo.json:/carimbo.json:ro
+    ulimits:
+      nofile: 131072
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+
+  caddy:
+    image: caddy:2
+    container_name: nekoyobu-caddy
+    restart: unless-stopped
+    # Direto na rede da máquina: por dentro do Docker, o endereço de quem chega por IPv6 se perderia, e o limite
+    # por rede contaria todos como um só.
+    network_mode: host
+    environment:
+      DOMINIO: ${DOMINIO:?escreva DOMINIO=endereco.exemplo.com em um arquivo .env ao lado deste}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Os certificados.
+      - ./caddy:/data
+    ulimits:
+      nofile: 131072
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - DAC_OVERRIDE
+    depends_on:
+      - encontro
