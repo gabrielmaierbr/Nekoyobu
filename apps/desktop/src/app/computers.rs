@@ -1282,7 +1282,8 @@ pub(super) mod tests {
             ana.computers.list.is_told()
         });
         let shown = tap(Tap::Lend { name: "Tablet".into(), code: code.clone() });
-        assert!(shown.is_lending, "{:?}", shown.trouble);
+        // Com o ponto de encontro neste computador, o código às vezes já está na tela.
+        assert!(shown.is_lending || shown.paper.is_some(), "{:?}", shown.trouble);
         until([&mut ana, &mut leo], "o terceiro no computador", |ana, _| {
             sees(&|it| it.me.as_ref().unwrap().devices.len() == 3)
                 && ana.computers.shown.all.len() == 3

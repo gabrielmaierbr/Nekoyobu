@@ -450,15 +450,18 @@ impl App {
             return;
         }
         let only = allowed(state, voice);
+        let screens = state.rules.as_ref().and_then(|it| it.screens).filter(|it| !it.is_open());
+        let screens =
+            screens.map(|it| nekoyobu_video::Quality { height: Some(it.height), fps: it.fps });
         let shown = call.snapshot.invite.as_ref().filter(|_| call.snapshot.is_host);
         let is_old = shown.is_some_and(|invite| invite.secret != voice.secret);
         if is_old || seat.only != only || seat.secret != voice.secret {
             (seat.only, seat.secret) = (only.clone(), voice.secret.clone());
             call.room().set_only(only, voice.secret.clone());
         }
-        if let Stage::Call(call) = &mut self.stage
-            && call.set_hushed(is_hushed)
-        {
+        let Stage::Call(call) = &mut self.stage else { return };
+        call.set_ceiling(screens);
+        if call.set_hushed(is_hushed) {
             let t = &self.t().room;
             let words = if is_hushed { t.hushed_hint } else { t.unhushed };
             self.news = Topic::Server.lead(words, Lead::Call);

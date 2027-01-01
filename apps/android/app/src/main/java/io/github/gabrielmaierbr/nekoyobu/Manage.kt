@@ -59,7 +59,7 @@ private val powers = listOf(
 )
 
 /** Uma parte de Gerenciar. Em `id`, a pessoa ou o cargo. */
-private enum class Part { Menu, Members, One, Grades, Grade, Banned, Entry, Channels, Rules, Shout, Reports }
+private enum class Part { Menu, Members, One, Grades, Grade, Banned, Entry, Channels, Rules, Shout, Reports, Limits }
 
 /** Gerenciar servidor. Só aparece a quem cuida de algo nele, e fecha se a pessoa deixar de cuidar. */
 @Composable
@@ -95,6 +95,7 @@ fun ManagePage(desk: Desk, trouble: String?, onDo: (Deed) -> Unit, onBack: () ->
         Part.Rules -> stringResource(R.string.order)
         Part.Shout -> stringResource(R.string.megaphone)
         Part.Reports -> stringResource(R.string.reports)
+        Part.Limits -> stringResource(R.string.limits)
     }
     val depth = when (shown) {
         Part.Menu -> 0
@@ -148,6 +149,7 @@ private fun Parts(
                 Part.Rules -> Rules(desk, onDo)
                 Part.Shout -> Megaphone(desk, onDo)
                 Part.Reports -> Reports(desk, onDo)
+                Part.Limits -> Limits(desk, onDo)
             }
         }
     }
@@ -214,12 +216,13 @@ private fun Menu(desk: Desk, onDo: (Deed) -> Unit, onGo: (Part) -> Unit) {
         if (desk.reports.isNotEmpty()) Go(Icons.bell, stringResource(R.string.reports), count = desk.reports.size) { onGo(Part.Reports) }
         if (desk.banned.isNotEmpty()) Go(Icons.block, stringResource(R.string.banned), "${desk.banned.size}") { onGo(Part.Banned) }
     }
-    if (desk.canChannels || desk.hasMegaphone || desk.rules != null) {
+    if (desk.canChannels || desk.hasMegaphone || desk.rules != null || desk.adultFor != null) {
         Head(stringResource(R.string.content))
         Rows {
             if (desk.canChannels) Go(Icons.text, stringResource(R.string.channels), "${desk.channels.size}") { onGo(Part.Channels) }
             if (desk.hasMegaphone) Go(Icons.megaphone, stringResource(R.string.megaphone)) { onGo(Part.Shout) }
             if (desk.rules != null) Go(Icons.file, stringResource(R.string.order)) { onGo(Part.Rules) }
+            if (desk.adultFor != null) Go(Icons.lock, stringResource(R.string.limits)) { onGo(Part.Limits) }
         }
     }
     if (renames) {
@@ -554,6 +557,35 @@ private fun Entry(desk: Desk, onDo: (Deed) -> Unit) {
                 Mark(Icons.trash, stringResource(R.string.drop), Dark.danger) { onDo(Deed("drop_invite", "code" to pass.code)) }
             }
         }
+    }
+}
+
+/** O que o servidor confere por si, diga o app de cada um o que disser. */
+@Composable
+private fun Limits(desk: Desk, onDo: (Deed) -> Unit) {
+    val none = stringResource(R.string.no_limit)
+    desk.adultFor?.let { some ->
+        Head(stringResource(R.string.adult_for))
+        Rows {
+            Tick(stringResource(R.string.adult_for_any), some.isEmpty()) { onDo(Deed("adult_for", "grades" to emptyList<Long>())) }
+            for (grade in desk.grades) {
+                val on = grade.id in some
+                Tick(grade.name, on) {
+                    onDo(Deed("adult_for", "grades" to if (on) some - grade.id else some + grade.id))
+                }
+            }
+        }
+    }
+    desk.screens?.let { now ->
+        Head(stringResource(R.string.screens))
+        Pick(desk.ceilings.map { it to if (it.height == 0) none else "${it.height}p · ${it.fps} FPS" }, now) {
+            onDo(Deed("screens", "height" to it.height, "fps" to it.fps))
+        }
+    }
+    desk.arrivals?.let { now ->
+        Head(stringResource(R.string.arrivals))
+        Pick(listOf(0, 1, 2, 5, 10).map { it to if (it == 0) none else "$it" }, now) { onDo(Deed("arrivals", "most" to it)) }
+        Words(stringResource(R.string.arrivals_hint), color = Dark.muted, size = 13)
     }
 }
 

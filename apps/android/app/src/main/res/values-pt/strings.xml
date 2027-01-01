@@ -397,4 +397,11 @@
     <string name="one_a_day">Só dá para criar uma conta por dia. Tente de novo amanhã.</string>
     <string name="car_phone">Faça isso antes no celular.</string>
     <string name="car_failed">Não foi possível entrar.</string>
+    <string name="adult_for">Quem vê conteúdo +18</string>
+    <string name="adult_for_any">Quem confirmar a idade</string>
+    <string name="arrivals">Entram direto por dia, da mesma rede</string>
+    <string name="arrivals_hint">Os próximos esperam aprovação.</string>
+    <string name="no_limit">Sem limite</string>
+    <string name="screens">Qualidade máxima das telas</string>
+    <string name="limits">Limites</string>
 </resources>

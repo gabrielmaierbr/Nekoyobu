@@ -588,6 +588,11 @@ data class Human(
     val ways: List<Way>,
 )
 
+/** O máximo das telas. Zero, sem limite. */
+data class Ceiling(val height: Int, val fps: Int)
+
+private fun readCeiling(it: JSONObject) = Ceiling(it.getInt("height"), it.getInt("fps"))
+
 data class Badge(val id: Long, val name: String, val color: Int, val powers: List<String>)
 
 data class Pass(val code: String, val link: String, val until: Long?, val left: Int?, val grade: String?)
@@ -621,6 +626,11 @@ data class Desk(
     val channels: List<Spot>,
     /** Os membros podem abrir salas de voz. `null` quando não cabe a mim. */
     val rooms: Boolean?,
+    /** O que o servidor confere por si. `null` quando não cabe a mim, ou não vale nele. */
+    val adultFor: List<Long>?,
+    val arrivals: Int?,
+    val screens: Ceiling?,
+    val ceilings: List<Ceiling>,
     val rules: String?,
     val shout: String?,
     val hasMegaphone: Boolean,
@@ -661,6 +671,10 @@ private fun readDesk(it: JSONObject) = Desk(
     hasInvites = it.getBoolean("has_invites"),
     approval = if (it.isNull("approval")) null else it.getBoolean("approval"),
     rooms = if (it.isNull("rooms")) null else it.getBoolean("rooms"),
+    adultFor = it.optJSONArray("adult_for")?.let { all -> List(all.length()) { at -> all.getLong(at) } },
+    arrivals = it.number("arrivals")?.toInt(),
+    screens = it.optJSONObject("screens")?.let(::readCeiling),
+    ceilings = it.getJSONArray("ceilings").each(::readCeiling),
     channels = it.getJSONArray("channels").each { one ->
         Spot(one.getLong("id"), one.getBoolean("is_text"), one.getString("name"))
     },

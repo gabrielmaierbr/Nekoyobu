@@ -397,4 +397,11 @@
     <string name="one_a_day">Only one new account per day. Try again tomorrow.</string>
     <string name="car_phone">Do this on your phone first.</string>
     <string name="car_failed">Could not join.</string>
+    <string name="adult_for">Who sees 18+ content</string>
+    <string name="adult_for_any">Anyone who confirms their age</string>
+    <string name="arrivals">Direct joins per day, same network</string>
+    <string name="arrivals_hint">The next ones wait for approval.</string>
+    <string name="no_limit">No limit</string>
+    <string name="screens">Maximum screen quality</string>
+    <string name="limits">Limits</string>
 </resources>

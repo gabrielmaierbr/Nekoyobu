@@ -913,7 +913,9 @@ impl<'a> HubView<'a> {
 
     fn safety_page(self, live: &'a HubLive, room: Room) -> Element<'a, Message> {
         let [mine, staff] = self.manage_safety(live);
-        let cards = Self::cards(room, [mine.into_iter().collect(), staff.into_iter().collect()]);
+        let left = mine.into_iter().chain(staff).collect();
+        let right = self.manage_limits(live).into_iter().collect();
+        let cards = Self::cards(room, [left, right]);
         self.page(room, Section::Safety, None, vec![], Some(cards).into())
     }
 

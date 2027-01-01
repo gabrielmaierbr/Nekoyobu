@@ -5442,6 +5442,22 @@ mod tests {
         until([&mut ana, &mut leo], "sem lembrete", |_, _| pins().staff.is_empty());
         tap(Tap::Page { hub: Some(0), text: None });
 
+        // O que o servidor confere por si.
+        assert!(desk().adult_for == Some(Vec::new()) && desk().arrivals == Some(0));
+        let most = desk().ceilings[1];
+        deed(Deed::Screens { height: most.height, fps: most.fps });
+        deed(Deed::Arrivals { most: 2 });
+        until([&mut ana, &mut leo], "os limites", |_, _| {
+            desk().screens == Some(most) && desk().arrivals == Some(2)
+        });
+        let grade = desk().grades[0].id;
+        deed(Deed::AdultFor { grades: vec![grade] });
+        until([&mut ana, &mut leo], "+18 por cargo", |ana, _| {
+            let rules = ana.hubs.lives[0].state.rules.as_ref();
+            desk().adult_for == Some(vec![grade])
+                && rules.is_some_and(|it| it.adult_for == Some(vec![grade]))
+        });
+
         // Uma sala dela, com PIN. Só uma por pessoa.
         assert_eq!(desk().rooms, Some(false));
         assert!(!tap(Tap::Look).hubs[0].can_open_room);

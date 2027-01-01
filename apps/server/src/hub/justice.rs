@@ -232,14 +232,21 @@ impl Hub {
         }
     }
 
-    /// Se esta pessoa pode falar agora. `is_new`: o programa dela sabe mostrar as regras.
-    pub(super) fn may_speak(&self, rights: &Rights, is_new: bool) -> Answer {
-        let store = lock(&self.store);
-        if store.is_muted(rights.key, now()).map_err(broken)? {
+    /// Se esta pessoa pode escrever agora.
+    pub(super) fn may_speak(&self, rights: &Rights) -> Answer {
+        if lock(&self.store).is_muted(rights.key, now()).map_err(broken)? {
             return Err(Trouble::Muted);
         }
+        self.has_agreed(rights)
+    }
+
+    /// Se aceitou as regras. Não se pergunta a versão do programa: um alterado diria qualquer uma. Um bot não as lê,
+    /// quem o criou sim.
+    pub(super) fn has_agreed(&self, rights: &Rights) -> Answer {
+        let store = lock(&self.store);
         let text = store.fact(ORDER).map_err(broken)?.unwrap_or_default();
-        if !is_new || rights.role >= Role::Admin || text.is_empty() {
+        let is_bot = || store.is_made(rights.key).unwrap_or(false);
+        if rights.role >= Role::Admin || text.is_empty() || is_bot() {
             return Ok(());
         }
         let agreed = store.agreed(&sha256(text.as_bytes())).map_err(broken)?;
@@ -269,6 +276,8 @@ mod tests {
     use super::*;
     use crate::Server;
 
+    const HOME: std::net::IpAddr = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+
     /// O que tem prazo acaba sozinho, com o servidor ligado.
     #[test]
     fn terms_come_to_an_end() {
@@ -282,7 +291,7 @@ mod tests {
         let server = Server::start(&folder, &setup, &[here]).unwrap();
         let hub = &server.hub;
         for (key, name) in [(owner, "Ana"), (leo, "Leo"), (bia, "Bia")] {
-            hub.greet(key, name, None).unwrap();
+            hub.greet(key, name, None, HOME).unwrap();
         }
         let punish = |key, penalty| {
             let rights = hub.rights_of(owner).unwrap();
@@ -291,7 +300,7 @@ mod tests {
         let is_muted = || lock(&hub.store).is_muted(leo, now()).unwrap();
         punish(leo, Penalty::Mute);
         punish(bia, Penalty::Ban);
-        assert!(is_muted() && hub.greet(bia, "Bia", None) == Ok(Standing::Banned));
+        assert!(is_muted() && hub.greet(bia, "Bia", None, HOME) == Ok(Standing::Banned));
         // Uma hora depois.
         for (key, penalty) in [(leo, Penalty::Mute), (bia, Penalty::Ban)] {
             let store = lock(&hub.store);
@@ -302,13 +311,48 @@ mod tests {
         assert!(!is_muted());
         hub.end_terms();
         assert!(lock(&hub.store).sentence(leo, Penalty::Mute).unwrap().is_none());
-        assert_eq!(hub.greet(bia, "Bia", None), Ok(Standing::In(Role::Member)));
+        assert_eq!(hub.greet(bia, "Bia", None, HOME), Ok(Standing::In(Role::Member)));
         assert!(hub.sentence(bia).is_none());
         // A aprovação com prazo também se desliga.
         hub.set_approval(owner, true).unwrap();
         lock(&hub.store).set_fact(APPROVAL_UNTIL, &(now() - 1).to_string()).unwrap();
         hub.end_terms();
         assert!(!hub.approval(&lock(&hub.store)) && hub.approval_until().is_none());
+        drop(server);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// Da mesma rede, a primeira pessoa nova do dia entra direto, e as outras esperam. Um convite vale por alguém
+    /// que responde por ela.
+    #[test]
+    fn a_second_newcomer_from_the_same_network_waits() {
+        let folder = std::env::temp_dir().join(format!("turma-rede-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let person = |it: u8| PublicKey([it; 32]);
+        let new = nekoyobu_hub::Setup::new("Toca", None).unwrap();
+        let setup = nekoyobu_hub::Setup {
+            port: 0,
+            owner: Some(person(1)),
+            approval: false,
+            home: Some(false),
+            ..new
+        };
+        let server = Server::start(&folder, &setup, &[HOME]).unwrap();
+        let hub = &server.hub;
+        let (flat, other) = ("203.0.113.7".parse().unwrap(), "203.0.113.8".parse().unwrap());
+        let come = |who, code: Option<&str>, from| hub.greet(person(who), "Eva", code, from);
+        let (inside, outside) = (Ok(Standing::In(Role::Member)), Ok(Standing::Waiting));
+        // Sem o limite, todos entram.
+        assert!(come(2, None, flat) == inside && come(3, None, flat) == inside);
+        lock(&hub.store).set_fact(super::super::ARRIVALS, "1").unwrap();
+        assert!(come(4, None, flat) == inside && come(5, None, flat) == outside);
+        assert!(come(5, None, flat) == outside, "voltar a bater na porta não a abre");
+        assert!(come(4, None, flat) == inside && come(2, None, flat) == inside, "já são daqui");
+        assert!(come(6, None, other) == inside, "de outra rede");
+        // Aceita por alguém, ou com um convite.
+        lock(&hub.store).place(person(5), "", Standing::In(Role::Member), now()).unwrap();
+        assert!(come(5, None, flat) == inside);
         drop(server);
         let _ = std::fs::remove_dir_all(folder);
     }

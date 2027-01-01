@@ -30,10 +30,10 @@ pub use justice::{Order, Penalty, Sentence, clean_reason};
 pub use key::{Key, sha256};
 pub use line::{Bell, Line, Packet, accept, connect};
 pub use message::{
-    ABOUT, Access, Ask, Attached, Brief, Channel, Deed, Doing, Edit, Face, Glimpse, Grade, Hello,
-    IDLE, Letter, Likeness, Limits, LinkPreview, MOST_COUNTED, Member, Mode, Named, Post, Power,
-    Purpose, Record, Refusal, Role, Rules, Said, Sign, Smalls, Space, Tell, Trouble, VERSION,
-    VoiceChannel, clean_title, version,
+    ABOUT, Access, Ask, Attached, Brief, Ceiling, Channel, Deed, Doing, Edit, Face, Glimpse, Grade,
+    Hello, IDLE, Letter, Likeness, Limits, LinkPreview, MOST_COUNTED, Member, Mode, Named, Post,
+    Power, Purpose, Record, Refusal, Role, Rules, Said, Sign, Smalls, Space, Tell, Trouble,
+    VERSION, VoiceChannel, clean_title, version,
 };
 
 pub use more::{

@@ -356,8 +356,10 @@ mod tests {
         desk.settings.interface.nickname.clear();
         let there = here.with_extension("celular");
         let _ = std::fs::remove_dir_all(&there);
+        std::fs::create_dir_all(&there).unwrap();
         let mut phone = Phone::at(server.address.clone());
-        let folder = there.to_str().unwrap().to_owned();
+        // Ao lado dela fica quando nasceu a última conta: as provas não dividem esse lugar.
+        let folder = there.join("Data").to_str().unwrap().to_owned();
         phone.answer(Ask::Open {
             folder,
             plays: Vec::new(),

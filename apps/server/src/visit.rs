@@ -85,7 +85,7 @@ pub fn receive(listener: &TcpListener, hub: &Arc<Hub>, config: &Arc<ServerConfig
             let _place = place;
             // Uma ligação que falha não interessa a mais ninguém.
             if let Ok(mut line) = accept(socket, &config) {
-                let _ = visit(&mut line, &hub);
+                let _ = visit(&mut line, &hub, from.ip());
                 line.close();
             }
         });
@@ -106,7 +106,7 @@ pub fn relay(sockets: &[UdpSocket], at: usize, hub: &Hub) {
     }
 }
 
-fn visit(line: &mut Line, hub: &Hub) -> Result<()> {
+fn visit(line: &mut Line, hub: &Hub, from: IpAddr) -> Result<()> {
     let Packet::Message(hello) = line.wait::<Hello>(GREETING)? else {
         return Err("não se apresentou".into());
     };
@@ -137,7 +137,7 @@ fn visit(line: &mut Line, hub: &Hub) -> Result<()> {
         }
     }
     match hello.purpose {
-        Purpose::Talk { ref code } => talk(line, hub, &hello, code.as_deref()),
+        Purpose::Talk { ref code } => talk(line, hub, &hello, code.as_deref(), from),
         purpose => serve(line, hub, &hello.device, purpose),
     }
 }
@@ -214,7 +214,7 @@ fn prove(line: &mut Line, hub: &Hub, device: &str) -> Result<bool> {
     Ok(false)
 }
 
-fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result<()> {
+fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>, from: IpAddr) -> Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let me = line.other;
     if !hub.takes_over(me, hello) {
@@ -226,7 +226,7 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>) -> Result
     // Até ele se acertar, em um instante, não aparece: a pessoa pode ter escolhido ficar invisível.
     let is_behind = kept.as_ref().is_some_and(|kept| kept.at > hello.look);
     let name = if is_behind { "" } else { &hello.name };
-    let standing = hub.greet(me, name, code);
+    let standing = hub.greet(me, name, code, from);
     if knows_new && !matches!(standing, Ok(Standing::Banned) | Err(_)) {
         line.send(&Tell::Kept(kept.clone()))?;
     }

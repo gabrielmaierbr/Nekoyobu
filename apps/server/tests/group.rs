@@ -8,10 +8,11 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nekoyobu_hub::{
-    Access, Address, Ask, Attached, BotKey, Channel, Client, Deed, Doing, Edit, Event, Face, Grade,
-    Guard, Hello, Key, Likeness, Limits, LinkPreview, Mode, Mood, Music, Packet, Penalty, Phase,
-    Piece, Poll, Post, Power, Purpose, RadioAct, RadioRules, Refusal, Rest, Role, Said, Setup,
-    Sign, Sound, State, Tell, Trouble, VERSION, connect, download, fetch, upload, upload_bytes,
+    Access, Address, Ask, Attached, BotKey, Ceiling, Channel, Client, Deed, Doing, Edit, Event,
+    Face, Grade, Guard, Hello, Key, Likeness, Limits, LinkPreview, Mode, Mood, Music, Packet,
+    Penalty, Phase, Piece, Poll, Post, Power, Purpose, RadioAct, RadioRules, Refusal, Rest, Role,
+    Said, Setup, Sign, Sound, State, Tell, Trouble, VERSION, connect, download, fetch, upload,
+    upload_bytes,
 };
 use nekoyobu_protocol::{Change, Linked, Pair, READY_WORD, Roster, Ticket, wrap_relayed};
 use nekoyobu_server::Server;
@@ -1366,6 +1367,106 @@ fn someone_can_be_expelled_from_a_voice_channel() {
     for (client, pass) in [(&bia, "0a".repeat(12)), (&ana, "0a".into()), (&ana, "zz".repeat(12))] {
         client.ask(Ask::Lend(pass));
         assert_eq!(trouble(client), Trouble::NotAllowed);
+    }
+}
+
+/// Sem aceitar as regras, o servidor não deixa escrever nem entrar em voz, diga o programa o que disser.
+#[test]
+fn the_rules_hold_the_voice_too() {
+    let place = Place::new("regras-voz");
+    let (_server, [ana, bia, leo]) = three(&place);
+    let voice = ana.with(|it| it.voices[0].id);
+    let come = || {
+        let ticket = Ticket::random().unwrap().to_string();
+        Ask::Voice { channel: Some(voice), ticket, doing: Doing::default() }
+    };
+    bia.ask(come());
+    until(&ana, "Bia entrar", |it| it.voices[0].people.len() == 1);
+    ana.ask(Ask::Order { text: "Sem spam.".into(), fresh: 0 });
+    until(&leo, "as regras", |it| it.order.as_ref().is_some_and(|it| !it.agreed));
+    leo.ask(come());
+    assert_eq!(trouble(&leo), Trouble::Unagreed);
+    say(&leo, 3, 1, "oi");
+    assert_eq!(trouble(&leo), Trouble::Unagreed);
+    // Quem já falava continua, também ao se silenciar.
+    bia.ask(come());
+    leo.ask(Ask::Accept);
+    until(&leo, "aceitar", |it| it.order.as_ref().is_some_and(|it| it.agreed));
+    leo.ask(come());
+    until(&ana, "os dois em voz", |it| it.voices[0].people.len() == 2);
+    // A administração entra sem aceitar o que ela mesma escreveu.
+    ana.ask(come());
+    until(&leo, "Ana também", |it| it.voices[0].people.len() == 3);
+}
+
+/// Com um cargo exigido, o que é +18 não existe para quem não o tem.
+#[test]
+fn adult_rooms_may_ask_for_a_grade() {
+    let place = Place::new("maior-de-idade");
+    let (_server, [ana, bia, leo]) = three(&place);
+    bia.ask(Ask::AdultFor(vec![1]));
+    assert_eq!(trouble(&bia), Trouble::NotAllowed);
+    ana.ask(Ask::NewGrade { name: "+18".into() });
+    ana.ask(Ask::NewChannel { name: "noite".into() });
+    until(&ana, "o canal e o cargo", |it| it.channels.len() == 2 && it.grades.len() == 1);
+    let (grade, room) = ana.with(|it| (it.grades[0].id, it.channels[1].id));
+    let voice = ana.with(|it| it.voices[0].id);
+    ana.ask(Ask::Grant { key: key(2).public(), grades: vec![grade] });
+    until(&leo, "ver o canal", |it| it.channels.len() == 2);
+    let ticket = Ticket::random().unwrap().to_string();
+    leo.ask(Ask::Voice { channel: Some(voice), ticket, doing: Doing::default() });
+    until(&ana, "Leo em voz", |it| it.voices[0].people.len() == 1);
+    for of in [Sign::Text(room), Sign::Voice(voice)] {
+        ana.ask(Ask::Adult { of, on: true });
+    }
+    until(&leo, "a marca", |it| it.rules.as_ref().is_some_and(|it| it.is_adult(Sign::Text(room))));
+    assert!(leo.with(|it| it.channels.len() == 2), "sem cargo exigido, cada um confirma a idade");
+    ana.ask(Ask::AdultFor(vec![grade, 999]));
+    until(&leo, "sumirem", |it| it.channels.len() == 1 && it.voices.is_empty());
+    until(&ana, "Leo fora da voz", |it| it.voices[0].people.is_empty());
+    until(&bia, "ficarem para a Bia", |it| {
+        let some = it.rules.as_ref().and_then(|it| it.adult_for.clone());
+        it.channels.len() == 2 && it.voices.len() == 1 && some == Some(vec![grade])
+    });
+    leo.ask(Ask::History { channel: room, before: None });
+    assert_eq!(trouble(&leo), Trouble::Gone);
+    // Sem o cargo, ninguém passa a ver o que era de poucos.
+    ana.ask(Ask::DropGrade { id: grade });
+    until(&bia, "sumirem também para a Bia", |it| it.channels.len() == 1 && it.voices.is_empty());
+    assert!(ana.with(|it| it.channels.len() == 2));
+    ana.ask(Ask::AdultFor(Vec::new()));
+    until(&leo, "voltarem", |it| it.channels.len() == 2 && it.voices.len() == 1);
+}
+
+/// O que só vale onde tudo passa pelo servidor: em casa, ele nem oferece.
+#[test]
+fn what_needs_the_relay_is_offered_only_there() {
+    for (home, name) in [(true, "teto-casa"), (false, "teto-vps")] {
+        let place = Place::new(name);
+        let setup = Setup { owner: Some(key(1).public()), home: Some(home), ..setup() };
+        let server = start(&place.0, &setup).unwrap();
+        let ana = enter(&server, 1, "Ana", None);
+        until(&ana, "o que vale", |it| it.rules.is_some());
+        let rules = ana.with(|it| it.rules.clone().unwrap());
+        assert_eq!((rules.screens.is_none(), rules.arrivals.is_none()), (home, home));
+        if home {
+            continue;
+        }
+        let most = Ceiling { height: 1080, fps: 60 };
+        ana.ask(Ask::Screens(Ceiling { height: 1081, fps: 60 }));
+        assert_eq!(trouble(&ana), Trouble::NotAllowed);
+        ana.ask(Ask::Screens(most));
+        ana.ask(Ask::Arrivals(1));
+        until(&ana, "o teto", |it| {
+            it.rules.as_ref().is_some_and(|it| it.screens == Some(most) && it.arrivals == Some(1))
+        });
+        drop((ana, server));
+        // Continua depois de reabrir.
+        let server = start(&place.0, &setup).unwrap();
+        let ana = enter(&server, 1, "Ana", None);
+        until(&ana, "ainda valer", |it| {
+            it.rules.as_ref().is_some_and(|it| it.screens == Some(most))
+        });
     }
 }
 

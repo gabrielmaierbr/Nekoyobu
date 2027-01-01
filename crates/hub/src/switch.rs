@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::time::{Duration, Instant};
 
+use crate::Member;
 use nekoyobu_protocol::{
     LentPass, Number, PublicKey, READY_WORD, Relayed, Ticket, read_relayed, wrap_relayed,
 };
@@ -26,6 +27,13 @@ const MOST_EACH: usize = 4;
 /// Pessoas de uma vez em uma sala emprestada.
 const MOST_GUESTS: usize = 16;
 
+/// Um pacote de voz, ou do som de uma tela. O que há nele vai cifrado, mas não o tipo dele: é o número do Opus em
+/// todos os nossos programas.
+fn is_sound(content: &[u8]) -> bool {
+    const OPUS: u8 = 111;
+    matches!(content, [128..192, kind, ..] if kind & 0x7f == OPUS)
+}
+
 struct Seat<P> {
     ticket: Ticket,
     who: PublicKey,
@@ -43,6 +51,10 @@ pub struct Switch<P> {
     seats: HashMap<Number, Seat<P>>,
     places: HashMap<P, Number>,
     rate: f64,
+    /// O teto que quem cuida do servidor escolheu, no lugar do de cima.
+    ceiling: Option<f64>,
+    /// Quem foi silenciado, e em que canais.
+    hushed: HashMap<PublicKey, Vec<i64>>,
     /// As salas de fora que passam por aqui, com o número de cada uma. É sempre negativo, para não
     /// se confundir com um canal.
     lent: HashMap<LentPass, i64>,
@@ -50,7 +62,14 @@ pub struct Switch<P> {
 
 impl<P> Default for Switch<P> {
     fn default() -> Self {
-        Self { seats: HashMap::new(), places: HashMap::new(), rate: RATE, lent: HashMap::new() }
+        Self {
+            seats: HashMap::new(),
+            places: HashMap::new(),
+            rate: RATE,
+            ceiling: None,
+            hushed: HashMap::new(),
+            lent: HashMap::new(),
+        }
     }
 }
 
@@ -58,6 +77,17 @@ impl<P: Copy + Eq + Hash> Switch<P> {
     /// Se todos falam só por aqui, cabe mais de cada um.
     pub const fn set_only_way(&mut self, on: bool) {
         self.rate = if on { ONLY_WAY } else { RATE };
+    }
+
+    /// De uma pessoa para outra, em bytes por segundo. Nunca mais que o de sempre.
+    pub fn set_ceiling(&mut self, rate: Option<f64>) {
+        self.ceiling = rate;
+    }
+
+    /// De quem não se leva a voz, e em que canais: [`Member::EVERYWHERE`] vale por todos. O resto passa: sem isso, ela nem
+    /// ouviria os outros.
+    pub fn set_hushed(&mut self, all: HashMap<PublicKey, Vec<i64>>) {
+        self.hushed = all;
     }
 
     /// Aceita, em cada uma destas salas, quem tiver a senha dela.
@@ -157,9 +187,16 @@ impl<P: Copy + Eq + Hash> Switch<P> {
                 let other = self.seats.get(&to).filter(|it| is_here(it))?;
                 let (room, place) = (other.room, other.place?);
                 // Em uma sala emprestada, este é sempre o único caminho.
-                let rate = if room < 0 { ONLY_WAY } else { self.rate };
+                let most = self.ceiling.map_or(self.rate, |it| it.min(self.rate));
+                let rate = if room < 0 { ONLY_WAY } else { most };
                 let burst = rate / 2.0;
                 let seat = self.seats.get_mut(&me).filter(|it| is_here(it) && it.room == room)?;
+                let is_hushed = self.hushed.get(&seat.who).is_some_and(|all| {
+                    all.iter().any(|it| *it == room || *it == Member::EVERYWHERE)
+                });
+                if is_hushed && is_sound(content) {
+                    return None;
+                }
                 let (left, at) = seat.left.entry(to).or_insert((burst, now));
                 *left = (*left + now.duration_since(*at).as_secs_f64() * rate).min(burst);
                 *at = now;
@@ -179,6 +216,7 @@ impl<P: Copy + Eq + Hash> Switch<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Ceiling;
 
     /// Com a senha do convite se fala com os da sala, e com mais ninguém.
     #[test]
@@ -276,6 +314,52 @@ mod tests {
             .flat_map(|step| [step; 3])
             .all(|step| switch.pass(0, &screen, start + Duration::from_millis(step)).is_some());
         assert!(all);
+    }
+
+    /// Quem foi silenciado continua a ouvir e a mostrar a tela: só o som dele fica.
+    #[test]
+    fn the_voice_of_someone_hushed_stays_here() {
+        let now = Instant::now();
+        let mut switch = Switch::<u8>::default();
+        let tickets = [(); 2].map(|()| Ticket::random().unwrap());
+        for (at, ticket) in tickets.iter().enumerate() {
+            switch.admit(*ticket, PublicKey([at as u8; 32]), 5, now);
+            switch.pass(at as u8, &ticket.hello(), now).unwrap();
+        }
+        let reaches = |switch: &mut Switch<u8>, from: u8, kind: u8| {
+            let to = tickets[usize::from(1 - from)].number();
+            switch.pass(from, &wrap_relayed(to, &[0x90, kind, 1, 2]), now).is_some()
+        };
+        let (voice, marked, picture, control) = (111, 111 | 0x80, 108, 200);
+        assert!(reaches(&mut switch, 0, voice));
+        for (room, is_out) in [(5, true), (Member::EVERYWHERE, true), (6, false)] {
+            switch.set_hushed(HashMap::from([(PublicKey([0; 32]), vec![room])]));
+            assert_eq!(reaches(&mut switch, 0, voice), !is_out);
+            assert_eq!(reaches(&mut switch, 0, marked), !is_out);
+            assert!(reaches(&mut switch, 0, picture) && reaches(&mut switch, 0, control));
+            assert!(reaches(&mut switch, 1, voice), "a dos outros chega a ele");
+        }
+    }
+
+    /// O teto vale entre cada duas pessoas, e a voz passa por cima dele.
+    #[test]
+    fn the_ceiling_of_the_screens_holds() {
+        let start = Instant::now();
+        let mut switch = Switch::<u8>::default();
+        switch.set_only_way(true);
+        switch.set_ceiling(Ceiling { height: 720, fps: 30 }.rate());
+        let tickets = [(); 2].map(|()| Ticket::random().unwrap());
+        for (at, ticket) in tickets.iter().enumerate() {
+            switch.admit(*ticket, PublicKey([at as u8; 32]), 1, start);
+            switch.pass(at as u8, &ticket.hello(), start).unwrap();
+        }
+        let screen = wrap_relayed(tickets[1].number(), &[0; 1100]);
+        // 27 Mb/s por dez segundos.
+        let passed = (0..10_000_u64)
+            .flat_map(|step| [step; 3])
+            .filter(|step| switch.pass(0, &screen, start + Duration::from_millis(*step)).is_some());
+        let megabits = passed.count() as f64 * screen.len() as f64 * 8.0 / 10.0 / 1e6;
+        assert!((5.5..6.6).contains(&megabits), "{megabits}");
     }
 
     /// Quantas telas de 1080p a 60 FPS um núcleo repassa, pela rede deste computador.

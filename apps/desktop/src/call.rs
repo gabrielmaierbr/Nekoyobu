@@ -384,6 +384,13 @@ impl Call {
         }
     }
 
+    /// O máximo das telas no servidor em que estou.
+    pub fn set_ceiling(&mut self, most: Option<Quality>) {
+        if let Some(sharing) = &mut self.sharing {
+            sharing.set_ceiling(most);
+        }
+    }
+
     /// Taxa da minha tela, em bits por segundo.
     pub fn set_bitrate(&mut self, bitrate: u32) {
         if let Some(sharing) = &mut self.sharing {

@@ -13,6 +13,8 @@ pub struct Door {
     pub circle: Option<Vec<PublicKey>>,
     /// Quem já digitou o PIN. `None`: não há um.
     pub opened: Option<Vec<PublicKey>>,
+    /// É +18, e só quem tem um destes cargos vê. `None`: não pede nenhum.
+    pub grown: Option<Vec<i64>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,10 +48,14 @@ impl Rights {
 
     /// Sabe que o canal existe.
     pub fn sees(&self, door: &Door) -> bool {
-        match &door.circle {
-            Some(people) => people.contains(&self.key),
-            None => door.access.lets(self.role, &self.grades),
-        }
+        let is_grown = door.grown.as_ref().is_none_or(|some| {
+            self.role >= Role::Admin || some.iter().any(|grade| self.grades.contains(grade))
+        });
+        is_grown
+            && match &door.circle {
+                Some(people) => people.contains(&self.key),
+                None => door.access.lets(self.role, &self.grades),
+            }
     }
 
     /// Passou do PIN. A administração pode trocá-lo, e por isso não precisa dele.

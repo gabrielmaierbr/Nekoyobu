@@ -2,6 +2,7 @@
 //!
 //! Tudo fica em uma pasta só. Ver `backup.rs` para as cópias automáticas.
 
+mod arrivals;
 pub mod backup;
 pub mod bot;
 mod files;
@@ -117,7 +118,7 @@ impl Server {
         let hub = self.hub.clone();
         move |key, name| {
             let is_new = hub.standing(key).is_none();
-            let standing = hub.greet(key, name, None).ok()?;
+            let standing = hub.greet(key, name, None, Ipv4Addr::LOCALHOST.into()).ok()?;
             if is_new {
                 hub.show_members();
             }

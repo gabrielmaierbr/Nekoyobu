@@ -754,6 +754,50 @@ pub struct Rules {
     pub paths: bool,
     /// Os membros podem abrir salas de voz. `None` em um servidor de antes da 0.37.2, que não as conhece.
     pub rooms: Option<bool>,
+    /// Quem vê o que é +18: um destes cargos, e a administração. Vazio, quem confirmar a idade. `None` em um
+    /// servidor de antes da 0.37.2.
+    pub adult_for: Option<Vec<i64>>,
+    /// Quantas pessoas novas de uma mesma rede entram direto por dia: as outras esperam alguém as aceitar. Zero, sem
+    /// limite. `None` onde o servidor não vê de
+    /// onde cada um vem: na casa de alguém, e antes da 0.37.2.
+    pub arrivals: Option<u32>,
+    /// Até onde vão as telas. `None` onde elas não passam por ele, e antes da 0.37.2.
+    pub screens: Option<Ceiling>,
+}
+
+/// O máximo de uma tela em um servidor por onde elas passam. Zeros, sem limite. O servidor não vê a imagem: os
+/// programas obedecem a isto, e ele corta a taxa de quem passar.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ceiling {
+    pub height: u32,
+    pub fps: u32,
+}
+
+impl Ceiling {
+    pub const ALL: [Self; 5] = [
+        Self { height: 0, fps: 0 },
+        Self { height: 1080, fps: 60 },
+        Self { height: 1080, fps: 30 },
+        Self { height: 720, fps: 60 },
+        Self { height: 720, fps: 30 },
+    ];
+
+    pub const fn is_open(self) -> bool {
+        self.height == 0
+    }
+
+    /// De uma pessoa para outra, em bytes por segundo: a tela em H.264, a câmera, a voz e uma folga. `None`, sem
+    /// limite.
+    pub fn rate(self) -> Option<f64> {
+        let megabits = match (self.height, self.fps) {
+            (1080, 60) => 16.0,
+            (1080, _) => 11.0,
+            (720, 60) => 9.0,
+            (720, _) => 6.0,
+            _ => return None,
+        };
+        Some(megabits * 125_000.0)
+    }
 }
 
 /// O lugar dos arquivos.
@@ -991,6 +1035,16 @@ pub enum Deed {
     MemberRooms {
         on: bool,
     },
+    /// O conteúdo +18 passou a pedir um cargo, ou deixou de pedir.
+    AdultFor {
+        on: bool,
+    },
+    /// Quantas pessoas novas de uma mesma rede entram direto por dia. Zero, sem limite.
+    Arrivals {
+        most: u32,
+    },
+    /// Até onde vão as telas.
+    Screens(Ceiling),
     /// De um servidor mais novo que este programa.
     #[serde(other)]
     Unknown,
@@ -1291,6 +1345,10 @@ pub enum Ask {
     },
     /// Se os membros podem abri-las.
     Rooms(bool),
+    /// Quem vê o que é +18. Ver [`Rules::adult_for`]. Só a administração, como os dois de baixo.
+    AdultFor(Vec<i64>),
+    Arrivals(u32),
+    Screens(Ceiling),
     /// Deixa um lembrete para a administração. Só depois de o servidor mandar [`Tell::Briefs`], como o de baixo.
     Brief {
         text: String,

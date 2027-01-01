@@ -6554,6 +6554,9 @@ fn photos() {
         strict: false,
         guarded: false,
         radio: Some(0),
+        adult_for: Some(vec![1]),
+        arrivals: Some(1),
+        screens: Some(nekoyobu_hub::Ceiling { height: 1080, fps: 60 }),
         ..Default::default()
     };
     (state.running, state.rules) = (env!("CARGO_PKG_VERSION").into(), Some(rules));
@@ -6593,6 +6596,15 @@ fn photos() {
         USUAL,
         hub_view(pt, &staff.0, &staff.1).view(HubPage::Manage(0)),
     );
+    photo(
+        "seguranca-gerenciar-min-es",
+        false,
+        SMALLEST,
+        hub_view(es, &staff.0, &staff.1).view(HubPage::Manage(0)),
+    );
+    let tall = Size::new(840.0, 1400.0);
+    let page = hub_view(es, &staff.0, &staff.1).view(HubPage::Manage(0));
+    photo("seguranca-gerenciar-alta-es", false, tall, page);
     let above = |name: &str, dark, size, t, hubs: &Hubs, dialog| {
         let view = hub_view(t, &staff.0, hubs);
         let layers = iced::widget::stack![view.view(HubPage::Manage(0)), view.dialog(dialog, None)];

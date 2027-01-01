@@ -568,6 +568,15 @@ tap "Megaphone"
 sleep 1
 photo 10d8-megafone
 tap "Back"
+tap "Limits"
+sleep 1
+seen 'text="Anyone who confirms their age"' || { echo "os limites não abriram"; photo nao-achei; exit 1; }
+tap "Guarda"
+sleep 2
+photo 10d8b-limites
+tap "Anyone who confirms their age"
+sleep 1
+tap "Back"
 tap "Back"
 alive "em Gerenciar"
 # Uma sala minha: abre-se sozinha, e eu a fecho.

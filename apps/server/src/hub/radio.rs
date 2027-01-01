@@ -177,7 +177,7 @@ impl Hub {
             }
             RadioAct::Sound(piece) => self.sound(bot, voice, piece),
             RadioAct::Say { channel, text } => {
-                self.may_speak(rights, true)?;
+                self.may_speak(rights)?;
                 let theirs = self.rights_of(bot).ok_or(Trouble::Gone)?;
                 let door = lock(&self.store).door(crate::store::Kind::Text, channel);
                 let door = door.map_err(broken)?;
@@ -196,7 +196,7 @@ impl Hub {
         if !rights.fits(&self.radio_rules().start) {
             return Err(Trouble::NotAllowed);
         }
-        self.may_speak(rights, true)?;
+        self.may_speak(rights)?;
         let is_here = lock(&self.seats).get(&seat).is_some_and(|it| it.voice == Some(voice));
         if !is_here {
             return Err(Trouble::Gone);

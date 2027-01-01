@@ -1,7 +1,7 @@
 //! Gerenciar um servidor pelo celular: o que se vê na tela dele, e o que se pede. O que cada um pode é a
 //! mesma regra do computador, e o servidor confere de novo.
 
-use nekoyobu_hub::{Access, Ask, Grade, Member, Penalty, Phase, Power, Role, Shout, Sign};
+use nekoyobu_hub::{Access, Ask, Ceiling, Grade, Member, Penalty, Phase, Power, Role, Shout, Sign};
 use nekoyobu_network::{PublicKey, clean_name, clean_text};
 use nekoyobu_storage::SavedServer;
 use serde::{Deserialize, Serialize};
@@ -83,10 +83,24 @@ pub enum Deed {
     DropInvite {
         code: String,
     },
-    /// Quem chega precisa ser aceito.
+    /// Os membros podem abrir salas de voz.
     Rooms {
         on: bool,
     },
+    /// Quem vê o que é +18. Vazio, quem confirmar a idade.
+    AdultFor {
+        grades: Vec<i64>,
+    },
+    /// Quantas pessoas novas de uma mesma rede entram direto por dia. Zero, sem limite.
+    Arrivals {
+        most: u32,
+    },
+    /// Até onde vão as telas. Zeros, sem limite.
+    Screens {
+        height: u32,
+        fps: u32,
+    },
+    /// Quem chega precisa ser aceito.
     Approval {
         on: bool,
     },
@@ -211,6 +225,12 @@ pub struct Desk {
     pub channels: Vec<Spot>,
     /// Se os membros podem abrir salas de voz. `None` se não cabe a mim, ou se o servidor não as conhece.
     pub rooms: Option<bool>,
+    /// O que o servidor confere por si. `None` se não cabe a mim, ou não vale nele.
+    pub adult_for: Option<Vec<i64>>,
+    pub arrivals: Option<u32>,
+    pub screens: Option<Ceiling>,
+    /// O que dá para escolher nas telas.
+    pub ceilings: Vec<Ceiling>,
     pub rules: Option<String>,
     pub shout: Option<String>,
     pub has_megaphone: bool,
@@ -279,6 +299,7 @@ impl Hub {
     fn desk(&self, me: PublicKey, saved: &SavedServer, pictures: &Pictures) -> Desk {
         let state = &self.state;
         let is_admin = state.role >= Role::Admin;
+        let valid = state.rules.as_ref().filter(|_| is_admin);
         let can_people = state.can(Some(me), Power::People);
         let all = |members: &[Member]| {
             members.iter().map(|it| self.human(me, it, pictures)).collect::<Vec<_>>()
@@ -335,7 +356,11 @@ impl Hub {
             has_invites: can_people && state.is_newest,
             approval: state.approval.filter(|_| is_admin),
             channels: if can_channels { channels.collect() } else { Vec::new() },
-            rooms: state.rules.as_ref().filter(|_| is_admin).and_then(|it| it.rooms),
+            rooms: valid.and_then(|it| it.rooms),
+            adult_for: valid.and_then(|it| it.adult_for.clone()),
+            arrivals: valid.and_then(|it| it.arrivals),
+            screens: valid.and_then(|it| it.screens),
+            ceilings: Ceiling::ALL.to_vec(),
             rules: state.order.as_ref().filter(|_| is_admin).map(|it| it.text.clone()),
             shout: state.shout.as_ref().map(|it| it.text.clone()),
             has_megaphone: is_admin && state.has_megaphone,
@@ -400,6 +425,9 @@ impl Hub {
             Deed::DropInvite { code } => Ask::DropInvite { code },
             Deed::Approval { on } => Ask::Approval(on),
             Deed::Rooms { on } => Ask::Rooms(on),
+            Deed::AdultFor { grades } => Ask::AdultFor(grades),
+            Deed::Arrivals { most } => Ask::Arrivals(most),
+            Deed::Screens { height, fps } => Ask::Screens(Ceiling { height, fps }),
             Deed::NewChannel { name, is_text: true } => Ask::NewChannel { name: named(&name)? },
             Deed::NewChannel { name, .. } => Ask::NewVoice { name: named(&name)? },
             Deed::RenameChannel { id, is_text: true, name } => {

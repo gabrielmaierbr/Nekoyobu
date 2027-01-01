@@ -3,19 +3,21 @@
 use iced::widget::{column, container, row, text};
 use iced::{Center, Element, Fill, Padding};
 use nekoyobu_core::orders::sentenced;
-use nekoyobu_hub::{Deed, Record, Role};
+use nekoyobu_hub::{Ceiling, Deed, Record, Role};
 use nekoyobu_i18n::Texts;
 use nekoyobu_network::{PublicKey, shown_id};
 
+use super::extra::up_to;
 use super::fonts;
-use super::hubs::{HubView, when};
+use super::hubs::{HubView, chips, toggled, when};
 use super::icons::Icon;
 use super::motion::glide;
 use super::sheet::{head, head_with, sheet};
 use super::theme::{self, Kind};
 use super::widgets::{
-    action, caption, card, footer, input, option, quiet, rolling, shorten, small, title,
+    action, caption, card, field, footer, input, option, quiet, rolling, shorten, small, title,
 };
+use crate::app::extra::ExtraMessage;
 use crate::app::{HubDialog, HubLive, HubMessage, HubPage, Message};
 
 /// O desenho que o celular lê, em pontos.
@@ -96,6 +98,11 @@ fn deed(t: &Texts, deed: &Deed) -> String {
         Deed::Rested { place: Some(place) } => (d.rested)(place),
         Deed::Rested { place: None } => d.unrested.to_owned(),
         Deed::Shouted { on } => (if *on { d.shouted } else { d.unshouted }).to_owned(),
+        Deed::AdultFor { on } => (if *on { d.adult_for_on } else { d.adult_for_off }).to_owned(),
+        Deed::Arrivals { most: 0 } => d.arrivals_off.to_owned(),
+        Deed::Arrivals { most } => (d.arrivals)(&most.to_string()),
+        Deed::Screens(most) if most.is_open() => d.screens_off.to_owned(),
+        Deed::Screens(most) => (d.screens)(&ceiling_name(*most)),
         Deed::MemberRooms { on } => (if *on { d.rooms_on } else { d.rooms_off }).to_owned(),
         Deed::RadioRoom { place: Some(place) } => (d.radio_in)(place),
         Deed::RadioRoom { place: None } => d.radio_free.to_owned(),
@@ -112,6 +119,10 @@ fn deed(t: &Texts, deed: &Deed) -> String {
     }
 }
 
+fn ceiling_name(most: Ceiling) -> String {
+    format!("{}p · {} FPS", most.height, most.fps)
+}
+
 impl<'a> HubView<'a> {
     /// O servidor à vista.
     fn live(self) -> Option<&'a HubLive> {
@@ -120,6 +131,40 @@ impl<'a> HubView<'a> {
     }
 
     /// Segurança: para todos a segunda verificação, e para a administração o resto.
+    /// O que o servidor confere por si, diga o programa de cada um o que disser. O que só vale onde tudo passa por ele
+    /// não aparece em um na casa de alguém.
+    pub fn manage_limits(self, live: &'a HubLive) -> Option<Element<'a, Message>> {
+        const ARRIVALS: [u32; 5] = [0, 1, 2, 5, 10];
+        let t = &self.t.hub;
+        let rules = live.state.rules.as_ref().filter(|_| live.state.role >= Role::Admin)?;
+        let some = rules.adult_for.as_ref()?;
+        let extra = |message| HubMessage::Extra(message);
+        let first = (t.adult_for_any, some.is_empty(), extra(ExtraMessage::AdultFor(Vec::new())));
+        let grades = live.state.grades.iter().map(|grade| {
+            let next = toggled(some, grade.id);
+            let message = extra(ExtraMessage::AdultFor(next));
+            (grade.name.as_str(), some.contains(&grade.id), message)
+        });
+        let all: Vec<_> = std::iter::once(first).chain(grades).collect();
+        let is_long = all.len() > 7;
+        let adult = field(t.adult_for, up_to(112.0, chips(all), is_long));
+        let arrivals = rules.arrivals.map(|now| {
+            let name = |it: &u32| if *it == 0 { t.no_limit.to_owned() } else { it.to_string() };
+            let pick = move |most| send(extra(ExtraMessage::Arrivals(most)));
+            let pick = super::manage::choose(ARRIVALS, now, name, pick);
+            column![field(t.arrivals, pick), caption(t.arrivals_hint)].spacing(6)
+        });
+        let screens = rules.screens.map(|now| {
+            let name = |it: &Ceiling| {
+                if it.is_open() { t.no_limit.to_owned() } else { ceiling_name(*it) }
+            };
+            let pick = move |most| send(extra(ExtraMessage::Screens(most)));
+            field(t.screens, super::manage::choose(Ceiling::ALL, now, name, pick))
+        });
+        let content = column![head(Icon::Gear, t.limits), adult].push(screens).push(arrivals);
+        Some(sheet(content.spacing(16)).into())
+    }
+
     pub fn manage_safety(self, live: &'a HubLive) -> [Option<Element<'a, Message>>; 2] {
         let t = &self.t.hub;
         let Some(rules) = &live.state.rules else { return [None, None] };

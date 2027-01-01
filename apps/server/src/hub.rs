@@ -1,7 +1,7 @@
 //! Quem está ligado agora, e o que cada um pode pedir.
 
 use std::collections::{HashMap, HashSet};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,10 +12,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use aws_lc_rs::pbkdf2;
 use nekoyobu_hub::{
-    Apart, Ask, Bell, Brief, Category, Channel, Circles, Deed, Doing, Edit, Face, Glimpse, Grade,
-    Guard, Hello, IDLE, Invitation, Letter, Likeness, Limits, LinkPreview, MOST_COUNTED, Mode,
-    Music, Named, Penalty, Piece, Poll, Post, Power, Proposal, Reaction, Refusal, Report, Result,
-    Role, Rules, Said, Setup, Shout, Sign, Smalls, Sound, Space, Switch, Tell, Trouble,
+    Apart, Ask, Bell, Brief, Category, Ceiling, Channel, Circles, Deed, Doing, Edit, Face, Glimpse,
+    Grade, Guard, Hello, IDLE, Invitation, Letter, Likeness, Limits, LinkPreview, MOST_COUNTED,
+    Mode, Music, Named, Penalty, Piece, Poll, Post, Power, Proposal, Reaction, Refusal, Report,
+    Result, Role, Rules, Said, Setup, Shout, Sign, Smalls, Sound, Space, Switch, Tell, Trouble,
     VoiceChannel, clean_title, is_pin, sha256,
 };
 use nekoyobu_protocol::{
@@ -27,6 +27,7 @@ mod justice;
 mod radio;
 
 use crate::Flag;
+use crate::arrivals::Arrivals;
 use crate::files::{Files, is_hash};
 use crate::rights::{Door, Rights};
 use crate::store::{CircleWish, Gone, Kind, Standing, Store};
@@ -44,11 +45,14 @@ const CODE: &str = "codigo";
 const STRICT: &str = "exigir-verificacao";
 const RADIO: &str = "radio";
 /// O que está marcado como +18, e o que o dono escolheu para os arquivos, em bytes.
-const ADULT: &str = "adultos";
+const ADULT: &str = Store::ADULT;
+const ARRIVALS: &str = "novos-por-rede";
+const SCREENS: &str = "telas";
 /// Se os membros abrem salas de voz. Só se alguém ligou.
 const ROOMS: &str = "salas-dos-membros";
 /// Quantas delas ao mesmo tempo, além dos canais do servidor.
 const MOST_ROOMS: usize = 100;
+const MOST_ARRIVALS: u32 = 1000;
 const MOST_FILE: &str = "arquivo";
 const MOST_TOTAL: &str = "espaco";
 /// O menor limite: 1 MB. Com menos, nem uma foto caberia.
@@ -173,6 +177,7 @@ pub struct Hub {
     pub switch: Option<Mutex<Switch<Origin>>>,
     /// Os caminhos que cada membro pediu: entre os dispositivos dele, e com os amigos.
     bridges: Mutex<Bridges>,
+    arrivals: Mutex<Arrivals>,
     /// Só atende neste computador, e as pessoas chegam por um túnel. Os programas até a 0.15.4 não
     /// sabem mandar a voz por ele.
     is_inside: bool,
@@ -271,7 +276,7 @@ impl Hub {
             switch.set_only_way(true);
             switch.lend(lent(&store));
         }
-        Ok(Self {
+        let hub = Self {
             store: Mutex::new(store),
             files: Files::open(folder)?,
             key: setup.key().ok_or("sem chave")?.public(),
@@ -284,6 +289,7 @@ impl Hub {
             approval: setup.approval,
             switch: switch.map(Mutex::new),
             bridges: Mutex::default(),
+            arrivals: Mutex::default(),
             is_inside,
             is_home: setup.home.unwrap_or(is_inside),
             spoke: Mutex::default(),
@@ -296,7 +302,9 @@ impl Hub {
             seats: Mutex::default(),
             past: Mutex::default(),
             turn: Mutex::default(),
-        })
+        };
+        hub.keep_ceiling();
+        Ok(hub)
     }
 
     /// O código que faz de alguém o dono, enquanto não há um.
@@ -314,6 +322,7 @@ impl Hub {
         key: PublicKey,
         name: &str,
         code: Option<&str>,
+        from: IpAddr,
     ) -> std::result::Result<Standing, Trouble> {
         let mut store = lock(&self.store);
         // O nome de um bot é o que a administração lhe deu.
@@ -344,9 +353,15 @@ impl Hub {
         };
         let invite = |it: &Invitation| code.is_some_and(|code| plain(code) == plain(&it.code));
         let invite = invites.into_iter().find(invite).filter(|_| !has_code);
+        // Da mesma rede, só os primeiros do dia entram direto: os outros esperam alguém os aceitar. Quem traz um convite
+        // já tem quem responda por ele.
+        let fits = || {
+            let most = self.most_arrivals(&store);
+            most == 0 || lock(&self.arrivals).take(key, from, most, Instant::now())
+        };
         let standing = if has_code {
             Standing::In(Role::Owner)
-        } else if invite.is_some() || (is_open && is_out) {
+        } else if invite.is_some() || (is_open && is_out && fits()) {
             Standing::In(Role::Member)
         } else if let Some(known) = known {
             known
@@ -449,8 +464,7 @@ impl Hub {
     /// O que está marcado como +18, com quem pode ver cada um. O que foi apagado não conta.
     fn adult(&self) -> Vec<(Sign, Option<Door>)> {
         let store = lock(&self.store);
-        let all = store.fact(ADULT).ok().flatten();
-        let all: Vec<Sign> = all.and_then(|it| serde_json::from_str(&it).ok()).unwrap_or_default();
+        let all = store.adult().unwrap_or_default();
         let texts = store.channels().unwrap_or_default();
         let voices = store.voices().unwrap_or_default();
         let door = |of: Sign| match of {
@@ -475,7 +489,8 @@ impl Hub {
         all.retain(|it| *it != of);
         all.extend(on.then_some(of));
         let all = serde_json::to_string(&all).map_err(|_| Trouble::Broken)?;
-        lock(&self.store).set_fact(ADULT, &all).map_err(broken)?;
+        // Com um cargo exigido, alguém pode ter acabado de perder o canal.
+        self.regroup(|store| store.set_fact(ADULT, &all).map_err(broken))?;
         let place = match of {
             Sign::Server => None,
             Sign::Text(id) => Some(self.place(id)),
@@ -484,6 +499,18 @@ impl Hub {
         self.note(key, &Deed::Adult { place, on });
         self.show_rules(|_| true);
         Ok(())
+    }
+
+    /// Quantas pessoas novas de uma mesma rede entram direto por dia. Zero, sem limite. Só se sabe de que rede alguém
+    /// vem pela internet: de dentro de casa, todos chegam do mesmo lugar.
+    fn most_arrivals(&self, store: &Store) -> u32 {
+        let most = store.fact(ARRIVALS).ok().flatten().filter(|_| !self.is_home);
+        most.and_then(|it| it.parse().ok()).unwrap_or(0)
+    }
+
+    fn screens(&self) -> Ceiling {
+        let chosen = lock(&self.store).fact(SCREENS).ok().flatten();
+        chosen.and_then(|it| serde_json::from_str(&it).ok()).unwrap_or_default()
     }
 
     pub fn is_guarded(&self, key: PublicKey) -> bool {
@@ -854,6 +881,10 @@ impl Hub {
             let read = |waiting| store.members(waiting).unwrap_or_default();
             (read(false), read(true), store.banned().unwrap_or_default())
         };
+        if let Some(switch) = &self.switch {
+            let hushed = members.iter().filter(|it| !it.hushed.is_empty());
+            lock(switch).set_hushed(hushed.map(|it| (it.key, it.hushed.clone())).collect());
+        }
         let mut online: Vec<_> = lock(&self.seats)
             .values()
             .filter(|seat| seat.mood.is_visible())
@@ -1005,6 +1036,9 @@ impl Hub {
         let (limits, free) = (self.limits(), self.files.free());
         let rights = self.rights();
         let (radio_rules, radio_bot) = (self.radio_rules(), self.radio_bot());
+        let adult_for = lock(&self.store).adult_for().unwrap_or_default();
+        let arrivals = self.most_arrivals(&lock(&self.store));
+        let screens = self.screens();
         for (key, _) in self.inside().into_iter().filter(|(key, _)| wants(*key)) {
             for knows in [true, false] {
                 // Com o repasse, ninguém vê o IP de ninguém. Não é uma escolha: quem pudesse desligar
@@ -1037,6 +1071,9 @@ impl Hub {
                     radio_rules: Some(radio_rules.clone()),
                     radio_bot,
                     rooms: Some(self.lets_rooms()),
+                    adult_for: Some(adult_for.clone()),
+                    arrivals: (relay && !self.is_home).then_some(arrivals),
+                    screens: (relay && !self.is_home).then_some(screens),
                 };
                 self.tell_seats(&Tell::Rules(rules), |seat| {
                     seat.key == key && (seat.level > 5) == knows
@@ -1233,6 +1270,13 @@ impl Hub {
             )
     }
 
+    /// O teto das telas só vale onde todas passam por aqui.
+    pub fn keep_ceiling(&self) {
+        if let Some(switch) = self.switch.as_ref().filter(|_| !self.is_home) {
+            lock(switch).set_ceiling(self.screens().rate());
+        }
+    }
+
     /// As salas emprestadas, e os caminhos entre dispositivos.
     fn lend_all(&self, switch: &Mutex<Switch<Origin>>) {
         let rooms = lent(&lock(&self.store));
@@ -1278,6 +1322,11 @@ impl Hub {
         let may = |id| allowed.iter().any(|(known, who)| *known == id && who.contains(&key));
         if channel.is_some_and(|id| !may(id)) {
             return Err(Trouble::Gone);
+        }
+        // Quem já fala no canal continua, se as regras mudarem no meio.
+        let now = lock(&self.seats).get(&id).and_then(|seat| seat.voice);
+        if channel.is_some() && channel != now {
+            self.has_agreed(&self.rights_of(key).ok_or(Trouble::NotAllowed)?)?;
         }
         if let (Some(switch), Ok(ticket)) = (&self.switch, ticket.parse()) {
             match channel {
@@ -1639,7 +1688,6 @@ impl Hub {
             let channels = self.channels_of(&rights, false)?.into_iter().map(|it| it.id);
             Ok(channels.chain(talks).collect())
         };
-        let is_new = lock(&self.seats).get(&seat).is_some_and(|seat| seat.level > 8);
         match ask {
             Ask::Say { ticket, post } => {
                 sees(Kind::Text, post.channel)?;
@@ -1647,7 +1695,7 @@ impl Hub {
                 if role >= Role::Admin && Brief::is_order(&post.text) {
                     return Err(Trouble::NotAllowed);
                 }
-                self.may_speak(&rights, is_new)?;
+                self.may_speak(&rights)?;
                 self.may_share(&rights, &post.text, !post.files.is_empty())?;
                 self.say(&rights, ticket, post, reply)?;
             }
@@ -1692,7 +1740,7 @@ impl Hub {
             }
             Ask::Edit { id, edit } => {
                 known(id)?;
-                self.may_speak(&rights, is_new)?;
+                self.may_speak(&rights)?;
                 self.may_share(&rights, &edit.text, false)?;
                 let said = lock(&self.store).said(id).map_err(broken)?.ok_or(Trouble::Gone)?;
                 self.edit(key, &said, edit)?;
@@ -1810,7 +1858,7 @@ impl Hub {
                 self.show_tally(id, channel, whose)?;
             }
             Ask::React { id, emoji, on } => {
-                self.may_speak(&rights, is_new)?;
+                self.may_speak(&rights)?;
                 let (_, channel, whose) = known(id)?;
                 if !Reaction::is_emoji(&emoji) {
                     return Err(Trouble::NotAllowed);
@@ -2060,7 +2108,7 @@ impl Hub {
             }
             Ask::Typing { channel } => {
                 sees(Kind::Text, channel)?;
-                self.may_speak(&rights, is_new)?;
+                self.may_speak(&rights)?;
                 self.typing(&rights, seat, channel)?;
             }
             Ask::Nick { key: other, name, color } => {
@@ -2412,7 +2460,7 @@ impl Hub {
                 if !self.lets_rooms() {
                     return Err(Trouble::NotAllowed);
                 }
-                self.may_speak(&rights, is_new)?;
+                self.may_speak(&rights)?;
                 let name = title(&name)?;
                 if pin.as_deref().is_some_and(|pin| !is_pin(pin)) {
                     return Err(Trouble::NotAllowed);
@@ -2445,6 +2493,36 @@ impl Hub {
                 needs(Role::Admin)?;
                 lock(&self.store).set_fact(ROOMS, if on { "1" } else { "0" }).map_err(broken)?;
                 self.note(key, &Deed::MemberRooms { on });
+                self.show_rules(|_| true);
+            }
+            Ask::AdultFor(mut grades) => {
+                needs(Role::Admin)?;
+                let all = lock(&self.store).grades().map_err(broken)?;
+                grades.retain(|id| all.iter().any(|it| it.id == *id));
+                grades.sort_unstable();
+                grades.dedup();
+                let on = !grades.is_empty();
+                let grades = serde_json::to_string(&grades).map_err(|_| Trouble::Broken)?;
+                self.regroup(|store| store.set_fact(Store::ADULT_FOR, &grades).map_err(broken))?;
+                self.note(key, &Deed::AdultFor { on });
+                self.show_rules(|_| true);
+            }
+            Ask::Arrivals(most) => {
+                needs(Role::Admin)?;
+                let most = most.min(MOST_ARRIVALS);
+                lock(&self.store).set_fact(ARRIVALS, &most.to_string()).map_err(broken)?;
+                self.note(key, &Deed::Arrivals { most });
+                self.show_rules(|_| true);
+            }
+            Ask::Screens(chosen) => {
+                needs(Role::Admin)?;
+                if !Ceiling::ALL.contains(&chosen) {
+                    return Err(Trouble::NotAllowed);
+                }
+                let words = serde_json::to_string(&chosen).map_err(|_| Trouble::Broken)?;
+                lock(&self.store).set_fact(SCREENS, &words).map_err(broken)?;
+                self.keep_ceiling();
+                self.note(key, &Deed::Screens(chosen));
                 self.show_rules(|_| true);
             }
             Ask::Brief { text } => {

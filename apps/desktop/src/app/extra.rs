@@ -9,7 +9,7 @@ use std::time::Instant;
 use iced::Task;
 use iced::widget::operation::focus;
 use nekoyobu_audio::jingle;
-use nekoyobu_hub::{Ask, Key, Mode, Poll, Post, Report, Sound, fetch, upload_bytes};
+use nekoyobu_hub::{Ask, Ceiling, Key, Mode, Poll, Post, Report, Sound, fetch, upload_bytes};
 use nekoyobu_network::{PublicKey, clean_name};
 
 use super::alerts::Topic;
@@ -62,6 +62,10 @@ pub enum ExtraMessage {
     CloseRoom(usize, i64),
     /// Se os membros podem abri-las.
     Rooms(bool),
+    /// O que o servidor confere por si: ver `manage_limits`.
+    AdultFor(Vec<i64>),
+    Arrivals(u32),
+    Screens(Ceiling),
     /// Apaga um lembrete da administração.
     DropBrief(i64),
 }
@@ -287,6 +291,9 @@ impl App {
             ExtraMessage::DropSound(id) => live.ask(Ask::DropSound { id }),
             ExtraMessage::DropBrief(id) => live.ask(Ask::DropBrief { id }),
             ExtraMessage::Rooms(on) => live.ask(Ask::Rooms(on)),
+            ExtraMessage::AdultFor(grades) => live.ask(Ask::AdultFor(grades)),
+            ExtraMessage::Arrivals(most) => live.ask(Ask::Arrivals(most)),
+            ExtraMessage::Screens(most) => live.ask(Ask::Screens(most)),
             ExtraMessage::RoomName(name) => self.hubs.opening.name = name,
             ExtraMessage::RoomPin(pin) => self.hubs.opening.pin = pin.chars().take(32).collect(),
             ExtraMessage::OpenRoom => {

@@ -112,6 +112,8 @@ pub struct Sharing {
     pub choice: Choice,
     /// A de todos: a escolhida ou, se ninguém quer tanto, a maior que alguém quer.
     base: Quality,
+    /// O máximo do servidor em que ela está.
+    ceiling: Option<Quality>,
     /// Desde quando todos querem menos que ela.
     lower: Option<Instant>,
     light: Option<Light>,
@@ -171,6 +173,7 @@ impl Sharing {
         let measured = (Instant::now(), choice.source.size);
         Self {
             base: choice.quality,
+            ceiling: None,
             lower: None,
             light: None,
             lit: (Vec::new(), 0),
@@ -231,6 +234,17 @@ impl Sharing {
         Some((Stream { size, fps: quality.fps, ..self.stream()? }, self.fit.is_reduced()))
     }
 
+    /// O que a pessoa escolheu, até onde o servidor deixa.
+    fn chosen(&self) -> Quality {
+        let chosen = self.choice.quality;
+        self.ceiling.map_or(chosen, |most| lesser(chosen, most, self.choice.size()))
+    }
+
+    /// Até onde vão as telas neste servidor.
+    pub const fn set_ceiling(&mut self, most: Option<Quality>) {
+        self.ceiling = most;
+    }
+
     fn quality(&self) -> Quality {
         self.fit.quality(self.base, self.choice.size())
     }
@@ -289,7 +303,7 @@ impl Sharing {
         let on_air = self.stats().and_then(|stats| stats.codec);
         let used = on_air.unwrap_or(codecs[0]);
         let tastes: Vec<_> = watching.iter().map(|it| it.taste).collect();
-        let (wanted, lighter) = plan(self.choice.quality, self.choice.size(), &tastes);
+        let (wanted, lighter) = plan(self.chosen(), self.choice.size(), &tastes);
         if !watching.is_empty() {
             self.follow_base(wanted);
         }
@@ -349,6 +363,8 @@ impl Sharing {
     fn scaled(&self, quality: Quality) -> u32 {
         let of = |quality: Quality| u64::from(quality.bitrate(self.choice.size(), Codec::H264));
         let rate = u64::from(self.choice.bitrate) * of(quality) / of(self.choice.quality).max(1);
+        // Com um teto, também a taxa escolhida à mão: o servidor cortaria o resto.
+        let rate = if self.ceiling.is_some() { rate.min(of(quality)) } else { rate };
         u32::try_from(rate).unwrap_or(u32::MAX)
     }
 
@@ -401,8 +417,7 @@ impl Sharing {
             return 0;
         };
         let top = self.base;
-        let is_in =
-            |person: &&&Person| cost(wish(self.choice.quality, size, person.taste)) < cost(top);
+        let is_in = |person: &&&Person| cost(wish(self.chosen(), size, person.taste)) < cost(top);
         let people: Vec<_> = watching.iter().filter(is_in).copied().collect();
         let codecs = common(self.choice.format, &people);
         let bitrate = share(self.scaled(quality), upload, watching.len(), limit);
@@ -507,8 +522,8 @@ impl Sharing {
 
     fn announce(&mut self, room: &Room, target: u32) {
         let stream = Stream {
-            size: self.choice.quality.output(self.choice.size()),
-            fps: self.choice.quality.fps,
+            size: self.chosen().output(self.choice.size()),
+            fps: self.chosen().fps,
             has_sound: self.has_sound(),
         };
         if self.announced != Some((stream, target)) {
@@ -623,6 +638,23 @@ pub fn share(target: u32, upload: u32, watching: usize, slowest: Option<u32>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// O servidor diz o máximo, e quem escolheu menos continua com menos.
+    #[test]
+    fn a_ceiling_only_lowers() {
+        let of = |height, fps| Quality { height, fps };
+        let (source, most) = ((2560, 1440), of(Some(1080), 60));
+        for (chosen, expected) in [
+            (of(None, 90), most),
+            (of(Some(1440), 30), of(Some(1080), 30)),
+            (of(Some(720), 90), of(Some(720), 60)),
+            (of(Some(720), 30), of(Some(720), 30)),
+        ] {
+            assert_eq!(lesser(chosen, most, source), expected);
+        }
+        // Uma janela menor que o teto fica do tamanho dela.
+        assert_eq!(lesser(of(None, 60), most, (1280, 720)).output((1280, 720)), (1280, 720));
+    }
 
     #[test]
     fn repeated_requests_bring_one_picture_and_none_is_forgotten() {

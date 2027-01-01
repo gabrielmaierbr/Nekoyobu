@@ -649,8 +649,37 @@ impl Store {
         } else {
             None
         };
-        Ok(Door { access, circle, opened })
+        Ok(Door { access, circle, opened, grown: self.grown(kind, channel)? })
     }
+
+    /// Os cargos que veem este canal, se ele é +18 e pede um.
+    fn grown(&self, kind: Kind, channel: i64) -> Answer<Option<Vec<i64>>> {
+        let some = self.adult_for()?;
+        if some.is_empty() {
+            return Ok(None);
+        }
+        let of = match kind {
+            Kind::Text => Sign::Text(channel),
+            Kind::Voice => Sign::Voice(channel),
+        };
+        let all = self.adult()?;
+        Ok((all.contains(&of) || all.contains(&Sign::Server)).then_some(some))
+    }
+
+    /// O que está marcado como +18.
+    pub fn adult(&self) -> Answer<Vec<Sign>> {
+        let all = self.fact(Self::ADULT)?;
+        Ok(all.and_then(|it| serde_json::from_str(&it).ok()).unwrap_or_default())
+    }
+
+    /// Quem o vê. Um cargo apagado continua aqui: sem ele, o que era de poucos se abriria a todos.
+    pub fn adult_for(&self) -> Answer<Vec<i64>> {
+        let some = self.fact(Self::ADULT_FOR)?;
+        Ok(some.and_then(|it| serde_json::from_str(&it).ok()).unwrap_or_default())
+    }
+
+    pub const ADULT: &str = "adultos";
+    pub const ADULT_FOR: &str = "adultos-cargos";
 
     /// O sal e o resumo do PIN.
     pub fn lock(&self, kind: Kind, channel: i64) -> Answer<Option<Lock>> {
