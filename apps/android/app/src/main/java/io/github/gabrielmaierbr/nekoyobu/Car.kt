@@ -66,6 +66,7 @@ object Line {
 
     private const val PAUSE = 60_000L
     private const val SETTLES = 2_500L
+    private const val CREATED = 700L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var manager: CallsManager? = null
     private var endpoints = emptyList<CallEndpointCompat>()
@@ -192,7 +193,11 @@ object Line {
             return
         }
         when {
-            call.code == null -> launch { setActive() }
+            call.code == null -> launch {
+                // O Android ainda acaba de criá-la: cedo demais, ele a deixaria como se estivesse chamando.
+                delay(CREATED)
+                if (now === call) setActive()
+            }
             call.isTaken -> launch { answer(CallAttributesCompat.CALL_TYPE_AUDIO_CALL) }
         }
         launch {
