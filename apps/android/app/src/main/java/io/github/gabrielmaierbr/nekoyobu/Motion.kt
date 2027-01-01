@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -13,19 +14,37 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 
 /** Quanto dura uma troca, em milésimos: o bastante para se ver de onde veio, sem fazer ninguém esperar. */
 const val PACE = 200
@@ -106,6 +125,44 @@ fun AlertDialog(
     shape = shape,
     containerColor = containerColor,
 )
+
+/** Logo acima do que o abriu, sem sair da tela. Sem lugar em cima, vai para baixo. */
+private class Above(private val gap: Int) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize,
+    ): IntOffset {
+        val x = anchorBounds.center.x - popupContentSize.width / 2
+        val above = anchorBounds.top - gap - popupContentSize.height
+        return IntOffset(
+            x.coerceIn(gap, maxOf(gap, windowSize.width - popupContentSize.width - gap)),
+            if (above >= gap) above else anchorBounds.bottom + gap,
+        )
+    }
+}
+
+/** Uma prévia que um toque abre, e o seguinte fecha, em qualquer lugar. */
+@Composable
+fun Balloon(isOpen: MutableTransitionState<Boolean>, content: @Composable ColumnScope.() -> Unit) {
+    if (!isOpen.currentState && !isOpen.targetState) return
+    val gap = with(LocalDensity.current) { 6.dp.roundToPx() }
+    Popup(Above(gap), { isOpen.targetState = false }, PopupProperties(focusable = true)) {
+        AnimatedVisibility(
+            isOpen,
+            enter = fadeIn(pace()) + slideInVertically(pace()) { it / 8 },
+            exit = fadeOut(pace()) + slideOutVertically(pace()) { it / 8 },
+            label = "prévia",
+        ) {
+            val shape = RoundedCornerShape(10.dp)
+            Column(
+                Modifier.background(Dark.surface, shape).border(BorderStroke(1.dp, Dark.edge), shape)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                Arrangement.spacedBy(6.dp),
+                Alignment.CenterHorizontally,
+                content,
+            )
+        }
+    }
+}
 
 /** Uma linha de uma lista: a nova aparece aos poucos, e as outras dão lugar a ela. */
 @Composable

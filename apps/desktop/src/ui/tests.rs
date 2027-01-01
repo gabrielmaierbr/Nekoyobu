@@ -3546,18 +3546,92 @@ fn stranger(t: &'static Texts, is_bot: bool) -> Profile<'static> {
     }
 }
 
-/// Quem recebeu uma insígnia a mostra no perfil, e só ali.
+/// No perfil ficam só os desenhos, juntos. Com o mouse em um, aparece a prévia dele, com o nome.
 #[test]
-fn medals_are_told_in_the_profile() {
-    let seventh = nekoyobu_network::Award { kind: 1, number: 7 };
+fn medals_are_small_marks_with_a_preview() {
+    let award = |kind, number| nekoyobu_network::Award { kind, number };
+    let all = [award(0, 0), award(1, 7), award(5, 0)];
     for language in Language::ALL {
         let t = language.texts();
-        let has = Profile { medals: vec![seventh], ..stranger(t, false) };
         let told = (t.medals.numbered)(t.medals.first, "7");
-        let mut screen = simulate(has.clone().view(), USUAL);
-        assert!(screen.find(told.as_str()).is_ok() && screen.find(t.medals.title).is_err());
-        // Na miniatura também.
-        assert!(simulate(has.small(None), USUAL).find(told.as_str()).is_ok());
+        for has in [Profile::view, |it: Profile<'static>| it.small(None)] {
+            let card = has(Profile { medals: all.to_vec(), ..stranger(t, false) });
+            let mut screen = simulate(card, USUAL);
+            assert!(screen.find(told.as_str()).is_err() && screen.find(t.medals.creator).is_err());
+        }
+        let seen = |x: Option<f32>| {
+            let tray = super::medal::tray(t, &all).unwrap();
+            let view =
+                iced::widget::container(tray).padding(iced::Padding::ZERO.top(110).left(130));
+            let mut screen = simulate(view.into(), Size::new(320.0, 180.0));
+            if let Some(x) = x {
+                let position = iced::Point::new(x, 124.0);
+                screen.point_at(position);
+                let moved = iced::mouse::Event::CursorMoved { position };
+                let _ = screen.simulate([iced::Event::Mouse(moved)]);
+            }
+            shot(&mut screen)
+        };
+        // Um depois do outro, cada um com a sua.
+        let (none, first, second) = (seen(None), seen(Some(147.0)), seen(Some(173.0)));
+        assert!(none != first && first != second && none != second);
+        assert!(none == seen(Some(300.0)), "sem nada embaixo do mouse, nada aparece");
+    }
+    assert!(super::medal::tray(Language::English.texts(), &[award(250, 0)]).is_none());
+    // Dentro do cartão, a prévia também passa por cima dele.
+    let t = Language::PortugueseBrazil.texts();
+    let card = |x: f32| {
+        let me = Profile { medals: all.to_vec(), ..stranger(t, false) };
+        let mut screen = simulate(me.small(None), Size::new(400.0, 320.0));
+        let seen = |screen: &mut Simulator<'_, Message>, y: f32| {
+            let position = iced::Point::new(x, y);
+            screen.point_at(position);
+            let moved = iced::mouse::Event::CursorMoved { position };
+            let _ = screen.simulate([iced::Event::Mouse(moved)]);
+            shot(screen)
+        };
+        let none = seen(&mut screen, 318.0);
+        (0..30).any(|step| seen(&mut screen, 90.0 + 6.0 * step as f32) != none)
+    };
+    assert!(card(30.0), "a prévia não apareceu no cartão");
+}
+
+/// Como `photos`, com o mouse em uma insígnia do meu cartão.
+#[test]
+#[ignore = "grava imagens em target/telas"]
+fn photo_of_my_medals() {
+    use super::profile::Mine;
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/telas");
+    let t = Language::PortugueseBrazil.texts();
+    let award = |kind, number| nekoyobu_network::Award { kind, number };
+    for (name, tone, kinds) in [
+        ("insignias", Tone::Oled, 3),
+        ("insignias-claro", Tone::Light, 3),
+        ("insignias-todas", Tone::Dark, 11),
+    ] {
+        let all = [0, 1, 5, 9, 10, 2, 3, 4, 8, 6, 7].map(|kind| award(kind, 1));
+        let me = Profile {
+            is_me: true,
+            mood: Some(Mood::Online),
+            medals: all[..kinds].to_vec(),
+            ..stranger(t, false)
+        };
+        let card = me.small(Some(Mine { chosen: Mood::Online, is_open: false, at: None }));
+        let mut screen =
+            simulate(iced::widget::container(card).padding(40).into(), Size::new(400.0, 320.0));
+        let none = shot(&mut screen);
+        let is_shown = |y: &u16| {
+            let position = iced::Point::new(96.0, f32::from(*y));
+            screen.point_at(position);
+            let moved = iced::mouse::Event::CursorMoved { position };
+            let _ = screen.simulate([iced::Event::Mouse(moved)]);
+            none != shot(&mut screen)
+        };
+        let bottom = (0..320_u16).rev().step_by(8).find(is_shown);
+        assert!(bottom.is_some());
+        let _ = std::fs::remove_file(folder.join(format!("{name}-wgpu.png")));
+        let picture = screen.snapshot(&theme::new(tone)).unwrap();
+        assert!(picture.matches_image(folder.join(name)).unwrap());
     }
 }
 

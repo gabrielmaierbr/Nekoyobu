@@ -90,7 +90,7 @@ fun figtree(context: Context) = FontFamily(
 
 /** Os desenhos do programa, de `apps/desktop/src/ui/icons.rs`. */
 object Icons {
-    private fun drawn(name: String, vararg paths: String) =
+    fun drawn(name: String, vararg paths: String) =
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
             for (path in paths) {
                 addPath(

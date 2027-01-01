@@ -324,7 +324,7 @@ impl<'a> Profile<'a> {
         });
         let head = self.head((SMALL, SMALL_FACE), (17.0, 16.0), corner);
         let phrase = self.phrase.map(|phrase| text(phrase).size(12).line_height(1.2));
-        let medal = super::medal::chips(self.t, &self.medals);
+        let medal = super::medal::tray(self.t, &self.medals);
         let acts = is_kept.then(|| self.reach_out(!self.is_showing())).flatten();
         let game = self.playing.map(|(playing, icon)| game(playing, icon, self.is_still));
         let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover, self.is_still));
@@ -382,7 +382,7 @@ impl<'a> Profile<'a> {
 
         let phrase = self.phrase.map(|phrase| text(phrase).size(12).line_height(1.2));
         let game = self.playing.map(|(playing, icon)| game(playing, icon, self.is_still));
-        let medal = super::medal::chips(self.t, &self.medals);
+        let medal = super::medal::tray(self.t, &self.medals);
         let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover, self.is_still));
         let has_first = medal.is_some() || phrase.is_some();
         let does = game.is_some() || tune.is_some();
@@ -452,7 +452,7 @@ impl<'a> Profile<'a> {
 
     fn body(self) -> Element<'a, Message> {
         let f = &self.t.friends;
-        let medal = super::medal::chips(self.t, &self.medals);
+        let medal = super::medal::tray(self.t, &self.medals);
         let phrase = self.phrase.map(|phrase| text(phrase).size(13).line_height(1.2));
         let game = self.playing.map(|(playing, icon)| game(playing, icon, self.is_still));
         let tune = self.listening.map(|(it, cover)| tune(self.t, it, cover, self.is_still));

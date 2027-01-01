@@ -3,10 +3,10 @@
 use iced::advanced::image::Renderer as _;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, Widget};
-use iced::advanced::{Clipboard, Renderer as _, Shell, image, renderer};
+use iced::advanced::{Clipboard, Renderer as _, Shell, image, overlay, renderer};
 use iced::mouse::{Cursor, Interaction};
 use iced::widget::image::Handle;
-use iced::{Element, Event, Length, Rectangle, Renderer, Size, Theme};
+use iced::{Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector};
 
 use crate::app::Message;
 use crate::effect::RATIO;
@@ -122,5 +122,17 @@ impl Widget<Message, Theme, Renderer> for Halo<'_> {
         renderer.with_layer(seen, |renderer| {
             renderer.draw_image(image::Image::new(effect.clone()), whole, seen);
         });
+    }
+    /// Os balões do que há dentro.
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        let child = &mut tree.children[0];
+        self.face.as_widget_mut().overlay(child, layout, renderer, viewport, translation)
     }
 }

@@ -938,6 +938,15 @@ pub fn pinned(theme: &Theme) -> container::Style {
     }
 }
 
+/// A barra onde ficam as insígnias de alguém.
+pub fn tray(theme: &Theme) -> container::Style {
+    let c = colors(theme);
+    container::Style {
+        border: border::rounded(SMALL_RADIUS).color(c.edge).width(1),
+        ..container::background(c.subtle)
+    }
+}
+
 /// Selo pequeno.
 pub fn badge(pick: Pick) -> impl Fn(&Theme) -> container::Style {
     move |theme| {

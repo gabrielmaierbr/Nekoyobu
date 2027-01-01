@@ -10,12 +10,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +50,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -70,43 +73,123 @@ val MOODS = listOf(
     "invisivel" to R.string.mood_invisible,
 )
 
-/** Uma insígnia: o nome e a cor, como em `ui/medal.rs` no computador. */
-private class Honor(val name: Int, val color: Color, val isNumbered: Boolean = false)
+/** Uma insígnia: o nome, a cor e o desenho, como em `ui/medal.rs` e `assets/insignias` no computador. */
+private class Honor(val name: Int, val color: Color, val isNumbered: Boolean, val art: ImageVector)
 
 private val BADGES = mapOf(
-    0 to Honor(R.string.medal_creator, Dark.accent),
-    1 to Honor(R.string.medal_first_50, Color(0xFFF5A623), true),
-    9 to Honor(R.string.medal_first_100, Color(0xFF6BCEFF), true),
-    10 to Honor(R.string.medal_first_500, Color(0xFFC496FF), true),
-    2 to Honor(R.string.medal_beta, Color(0xFFA78BFA)),
-    3 to Honor(R.string.medal_bugs, Color(0xFFA3E635)),
-    4 to Honor(R.string.medal_ideas, Color(0xFFFACC15)),
-    5 to Honor(R.string.medal_shinobi, Color(0xFF22D3EE)),
-    8 to Honor(R.string.medal_kunoichi, Color(0xFFFF69AE)),
-    6 to Honor(R.string.medal_youtuber, Color(0xFFFF565F)),
-    7 to Honor(R.string.medal_streamer, Color(0xFFAC82FF)),
+    0 to Honor(
+        R.string.medal_creator, Dark.accent, false,
+        Icons.drawn(
+            "criador",
+            "M2 16Q2 9 4 2.5L9 6Q12 5 15 6L20 2.5Q22 9 22 16Q17 19.5 12 21Q7 19.5 2 16ZM6.5 11.5L9.5 13.5M14.5 13.5L17.5 11.5",
+        ),
+    ),
+    1 to Honor(
+        R.string.medal_first_50, Color(0xFFF5A623), true,
+        Icons.drawn(
+            "primeiros-50",
+            "M2.5 5.7Q2.7 3.9 3.5 2L8.6 5Q12 4 15.4 5L20.5 2Q21.3 3.9 21.5 5.7",
+            "M10 8.5H4L3.6 12H7.3C11.4 12 11.1 16.5 7 16.5Q4.8 16.5 3.6 16M16.9 8.5C19.4 8.5 20.4 9.8 20.4 12.5S19.4 16.5 16.9 16.5 13.4 15.2 13.4 12.5 14.4 8.5 16.9 8.5Z",
+            "M4.4 19.2Q8 21.1 12 22Q16 21.1 19.6 19.2",
+        ),
+    ),
+    9 to Honor(
+        R.string.medal_first_100, Color(0xFF6BCEFF), true,
+        Icons.drawn(
+            "primeiros-100",
+            "M2.5 5.7Q2.7 3.9 3.5 2L8.6 5Q12 4 15.4 5L20.5 2Q21.3 3.9 21.5 5.7",
+            "M3 10.6 5.8 8.5V16.5M11.6 8.5Q14 8.5 14 11.2V13.8Q14 16.5 11.6 16.5T9.2 13.8V11.2Q9.2 8.5 11.6 8.5ZM19.5 8.5Q21.9 8.5 21.9 11.2V13.8Q21.9 16.5 19.5 16.5T17.1 13.8V11.2Q17.1 8.5 19.5 8.5Z",
+            "M4.4 19.2Q8 21.1 12 22Q16 21.1 19.6 19.2",
+        ),
+    ),
+    10 to Honor(
+        R.string.medal_first_500, Color(0xFFC496FF), true,
+        Icons.drawn(
+            "primeiros-500",
+            "M2.5 5.7Q2.7 3.9 3.5 2L8.6 5Q12 4 15.4 5L20.5 2Q21.3 3.9 21.5 5.7",
+            "M6.4 8.5H2.4L2 12H4.4C7.8 12 7.45 16.5 4.15 16.5Q2.8 16.5 2 16.1M12 8.5Q14.3 8.5 14.3 11.2V13.8Q14.3 16.5 12 16.5T9.7 13.8V11.2Q9.7 8.5 12 8.5ZM19.7 8.5Q22 8.5 22 11.2V13.8Q22 16.5 19.7 16.5T17.4 13.8V11.2Q17.4 8.5 19.7 8.5Z",
+            "M4.4 19.2Q8 21.1 12 22Q16 21.1 19.6 19.2",
+        ),
+    ),
+    2 to Honor(
+        R.string.medal_beta, Color(0xFFA78BFA), false,
+        Icons.drawn(
+            "beta-tester",
+            "M8 2h8M9 2v7L3 19C2.2 20.4 3.2 22 4.8 22h14.4c1.6 0 2.6-1.6 1.8-3L15 9V2M6 14Q9 12.5 12 14T18 14",
+        ),
+    ),
+    3 to Honor(
+        R.string.medal_bugs, Color(0xFFA3E635), false,
+        Icons.drawn(
+            "cacador-de-bugs",
+            "M6 11a6 6 0 0 1 12 0v4a6 6 0 0 1-12 0zM6 10h12M12 15v6M9 6 6 3m9 3 3-3M6 10 3 8M6 14H2m5 4-4 2m15-10 3-2m-3 6h4m-5 4 4 2",
+        ),
+    ),
+    4 to Honor(
+        R.string.medal_ideas, Color(0xFFFACC15), false,
+        Icons.drawn(
+            "idealizador",
+            "M9 18c0-3-4-4.5-4-9a7 7 0 0 1 14 0c0 4.5-4 6-4 9zM10 22h4M12 18v-6L9.5 9.5M12 12l2.5-2.5",
+        ),
+    ),
+    5 to Honor(
+        R.string.medal_shinobi, Color(0xFF22D3EE), false,
+        Icons.drawn(
+            "shinobi",
+            "M12 2 17 7H14Q16.5 10 22 12L17 17V14Q14 16.5 12 22L7 17H10Q7.5 14 2 12L7 7V10Q10 7.5 12 2Z",
+            "M10.35 12a1.65 1.65 0 1 0 3.3 0a1.65 1.65 0 1 0 -3.3 0z",
+        ),
+    ),
+    8 to Honor(
+        R.string.medal_kunoichi, Color(0xFFFF69AE), false,
+        Icons.drawn(
+            "kunoichi",
+            "M12 2Q16.8 3.4  15.25 7.65Q18.25 9  21.51 8.91Q21.66 13.91  17.14 13.75Q16.78 17.02  17.88 20.09Q13.17 21.78  11.93 17.43Q8.71 18.1  6.12 20.09Q3.06 16.14  6.81 13.61Q5.18 10.75  2.49 8.91Q5.3 4.78  8.87 7.56Q11.08 5.13  12 2Z",
+            "M10.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0z",
+        ),
+    ),
+    6 to Honor(
+        R.string.medal_youtuber, Color(0xFFFF565F), false,
+        Icons.drawn(
+            "youtuber",
+            "M2 11Q2 6.5 3.6 2.6L8.6 6Q12 5.5 15.4 6L20.4 2.6Q22 6.5 22 11V15Q22 20 17 20H7Q2 20 2 15Z",
+            "M9.5 9.25 16 13 9.5 16.75Z",
+        ),
+    ),
+    7 to Honor(
+        R.string.medal_streamer, Color(0xFFAC82FF), false,
+        Icons.drawn(
+            "streamer",
+            "M2 11Q2 6.5 3.6 2.6L8.5 6Q12 5.5 15.5 6L20.4 2.6Q22 6.5 22 11V15Q22 18.5 18.5 18.5H13L8 22V18.5H5.5Q2 18.5 2 15Z",
+            "M9.5 10V14.5M14.5 10V14.5",
+        ),
+    ),
 )
 
-/** As insígnias por extenso. As que só existem em versões mais novas ficam de fora. */
+/** As insígnias: só os desenhos, juntos. Um toque mostra um maior, com o nome. As de versões mais novas ficam de fora. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Medals(all: List<Medal>) {
     val known = all.mapNotNull { medal -> BADGES[medal.kind]?.let { it to medal.number } }
     if (known.isEmpty()) return
-    FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) {
+    val shape = RoundedCornerShape(8.dp)
+    FlowRow(Modifier.background(Dark.surface, shape).border(BorderStroke(1.dp, Dark.edge), shape).padding(horizontal = 5.dp)) {
         for ((badge, number) in known) {
             val name = stringResource(badge.name)
-            val shape = RoundedCornerShape(8.dp)
-            Words(
-                if (badge.isNumbered) stringResource(R.string.medal_numbered, name, number) else name,
-                Modifier.background(badge.color.copy(alpha = .12f), shape)
-                    .border(BorderStroke(1.dp, badge.color.copy(alpha = .5f)), shape)
-                    .padding(horizontal = 9.dp, vertical = 5.dp),
-                color = badge.color,
-                size = 13,
-                weight = FontWeight.SemiBold,
-                lines = 1,
-            )
+            val whole = if (badge.isNumbered) stringResource(R.string.medal_numbered, name, number) else name
+            val isNear = remember { MutableTransitionState(false) }
+            Box(
+                Modifier.size(38.dp, 40.dp).clickable(
+                    remember { MutableInteractionSource() }, indication = null, role = Role.Button,
+                ) { isNear.targetState = true },
+                Alignment.Center,
+            ) {
+                Icon(badge.art, whole, Modifier.size(22.dp), badge.color)
+                Balloon(isNear) {
+                    Icon(badge.art, null, Modifier.size(40.dp), badge.color)
+                    Words(whole, size = 14, weight = FontWeight.SemiBold, lines = 1)
+                }
+            }
         }
     }
 }

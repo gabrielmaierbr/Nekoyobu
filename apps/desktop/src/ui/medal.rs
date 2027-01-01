@@ -1,4 +1,4 @@
-//! As insígnias: um sinal ao lado do nome, e escritas por extenso no perfil.
+//! As insígnias: no perfil, só os desenhos, com o nome de cada uma ao passar o mouse.
 //!
 //! Para criar uma:
 //! 1. o desenho em `assets/insignias`, em SVG de 24 por 24, só de traço. A cor dele não importa;
@@ -7,8 +7,13 @@
 //!
 //! O resto vem sozinho: aparecer, passar de um programa a outro, e o botão de dar.
 
-use iced::widget::{container, row, svg, text};
-use iced::{Center, Color, Element, color};
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::renderer;
+use iced::advanced::svg::{self as vector, Renderer as _};
+use iced::advanced::widget::{Tree, Widget};
+use iced::mouse::Cursor;
+use iced::widget::{column, container, row, svg, text};
+use iced::{Center, Color, Element, Length, Rectangle, Renderer, Size, Theme, color};
 use nekoyobu_i18n::Texts;
 use nekoyobu_network::{Award, Medals};
 
@@ -100,21 +105,51 @@ impl Badge {
     }
 }
 
-/// No perfil, com um nome curto. Quem para o mouse lê o inteiro.
-pub fn chips<'a>(t: &Texts, all: &[Award]) -> Option<Element<'a, Message>> {
+/// No perfil: só os desenhos, juntos. Quem para o mouse em um o vê maior, com o nome.
+pub fn tray<'a>(t: &Texts, all: &[Award]) -> Option<Element<'a, Message>> {
     let known = all.iter().filter_map(|award| Some((badge(award.kind)?, award.number)));
-    let chips = known.map(|(badge, number)| {
-        let whole = badge.words(t, number);
-        let short =
-            if badge.amount == Amount::Mine { t.prefs.creator.into() } else { whole.clone() };
-        let words = text(short).size(11).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
-        let words = words.style(theme::tinted(badge.color));
-        let chip = row![badge.icon().width(13).height(13), words].spacing(5).align_y(Center);
-        let chip = container(chip).padding([4, 7]).style(theme::badge(badge.color));
-        hint::hint(chip, whole, hint::Side::Below)
+    let marks = known.map(|(badge, number)| {
+        let name = text(badge.words(t, number)).size(13).font(fonts::SEMIBOLD);
+        let near = column![Element::new(Art(badge, NEAR)), name].spacing(6).align_x(Center);
+        let near = container(near).padding([2, 4]);
+        let mark = container(badge.icon().width(MARK).height(MARK)).padding([5, 4]);
+        hint::rich(mark, near, hint::Side::Above)
     });
-    let chips: Vec<_> = chips.collect();
-    (!chips.is_empty()).then(|| row(chips).spacing(5).wrap().vertical_spacing(5).into())
+    let marks: Vec<_> = marks.collect();
+    (!marks.is_empty())
+        .then(|| container(row(marks).wrap()).padding([0, 4]).style(theme::tray).into())
+}
+
+/// O lado de um desenho no perfil, e o dele na prévia.
+const MARK: f32 = 18.0;
+const NEAR: f32 = 36.0;
+
+/// O desenho com a transparência do texto em volta: some junto com a dica em que está.
+struct Art(&'static Badge, f32);
+
+impl Widget<Message, Theme, Renderer> for Art {
+    fn size(&self) -> Size<Length> {
+        Size::new(self.1.into(), self.1.into())
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, _: &layout::Limits) -> layout::Node {
+        layout::Node::new(Size::new(self.1, self.1))
+    }
+
+    fn draw(
+        &self,
+        _: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        _: Cursor,
+        viewport: &Rectangle,
+    ) {
+        let color = (self.0.color)(theme::colors(theme));
+        let art = vector::Svg::new(svg::Handle::from_memory(self.0.art));
+        renderer.draw_svg(art.color(color).opacity(style.text_color.a), layout.bounds(), *viewport);
+    }
 }
 
 /// As minhas, cada uma acesa se aparece no meu perfil. Um clique muda.
