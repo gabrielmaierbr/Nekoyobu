@@ -1,0 +1,55 @@
+{
+  "version": "0.38.2",
+  "name": "Nekoyobu",
+  "from": "0.20.0",
+  "size": 75753472,
+  "sha256": "dcba713a116b4c839a9957942e45789d10f9cee0e01762b3f73765b7572b1495",
+  "package": {
+    "size": 53418873,
+    "sha256": "be463ccaef4a138cab247eba9d2b415aa93a2530d02814e32e17aaef96b5d3bb"
+  },
+  "linux": {
+    "program": {
+      "size": 26253816,
+      "sha256": "7d760617987d656eaf9865b12b473a057f2b13f9dd7d806f29632a32585ba5f0"
+    },
+    "package": {
+      "size": 25946332,
+      "sha256": "34a258358be2eb27f61061b5fde0350f21c1d762f20f1041b13e49d86d3050f5"
+    }
+  },
+  "server": {
+    "program": {
+      "size": 13764096,
+      "sha256": "6cea19c25550a59cceeff55b661c84fbd2ed9452c2ccd6891bc24ddb2ecbc735"
+    },
+    "package": {
+      "size": 5977443,
+      "sha256": "25d2f33d0c439fb348c0dfc76b58255020f4806ecc7eb17f23b066a23a67ebb0"
+    }
+  },
+  "linux_server": {
+    "program": {
+      "size": 14913992,
+      "sha256": "731118a5d7e98f120b3220d0e5ad5e93185f0219af91fdbd11ab3b4cdb088713"
+    },
+    "package": {
+      "size": 6411132,
+      "sha256": "2ad3842785e7b4a3d28e1a3b6692c8d1829d52aba668761d91ead20c661176fb"
+    }
+  },
+  "mac": {
+    "program": {
+      "size": 113129376,
+      "sha256": "48cba8a74721f04b836354c044c30259d94e1862a54af0b750c455b38fc93d74"
+    },
+    "package": {
+      "size": 47758187,
+      "sha256": "cbaf4899a23a5d36585a30c120512e6edb0727777bb5fbf11fc8884137920996"
+    }
+  },
+  "android": {
+    "size": 30828762,
+    "sha256": "6832aae302496e4b43941dda0f2718841c1b98a7fdbe428112f73725258aa3ac"
+  }
+}
