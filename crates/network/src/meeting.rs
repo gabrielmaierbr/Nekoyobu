@@ -229,18 +229,28 @@ fn connect_to(server: &str, path: &str, who: As<'_>) -> io::Result<Socket> {
     match call(server, request)? {
         Ok((socket, _)) => Ok(socket),
         Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(answer))) => {
-            Err(match answer.status().as_u16() {
-                // Outros sites também respondem 404. O nosso se identifica.
-                404 if header(answer.headers(), "").is_some() => ErrorKind::NotFound,
-                409 => ErrorKind::AlreadyExists,
-                // Sem se identificar, quem respondeu foi a Cloudflare, e não o nosso programa nela.
-                429 if header(answer.headers(), "").is_none() => ErrorKind::QuotaExceeded,
-                503 if header(answer.headers(), "-Full").is_some() => ErrorKind::QuotaExceeded,
-                _ => ErrorKind::ConnectionRefused,
-            }
-            .into())
+            Err(refusal(answer.status().as_u16(), answer.headers()).into())
         }
         Err(error) => Err(failed(error)),
+    }
+}
+
+/// O que esta recusa quer dizer.
+fn refusal(status: u16, headers: &tungstenite::http::HeaderMap) -> ErrorKind {
+    // Sem se identificar, quem respondeu foi a Cloudflare, e não o nosso programa nela.
+    let is_ours = header(headers, "").is_some();
+    // Muitos pedidos desta rede em poucos segundos: ela diz quanto esperar, e é pouco. A cota do dia é outra coisa.
+    let is_brief = || {
+        let after = headers.get("Retry-After").and_then(|it| it.to_str().ok()?.parse::<u64>().ok());
+        after.is_some_and(|seconds| seconds <= 60)
+    };
+    match status {
+        // Outros sites também respondem 404. O nosso se identifica.
+        404 if is_ours => ErrorKind::NotFound,
+        409 => ErrorKind::AlreadyExists,
+        429 if !is_ours && !is_brief() => ErrorKind::QuotaExceeded,
+        503 if header(headers, "-Full").is_some() => ErrorKind::QuotaExceeded,
+        _ => ErrorKind::ConnectionRefused,
     }
 }
 
@@ -948,6 +958,24 @@ pub fn check(server: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Um bloqueio de segundos não é a cota do dia: com ela, a porta espera dez minutos.
+    #[test]
+    fn a_short_block_is_not_the_end_of_the_day() {
+        let of = |status: u16, all: &[(&'static str, &str)]| {
+            let mut headers = tungstenite::http::HeaderMap::new();
+            for (name, value) in all {
+                headers.insert(*name, value.parse().unwrap());
+            }
+            refusal(status, &headers)
+        };
+        assert_eq!(of(429, &[("retry-after", "9")]), ErrorKind::ConnectionRefused);
+        assert_eq!(of(429, &[("retry-after", "40000")]), ErrorKind::QuotaExceeded);
+        assert_eq!(of(429, &[]), ErrorKind::QuotaExceeded);
+        assert_eq!(of(429, &[("x-neko", "1")]), ErrorKind::ConnectionRefused);
+        assert_eq!(of(404, &[("x-neko", "1")]), ErrorKind::NotFound);
+        assert_eq!(of(404, &[]), ErrorKind::ConnectionRefused);
+    }
 
     #[test]
     #[ignore = "liga para um site da internet"]
