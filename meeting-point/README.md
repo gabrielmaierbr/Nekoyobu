@@ -27,6 +27,19 @@ Com o cabeçalho `X-Bando-Letter: <64 letras hexadecimais>`, quem bate em uma po
 
 `/v1/vault/<64 letras hexadecimais>` guarda uma cópia cifrada de até 256 KB, para quem perder o computador. O endereço sai do código de recuperação da pessoa, e o servidor não sabe de quem é nem consegue abri-la. Sem cabeçalho, devolve a cópia, ou 404. Com `X-Bando-Owner`, a mensagem recebida a troca, e uma vazia a apaga; a prova precisa ser a da primeira vez. Sem ser renovada por um ano, some. Cada rede deixa até 20 cópias novas por dia; renovar não conta.
 
+## De quem é cada lugar
+
+A porta de uma pessoa sai do ID dela, e a da equipe e os murais, de uma chave pública: qualquer um sabe onde ficam. Por isso:
+
+- **`X-Bando-Keep: 1`**, junto de `X-Bando-Owner`, prende a porta à prova de dono por 400 dias, contados da última vez que ela veio. Sem ele, são 10 minutos, como em uma sala.
+- **`X-Bando-Claim`** leva a chave pública e a assinatura de `Nekoyobu dono do lugar 1`, do lugar e da prova de dono. Quem a tem toma o lugar de volta de quem chegou antes. O programa só o manda depois de um 409, porque a chave diz de quem é a porta.
+
+As contas estão em `crates/deed`.
+
+## A idade de uma conta
+
+`/v1/birth/<64 letras hexadecimais>` assina que aquela conta já existia agora, nos cabeçalhos, como o carimbo. Recebe um resumo da chave e não o guarda. Cada rede pede até 5 por dia.
+
 ## Contra abuso
 
 - **Por rede:** 60 ligações por minuto. Em IPv6, a casa inteira conta como uma.
