@@ -6608,7 +6608,8 @@ fn photos() {
         age: Some(7),
         share: Some(50),
         previews: Some(true),
-        screens: Some(nekoyobu_hub::Ceiling { height: 1080, fps: 60 }),
+        screens: Some(nekoyobu_hub::Ceiling { height: 2160, fps: 90 }),
+        offered: nekoyobu_hub::Ceiling::ALL.to_vec(),
         ..Default::default()
     };
     (state.running, state.rules) = (env!("CARGO_PKG_VERSION").into(), Some(rules));

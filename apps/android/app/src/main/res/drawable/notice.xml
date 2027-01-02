@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M3 18v-6a9 9 0 0 1 18 0v6M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
+<!-- O símbolo em uma cor só: nos avisos, o Android usa apenas a forma. De assets/brand/simbolo-fundo-escuro.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="190" android:viewportHeight="190">
+    <group android:translateX="-4" android:translateY="-2">
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd" android:pathData="M38 64Q34 37 43 18Q59 23 79 42Q96 37 114 42Q137 22 149 18Q158 40 154 64L145 59L151 68L157 105L147 112L152 117C121 143 78 145 51 122L32 120L45 112L35 105L40 69L48 59ZM47 74L96 88L145 74L148 100Q127 114 96 117Q66 114 44 100ZM59 85L85 99C75 111 63 104 59 85ZM133 85L107 99C117 111 129 104 133 85Z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M34 68C22 68 19 72 19 85L19 96Q19 108 30 109ZM158 68C170 68 173 72 173 85L173 96Q173 108 162 109ZM48 128Q81 151 124 137Q151 125 179 141Q167 143 160 155Q141 140 127 147L87 172Q46 151 48 128ZM135 145Q149 154 148 177L119 158Z" />
+    </group>
 </vector>

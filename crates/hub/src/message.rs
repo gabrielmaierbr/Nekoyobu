@@ -772,6 +772,8 @@ pub struct Rules {
     pub arrivals: Option<u32>,
     /// Até onde vão as telas. `None` onde elas não passam por ele, e antes da 0.37.2.
     pub screens: Option<Ceiling>,
+    /// O que ele aceita acima. Ver [`Rules::ceilings`].
+    pub offered: Vec<Ceiling>,
     /// Uma conta com menos dias que isto espera alguém a aceitar. Zero, tanto faz. `None` antes da 0.38.1, como os
     /// dois de baixo.
     pub age: Option<u32>,
@@ -792,13 +794,24 @@ pub struct Ceiling {
 }
 
 impl Ceiling {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 13] = [
         Self { height: 0, fps: 0 },
+        Self { height: 2160, fps: 90 },
+        Self { height: 2160, fps: 60 },
+        Self { height: 2160, fps: 30 },
+        Self { height: 1440, fps: 90 },
+        Self { height: 1440, fps: 60 },
+        Self { height: 1440, fps: 30 },
+        Self { height: 1080, fps: 90 },
         Self { height: 1080, fps: 60 },
         Self { height: 1080, fps: 30 },
+        Self { height: 720, fps: 90 },
         Self { height: 720, fps: 60 },
         Self { height: 720, fps: 30 },
     ];
+
+    /// Os que um servidor de antes da 0.38.2 aceita. Ele não diz quais são.
+    const OLD: [Self; 5] = [Self::ALL[0], Self::ALL[8], Self::ALL[9], Self::ALL[11], Self::ALL[12]];
 
     pub const fn is_open(self) -> bool {
         self.height == 0
@@ -808,8 +821,16 @@ impl Ceiling {
     /// limite.
     pub fn rate(self) -> Option<f64> {
         let megabits = match (self.height, self.fps) {
+            (2160, 90) => 57.0,
+            (2160, 60) => 45.0,
+            (2160, _) => 30.0,
+            (1440, 90) => 31.0,
+            (1440, 60) => 25.0,
+            (1440, _) => 17.0,
+            (1080, 90) => 20.0,
             (1080, 60) => 16.0,
             (1080, _) => 11.0,
+            (720, 90) => 11.0,
             (720, 60) => 9.0,
             (720, _) => 6.0,
             _ => return None,
@@ -832,6 +853,11 @@ impl Rules {
     /// Se isto, ou o servidor inteiro, pode ser impróprio para menores.
     pub fn is_adult(&self, of: Sign) -> bool {
         self.adult.as_ref().is_some_and(|all| all.contains(&of) || all.contains(&Sign::Server))
+    }
+
+    /// As opções de teto das telas que este servidor entende.
+    pub fn ceilings(&self) -> Vec<Ceiling> {
+        if self.offered.is_empty() { Ceiling::OLD.to_vec() } else { self.offered.clone() }
     }
 
     /// O canal da rádio, se alguém escolheu um.

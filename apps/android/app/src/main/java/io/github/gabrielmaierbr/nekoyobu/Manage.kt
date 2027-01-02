@@ -579,7 +579,7 @@ private fun Limits(desk: Desk, onDo: (Deed) -> Unit) {
     }
     desk.screens?.let { now ->
         Head(stringResource(R.string.screens))
-        Pick(desk.ceilings.map { it to if (it.height == 0) none else "${it.height}p · ${it.fps} FPS" }, now) {
+        Pick(desk.ceilings.map { it to if (it.height == 0) none else "${if (it.height == 2160) "4K" else "${it.height}p"} · ${it.fps} FPS" }, now) {
             onDo(Deed("screens", "height" to it.height, "fps" to it.fps))
         }
     }

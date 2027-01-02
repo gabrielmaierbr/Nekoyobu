@@ -1141,6 +1141,11 @@ impl Hub {
                     previews,
                     arrivals: (relay && !self.is_home).then_some(arrivals),
                     screens: (relay && !self.is_home).then_some(screens),
+                    offered: if relay && !self.is_home {
+                        Ceiling::ALL.to_vec()
+                    } else {
+                        Vec::new()
+                    },
                 };
                 self.tell_seats(&Tell::Rules(rules), |seat| {
                     seat.key == key && (seat.level > 5) == knows

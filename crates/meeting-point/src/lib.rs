@@ -302,7 +302,9 @@ fn admit(request: &Request, rooms: &Rooms, out: Sender<Out>) -> Result<Visitor, 
         // O dono do lugar o toma de volta de quem chegou antes.
         let is_his = || header("-Claim").is_some_and(|it| nekoyobu_deed::is_owner(room, owner, it));
         let is_other = place.owner.as_deref().is_some_and(|known| known != owner);
-        if (is_other || is_older) && !is_his() {
+        // Contra outro aparelho da mesma conta, a assinatura não vale: os dois a têm.
+        let is_mine = place.owner.as_deref() == Some(owner);
+        if (is_mine && is_older) || ((is_other || is_older) && !is_his()) {
             return Err(StatusCode::CONFLICT);
         }
         place.owner = Some(owner.to_owned());

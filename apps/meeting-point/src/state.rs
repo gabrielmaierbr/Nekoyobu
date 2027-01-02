@@ -232,7 +232,9 @@ impl State {
         let known = [room.map(|room| &room.owner), pinned.as_ref()];
         let is_other = known.into_iter().flatten().any(|known| known != owner);
         let is_his = || claim.is_some_and(|it| nekoyobu_deed::is_owner(number, owner, it));
-        if (is_other || is_older) && !is_his() {
+        // Contra outro aparelho da mesma conta, a assinatura não vale: os dois a têm.
+        let is_mine = room.is_some_and(|room| room.owner == owner);
+        if (is_mine && is_older) || ((is_other || is_older) && !is_his()) {
             return Err(StatusCode::CONFLICT);
         }
         if keeps {

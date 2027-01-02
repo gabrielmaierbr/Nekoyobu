@@ -11,8 +11,8 @@ use nekoyobu_hub::{
     Access, Address, Ask, Attached, BotKey, Ceiling, Channel, Client, Deed, Doing, Edit, Event,
     Face, Grade, Guard, Hello, Key, Likeness, Limits, LinkPreview, Mode, Mood, Music, Packet,
     Penalty, Phase, Piece, Poll, Post, Power, Purpose, RadioAct, RadioRules, Refusal, Rest, Role,
-    Said, Setup, Sign, Sound, State, Tell, Trouble, VERSION, connect, download, fetch, upload,
-    upload_bytes,
+    Rules, Said, Setup, Sign, Sound, State, Tell, Trouble, VERSION, connect, download, fetch,
+    upload, upload_bytes,
 };
 use nekoyobu_protocol::{Change, Linked, Pair, READY_WORD, Roster, Ticket, wrap_relayed};
 use nekoyobu_server::Server;
@@ -1776,7 +1776,12 @@ fn what_needs_the_relay_is_offered_only_there() {
         if home {
             continue;
         }
-        let most = Ceiling { height: 1080, fps: 60 };
+        assert!(Ceiling::ALL.iter().skip(1).all(|it| it.rate().is_some()));
+        assert_eq!(rules.ceilings(), Ceiling::ALL);
+        // Um servidor antigo não diz o que aceita: só se oferece o que ele já conhecia.
+        let old = Rules { offered: Vec::new(), ..rules };
+        assert!(old.ceilings().len() == 5 && old.ceilings().iter().all(|it| it.height < 1440));
+        let most = Ceiling { height: 2160, fps: 90 };
         ana.ask(Ask::Screens(Ceiling { height: 1081, fps: 60 }));
         assert_eq!(trouble(&ana), Trouble::NotAllowed);
         ana.ask(Ask::Screens(most));

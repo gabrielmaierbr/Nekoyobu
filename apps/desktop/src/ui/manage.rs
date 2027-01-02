@@ -26,8 +26,8 @@ use super::shell::{GAP, block, line};
 use super::staff::span;
 use super::theme::{self, Kind, Pick, Voice};
 use super::widgets::{
-    action, avatar, caption, field, footer, input, level, option, quiet, scroll, select, shorten,
-    small, tally, title, with_icon,
+    action, avatar, caption, field, footer, input, level, long_select, option, quiet, scroll,
+    select, shorten, small, tally, title, with_icon,
 };
 use super::{fonts, friends, widgets};
 use crate::app::{
@@ -132,7 +132,8 @@ pub fn choose<'a, T: Clone + PartialEq + 'a>(
     if !all.contains(&now) {
         all.push(now.clone());
     }
-    select(all, Some(now), move |Choice(it, _)| pick(it))
+    let pick = move |Choice(it, _)| pick(it);
+    if all.len() > 8 { long_select(all, Some(now), pick) } else { select(all, Some(now), pick) }
 }
 
 const fn manage(message: ManageMessage) -> Message {

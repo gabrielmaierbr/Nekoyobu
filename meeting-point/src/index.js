@@ -399,6 +399,8 @@ export class Meeting extends DurableObject {
     const known = (await this.ctx.storage.get("owner")) ?? pin?.owner;
     // Um anfitrião antigo que voltou não derruba o que assumiu.
     const isOlder = (this.host()?.deserializeAttachment().epoch ?? 0) > epoch;
+    // Contra outro aparelho da mesma conta, a assinatura não vale: os dois a têm.
+    if (known === owner && isOlder) return new Response(null, { status: 409 });
     if ((known !== undefined && known !== owner) || isOlder) {
       // O dono do lugar o toma de volta de quem chegou antes.
       const place = PATH.exec(new URL(request.url).pathname)[1];

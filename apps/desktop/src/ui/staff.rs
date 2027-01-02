@@ -129,7 +129,8 @@ fn days_of(t: &Texts, days: u32) -> String {
 }
 
 fn ceiling_name(most: Ceiling) -> String {
-    format!("{}p · {} FPS", most.height, most.fps)
+    let size = if most.height == 2160 { "4K".to_owned() } else { format!("{}p", most.height) };
+    format!("{size} · {} FPS", most.fps)
 }
 
 impl<'a> HubView<'a> {
@@ -170,7 +171,7 @@ impl<'a> HubView<'a> {
                 if it.is_open() { t.no_limit.to_owned() } else { ceiling_name(*it) }
             };
             let pick = move |most| send(extra(ExtraMessage::Screens(most)));
-            field(t.screens, super::manage::choose(Ceiling::ALL, now, name, pick))
+            field(t.screens, super::manage::choose(rules.ceilings(), now, name, pick))
         });
         let age = rules.age.map(|now| {
             let name =

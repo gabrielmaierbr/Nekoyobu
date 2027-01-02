@@ -379,10 +379,14 @@ struct Attendant {
 impl Attendant {
     fn run(&self, closed: &AtomicBool) {
         let mut failures = 0;
+        let mut claimed: Option<Instant> = None;
         while !closed.load(Ordering::Relaxed) {
             let mut trouble = Status::Down;
             let me = (self.owner.as_str(), self.epoch);
-            match host(&self.server, &self.room, me, self.title.as_ref()) {
+            // Recusada mesmo com a assinatura, quem está lá é outro aparelho meu: mostrá-la de novo só gastaria a cota.
+            let title =
+                self.title.as_ref().filter(|_| claimed.is_none_or(|at| at.elapsed() > FULL));
+            match host(&self.server, &self.room, me, title) {
                 Ok(mut socket) => {
                     failures = 0;
                     self.report(Status::Online);
@@ -398,7 +402,12 @@ impl Attendant {
                         return self.report(Status::Taken);
                     }
                 }
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => trouble = Status::Taken,
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                    trouble = Status::Taken;
+                    if title.is_some() {
+                        claimed = Some(Instant::now());
+                    }
+                }
                 Err(error) if error.kind() == ErrorKind::QuotaExceeded => trouble = Status::Full,
                 Err(_) => {}
             }

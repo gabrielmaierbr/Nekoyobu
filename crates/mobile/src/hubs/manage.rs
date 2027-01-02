@@ -1,7 +1,9 @@
 //! Gerenciar um servidor pelo celular: o que se vê na tela dele, e o que se pede. O que cada um pode é a
 //! mesma regra do computador, e o servidor confere de novo.
 
-use nekoyobu_hub::{Access, Ask, Ceiling, Grade, Member, Penalty, Phase, Power, Role, Shout, Sign};
+use nekoyobu_hub::{
+    Access, Ask, Ceiling, Grade, Member, Penalty, Phase, Power, Role, Rules, Shout, Sign,
+};
 use nekoyobu_network::{PublicKey, clean_name, clean_text};
 use nekoyobu_storage::SavedServer;
 use serde::{Deserialize, Serialize};
@@ -378,7 +380,7 @@ impl Hub {
             share: valid.and_then(|it| it.share),
             previews: valid.and_then(|it| it.previews),
             screens: valid.and_then(|it| it.screens),
-            ceilings: Ceiling::ALL.to_vec(),
+            ceilings: valid.map(Rules::ceilings).unwrap_or_default(),
             rules: state.order.as_ref().filter(|_| is_admin).map(|it| it.text.clone()),
             shout: state.shout.as_ref().map(|it| it.text.clone()),
             has_megaphone: is_admin && state.has_megaphone,

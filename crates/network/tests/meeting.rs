@@ -355,8 +355,13 @@ fn the_real_owner_takes_the_door_back() {
         for bad in [signed(&eva, &room, &hers), signed(&ana, &room, &others), "x".repeat(192)] {
             assert_eq!(come(&hers, 1, Some(bad)).unwrap_err(), 409);
         }
-        let second = come(&hers, 1, Some(signed(&ana, &room, &hers))).unwrap();
+        let mut old = come(&hers, 1, Some(signed(&ana, &room, &hers))).unwrap();
         assert_eq!(close_code(&mut first), 4001);
+        // Entre os aparelhos dela, vale o mais novo: a assinatura, que os dois têm, não derruba ninguém.
+        let second = come(&hers, 5, None).unwrap();
+        assert_eq!(close_code(&mut old), 4001);
+        assert_eq!(come(&hers, 1, None).unwrap_err(), 409);
+        assert_eq!(come(&hers, 1, Some(signed(&ana, &room, &hers))).unwrap_err(), 409);
         drop(second);
         std::thread::sleep(Duration::from_millis(300));
         // Com Ana fora, a porta continua dela, e quem escreve deixa o recado.
