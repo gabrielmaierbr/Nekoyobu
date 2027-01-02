@@ -154,10 +154,16 @@ impl Friend {
 
     #[track_caller]
     fn event(&mut self, wanted: impl Fn(&Event) -> bool) -> Event {
-        until("evento", || {
+        let limit = Instant::now() + Duration::from_secs(20);
+        loop {
             self.events.extend(std::iter::from_fn(|| self.room.poll()));
-            self.events.iter().position(&wanted).map(|index| self.events.remove(index))
-        })
+            if let Some(index) = self.events.iter().position(&wanted) {
+                return self.events.remove(index);
+            }
+            let (seen, now) = (&self.events, self.room.snapshot());
+            assert!(Instant::now() < limit, "o evento não veio. Vieram {seen:?}, e está {now:#?}");
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[track_caller]
@@ -800,8 +806,13 @@ fn someone_banned_by_the_crew_is_out_of_everything() {
         let names = ["Ana", "Leo", "Eva"];
         let host = enter(names[first], first, &medals);
         until("abrir", || host.is_host().then_some(()));
-        let others = (0..3).filter(|at| *at != first).map(|at| (at, enter(names[at], at, &medals)));
-        let mut all: Vec<_> = std::iter::once((first, host)).chain(others).collect();
+        let mut all = vec![(first, host)];
+        // Uma por vez: aqui não se prova quem abre junto.
+        for at in (0..3).filter(|at| *at != first) {
+            all.push((at, enter(names[at], at, &medals)));
+            let count = all.len() - 1;
+            all.iter().for_each(|(_, one)| one.meets(count));
+        }
         all.sort_by_key(|it| it.0);
         let [(_, ana), (_, leo), (_, mut eva)] = <[_; 3]>::try_from(all).ok().unwrap();
         for one in [&ana, &leo, &eva] {

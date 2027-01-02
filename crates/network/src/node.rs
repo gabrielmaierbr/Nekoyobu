@@ -801,9 +801,8 @@ impl Node {
                     if let Some(peer) = self.peer(from) {
                         peer.identity = Some(key);
                     }
-                    if self.is_host() && self.network.refuses(key) {
-                        self.turn_away(from);
-                    }
+                    // A notícia pode ter chegado antes de se saber quem era.
+                    self.turn_out();
                     if let Some((hash, _)) = self.network.motions.of(key) {
                         self.send(from, &Control::Have(hash));
                     }
