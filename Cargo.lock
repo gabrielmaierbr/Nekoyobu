@@ -2877,6 +2877,7 @@ version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
  "brand",
+ "nekoyobu-deed",
  "nekoyobu-hub",
  "nekoyobu-i18n",
  "nekoyobu-links",
@@ -2885,6 +2886,15 @@ dependencies = [
  "nekoyobu-storage",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "nekoyobu-deed"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "nekoyobu-protocol",
+ "serde",
 ]
 
 [[package]]
@@ -2899,6 +2909,7 @@ dependencies = [
  "base64 0.22.1",
  "brand",
  "futures-util",
+ "nekoyobu-deed",
  "rusqlite",
  "serde_json",
  "socket2",
@@ -2930,6 +2941,7 @@ dependencies = [
  "base64 0.22.1",
  "brand",
  "nekoyobu-clock",
+ "nekoyobu-deed",
  "nekoyobu-protocol",
  "rustls",
  "serde",
@@ -2976,8 +2988,11 @@ dependencies = [
 name = "nekoyobu-meeting-point"
 version = "0.0.0"
 dependencies = [
+ "aws-lc-rs",
  "brand",
+ "nekoyobu-deed",
  "nekoyobu-patience",
+ "nekoyobu-protocol",
  "tungstenite",
 ]
 
@@ -3011,6 +3026,7 @@ dependencies = [
  "flate2",
  "if-addrs",
  "nekoyobu-clock",
+ "nekoyobu-deed",
  "nekoyobu-domain",
  "nekoyobu-hub",
  "nekoyobu-meeting-point",
@@ -3056,8 +3072,11 @@ version = "0.38.0"
 dependencies = [
  "aws-lc-rs",
  "brand",
+ "image",
  "nekoyobu-clock",
+ "nekoyobu-deed",
  "nekoyobu-hub",
+ "nekoyobu-links",
  "nekoyobu-protocol",
  "nekoyobu-transfer",
  "nekoyobu-updater",
@@ -5940,6 +5959,7 @@ dependencies = [
  "rustls-platform-verifier",
  "ureq-proto",
  "utf8-zero",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]

@@ -92,6 +92,8 @@ impl Server {
             (None, None) => return Err("sem rede".into()),
         };
         threads.extend(relay(&hub, places, address.port()));
+        let reader = hub.clone();
+        threads.push(thread::spawn(move || reader.read_links()));
         let sweeper = hub.clone();
         threads.push(thread::spawn(move || {
             let (mut swept, mut ticked): (Option<Instant>, Option<Instant>) = (None, None);

@@ -308,3 +308,96 @@ fn one_network_leaves_few_new_copies_a_day() {
     assert_eq!(keep(&net, &places[0]), 4005);
     assert_eq!(keep(&format!("{net} outra"), &places[20]), 4005);
 }
+
+/// Como [`join`], com o que o dono mostra. `X-Test-Network` só vale nos testes.
+fn claim(path: &str, headers: &[(&'static str, String)]) -> Result<Socket, u16> {
+    let address = format!("ws://{}/v1/{path}", server());
+    let mut request = address.into_client_request().unwrap();
+    for (name, value) in headers {
+        request.headers_mut().insert(*name, value.parse().unwrap());
+    }
+    match connect(request) {
+        Ok((socket, _)) => {
+            if let MaybeTlsStream::Plain(stream) = socket.get_ref() {
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            }
+            Ok(socket)
+        }
+        Err(Error::Http(answer)) => Err(answer.status().as_u16()),
+        Err(error) => panic!("{error}"),
+    }
+}
+
+/// Uma porta que sai de uma chave é de quem a tem, mesmo que outra pessoa tenha chegado antes.
+#[test]
+fn the_real_owner_takes_the_door_back() {
+    use nekoyobu_deed::{board_of, claim as deed, crew_door, room_of, statement};
+    use nekoyobu_network::{Pair, code};
+    let (ana, eva) = (Pair::random().unwrap(), Pair::random().unwrap());
+    let (hers, others) = ("a".repeat(64), "b".repeat(64));
+    let signed = |pair: &Pair, place: &str, owner: &str| {
+        deed(pair.public(), &pair.sign(&statement(place, owner)))
+    };
+    for secret in [code(ana.public()), crew_door(ana.public())] {
+        let room = room_of(&secret).unwrap();
+        let path = format!("room/{room}");
+        let come = |owner: &str, epoch: u64, claim: Option<String>| {
+            let mut all =
+                vec![("X-Bando-Owner", owner.to_owned()), ("X-Bando-Epoch", epoch.to_string())];
+            all.push(("X-Bando-Keep", "1".to_owned()));
+            all.extend(claim.map(|it| ("X-Neko-Claim", it)));
+            self::claim(&path, &all)
+        };
+        // Eva chega antes, em uma geração mais nova, e quer ficar.
+        let mut first = come(&others, 90, None).unwrap();
+        assert_eq!(come(&hers, 1, None).unwrap_err(), 409);
+        // Nem com a assinatura de outra chave, nem com a de Ana para outra prova de dono.
+        for bad in [signed(&eva, &room, &hers), signed(&ana, &room, &others), "x".repeat(192)] {
+            assert_eq!(come(&hers, 1, Some(bad)).unwrap_err(), 409);
+        }
+        let second = come(&hers, 1, Some(signed(&ana, &room, &hers))).unwrap();
+        assert_eq!(close_code(&mut first), 4001);
+        drop(second);
+        std::thread::sleep(Duration::from_millis(300));
+        // Com Ana fora, a porta continua dela, e quem escreve deixa o recado.
+        assert_eq!(come(&others, 99, None).unwrap_err(), 409);
+        assert_eq!(write(&room, "c", b"oi"), 4005);
+        let mut back = come(&hers, 2, None).unwrap();
+        assert_eq!(&binary(&mut back)[4..], b"oi");
+    }
+    // E o mural, do mesmo jeito.
+    let place = board_of(ana.public());
+    let put = |owner: &str, claim: Option<String>, data: &[u8]| {
+        let mut all = vec![("X-Bando-Owner", owner.to_owned())];
+        all.extend(claim.map(|it| ("X-Bando-Claim", it)));
+        let mut socket = self::claim(&format!("vault/{place}"), &all)?;
+        socket.send(Message::binary(data.to_vec())).unwrap();
+        Ok(close_code(&mut socket))
+    };
+    let read = || binary(&mut self::claim(&format!("vault/{place}"), &[]).unwrap());
+    assert_eq!(put(&others, None, b"lixo"), Ok(4005));
+    assert_eq!(put(&hers, None, b"certo"), Err(409));
+    assert_eq!(put(&hers, Some(signed(&eva, &place, &hers)), b"certo"), Err(409));
+    assert_eq!(put(&hers, Some(signed(&ana, &place, &hers)), b"certo"), Ok(4005));
+    assert_eq!((read(), put(&others, None, b"lixo")), (b"certo".to_vec(), Err(409)));
+}
+
+/// A idade de uma conta vem assinada, e uma rede não cria muitas contas por dia.
+#[test]
+fn an_account_proves_its_age() {
+    use nekoyobu_network::{Pair, PublicKey, ask_birth};
+    let stamps =
+        std::env::var("NEKO_STAMPS").map_or_else(|_| Server::stamps(), |it| it.parse().unwrap());
+    let key = Pair::random().unwrap().public();
+    let birth = ask_birth(&[server()], key, stamps).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    assert!(now.as_millis().abs_diff(birth.at.into()) < 60_000);
+    assert!(birth.is_of(key, stamps) && !birth.is_of(PublicKey([1; 32]), stamps));
+    let ask = || {
+        let network = vec![("X-Test-Network", format!("casa {}", room()))];
+        move || claim(&format!("birth/{}", "a".repeat(64)), &network).unwrap_err()
+    };
+    let (one, other) = (ask(), ask());
+    assert!((0..5).all(|_| one() == 404));
+    assert_eq!((one(), other()), (429, 404));
+}

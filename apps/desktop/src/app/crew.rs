@@ -8,8 +8,8 @@ use iced::Task;
 use iced::widget::text_editor;
 use nekoyobu_core::cases::look;
 use nekoyobu_network::{
-    BanReason, CrewKey, Identity, Medals, Paper, PublicKey, STAFF, Tidings, code, post_crew,
-    send_paper,
+    BanReason, Birth, CrewKey, Identity, Medals, Paper, PublicKey, STAFF, STAMP_KEY, Tidings,
+    ask_birth, code, post_crew, send_paper,
 };
 use nekoyobu_storage::Store;
 
@@ -21,6 +21,8 @@ use super::{App, Message, in_background, medals, now};
 pub enum CrewMessage {
     /// O que estava escrito nos murais.
     Read(Vec<Tidings>),
+    /// Desde quando a minha conta existe.
+    Born(Option<Birth>),
     /// O perfil banido quer recorrer, e o texto dele.
     Appeal,
     Write(text_editor::Action),
@@ -72,6 +74,19 @@ impl App {
             .map(|all| Message::Crew(CrewMessage::Read(all.unwrap_or_default())))
     }
 
+    /// Pede a certidão da conta, uma vez na vida dela. A hora é a de agora: quem já existia também começa daqui.
+    fn ask_birth(&self) -> Task<Message> {
+        let (Some(me), Ok(stamps)) = (&self.identity, STAMP_KEY.parse()) else {
+            return Task::none();
+        };
+        if cfg!(test) || self.settings.born.is_some() {
+            return Task::none();
+        }
+        let (me, servers) = (me.key(), self.servers.clone());
+        in_background(move || ask_birth(&servers, me, stamps))
+            .map(|born| Message::Crew(CrewMessage::Born(born.flatten())))
+    }
+
     /// O perfil aberto foi banido do programa: fecha tudo e diz por quê.
     pub(super) fn shut_out(&mut self) -> Option<Task<Message>> {
         if self.gate.is_some() {
@@ -110,19 +125,36 @@ impl App {
             return Task::none();
         }
         self.boards.next = Instant::now() + LOOK;
-        self.look_at_boards(self.portraits.medals.clone())
+        // Formada antes de cada membro assinar com a própria chave: sem isso, o que ela decidiu não vale mais.
+        if self.mint.is_some()
+            && self.portraits.medals.crew().is_some_and(|crew| crew.signers().is_empty())
+        {
+            self.form_crew();
+            self.spread_medals();
+        }
+        let boards = self.look_at_boards(self.portraits.medals.clone());
+        Task::batch([self.ask_birth(), boards])
     }
 
     pub(super) fn crew(&mut self, message: CrewMessage) -> Task<Message> {
-        if let CrewMessage::Read(news) = message {
-            return self.hear_boards(news);
-        }
+        let message = match message {
+            CrewMessage::Read(news) => return self.hear_boards(news),
+            CrewMessage::Born(born) => {
+                if let Some(born) = born.filter(|_| self.settings.born.is_none()) {
+                    self.settings.born = Some((born.at, born.signature));
+                    self.computers.list.touch();
+                    self.persist();
+                }
+                return Task::none();
+            }
+            message => message,
+        };
         let Some(Step::Banned(outcast)) = self.gate.as_mut().map(|gate| &mut gate.step) else {
             return Task::none();
         };
         let outcast = outcast.as_mut();
         match message {
-            CrewMessage::Read(_) => {}
+            CrewMessage::Read(_) | CrewMessage::Born(_) => {}
             CrewMessage::Appeal => outcast.text = Some(text_editor::Content::new()),
             CrewMessage::Write(action) => {
                 if let Some(text) = &mut outcast.text {
@@ -231,7 +263,7 @@ impl App {
             if let Some(old) = self.portraits.medals.crew().cloned() {
                 self.bureau.leave_crew(old);
             }
-            self.portraits.medals.form(crew, key.pair());
+            self.portraits.medals.form(crew, &key.pair().crew, mint);
             self.keep_boards();
         }
     }

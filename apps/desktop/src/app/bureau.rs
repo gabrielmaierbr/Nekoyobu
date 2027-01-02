@@ -220,7 +220,10 @@ impl App {
                         self.bureau.ledger.ban_of(&id).map(|it| it.case.clone()).unwrap_or_default()
                     }
                 };
-                self.portraits.medals.judge(key.pair(), &id, None, now());
+                if !self.portraits.medals.judge(key.pair(), &id, None, now()) {
+                    self.news = Topic::Trouble.tell(self.t().staff.too_many);
+                    return Task::none();
+                }
                 self.bureau.showing = None;
                 self.spread_medals();
                 self.keep_boards();
@@ -265,6 +268,7 @@ impl App {
             return Task::none();
         }
         if !medals.judge(key.pair(), &id, Some((until, why)), now()) {
+            self.news = Topic::Trouble.tell(self.t().staff.too_many);
             return Task::none();
         }
         self.spread_medals();

@@ -2,6 +2,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use nekoyobu_deed::Birth;
 use nekoyobu_protocol::{Approach, Badge, Change, Mood, PublicKey, Roster, Tidings};
 use serde::{Deserialize, Serialize};
 
@@ -60,6 +61,9 @@ pub struct Hello {
     /// É um celular. Desde a 0.34.0.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_phone: bool,
+    /// Desde quando a minha conta existe. Desde a 0.38.1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub born: Option<Birth>,
 }
 
 /// Como uma conta aparece, para os outros computadores dela. Só eles abrem: o servidor não sabe o
@@ -99,6 +103,7 @@ impl Letter {
 }
 
 impl Hello {
+    /// 18: a idade das contas, o espaço de cada um e as prévias feitas pelo servidor. Desde a 0.38.1.
     /// 17: quem a equipe do Nekoyobu baniu. Desde a 0.38.0.
     /// 16: os lembretes da administração e as salas dos membros. Desde a 0.37.2.
     /// 15: um celular que cochila. Desde a 0.36.3.
@@ -116,7 +121,7 @@ impl Hello {
     /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.18.0.
     /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
-    pub const LEVEL: u32 = 17;
+    pub const LEVEL: u32 = 18;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -705,7 +710,9 @@ impl Said {
     #[must_use]
     pub fn proven(mut self, server: PublicKey) -> Option<Self> {
         let (author, of) = (self.author, self.post.signature.as_str());
-        let is_theirs = |it: &LinkPreview| it.is_from(author, server, of);
+        // Ou do servidor, que abriu a página ele mesmo.
+        let is_theirs =
+            |it: &LinkPreview| it.is_from(author, server, of) || it.is_from(server, server, of);
         let preview = self.preview.take().filter(is_theirs);
         let edit = self.edit.take().filter(|it| it.is_from(author, server, of));
         if !self.post.is_from(author, server) {
@@ -765,6 +772,13 @@ pub struct Rules {
     pub arrivals: Option<u32>,
     /// Até onde vão as telas. `None` onde elas não passam por ele, e antes da 0.37.2.
     pub screens: Option<Ceiling>,
+    /// Uma conta com menos dias que isto espera alguém a aceitar. Zero, tanto faz. `None` antes da 0.38.1, como os
+    /// dois de baixo.
+    pub age: Option<u32>,
+    /// Quanto do espaço cabe a uma pessoa, em porcento. Zero, sem limite.
+    pub share: Option<u32>,
+    /// É o servidor que abre os links e faz as prévias. Também `None` em um na casa de alguém.
+    pub previews: Option<bool>,
     /// O resumo de quem a equipe do Nekoyobu baniu, pelo que ele sabe. `None` antes da 0.38.0.
     pub justice: Option<String>,
 }
@@ -1049,6 +1063,18 @@ pub enum Deed {
     },
     /// Até onde vão as telas.
     Screens(Ceiling),
+    /// Contas com menos dias que isto esperam alguém as aceitar.
+    Age {
+        days: u32,
+    },
+    /// Quanto do espaço cabe a uma pessoa, em porcento.
+    Share {
+        percent: u32,
+    },
+    /// O servidor faz, ou não, as prévias dos links.
+    Previews {
+        on: bool,
+    },
     /// De um servidor mais novo que este programa.
     #[serde(other)]
     Unknown,
@@ -1362,6 +1388,10 @@ pub enum Ask {
     AdultFor(Vec<i64>),
     Arrivals(u32),
     Screens(Ceiling),
+    /// Ver [`Rules::age`], [`Rules::share`] e [`Rules::previews`]. Nível 18.
+    Age(u32),
+    Share(u32),
+    Previews(bool),
     /// Quem a equipe do Nekoyobu baniu, como a minha conta o sabe. Só vale o que ela assinou. Nível 17, como o de baixo.
     Justice(Box<Tidings>),
     /// O servidor sabe de algo que eu não sei.
@@ -1839,6 +1869,8 @@ pub enum Trouble {
     Fresh,
     /// Já tenho uma sala aberta. Só para o nível 16.
     HasRoom,
+    /// A minha parte do espaço acabou. Só para o nível 18.
+    OwnFull,
 }
 
 #[cfg(test)]

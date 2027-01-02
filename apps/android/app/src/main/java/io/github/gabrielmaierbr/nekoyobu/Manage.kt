@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -586,6 +587,19 @@ private fun Limits(desk: Desk, onDo: (Deed) -> Unit) {
         Head(stringResource(R.string.arrivals))
         Pick(listOf(0, 1, 2, 5, 10).map { it to if (it == 0) none else "$it" }, now) { onDo(Deed("arrivals", "most" to it)) }
         Words(stringResource(R.string.arrivals_hint), color = Dark.muted, size = 13)
+    }
+    desk.age?.let { now ->
+        Head(stringResource(R.string.age))
+        val days = listOf(0, 1, 3, 7, 30).map { it to if (it == 0) none else pluralStringResource(R.plurals.term_days, it, it) }
+        Pick(days, now) { onDo(Deed("age", "days" to it)) }
+        Words(stringResource(R.string.age_hint), color = Dark.muted, size = 13)
+    }
+    desk.share?.let { now ->
+        Head(stringResource(R.string.share_each))
+        Pick(listOf(0, 50, 25, 10, 5).map { it to if (it == 0) none else "$it%" }, now) { onDo(Deed("share", "percent" to it)) }
+    }
+    desk.previews?.let { on ->
+        Rows { Tick(stringResource(R.string.previews), on) { onDo(Deed("previews", "on" to !on)) } }
     }
 }
 

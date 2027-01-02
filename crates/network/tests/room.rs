@@ -820,7 +820,7 @@ fn someone_banned_by_the_crew_is_out_of_everything() {
         }
         // Leo é da equipe, e a notícia chega a Ana por ele.
         let (crew, key) = CrewKey::form(&mint, &people[1], &[], 10).unwrap();
-        assert!(medals.form(crew, key.pair()));
+        assert!(medals.form(crew, &key.pair().crew, &mint));
         assert!(medals.judge(key.pair(), &code(eve), Some((None, BanReason::Threats)), 20));
         leo.room.set_medals(&medals);
         eva.event(|event| *event == Event::Over(End::Removed));

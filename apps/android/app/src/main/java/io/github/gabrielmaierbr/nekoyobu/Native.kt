@@ -649,6 +649,9 @@ data class Desk(
     /** O que o servidor confere por si. `null` quando não cabe a mim, ou não vale nele. */
     val adultFor: List<Long>?,
     val arrivals: Int?,
+    val age: Int?,
+    val share: Int?,
+    val previews: Boolean?,
     val screens: Ceiling?,
     val ceilings: List<Ceiling>,
     val rules: String?,
@@ -693,6 +696,9 @@ private fun readDesk(it: JSONObject) = Desk(
     rooms = if (it.isNull("rooms")) null else it.getBoolean("rooms"),
     adultFor = it.optJSONArray("adult_for")?.let { all -> List(all.length()) { at -> all.getLong(at) } },
     arrivals = it.number("arrivals")?.toInt(),
+    age = it.number("age")?.toInt(),
+    share = it.number("share")?.toInt(),
+    previews = if (it.isNull("previews")) null else it.getBoolean("previews"),
     screens = it.optJSONObject("screens")?.let(::readCeiling),
     ceilings = it.getJSONArray("ceilings").each(::readCeiling),
     channels = it.getJSONArray("channels").each { one ->

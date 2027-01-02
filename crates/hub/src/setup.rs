@@ -49,6 +49,11 @@ pub struct Setup {
     /// Outra chave mestra das insígnias, só para as provas: nunca vem do arquivo.
     #[serde(skip)]
     pub master: Option<PublicKey>,
+    /// Também só para as provas: outra chave dos carimbos, e links que levam a este computador.
+    #[serde(skip)]
+    pub stamps: Option<PublicKey>,
+    #[serde(skip)]
+    pub reads_home: bool,
 }
 
 impl Default for Setup {
@@ -73,6 +78,8 @@ impl Default for Setup {
             backup_keep: 7,
             backup_code: String::new(),
             master: None,
+            stamps: None,
+            reads_home: false,
         }
     }
 }

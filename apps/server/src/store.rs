@@ -49,6 +49,10 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS by_channel ON messages (channel, id);
 CREATE TABLE IF NOT EXISTS files (
     sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL, arrived INTEGER NOT NULL) STRICT;
+-- Quem trouxe cada arquivo, para a conta do espaço de cada um.
+CREATE TABLE IF NOT EXISTS brought (
+    sha256 TEXT PRIMARY KEY REFERENCES files (sha256) ON DELETE CASCADE, key TEXT NOT NULL) STRICT;
+CREATE INDEX IF NOT EXISTS by_bringer ON brought (key);
 CREATE TABLE IF NOT EXISTS attached (
     message INTEGER NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
     position INTEGER NOT NULL, sha256 TEXT NOT NULL REFERENCES files (sha256),
@@ -330,6 +334,7 @@ impl Store {
         if !store.0.prepare(query)?.exists([])? {
             store.0.execute_batch("ALTER TABLE messages ADD COLUMN whose TEXT")?;
         }
+        store.remember_bringers()?;
         Ok(store)
     }
 
@@ -2086,6 +2091,30 @@ impl Store {
     pub fn add_file(&self, sha256: &str, size: u64, now: u64) -> Answer<()> {
         let query = "INSERT INTO files VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET arrived = excluded.arrived";
         self.0.execute(query, params![sha256, signed(size), signed(now)]).map(drop)
+    }
+
+    /// Fica na conta de quem o trouxe primeiro.
+    pub fn bring(&self, sha256: &str, key: PublicKey) -> Answer<()> {
+        let query = "INSERT INTO brought VALUES (?, ?) ON CONFLICT DO NOTHING";
+        self.0.execute(query, params![sha256, key.to_string()]).map(drop)
+    }
+
+    /// Quanto do espaço é desta pessoa.
+    pub fn brought_by(&self, key: PublicKey) -> Answer<u64> {
+        let query =
+            "SELECT coalesce(sum(size), 0) FROM files JOIN brought USING (sha256) WHERE key = ?";
+        let sum = self.0.query_row(query, [key.to_string()], |row| row.get::<_, i64>(0));
+        sum.map(i64::unsigned_abs)
+    }
+
+    /// Os que já estavam aqui antes desta conta existir, pela mensagem mais antiga que os cita.
+    fn remember_bringers(&self) -> Answer<()> {
+        let query = "INSERT OR IGNORE INTO brought (sha256, key)
+            SELECT attached.sha256, messages.author FROM attached
+            JOIN messages ON messages.id = attached.message
+            WHERE NOT EXISTS (SELECT 1 FROM brought WHERE brought.sha256 = attached.sha256)
+            ORDER BY messages.id";
+        self.0.execute(query, []).map(drop)
     }
 
     pub fn used(&self) -> Answer<u64> {

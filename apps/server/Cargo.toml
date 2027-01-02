@@ -16,7 +16,10 @@ path = "src/main.rs"
 [dependencies]
 brand = { path = "../../crates/brand" }
 aws-lc-rs = { version = "1", default-features = false }
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+nekoyobu-deed = { path = "../../crates/deed" }
 nekoyobu-hub = { path = "../../crates/hub" }
+nekoyobu-links = { path = "../../crates/links" }
 nekoyobu-protocol = { path = "../../crates/protocol" }
 nekoyobu-transfer = { path = "../../crates/transfer" }
 nekoyobu-updater = { path = "../../crates/updater" }

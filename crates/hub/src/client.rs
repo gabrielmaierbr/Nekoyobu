@@ -1069,8 +1069,10 @@ impl Worker {
                 let said = pages.and_then(|it| it.all.iter_mut().find(|said| said.id == id));
                 if let Some(said) = said {
                     let of = said.post.signature.as_str();
-                    said.preview =
-                        Some(preview).filter(|it| it.is_from(said.author, line.other, of));
+                    said.preview = Some(preview).filter(|it| {
+                        let server = line.other;
+                        it.is_from(said.author, server, of) || it.is_from(server, server, of)
+                    });
                 }
             }
             Tell::Edited { id, channel, edit } => {
@@ -1147,6 +1149,7 @@ fn hello(me: &Key, server: PublicKey, name: String, purpose: Purpose) -> Hello {
         look: me.look().load(Ordering::Relaxed),
         session: me.session().to_owned(),
         is_phone: me.is_phone(),
+        born: me.born().cloned(),
     }
 }
 

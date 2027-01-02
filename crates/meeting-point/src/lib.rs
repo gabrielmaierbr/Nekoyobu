@@ -7,8 +7,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+use nekoyobu_protocol::PublicKey;
 use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tungstenite::http::StatusCode;
 use tungstenite::protocol::CloseFrame;
@@ -24,6 +26,7 @@ const LEFT: u16 = 4005;
 const MAX_LETTER: usize = 4 * 1024;
 const MAX_LETTERS: usize = 32;
 const MAX_NEW_VAULTS: u32 = 20;
+const MAX_NEW_BIRTHS: u32 = 5;
 const MAX_VAULT: usize = 256 * 1024;
 const TURN: Duration = Duration::from_millis(5);
 
@@ -51,7 +54,7 @@ struct Room {
     letters: Vec<Letter>,
     /// Se isto é o lugar da cópia de um perfil: a prova de dono, e o que há nele. Aqui não vence.
     kept: Option<(String, Vec<u8>)>,
-    /// Se isto é a conta de uma rede: quantas cópias novas ela já deixou.
+    /// Se isto é a conta de uma rede: quantas cópias novas ela já deixou, e quantas contas novas.
     made: u32,
 }
 
@@ -184,6 +187,14 @@ impl Server {
         Self { address, closed, lines }
     }
 
+    /// Com que chave conferir os carimbos daqui.
+    ///
+    /// # Panics
+    /// Nunca: a chave é sempre a mesma.
+    pub fn stamps() -> PublicKey {
+        PublicKey(stamper().public_key().as_ref().try_into().unwrap())
+    }
+
     /// Derruba quem está ligado agora, como uma rede que caiu. Quem voltar é atendido.
     pub fn cut(&self) {
         let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
@@ -220,6 +231,31 @@ fn refuse(status: StatusCode) -> ErrorResponse {
     if status == StatusCode::NOT_FOUND {
         answer.headers_mut().insert("X-Bando", 1.into());
     }
+    answer
+}
+
+/// A chave dos carimbos daqui: a de verdade só existe nos segredos dos servidores.
+fn stamper() -> Ed25519KeyPair {
+    Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap()
+}
+
+/// Assina desde quando uma conta existe. De uma rede, poucas novas por dia.
+fn certify(request: &Request, rooms: &Rooms, born: &str) -> ErrorResponse {
+    if let Some(network) = network_of(request) {
+        let mut rooms = lock(rooms);
+        let gate = rooms.entry(format!("contas {network}")).or_default();
+        if gate.made >= MAX_NEW_BIRTHS {
+            return refuse(StatusCode::TOO_MANY_REQUESTS);
+        }
+        gate.made += 1;
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let now = u64::try_from(now.as_millis()).unwrap_or_default();
+    let proof = stamper().sign(nekoyobu_deed::birth(now, born).as_bytes());
+    let proof: String = proof.as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
+    let mut answer = refuse(StatusCode::NOT_FOUND);
+    answer.headers_mut().insert("X-Bando-Time", now.into());
+    answer.headers_mut().insert("X-Bando-Signature", proof.parse().unwrap());
     answer
 }
 
@@ -263,7 +299,10 @@ fn admit(request: &Request, rooms: &Rooms, out: Sender<Out>) -> Result<Visitor, 
         let epoch = header("-Epoch").and_then(|epoch| epoch.parse().ok());
         let epoch = epoch.filter(|_| owner.len() == 64).ok_or(StatusCode::BAD_REQUEST)?;
         let is_older = place.host.as_ref().is_some_and(|host| host.epoch > epoch);
-        if place.owner.as_deref().is_some_and(|known| known != owner) || is_older {
+        // O dono do lugar o toma de volta de quem chegou antes.
+        let is_his = || header("-Claim").is_some_and(|it| nekoyobu_deed::is_owner(room, owner, it));
+        let is_other = place.owner.as_deref().is_some_and(|known| known != owner);
+        if (is_other || is_older) && !is_his() {
             return Err(StatusCode::CONFLICT);
         }
         place.owner = Some(owner.to_owned());
@@ -301,7 +340,12 @@ fn admit_to_vault(
     match (owner, kept) {
         (None, None) => return Err(StatusCode::NOT_FOUND),
         (None, Some((_, data))) => _ = out.send(Out::Data(data.clone())),
-        (Some(owner), Some((known, _))) if owner != known => return Err(StatusCode::CONFLICT),
+        (Some(owner), Some((known, _))) if owner != known => {
+            let claim = request.headers().get("X-Bando-Claim").and_then(|it| it.to_str().ok());
+            if !claim.is_some_and(|it| nekoyobu_deed::is_owner(place, owner, it)) {
+                return Err(StatusCode::CONFLICT);
+            }
+        }
         (Some(_), _) => {}
     }
     let vault = Some(owner.map(str::to_owned));
@@ -315,6 +359,9 @@ fn attend(stream: TcpStream, rooms: &Rooms, closed: &AtomicBool) {
     let mut visitor = None;
     #[allow(clippy::result_large_err)] // A biblioteca pede este tipo.
     let check = |request: &Request, answer: Response| {
+        if let Some(born) = request.uri().path().strip_prefix("/v1/birth/") {
+            return Err(certify(request, rooms, born));
+        }
         visitor = Some(admit(request, rooms, out).map_err(refuse)?);
         Ok(answer)
     };

@@ -7,7 +7,10 @@ publish.workspace = true
 description = "O ponto de encontro dentro dos testes. O de verdade fica em meeting-point, na Cloudflare."
 
 [dependencies]
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 brand = { path = "../brand" }
+nekoyobu-deed = { path = "../deed" }
+nekoyobu-protocol = { path = "../protocol" }
 nekoyobu-patience = { path = "../patience" }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 

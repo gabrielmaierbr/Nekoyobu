@@ -17,7 +17,7 @@ pub use control::{
     Codec, Control, Ink, Keeping, Member, PeerId, Pens, RadioNote, Reel, Signed, Sketch, Stream,
     Taste, Ways,
 };
-pub use crew::{Ban, BanReason, Crew, Lock, STAFF};
+pub use crew::{Ban, BanReason, Crew, Gavel, Lock, STAFF};
 pub use file::{Block, FileNote};
 pub use greeting::{
     Approach, MAX_PHRASE, MAX_TEXT_LETTERS, Refusal, Reply, Request, Response, TRUSTS, WARY,

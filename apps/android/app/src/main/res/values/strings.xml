@@ -442,4 +442,8 @@
         <item quantity="other">%d minutes</item>
     </plurals>
     <string name="accused">Report sent.</string>
+    <string name="age">Minimum account age to join directly</string>
+    <string name="age_hint">Newer accounts wait for approval.</string>
+    <string name="share_each">Space per person</string>
+    <string name="previews">The server opens the links</string>
 </resources>

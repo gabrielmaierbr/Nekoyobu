@@ -222,7 +222,9 @@ impl Account {
     /// A chave com que falo com os servidores.
     pub fn hub_key(&self) -> Option<Key> {
         let me = Key::from_seed(self.seed)?.on_device(&self.device).on_phone();
-        Some(me.linked_by(self.linked.clone()))
+        let born = self.settings.born.clone();
+        let born = born.map(|(at, signature)| nekoyobu_network::Birth { at, signature });
+        Some(me.linked_by(self.linked.clone()).born_at(born))
     }
 
     pub fn identity(&self) -> Arc<Identity> {

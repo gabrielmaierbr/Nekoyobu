@@ -1,6 +1,6 @@
 //! Quem está ligado agora, e o que cada um pode pedir.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU32;
 use std::path::Path;
@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use aws_lc_rs::pbkdf2;
+use nekoyobu_deed::{Birth, STAMP_KEY};
 use nekoyobu_hub::{
     Apart, Ask, Bell, Brief, Category, Ceiling, Channel, Circles, Deed, Doing, Edit, Face, Glimpse,
     Grade, Guard, Hello, IDLE, Invitation, Letter, Likeness, Limits, LinkPreview, MOST_COUNTED,
@@ -26,6 +27,7 @@ use nekoyobu_protocol::{
 mod cases;
 mod justice;
 mod outlaws;
+mod previews;
 mod radio;
 
 use crate::Flag;
@@ -49,6 +51,10 @@ const RADIO: &str = "radio";
 /// O que está marcado como +18, e o que o dono escolheu para os arquivos, em bytes.
 const ADULT: &str = Store::ADULT;
 const ARRIVALS: &str = "novos-por-rede";
+const AGE: &str = "idade-minima";
+const SHARE: &str = "parte-de-cada-um";
+/// As partes que se escolhem, em porcento. Sem escolher, metade.
+const SHARES: [u32; 5] = [0, 5, 10, 25, 50];
 const SCREENS: &str = "telas";
 /// Se os membros abrem salas de voz. Só se alguém ligou.
 const ROOMS: &str = "salas-dos-membros";
@@ -180,6 +186,8 @@ pub struct Hub {
     /// Os caminhos que cada membro pediu: entre os dispositivos dele, e com os amigos.
     bridges: Mutex<Bridges>,
     arrivals: Mutex<Arrivals>,
+    /// Links cujas páginas faltam abrir.
+    links: Mutex<VecDeque<previews::Waiting>>,
     /// Só para saber quem foi banido do programa.
     medals: Mutex<Medals>,
     /// Só atende neste computador, e as pessoas chegam por um túnel. Os programas até a 0.15.4 não
@@ -295,6 +303,7 @@ impl Hub {
             switch: switch.map(Mutex::new),
             bridges: Mutex::default(),
             arrivals: Mutex::default(),
+            links: Mutex::default(),
             medals: Mutex::new(medals),
             is_inside,
             is_home: setup.home.unwrap_or(is_inside),
@@ -329,6 +338,18 @@ impl Hub {
         name: &str,
         code: Option<&str>,
         from: IpAddr,
+    ) -> std::result::Result<Standing, Trouble> {
+        self.greet_born(key, name, code, from, None)
+    }
+
+    /// `born`: desde quando a conta existe, se ela mostrou.
+    pub fn greet_born(
+        &self,
+        key: PublicKey,
+        name: &str,
+        code: Option<&str>,
+        from: IpAddr,
+        born: Option<&Birth>,
     ) -> std::result::Result<Standing, Trouble> {
         let mut store = lock(&self.store);
         // O nome de um bot é o que a administração lhe deu.
@@ -365,9 +386,14 @@ impl Hub {
             let most = self.most_arrivals(&store);
             most == 0 || lock(&self.arrivals).take(key, from, most, Instant::now())
         };
+        // Uma conta nova espera alguém a aceitar: quem foi banido e volta com outra não entra sozinho.
+        let is_grown = || {
+            let days = self.least_age(&store);
+            days == 0 || born.is_some_and(|it| self.age_of(key, it) >= days)
+        };
         let standing = if has_code {
             Standing::In(Role::Owner)
-        } else if invite.is_some() || (is_open && is_out && fits()) {
+        } else if invite.is_some() || (is_open && is_out && is_grown() && fits()) {
             Standing::In(Role::Member)
         } else if let Some(known) = known {
             known
@@ -512,6 +538,35 @@ impl Hub {
     fn most_arrivals(&self, store: &Store) -> u32 {
         let most = store.fact(ARRIVALS).ok().flatten().filter(|_| !self.is_home);
         most.and_then(|it| it.parse().ok()).unwrap_or(0)
+    }
+
+    /// Com quantos dias uma conta entra direto. Zero, com qualquer idade.
+    fn least_age(&self, store: &Store) -> u32 {
+        store.fact(AGE).ok().flatten().and_then(|it| it.parse().ok()).unwrap_or(0)
+    }
+
+    /// Há quantos dias esta conta existe. Zero, se a certidão não é dela, ou não é dos pontos de encontro.
+    fn age_of(&self, key: PublicKey, born: &Birth) -> u32 {
+        let stamps = self.setup.stamps.or_else(|| STAMP_KEY.parse().ok());
+        let is_right = stamps.is_some_and(|stamps| born.is_of(key, stamps));
+        let days = now().saturating_sub(born.at) / (24 * 60 * 60 * 1000);
+        if is_right { u32::try_from(days).unwrap_or(u32::MAX) } else { 0 }
+    }
+
+    /// Quanto do espaço cabe a cada um, em porcento. Zero, sem limite.
+    fn share(&self) -> u32 {
+        let share = lock(&self.store).fact(SHARE).ok().flatten();
+        share.and_then(|it| it.parse().ok()).filter(|it| SHARES.contains(it)).unwrap_or(SHARES[4])
+    }
+
+    /// Se ainda cabe isto na parte desta pessoa. O dono do servidor não tem limite.
+    pub fn has_room(&self, key: PublicKey, size: u64) -> bool {
+        let share = self.share();
+        if share == 0 || self.role(key) == Some(Role::Owner) {
+            return true;
+        }
+        let used = lock(&self.store).brought_by(key).unwrap_or(0);
+        used.saturating_add(size) <= self.limits().total / 100 * u64::from(share)
     }
 
     fn screens(&self) -> Ceiling {
@@ -1045,6 +1100,8 @@ impl Hub {
         let adult_for = lock(&self.store).adult_for().unwrap_or_default();
         let arrivals = self.most_arrivals(&lock(&self.store));
         let (screens, justice) = (self.screens(), self.justice_mark());
+        let age = self.least_age(&lock(&self.store));
+        let (share, previews) = (self.share(), self.makes_previews());
         for (key, _) in self.inside().into_iter().filter(|(key, _)| wants(*key)) {
             for knows in [true, false] {
                 // Com o repasse, ninguém vê o IP de ninguém. Não é uma escolha: quem pudesse desligar
@@ -1079,6 +1136,9 @@ impl Hub {
                     rooms: Some(self.lets_rooms()),
                     adult_for: Some(adult_for.clone()),
                     justice: Some(justice.clone()),
+                    age: Some(age),
+                    share: Some(share),
+                    previews,
                     arrivals: (relay && !self.is_home).then_some(arrivals),
                     screens: (relay && !self.is_home).then_some(screens),
                 };
@@ -1472,6 +1532,10 @@ impl Hub {
     }
 
     fn preview(&self, key: PublicKey, of: &str, preview: LinkPreview) -> Answer {
+        // Aqui quem as faz é o servidor: a que alguém manda pronta pode dizer qualquer coisa.
+        if self.makes_previews() == Some(true) {
+            return Ok(());
+        }
         let store = lock(&self.store);
         // Apagada enquanto a página abria.
         let Some((id, channel, text)) = store.signed_by(key, of).map_err(broken)? else {
@@ -2529,6 +2593,29 @@ impl Hub {
                 self.note(key, &Deed::Arrivals { most });
                 self.show_rules(|_| true);
             }
+            Ask::Age(days) => {
+                needs(Role::Admin)?;
+                let days = days.min(365);
+                lock(&self.store).set_fact(AGE, &days.to_string()).map_err(broken)?;
+                self.note(key, &Deed::Age { days });
+                self.show_rules(|_| true);
+            }
+            Ask::Share(percent) => {
+                needs(Role::Admin)?;
+                if !SHARES.contains(&percent) {
+                    return Err(Trouble::NotAllowed);
+                }
+                lock(&self.store).set_fact(SHARE, &percent.to_string()).map_err(broken)?;
+                self.note(key, &Deed::Share { percent });
+                self.show_rules(|_| true);
+            }
+            Ask::Previews(on) => {
+                needs(Role::Admin)?;
+                self.makes_previews().ok_or(Trouble::NotAllowed)?;
+                self.set_previews(on)?;
+                self.note(key, &Deed::Previews { on });
+                self.show_rules(|_| true);
+            }
             Ask::Screens(chosen) => {
                 needs(Role::Admin)?;
                 if !Ceiling::ALL.contains(&chosen) {
@@ -3238,6 +3325,7 @@ impl Hub {
             lock(&self.spoke).insert((said.post.channel, key), Instant::now());
             // Quem escreveu recebe de novo, sem o bilhete: vale para os outros programas dele.
             let channel = said.post.channel;
+            self.want_preview(said.id, key, &said.post.signature, said.text());
             self.tell_channel(&Tell::Said { said, ticket: None }, channel, whose);
         }
         Ok(())
@@ -3523,6 +3611,7 @@ impl Hub {
         store.edit(said.id, &edit).map_err(broken)?;
         drop(store);
         let (id, channel) = (said.id, said.post.channel);
+        self.want_preview(id, key, &said.post.signature, &edit.text);
         self.tell_channel(&Tell::Edited { id, channel, edit }, channel, said.whose);
         self.drop_loose();
         Ok(())

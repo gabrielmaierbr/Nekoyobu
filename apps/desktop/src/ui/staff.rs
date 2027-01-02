@@ -101,6 +101,11 @@ fn deed(t: &Texts, deed: &Deed) -> String {
         Deed::AdultFor { on } => (if *on { d.adult_for_on } else { d.adult_for_off }).to_owned(),
         Deed::Arrivals { most: 0 } => d.arrivals_off.to_owned(),
         Deed::Arrivals { most } => (d.arrivals)(&most.to_string()),
+        Deed::Age { days: 0 } => d.age_off.to_owned(),
+        Deed::Age { days } => (d.age)(&days_of(t, *days)),
+        Deed::Share { percent: 0 } => d.share_off.to_owned(),
+        Deed::Share { percent } => (d.share)(&format!("{percent}%")),
+        Deed::Previews { on } => (if *on { d.previews_on } else { d.previews_off }).to_owned(),
         Deed::Screens(most) if most.is_open() => d.screens_off.to_owned(),
         Deed::Screens(most) => (d.screens)(&ceiling_name(*most)),
         Deed::MemberRooms { on } => (if *on { d.rooms_on } else { d.rooms_off }).to_owned(),
@@ -119,6 +124,10 @@ fn deed(t: &Texts, deed: &Deed) -> String {
     }
 }
 
+fn days_of(t: &Texts, days: u32) -> String {
+    if days == 1 { span(24 * 3600) } else { (t.hub.days)(&days.to_string()) }
+}
+
 fn ceiling_name(most: Ceiling) -> String {
     format!("{}p · {} FPS", most.height, most.fps)
 }
@@ -135,6 +144,8 @@ impl<'a> HubView<'a> {
     /// não aparece em um na casa de alguém.
     pub fn manage_limits(self, live: &'a HubLive) -> Option<Element<'a, Message>> {
         const ARRIVALS: [u32; 5] = [0, 1, 2, 5, 10];
+        const AGES: [u32; 5] = [0, 1, 3, 7, 30];
+        const SHARES: [u32; 5] = [0, 50, 25, 10, 5];
         let t = &self.t.hub;
         let rules = live.state.rules.as_ref().filter(|_| live.state.role >= Role::Admin)?;
         let some = rules.adult_for.as_ref()?;
@@ -161,7 +172,23 @@ impl<'a> HubView<'a> {
             let pick = move |most| send(extra(ExtraMessage::Screens(most)));
             field(t.screens, super::manage::choose(Ceiling::ALL, now, name, pick))
         });
-        let content = column![head(Icon::Gear, t.limits), adult].push(screens).push(arrivals);
+        let age = rules.age.map(|now| {
+            let name =
+                |it: &u32| if *it == 0 { t.no_limit.to_owned() } else { days_of(self.t, *it) };
+            let pick = move |days| send(extra(ExtraMessage::Age(days)));
+            let pick = super::manage::choose(AGES, now, name, pick);
+            column![field(t.age, pick), caption(t.age_hint)].spacing(6)
+        });
+        let share = rules.share.map(|now| {
+            let name = |it: &u32| if *it == 0 { t.no_limit.to_owned() } else { format!("{it}%") };
+            let pick = move |percent| send(extra(ExtraMessage::Share(percent)));
+            field(t.share, super::manage::choose(SHARES, now, name, pick))
+        });
+        let previews = rules.previews.map(|on| {
+            super::widgets::option(t.previews, "", on, |on| send(extra(ExtraMessage::Previews(on))))
+        });
+        let content = column![head(Icon::Gear, t.limits), adult].push(age).push(arrivals);
+        let content = content.push(share).push(screens).push(previews);
         Some(sheet(content.spacing(16)).into())
     }
 

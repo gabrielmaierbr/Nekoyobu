@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use nekoyobu_core::cases::{self, Dossier, Errand};
 use nekoyobu_core::journal::{CallLog, What, Who, calls, seconds};
-use nekoyobu_network::{BanReason, Medals, Paper, PublicKey, Tidings, send_paper};
+use nekoyobu_network::{
+    BanReason, Birth, Medals, Paper, PublicKey, STAMP_KEY, Tidings, ask_birth, send_paper,
+};
 use nekoyobu_storage::Filed;
 use serde::Serialize;
 
@@ -31,6 +33,8 @@ pub struct Banned {
 
 /// O que volta de um trabalho de fundo.
 enum Done {
+    /// Desde quando a conta existe.
+    Born(Option<Birth>),
     Read(Vec<Tidings>),
     Appealed(u64, bool),
     Sent(Filed, Option<String>),
@@ -126,6 +130,12 @@ impl App {
             return;
         };
         let (medals, servers) = (account.medals.clone(), self.network().meeting);
+        if account.settings.born.is_none()
+            && let Ok(stamps) = STAMP_KEY.parse()
+        {
+            let (me, servers) = (account.key(), servers.clone());
+            self.work(move || Done::Born(ask_birth(&servers, me, stamps)));
+        }
         self.work(move || Done::Read(cases::look(&servers, medals)));
     }
 
@@ -201,6 +211,12 @@ impl App {
     fn hear_done(&mut self, done: Done) {
         let Some(account) = &mut self.account else { return };
         match done {
+            Done::Born(born) => {
+                if let Some(born) = born.filter(|_| account.settings.born.is_none()) {
+                    account.settings.born = Some((born.at, born.signature));
+                    account.save();
+                }
+            }
             Done::Read(news) => _ = account.learn(news),
             Done::Appealed(at, done) => {
                 (self.justice.is_appealing, self.justice.has_failed) = (false, !done);
@@ -312,7 +328,7 @@ mod tests {
             (Mint::random().unwrap(), Identity::from_seed(&Identity::new_seed().unwrap()).unwrap());
         let mut medals = Medals::trusting(&mint);
         let (crew, key) = CrewKey::form(&mint, &ana, &[], 1).unwrap();
-        assert!(medals.form(crew, key.pair()));
+        assert!(medals.form(crew, &key.pair().crew, &mint));
         let eva = app.account.as_ref().unwrap().key();
         assert!(app.answer(Ask::Look).banned.is_none());
         let until_end = Some((Some(seconds() + 3600), BanReason::Spam));

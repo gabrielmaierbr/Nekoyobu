@@ -227,12 +227,19 @@ fn admit(
             let extra = stamp.map(|(time, proof)| [("Time", time), ("Signature", proof)]);
             return Err(refuse(StatusCode::NOT_FOUND, extra.as_ref().map_or(&[], |it| &it[..])));
         }
-        "vault" => state.open_vault(number, owner, network),
+        "birth" => {
+            let Some((time, proof)) = state.birth(number, network.as_deref()) else {
+                return Err(fail(StatusCode::TOO_MANY_REQUESTS));
+            };
+            return Err(refuse(StatusCode::NOT_FOUND, &[("Time", time), ("Signature", proof)]));
+        }
+        "vault" => state.open_vault(number, (owner, said(headers, "Claim")), network),
         "room" => match owner {
             Some(owner) => {
                 let epoch = said(headers, "Epoch").and_then(|epoch| epoch.parse().ok());
                 let epoch = epoch.ok_or_else(|| fail(StatusCode::BAD_REQUEST))?;
-                state.host(number, owner, epoch)
+                let claim = said(headers, "Claim");
+                state.host(number, (owner, claim), epoch, said(headers, "Keep").is_some())
             }
             None => {
                 let letter = said(headers, "Letter").filter(|letter| is_number(letter));

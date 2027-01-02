@@ -1098,6 +1098,7 @@ impl App {
                     Trouble::Gone => t.gone.to_owned(),
                     Trouble::TooBig => (t.too_big)(&size(most, self.t())),
                     Trouble::Full => t.full.to_owned(),
+                    Trouble::OwnFull => t.own_full.to_owned(),
                     Trouble::TooFast => t.too_fast.to_owned(),
                     Trouble::Broken => t.broken.to_owned(),
                     Trouble::Old => t.their_old.to_owned(),
@@ -2084,7 +2085,9 @@ impl App {
     /// da conversa ou a de um arquivo, sai daqui.
     pub(super) fn my_key(&self) -> Option<Key> {
         let me = Key::from_seed(self.seed?)?.on_device(&self.device);
-        Some(me.linked_by(self.computers.linked()))
+        let born = self.settings.born.clone();
+        let born = born.map(|(at, signature)| nekoyobu_network::Birth { at, signature });
+        Some(me.linked_by(self.computers.linked()).born_at(born))
     }
 
     /// Quanto falta para eu poder escrever de novo neste canal, no modo lento.
@@ -5967,6 +5970,11 @@ mod tests {
         use nekoyobu_hub::LinkPreview;
         let (mut ana, mut leo, server, folder) = toca("imagens");
         let key = ana.hubs.lives[0].state.key.unwrap();
+        // Aqui se prova a prévia que o programa faz: com esta, quem abriria o link é o servidor.
+        ana.hubs.lives[0].ask(Ask::Previews(false));
+        until([&mut ana, &mut leo], "a regra", |ana, _| {
+            ana.hubs.lives[0].state.rules.as_ref().is_some_and(|it| it.previews == Some(false))
+        });
         for app in [&mut ana, &mut leo] {
             press(app, HubMessage::Go(Some(HubPage::Talk(0))));
         }

@@ -1,0 +1,14 @@
+[package]
+name = "nekoyobu-deed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+nekoyobu-protocol = { path = "../protocol" }
+serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true

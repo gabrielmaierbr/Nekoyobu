@@ -4,19 +4,22 @@
 //! para a porta: fica em um cofre, e na porta vai só o código dele. Quem sai da equipe não abre o que vier depois,
 //! porque a chave troca.
 
+use std::sync::Arc;
+
 use aws_lc_rs::agreement::{self, EphemeralPrivateKey, X25519};
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
+use nekoyobu_deed::{board_of, crew_door};
 use nekoyobu_protocol::{
-    Approach, Crew, Lock, Medals, Mint, Pair, PublicKey, Request, Tidings, code,
+    Approach, Crew, Gavel, Lock, Medals, Mint, Pair, PublicKey, Request, Tidings, code,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::drawer::{squeeze, stretch};
 use crate::friends::{empty, hex, unhex};
 use crate::identity::is_mailbox_of;
-use crate::meeting::{collect, keep_at, kept_at, leave};
+use crate::meeting::{Title, collect, kept_at, leave, write_at};
 use crate::seal::Seal;
 use crate::{Identity, Vault};
 
@@ -27,6 +30,7 @@ const SHELF: &[u8] = b"Nekoyobu equipe registro 1\0";
 const PAPER: &[u8] = b"Nekoyobu equipe papel 1\0";
 const BOARD: &[u8] = b"Nekoyobu equipe mural 1\0";
 const HEAD: &[u8] = b"Nekoyobu equipe aviso 1\0";
+const HAND: &[u8] = b"Nekoyobu equipe mao 1\0";
 const STEP: &[u8] = b"Nekoyobu equipe passo 1\0";
 
 /// O que alguém manda à equipe.
@@ -56,7 +60,7 @@ fn sum(parts: &[&[u8]]) -> [u8; 32] {
     out
 }
 
-/// Onde o que é para esta equipe fica. Não é segredo: o que há lá, sim.
+/// Onde o que era para esta equipe ficava na 0.38.0, e as palavras que quem manda ainda assina.
 fn door(card: PublicKey) -> String {
     format!("nekoyobu equipe {card}")
 }
@@ -67,7 +71,7 @@ fn paper_seal(shared: &[u8], once: &[u8], card: PublicKey) -> Option<Seal> {
 
 /// A chave da equipe, aberta: só quem é dela a tem.
 pub struct CrewKey {
-    pair: Pair,
+    pair: Gavel,
     box_key: agreement::PrivateKey,
     card: PublicKey,
 }
@@ -79,12 +83,20 @@ impl std::fmt::Debug for CrewKey {
 }
 
 impl CrewKey {
-    fn of(pair: Pair) -> Option<Self> {
-        let seed = sum(&[CARD, &pair.seed()]);
+    /// `mine`: o segredo entre mim e quem formou a equipe.
+    fn of(crew: Pair, mine: &str) -> Option<Self> {
+        let hand = Pair::from_seed(Self::hand(mine, crew.public()))?;
+        let pair = Gavel { crew, mine: hand };
+        let seed = sum(&[CARD, &pair.crew.seed()]);
         let box_key = agreement::PrivateKey::from_private_key(&X25519, &seed).ok()?;
         let mut card = [0; 32];
         card.copy_from_slice(box_key.compute_public_key().ok()?.as_ref());
         Some(Self { pair, box_key, card: PublicKey(card) })
+    }
+
+    /// Com que um membro assina: só ele e quem formou a equipe sabem calcular.
+    fn hand(shared: &str, crew: PublicKey) -> [u8; 32] {
+        sum(&[HAND, shared.as_bytes(), &crew.0])
     }
 
     /// Forma uma equipe nova, com uma chave que ninguém de antes conhece. `members`: a chave e a caixa de cada um. Quem a
@@ -95,16 +107,19 @@ impl CrewKey {
         members: &[(PublicKey, PublicKey)],
         at: u64,
     ) -> Option<(Crew, Self)> {
-        let key = Self::of(Pair::random()?)?;
         let mine = (me.key(), me.approach("").mailbox);
+        let key = Self::of(Pair::random()?, &me.pair(mine.0, mine.1)?)?;
         let others = members.iter().filter(|(member, _)| *member != mine.0);
-        let locks = std::iter::once(&mine).chain(others).map(|to| {
-            let (sealed, _) = Self::lock(me, *to)?.close(&key.pair.seed(), None)?;
-            Some(Lock { holder: Medals::holder_of(&code(to.0)), sealed: hex(&sealed) })
+        let all = std::iter::once(&mine).chain(others).map(|to| {
+            let (sealed, _) = Self::lock(me, *to)?.close(&key.pair.crew.seed(), None)?;
+            let hand = Self::hand(&me.pair(to.0, to.1)?, key.pair.public());
+            let lock = Lock { holder: Medals::holder_of(&code(to.0)), sealed: hex(&sealed) };
+            Some((lock, Pair::from_seed(hand)?.public()))
         });
-        let locks = locks.collect::<Option<Vec<_>>>()?;
-        let board = key.board()?.place();
-        Some((Crew::new(mint, at, (key.pair.public(), key.card), mine, (board, locks)), key))
+        let (locks, signers) = all.collect::<Option<(Vec<_>, Vec<_>)>>()?;
+        let board = board_of(key.pair.public());
+        let keys = (key.pair.public(), key.card);
+        Some((Crew::new(mint, at, keys, mine, (board, locks), signers), key))
     }
 
     fn lock(me: &Identity, (key, mailbox): (PublicKey, PublicKey)) -> Option<Seal> {
@@ -116,28 +131,33 @@ impl CrewKey {
         let holder = Medals::holder_of(&code(me.key()));
         let lock = crew.locks.iter().find(|lock| lock.holder == holder)?;
         let (seed, _) = Self::lock(me, crew.from)?.open(&unhex(&lock.sealed)?, None)?;
-        let key = Self::of(Pair::from_seed(seed.try_into().ok()?)?)?;
+        let (from, mailbox) = crew.from;
+        let key = Self::of(Pair::from_seed(seed.try_into().ok()?)?, &me.pair(from, mailbox)?)?;
         (key.pair.public() == crew.key() && key.card == crew.card()).then_some(key)
     }
 
     /// Com que se assinam os banimentos.
-    pub const fn pair(&self) -> &Pair {
+    pub const fn pair(&self) -> &Gavel {
         &self.pair
     }
 
-    fn board(&self) -> Option<Vault> {
-        Vault::read(&hex(&sum(&[BOARD, &self.pair.seed()])))
+    /// Prova que a porta e o mural são desta equipe.
+    fn title(&self) -> Option<Title> {
+        let pair = Pair::from_seed(self.pair.crew.seed())?;
+        Some(Title::new(pair.public(), move |words| pair.sign(words)))
     }
 
     /// Deixa no mural quem está banido, para quem não encontra ninguém que conte. Antes, quem chama aprende o que já
     /// está lá: outro da equipe pode ter escrito. Demora: chame fora da janela.
     pub fn post(&self, servers: &[String], medals: &Medals) -> bool {
-        self.board().is_some_and(|board| put(servers, &board, medals))
+        let owner = Vault::read(&hex(&sum(&[BOARD, &self.pair.crew.seed()])));
+        let (Some(title), Some(owner)) = (self.title(), owner) else { return false };
+        put(servers, &title, &owner.owner(), medals)
     }
 
     /// O registro que a equipe divide.
     pub fn shelf(&self) -> Option<Vault> {
-        Vault::read(&hex(&sum(&[SHELF, &self.pair.seed()])))
+        Vault::read(&hex(&sum(&[SHELF, &self.pair.crew.seed()])))
     }
 
     fn read(&self, offer: &str) -> Option<(PublicKey, Paper)> {
@@ -154,9 +174,13 @@ impl CrewKey {
 
     /// Recolhe o que espera na porta, e o tira de lá: quem chama guarda no registro antes de mais nada.
     pub fn gather(&self, servers: &[String]) -> Vec<(PublicKey, Paper)> {
-        let pass = Seal::new(&hex(&sum(&[DOOR, &self.pair.seed()]))).and_then(|it| it.owner());
-        let Some(pass) = pass else { return Vec::new() };
-        let all = collect(servers, &door(self.card), &pass);
+        let pass = Seal::new(&hex(&sum(&[DOOR, &self.pair.crew.seed()])));
+        let (Some(pass), title) = (pass.and_then(|it| it.owner()), self.title()) else {
+            return Vec::new();
+        };
+        let mut all = collect(servers, &crew_door(self.pair.public()), &pass, title.as_ref());
+        // Quem ainda está na 0.38.0 deixa na de antes.
+        all.extend(collect(servers, &door(self.card), &pass, title.as_ref()));
         let mut found: Vec<(PublicKey, Paper)> = Vec::new();
         for it in all.iter().filter_map(|it| self.read(&it.offer)) {
             // O mesmo papel espera nos dois servidores.
@@ -178,29 +202,28 @@ pub fn is_step(by: PublicKey, words: &[u8], signature: &str) -> bool {
     unhex(signature).is_some_and(|it| key.verify(&[STEP, words].concat(), &it).is_ok())
 }
 
-fn put(servers: &[String], board: &Vault, medals: &Medals) -> bool {
+fn put(servers: &[String], title: &Title, owner: &str, medals: &Medals) -> bool {
     let packed = serde_json::to_vec(&medals.justice()).ok().and_then(|it| squeeze(&it));
-    let (Some(packed), place, owner) = (packed, board.place(), board.owner()) else { return false };
-    let put = |server: &&String| keep_at(server, &place, &owner, &packed).unwrap_or(false);
+    let Some(packed) = packed else { return false };
+    let put = |server: &&String| write_at(server, title, owner, &packed).unwrap_or(false);
     servers.iter().filter(put).count() > 0
 }
 
-/// Onde quem criou o programa deixa dito qual é a equipe de agora. Quem ficou com uma notícia velha acha por aqui a nova.
-fn head(mint: &Mint) -> Option<Vault> {
-    Vault::read(&hex(&mint.derive(HEAD)))
-}
-
-/// O desse aviso, com a chave que assina as insígnias. Ver o exemplo `equipe`.
-pub const CREW_BOARD: &str = "6377cae3ffcbd9b990bc3f5b6fd2c830e70182ef0b357515fa8cf1651b5011a0";
+/// O mural de quem criou o programa, que diz qual é a equipe de agora: quem ficou com uma notícia velha acha por aqui a
+/// nova. Sai da chave que assina as insígnias, e só ela escreve nele. Ver o exemplo `equipe`.
+pub const CREW_BOARD: &str = "73d4388df0e5a060ddcb730cd095773a26fe686244ca78b19c8eff68c9468762";
 
 /// O lugar dele, que não é segredo.
-pub fn head_of(mint: &Mint) -> Option<String> {
-    Some(head(mint)?.place())
+pub fn head_of(mint: &Mint) -> String {
+    board_of(mint.public())
 }
 
 /// Só no computador de quem criou o programa.
-pub fn post_crew(servers: &[String], mint: &Mint, medals: &Medals) -> bool {
-    head(mint).is_some_and(|board| put(servers, &board, medals))
+pub fn post_crew(servers: &[String], mint: &Arc<Mint>, medals: &Medals) -> bool {
+    let Some(owner) = Vault::read(&hex(&mint.derive(HEAD))) else { return false };
+    let signer = mint.clone();
+    let title = Title::new(mint.public(), move |words| signer.sign(words));
+    put(servers, &title, &owner.owner(), medals)
 }
 
 /// O que está escrito neste lugar. Quem lê confere as assinaturas. Demora: chame fora da janela.
@@ -228,11 +251,12 @@ fn close(me: &Identity, crew: &Crew, paper: &Paper) -> Option<String> {
 /// Deixa o papel na porta da equipe. Devolve se algum servidor ficou com ele. O mesmo papel troca o anterior. Demora:
 /// chame fora da janela.
 pub fn send_paper(servers: &[String], me: &Identity, crew: &Crew, paper: &Paper) -> bool {
-    let door = door(crew.card());
+    let context = door(crew.card());
+    let door = crew_door(crew.key());
     let which = match paper {
-        Paper::Report { code } => format!("{door}{code}"),
+        Paper::Report { code } => format!("{context}{code}"),
         // Um recurso por banimento.
-        Paper::Appeal { ban, .. } => format!("{door}{ban}"),
+        Paper::Appeal { ban, .. } => format!("{context}{ban}"),
     };
     let (Some(offer), Some(letter)) = (close(me, crew, paper), me.letter(&which)) else {
         return false;

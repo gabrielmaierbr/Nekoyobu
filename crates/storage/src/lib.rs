@@ -983,6 +983,9 @@ pub struct Settings {
     pub ledger: String,
     /// As denúncias que mandei e ainda esperam para ficar completas.
     pub filed: Vec<Filed>,
+    /// Desde quando a conta existe, em milésimos desde 1970, com a assinatura de um ponto de encontro. Vale a mais
+    /// velha dos dispositivos dela.
+    pub born: Option<(u64, String)>,
     /// O banimento do programa contra o qual já recorri, pela hora dele.
     pub appealed: u64,
     /// Quando mudou, em outro dispositivo da conta ou aqui, o que não tem onde levar a própria hora.
@@ -1019,6 +1022,8 @@ struct MedalsFile {
     asks: u8,
     #[serde(skip_serializing_if = "is_zero")]
     appealed: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    born: Option<(u64, String)>,
 }
 
 /// Onde os avisos sonoros ficavam antes de irem para `audio.toml`.
@@ -1065,6 +1070,7 @@ impl Store {
             by_hand: gives_by_hand,
             asks: medal_asks,
             appealed,
+            born,
         } = self.read("medals");
         let (servers, left) = self.read_servers();
         let (rooms, left_rooms) = self.read_rooms();
@@ -1092,6 +1098,7 @@ impl Store {
             ledger: bureau.ledger,
             filed: bureau.filed,
             appealed,
+            born,
             stamps: self.read("same"),
         };
         settings.sounds.volume = settings.sounds.volume.min(100);
@@ -1123,11 +1130,12 @@ impl Store {
         if !settings.stamps.is_empty() || self.path("same", "toml").exists() {
             self.write("same", &settings.stamps)?;
         }
-        if !settings.medals.is_empty() || settings.medal_asks > 0 || settings.gives_by_hand {
+        let has_any = !settings.medals.is_empty() || settings.born.is_some();
+        if has_any || settings.medal_asks > 0 || settings.gives_by_hand {
             let (all, to) = (settings.medals.clone(), settings.decorated.clone());
             let (by_hand, asks) = (settings.gives_by_hand, settings.medal_asks);
-            let appealed = settings.appealed;
-            self.write("medals", &MedalsFile { all, to, by_hand, asks, appealed })?;
+            let (appealed, born) = (settings.appealed, settings.born.clone());
+            self.write("medals", &MedalsFile { all, to, by_hand, asks, appealed, born })?;
         }
         self.write_rooms(&settings.rooms, &settings.left_rooms)
     }
@@ -1727,6 +1735,7 @@ mod tests {
             gives_by_hand: true,
             medal_asks: 2,
             appealed: 7,
+            born: Some((5, "ab".into())),
             ledger: "[]".into(),
             filed: vec![Filed { server: "a".into(), case: 3, code: "B".into(), until: 9 }],
         };

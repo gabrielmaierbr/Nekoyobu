@@ -62,14 +62,15 @@ pub use nekoyobu_clock::Nap;
 pub use nekoyobu_domain::{Action, Role};
 pub use nekoyobu_protocol::{
     Approach, Award, Ban, BanReason, CHANGE_WAIT, Change, Codec, Crew, FAREWELL_WAIT, Farewell,
-    GAME_ICON, Ink, Invite, Keeping, Lent, License, Linked, MAX_PHRASE, MAX_TEXT_LETTERS, Medals,
-    Mint, Mood, Pair, PeerId, Pens, PublicKey, RadioNote, Reel, Refusal, Roster, STAFF, Sketch,
-    Stream, Taste, Ticket, Tidings, clean_name, clean_phrase, clean_text,
+    GAME_ICON, Gavel, Ink, Invite, Keeping, Lent, License, Linked, MAX_PHRASE, MAX_TEXT_LETTERS,
+    Medals, Mint, Mood, Pair, PeerId, Pens, PublicKey, RadioNote, Reel, Refusal, Roster, STAFF,
+    Sketch, Stream, Taste, Ticket, Tidings, clean_name, clean_phrase, clean_text,
 };
 /// A capa de uma faixa, em bytes, como ela vai aos amigos.
 pub const MOST_COVER: usize = nekoyobu_protocol::Tune::MOST_COVER;
+pub use nekoyobu_deed::{Birth, STAMP_KEY};
 pub use nekoyobu_transfer::{FileTrouble, clean_file_name, is_program, size_of};
-pub use stamp::{STAMP_KEY, Stamp, hash, link, stamp};
+pub use stamp::{Stamp, ask_birth, hash, link, stamp};
 
 pub use proof::{Content, Proof, Statement};
 pub use relay::{RelayPass, relay_answers};

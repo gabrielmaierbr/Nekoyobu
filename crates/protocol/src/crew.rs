@@ -15,6 +15,10 @@ use crate::who::PublicKey;
 
 const CREW: &[u8] = b"Nekoyobu equipe 1\0";
 const BAN: &[u8] = b"Nekoyobu banimento 1\0";
+const MARK: &[u8] = b"Nekoyobu quem baniu 1\0";
+/// O nome da tranca que não tranca nada: leva com que chaves os membros assinam. Ali, a assinatura da equipe já a cobre,
+/// e um programa da 0.38.0 a passa adiante sem a conhecer.
+const SIGNERS: &str = "assinaturas";
 
 /// O tipo da insígnia de quem é da equipe.
 pub const STAFF: u8 = 11;
@@ -25,6 +29,28 @@ pub struct Lock {
     /// O resumo do ID dele, como nas insígnias.
     pub holder: String,
     pub sealed: String,
+}
+
+/// Com que alguém da equipe bane: a chave dela, que é de todos, e a dele. A dele não diz quem ele é, e só serve nesta
+/// equipe. Roubada a de um, as decisões dele têm limite, e a de outro não sai dela.
+#[derive(Debug)]
+pub struct Gavel {
+    pub crew: Pair,
+    pub mine: Pair,
+}
+
+impl Gavel {
+    /// A chave da equipe.
+    pub fn public(&self) -> PublicKey {
+        self.crew.public()
+    }
+}
+
+/// Quem assinou um banimento, além da equipe.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Mark {
+    pub by: PublicKey,
+    signature: String,
 }
 
 /// Quem é da equipe. Vale a mais nova.
@@ -54,9 +80,14 @@ impl Crew {
         at: u64,
         (key, card): (PublicKey, PublicKey),
         from: (PublicKey, PublicKey),
-        (board, locks): (String, Vec<Lock>),
+        (board, mut locks): (String, Vec<Lock>),
+        mut signers: Vec<PublicKey>,
     ) -> Self {
         let by = mint.public();
+        // Em ordem: a posição não diz de quem é cada uma.
+        signers.sort_unstable();
+        let sealed = signers.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
+        locks.push(Lock { holder: SIGNERS.to_owned(), sealed });
         let mut crew = Self { at, key, card, from, board, locks, by, signature: String::new() };
         crew.signature = mint.sign(&crew.statement());
         crew
@@ -96,9 +127,18 @@ impl Crew {
         self.locks.iter().any(|lock| lock.holder == holder)
     }
 
+    /// Com que chaves os membros assinam. Vazio em uma formada pela 0.38.0.
+    pub fn signers(&self) -> Vec<PublicKey> {
+        let all = self.locks.iter().find(|lock| lock.holder == SIGNERS);
+        let all = all.map(|lock| lock.sealed.split(',').filter_map(|it| it.parse().ok()));
+        all.into_iter().flatten().collect()
+    }
+
     /// Quantos são.
-    pub const fn size(&self) -> usize {
-        self.locks.len()
+    pub fn size(&self) -> usize {
+        // A das assinaturas não é de ninguém.
+        let extra = if self.signers().is_empty() { 0 } else { 1 };
+        self.locks.len() - extra
     }
 
     /// Onde ela escreve quem baniu. Vazio se não escreve.
@@ -112,7 +152,7 @@ impl Crew {
     }
 
     pub(crate) fn is_signed(&self) -> bool {
-        self.locks.len() <= Self::MOST && is_signed(self.by, &self.statement(), &self.signature)
+        self.locks.len() <= Self::MOST + 1 && is_signed(self.by, &self.statement(), &self.signature)
     }
 }
 
@@ -172,20 +212,23 @@ pub struct Ban {
     /// A equipe voltou atrás.
     pub(crate) is_lifted: bool,
     pub(crate) signature: String,
+    /// Um programa da 0.38.0 não o conhece, e o tira ao passar adiante: sem ele, não vale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mark: Option<Mark>,
 }
 
 impl Ban {
     pub(crate) fn new(
-        crew: &Pair,
+        gavel: &Gavel,
         holder: String,
         at: u64,
         (until, why): (Option<u64>, BanReason),
         is_lifted: bool,
     ) -> Self {
         let (number, signature) = (why.number(), String::new());
-        let mut ban = Self { holder, at, until, number, why, is_lifted, signature };
-        ban.signature = crew.sign(&ban.statement());
-        ban
+        let ban = Self { holder, at, until, number, why, is_lifted, signature, mark: None };
+        let signature = gavel.mine.sign(&ban.marked());
+        ban.signed_by(&gavel.crew, Mark { by: gavel.mine.public(), signature })
     }
 
     fn statement(&self) -> Vec<u8> {
@@ -194,10 +237,31 @@ impl Ban {
         [BAN, &self.at.to_be_bytes(), &until, &marks, self.holder.as_bytes()].concat()
     }
 
-    /// O mesmo, com a chave nova da equipe.
-    pub(crate) fn signed_by(mut self, crew: &Pair) -> Self {
+    fn marked(&self) -> Vec<u8> {
+        [MARK, &self.statement()].concat()
+    }
+
+    fn signed_by(mut self, crew: &Pair, mark: Mark) -> Self {
         self.signature = crew.sign(&self.statement());
+        self.mark = Some(mark);
         self
+    }
+
+    /// O mesmo, com a chave nova da equipe e a de quem a formou.
+    pub(crate) fn renewed(self, crew: &Pair, mint: &Mint) -> Self {
+        let mark = Mark { by: mint.public(), signature: mint.sign(&self.marked()) };
+        self.signed_by(crew, mark)
+    }
+
+    /// Quem o assinou, conferido.
+    pub(crate) fn signer(&self) -> Option<PublicKey> {
+        let mark = self.mark.as_ref()?;
+        is_signed(mark.by, &self.marked(), &mark.signature).then_some(mark.by)
+    }
+
+    /// Quem diz ter assinado. Só para contar os que já foram conferidos.
+    pub(crate) fn named(&self) -> Option<PublicKey> {
+        self.mark.as_ref().map(|it| it.by)
     }
 
     pub(crate) fn holder(&self) -> &str {

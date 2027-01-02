@@ -143,7 +143,7 @@ fn visit(line: &mut Line, hub: &Hub, from: IpAddr) -> Result<()> {
     }
     match hello.purpose {
         Purpose::Talk { ref code } => talk(line, hub, &hello, code.as_deref(), from),
-        purpose => serve(line, hub, &hello.device, purpose),
+        ref purpose => serve(line, hub, &hello, purpose.clone()),
     }
 }
 
@@ -166,13 +166,13 @@ impl Drop for Guest<'_> {
 }
 
 /// Um arquivo depois do outro na mesma ligação: abrir uma para cada custaria várias idas e voltas.
-fn serve(line: &mut Line, hub: &Hub, device: &str, mut purpose: Purpose) -> Result<()> {
+fn serve(line: &mut Line, hub: &Hub, hello: &Hello, mut purpose: Purpose) -> Result<()> {
     // O servidor que fecha acorda quem espera aqui: enquanto a ligação durar, os dados dele seguem abertos.
     let _guest = Guest::new(hub, line.bell());
     loop {
         match purpose {
             Purpose::Talk { .. } => return Ok(()),
-            Purpose::Upload { sha256, size } => upload(line, hub, &sha256, size)?,
+            Purpose::Upload { sha256, size } => upload(line, hub, hello.level, &sha256, size)?,
             Purpose::Download { sha256, from } => download(line, hub, &sha256, from)?,
         }
         // Quem não quer mais nada desliga.
@@ -188,7 +188,7 @@ fn serve(line: &mut Line, hub: &Hub, device: &str, mut purpose: Purpose) -> Resu
             }
         };
         // Entre um e outro, este computador pode ter sido tirado da conta.
-        if !hub.trusts(line.other, device) {
+        if !hub.trusts(line.other, &hello.device) {
             return Ok(());
         }
         purpose = next;
@@ -231,7 +231,7 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>, from: IpA
     // Até ele se acertar, em um instante, não aparece: a pessoa pode ter escolhido ficar invisível.
     let is_behind = kept.as_ref().is_some_and(|kept| kept.at > hello.look);
     let name = if is_behind { "" } else { &hello.name };
-    let standing = hub.greet(me, name, code, from);
+    let standing = hub.greet_born(me, name, code, from, hello.born.as_ref());
     if knows_new && !matches!(standing, Ok(Standing::Banned) | Err(_)) {
         line.send(&Tell::Kept(kept.clone()))?;
     }
@@ -330,6 +330,7 @@ fn talk(line: &mut Line, hub: &Hub, hello: &Hello, code: Option<&str>, from: IpA
                     Trouble::Muted | Trouble::Unagreed | Trouble::Fresh if hello.level < 9 => {
                         Trouble::NotAllowed
                     }
+                    Trouble::OwnFull if hello.level < 18 => Trouble::Full,
                     why => why,
                 };
                 line.send(&Tell::Sorry { why, ticket })?;
@@ -362,7 +363,7 @@ impl Drop for Booked<'_> {
     }
 }
 
-fn upload(line: &mut Line, hub: &Hub, sha256: &str, size: u64) -> Result<()> {
+fn upload(line: &mut Line, hub: &Hub, level: u32, sha256: &str, size: u64) -> Result<()> {
     let sorry = |line: &mut Line, why| Ok(line.send(&Tell::Sorry { why, ticket: None })?);
     if hub.role(line.other).is_none() || !is_hash(sha256) || size == 0 {
         return sorry(line, Trouble::NotAllowed);
@@ -376,6 +377,9 @@ fn upload(line: &mut Line, hub: &Hub, sha256: &str, size: u64) -> Result<()> {
         lock(&hub.store).add_file(sha256, size, now())?;
         line.send(&Tell::Ready { from: size, more: true })?;
         return Ok(());
+    }
+    if !hub.has_room(line.other, size) {
+        return sorry(line, if level < 18 { Trouble::Full } else { Trouble::OwnFull });
     }
     let Some(_booked) = Booked::new(hub, size) else { return sorry(line, Trouble::Full) };
     let mut arriving = hub.files.receive(sha256, &line.other.to_string()[..16], size)?;
@@ -393,7 +397,10 @@ fn upload(line: &mut Line, hub: &Hub, sha256: &str, size: u64) -> Result<()> {
     if !hub.files.keep(arriving, sha256)? {
         return sorry(line, Trouble::Broken);
     }
-    lock(&hub.store).add_file(sha256, size, now())?;
+    let store = lock(&hub.store);
+    store.add_file(sha256, size, now())?;
+    store.bring(sha256, line.other)?;
+    drop(store);
     line.send(&Tell::Done)?;
     Ok(())
 }

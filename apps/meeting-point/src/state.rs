@@ -25,6 +25,8 @@ const MAX_CALLS: u32 = 60;
 const MINUTE: Duration = Duration::from_secs(60);
 /// Cópias novas que uma rede deixa por dia. Renovar a que já existe não conta.
 const MAX_NEW_VAULTS: u32 = 20;
+/// Contas novas de uma rede por dia. Uma casa cria poucas, e quem cria muitas espera.
+const MAX_NEW_BIRTHS: u32 = 5;
 const DAY: u64 = 24 * 60 * 60 * 1000;
 /// O que espera por quem está com a rede lenta.
 const QUEUE: usize = 64;
@@ -92,6 +94,9 @@ struct Room {
     empty: Option<Instant>,
 }
 
+/// O dia, e quantas de cada rede.
+type Made = (u64, HashMap<String, u32>);
+
 pub struct State {
     rooms: Mutex<HashMap<String, Room>>,
     store: Mutex<Store>,
@@ -99,7 +104,9 @@ pub struct State {
     secret: Vec<u8>,
     calls: Mutex<HashMap<String, (Instant, u32)>>,
     /// Quantas cópias novas cada rede deixou, e em que dia.
-    made: Mutex<(u64, HashMap<String, u32>)>,
+    made: Mutex<Made>,
+    /// E quantas contas novas.
+    births: Mutex<Made>,
     online: AtomicUsize,
     next: AtomicU32,
 }
@@ -159,6 +166,7 @@ impl State {
             secret,
             calls: Mutex::default(),
             made: Mutex::default(),
+            births: Mutex::default(),
             online: AtomicUsize::new(0),
             next: AtomicU32::new(1),
         })
@@ -204,17 +212,33 @@ impl State {
         u16::from_be_bytes([sum.as_ref()[0], sum.as_ref()[1]])
     }
 
-    pub fn host(&self, number: &str, owner: &str, epoch: u64) -> Admitted {
+    /// `keeps`: fica com o lugar por muito tempo, mesmo fora daqui. `claim`: a assinatura que o toma de volta de quem
+    /// chegou antes.
+    pub fn host(
+        &self,
+        number: &str,
+        (owner, claim): (&str, Option<&str>),
+        epoch: u64,
+        keeps: bool,
+    ) -> Admitted {
         let mut rooms = lock(&self.rooms);
         // Com a sala já presa: um pedido que chegue agora espera, e é entregue a este anfitrião.
-        let letters = lock(&self.store).letters(number, now()).map_err(broken)?;
-        if let Some(room) = rooms.get(number) {
-            // Quem só tem o convite não se passa pelo anfitrião, e um antigo que voltou não derruba o que assumiu.
-            let is_older = room.host.as_ref().is_some_and(|host| host.epoch > epoch);
-            if room.owner != owner || is_older {
-                return Err(StatusCode::CONFLICT);
-            }
+        let store = lock(&self.store);
+        let letters = store.letters(number, now()).map_err(broken)?;
+        let pinned = store.pinned(number).map_err(broken)?;
+        let room = rooms.get(number);
+        // Quem só tem o convite não se passa pelo anfitrião, e um antigo que voltou não derruba o que assumiu.
+        let is_older = room.and_then(|it| it.host.as_ref()).is_some_and(|host| host.epoch > epoch);
+        let known = [room.map(|room| &room.owner), pinned.as_ref()];
+        let is_other = known.into_iter().flatten().any(|known| known != owner);
+        let is_his = || claim.is_some_and(|it| nekoyobu_deed::is_owner(number, owner, it));
+        if (is_other || is_older) && !is_his() {
+            return Err(StatusCode::CONFLICT);
         }
+        if keeps {
+            store.pin(number, owner, now()).map_err(broken)?;
+        }
+        drop(store);
         let (visitor, to_send) = self.enter(number, Role::Host);
         let room = rooms.entry(number.to_owned()).or_default();
         room.owner = owner.to_owned();
@@ -255,7 +279,7 @@ impl State {
     pub fn open_vault(
         &self,
         place: &str,
-        owner: Option<&str>,
+        (owner, claim): (Option<&str>, Option<&str>),
         network: Option<String>,
     ) -> Admitted {
         let store = lock(&self.store);
@@ -263,7 +287,10 @@ impl State {
         let (visitor, to_send) = self.enter(place, role);
         if let Some(owner) = owner {
             if store.owner(place).map_err(broken)?.is_some_and(|known| known != owner) {
-                return Err(StatusCode::CONFLICT);
+                if !claim.is_some_and(|it| nekoyobu_deed::is_owner(place, owner, it)) {
+                    return Err(StatusCode::CONFLICT);
+                }
+                store.hand(place, owner).map_err(broken)?;
             }
         } else {
             let data = store.vault(place).map_err(broken)?.ok_or(StatusCode::NOT_FOUND)?;
@@ -274,14 +301,26 @@ impl State {
 
     /// Se esta rede ainda pode deixar uma cópia nova hoje.
     fn may_make(&self, network: &str) -> bool {
+        Self::takes(&self.made, network, MAX_NEW_VAULTS)
+    }
+
+    /// Desde quando esta conta existe, assinado. `None` sem a chave, ou se a rede já pediu muitas hoje.
+    pub fn birth(&self, born: &str, network: Option<&str>) -> Option<(String, String)> {
+        let stamper = self.stamper.as_ref()?;
+        let is_fine = network.is_none_or(|it| Self::takes(&self.births, it, MAX_NEW_BIRTHS));
+        is_fine.then(|| stamper.birth(born, now()))
+    }
+
+    /// Mais uma desta rede hoje, se ainda cabe.
+    fn takes(made: &Mutex<Made>, network: &str, most: u32) -> bool {
         let today = now() / DAY;
-        let mut made = lock(&self.made);
+        let mut made = lock(made);
         if made.0 != today {
             *made = (today, HashMap::new());
         }
         let count = made.1.entry(network.to_owned()).or_default();
         *count += 1;
-        *count <= MAX_NEW_VAULTS
+        *count <= most
     }
 
     fn keep(&self, place: &str, owner: &str, network: Option<&str>, data: &[u8]) -> bool {

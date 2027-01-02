@@ -10,6 +10,8 @@ const MAX_LETTERS: usize = 32;
 const DAY: u64 = 24 * 60 * 60 * 1000;
 const KEEP_LETTER: u64 = 30 * DAY;
 const KEEP_VAULT: u64 = 365 * DAY;
+/// Por quanto tempo um lugar continua do dono, contado da última vez que ele veio.
+const KEEP_PIN: u64 = 400 * DAY;
 
 const TABLES: &str = "
 PRAGMA journal_mode = WAL;
@@ -22,6 +24,8 @@ CREATE INDEX IF NOT EXISTS letters_at ON letters (at);
 CREATE TABLE IF NOT EXISTS vaults (
     place TEXT PRIMARY KEY, owner TEXT NOT NULL, at INTEGER NOT NULL, data BLOB NOT NULL) STRICT;
 CREATE INDEX IF NOT EXISTS vaults_at ON vaults (at);
+CREATE TABLE IF NOT EXISTS pins (
+    room TEXT PRIMARY KEY, owner TEXT NOT NULL, at INTEGER NOT NULL) STRICT;
 ";
 
 pub struct Store(Connection);
@@ -107,6 +111,24 @@ impl Store {
         self.0.prepare_cached(query)?.execute([room, prefix]).map(drop)
     }
 
+    /// De quem é esta porta, mesmo com a pessoa fora.
+    pub fn pinned(&self, room: &str) -> Result<Option<String>> {
+        let mut query = self.0.prepare_cached("SELECT owner FROM pins WHERE room = ?")?;
+        query.query_row([room], |row| row.get(0)).optional()
+    }
+
+    pub fn pin(&self, room: &str, owner: &str, now: u64) -> Result<()> {
+        // Uma vez por dia basta: cada abertura gravaria à toa.
+        let query = "INSERT INTO pins VALUES (?1, ?2, ?3)
+            ON CONFLICT DO UPDATE SET owner = ?2, at = ?3 WHERE owner <> ?2 OR at < ?3 - ?4";
+        self.0.prepare_cached(query)?.execute(params![room, owner, now, DAY]).map(drop)
+    }
+
+    /// O dono de verdade chegou: o lugar passa a ele.
+    pub fn hand(&self, place: &str, owner: &str) -> Result<()> {
+        self.0.execute("UPDATE vaults SET owner = ? WHERE place = ?", [owner, place]).map(drop)
+    }
+
     /// De quem é a cópia deste lugar.
     pub fn owner(&self, place: &str) -> Result<Option<String>> {
         let mut query = self.0.prepare_cached("SELECT owner FROM vaults WHERE place = ?")?;
@@ -131,6 +153,7 @@ impl Store {
     pub fn sweep(&self, now: u64) -> Result<()> {
         let oldest = |keep| now.saturating_sub(keep);
         self.0.execute("DELETE FROM letters WHERE at <= ?", [oldest(KEEP_LETTER)])?;
+        self.0.execute("DELETE FROM pins WHERE at <= ?", [oldest(KEEP_PIN)])?;
         self.0.execute("DELETE FROM vaults WHERE at <= ?", [oldest(KEEP_VAULT)]).map(drop)
     }
 }
@@ -147,6 +170,7 @@ mod tests {
         let secret = store.secret([1; 32]).unwrap();
         assert!(store.write(("sala", "aaaaaaaa1"), b"oi", Some(7), 10).unwrap());
         store.keep("lugar", "dono", b"perfil", 10).unwrap();
+        store.pin("porta", "dono", 10).unwrap();
         drop(store);
         let store = Store::open(Some(&folder)).unwrap();
         assert_eq!(store.secret([2; 32]).unwrap(), secret);
@@ -154,7 +178,14 @@ mod tests {
         store.sweep(KEEP_LETTER + 11).unwrap();
         assert!(store.letters("sala", 20).unwrap().is_empty());
         assert_eq!(store.vault("lugar").unwrap().unwrap(), b"perfil");
+        // A porta continua de quem é, com a pessoa fora e o servidor reiniciado.
+        assert_eq!(store.pinned("porta").unwrap().as_deref(), Some("dono"));
+        store.pin("porta", "outro", 20).unwrap();
+        assert_eq!(store.pinned("porta").unwrap().as_deref(), Some("outro"));
         store.sweep(KEEP_VAULT + 11).unwrap();
+        assert!(store.pinned("porta").unwrap().is_some());
+        store.sweep(KEEP_PIN + 21).unwrap();
+        assert!(store.pinned("porta").unwrap().is_none());
         assert_eq!(store.vault("lugar").unwrap(), None);
         drop(store);
         let _ = std::fs::remove_dir_all(folder);

@@ -18,7 +18,7 @@ use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use serde::{Deserialize, Serialize};
 
-use crate::crew::{Ban, BanReason, Crew, STAFF};
+use crate::crew::{Ban, BanReason, Crew, Gavel, STAFF};
 use crate::invite::group_letters;
 use crate::roster::{Pair, hex, is_signed};
 use crate::who::PublicKey;
@@ -210,7 +210,8 @@ impl Mint {
         PublicKey(key)
     }
 
-    pub(crate) fn sign(&self, statement: &[u8]) -> String {
+    /// Em hexadecimal.
+    pub fn sign(&self, statement: &[u8]) -> String {
         hex(self.key.sign(statement).as_ref())
     }
 
@@ -248,6 +249,10 @@ impl Medals {
     /// Quantas cabem em um aviso, com folga.
     const AT_ONCE: usize = 120;
     const MOST_BANS: usize = 20_000;
+    /// Decisões de um membro da equipe por dia. Uma chave roubada não bane todo mundo.
+    pub const MOST_A_DAY: usize = 30;
+    /// Relógios que não batem, em segundos.
+    const CLOCKS: u64 = 24 * 60 * 60;
 
     /// As que valem com outra chave-mestra, para as provas.
     pub const fn under(master: PublicKey) -> Self {
@@ -325,14 +330,15 @@ impl Medals {
         if crew.locks.iter().any(|lock| lock.holder == holder) {
             return None;
         }
-        self.bans.get(&holder).filter(|ban| ban.holds(now))
+        let is_now = |ban: &&Ban| ban.at <= now.saturating_add(Self::CLOCKS) && ban.holds(now);
+        self.bans.get(&holder).filter(is_now)
     }
 
-    /// Quem é da equipe abre a chave dela: bane, até quando e por quê, ou volta atrás com `None`. Falso se `pair` não é a
-    /// chave da equipe.
+    /// Quem é da equipe abre a chave dela: bane, até quando e por quê, ou volta atrás com `None`. Falso se `gavel` não é
+    /// desta equipe, ou se quem o tem já decidiu demais hoje.
     pub fn judge(
         &mut self,
-        pair: &Pair,
+        gavel: &Gavel,
         id: &str,
         sentence: Option<(Option<u64>, BanReason)>,
         now: u64,
@@ -342,19 +348,19 @@ impl Medals {
         let at = old.map_or(now, |old| now.max(old.at.saturating_add(1)));
         let words = sentence.or_else(|| old.map(|old| (old.until, old.why)));
         let Some(words) = words else { return false };
-        let ban = Ban::new(pair, holder, at, words, sentence.is_none());
+        let ban = Ban::new(gavel, holder, at, words, sentence.is_none());
         self.learn(Tidings { bans: vec![ban], ..Tidings::default() })
     }
 
     /// A chave da equipe trocou: assina de novo, com a nova, o que a de antes tinha decidido. Quem saiu dela não
     /// desfaz nem dá mais nada.
-    pub fn form(&mut self, crew: Crew, pair: &Pair) -> bool {
+    pub fn form(&mut self, crew: Crew, key: &Pair, mint: &Mint) -> bool {
         let old = std::mem::take(&mut self.bans);
         if !self.learn(Tidings { crew: Some(Box::new(crew)), ..Tidings::default() }) {
             self.bans = old;
             return false;
         }
-        let bans = old.into_values().map(|it| it.signed_by(pair)).collect();
+        let bans = old.into_values().map(|it| it.renewed(key, mint)).collect();
         self.learn(Tidings { bans, ..Tidings::default() });
         true
     }
@@ -367,6 +373,24 @@ impl Medals {
     /// Os banimentos que não valem mais, e que ninguém mais precisa conhecer.
     pub fn forget_old(&mut self, now: u64) {
         self.bans.retain(|_, ban| !ban.is_forgotten(now));
+    }
+
+    /// Da equipe de agora, e de um membro dela ou de quem a formou.
+    fn is_judged(&self, ban: &Ban) -> bool {
+        let Some(crew) = self.crew.as_ref().filter(|crew| ban.is_from(crew.key())) else {
+            return false;
+        };
+        let Some(by) = ban.signer() else { return false };
+        // Um membro não data uma decisão de antes de a equipe existir: seria um jeito de passar do limite.
+        (ban.at >= crew.at() && crew.signers().contains(&by)) || self.allows(by, STAFF)
+    }
+
+    /// Quem o assinou ainda não decidiu demais naquele dia.
+    fn is_calm(&self, ban: &Ban) -> bool {
+        let day = |it: &Ban| it.at / (24 * 60 * 60);
+        let Some(by) = ban.named().filter(|by| !self.allows(*by, STAFF)) else { return true };
+        let same = self.bans.values().filter(|it| it.named() == Some(by) && day(it) == day(ban));
+        same.count() < Self::MOST_A_DAY
     }
 
     fn allows(&self, by: PublicKey, kind: u8) -> bool {
@@ -393,9 +417,9 @@ impl Medals {
         if let Some(crew) = news.crew {
             let is_new = self.crew.as_ref().is_none_or(|old| crew.at() > old.at());
             if is_new && self.allows(crew.by(), STAFF) && crew.is_signed() {
-                let key = crew.key();
-                self.bans.retain(|_, ban| ban.is_from(key));
                 self.crew = Some(crew);
+                let bans = std::mem::take(&mut self.bans);
+                self.bans = bans.into_iter().filter(|(_, ban)| self.is_judged(ban)).collect();
                 has_changed = true;
             }
         }
@@ -405,10 +429,13 @@ impl Medals {
             has_changed = true;
         }
         for ban in news.bans {
-            let Some(crew) = &self.crew else { break };
             let old = self.bans.get(ban.holder());
             let has_room = old.is_some() || self.bans.len() < Self::MOST_BANS;
-            if old.is_none_or(|old| ban.at > old.at) && has_room && ban.is_from(crew.key()) {
+            if old.is_none_or(|old| ban.at > old.at)
+                && has_room
+                && self.is_judged(&ban)
+                && self.is_calm(&ban)
+            {
                 self.bans.insert(ban.holder().to_owned(), ban);
                 has_changed = true;
             }
@@ -758,11 +785,19 @@ mod tests {
     }
 
     /// Uma equipe formada por esta chave, sem ninguém para quem a trancar.
-    fn crew(mint: &Mint, at: u64) -> (Crew, Pair) {
-        let (pair, none) = (Pair::random().unwrap(), PublicKey([0; 32]));
+    fn crew(mint: &Mint, at: u64) -> (Crew, Gavel) {
+        let gavel = Gavel { crew: Pair::random().unwrap(), mine: Pair::random().unwrap() };
+        let none = PublicKey([0; 32]);
         (
-            Crew::new(mint, at, (pair.public(), none), (none, none), (String::new(), Vec::new())),
-            pair,
+            Crew::new(
+                mint,
+                at,
+                (gavel.public(), none),
+                (none, none),
+                (String::new(), Vec::new()),
+                vec![gavel.mine.public()],
+            ),
+            gavel,
         )
     }
 
@@ -775,7 +810,7 @@ mod tests {
             !mine.judge(&pair, &code(leo), Some((None, BanReason::Spam)), 20),
             "ainda não há equipe"
         );
-        assert!(mine.form(first, &pair));
+        assert!(mine.form(first, &pair.crew, &mint));
         assert!(mine.judge(&pair, &code(leo), Some((None, BanReason::Threats)), 20));
         assert!(mine.judge(&pair, &code(eva), Some((Some(100), BanReason::Spam)), 20));
         // Chega a quem nunca ouviu falar deles, também só pelo que um servidor recebe.
@@ -814,11 +849,11 @@ mod tests {
         let (master, mint, mut mine) = mints(None);
         let (leo, eva) = (PublicKey([7; 32]), PublicKey([8; 32]));
         let (first, old) = crew(&mint, 10);
-        mine.form(first, &old);
+        mine.form(first, &old.crew, &mint);
         mine.judge(&old, &code(leo), Some((None, BanReason::Illegal)), 20);
         let mut theirs = mine.clone();
         let (second, new) = crew(&mint, 30);
-        assert!(mine.form(second, &new) && tell(&mut theirs, &mine));
+        assert!(mine.form(second, &new.crew, &mint) && tell(&mut theirs, &mine));
         assert!([&mine, &theirs].iter().all(|it| it.ban_of(leo, 50).is_some()));
         for all in [&mut mine, &mut theirs] {
             assert!(!all.judge(&old, &code(eva), Some((None, BanReason::Spam)), 60));
@@ -827,9 +862,57 @@ mod tests {
         // Uma equipe de quem só dá outras insígnias não vale.
         let robot = Mint::random().unwrap();
         mine.learn(License::new(&master, robot.public(), Some(vec![1]), 1).into());
-        assert!(!mine.form(crew(&robot, 90).0, &new) && mine.ban_of(leo, 91).is_some());
+        assert!(
+            !mine.form(crew(&robot, 90).0, &new.crew, &robot) && mine.ban_of(leo, 91).is_some()
+        );
         // E anulada a chave de quem a formou, ela some, com tudo o que fez.
         assert!(mine.learn(License::new(&master, mint.public(), Some(Vec::new()), 9).into()));
         assert!(mine.crew().is_none() && mine.ban_of(leo, 91).is_none());
+    }
+
+    /// Com a chave de um membro roubada, só dá para decidir algumas vezes por dia, e nunca em nome de outro.
+    #[test]
+    fn a_stolen_hand_has_a_limit() {
+        const DAY: u64 = 24 * 60 * 60;
+        let (_, mint, mut mine) = mints(None);
+        let (first, mut gavel) = crew(&mint, 10 * DAY);
+        assert!(mine.form(first, &gavel.crew, &mint));
+        let id = |it: u16| {
+            let mut key = [9; 32];
+            key[..2].copy_from_slice(&it.to_be_bytes());
+            code(PublicKey(key))
+        };
+        let spam = Some((None, BanReason::Spam));
+        let most = u16::try_from(Medals::MOST_A_DAY).unwrap();
+        for it in 0..most {
+            assert!(mine.judge(&gavel, &id(it), spam, 20 * DAY));
+        }
+        assert!(!mine.judge(&gavel, &id(most), spam, 20 * DAY + 5), "passou do limite");
+        // Nem com a data de antes da equipe, nem com a de um dia que não chegou.
+        assert!(!mine.judge(&gavel, &id(most), spam, 9 * DAY));
+        assert!(mine.judge(&gavel, &id(most + 1), spam, 30 * DAY));
+        assert!(mine.ban_of_id(&id(most + 1), 20 * DAY).is_none());
+        assert!(mine.judge(&gavel, &id(most), spam, 21 * DAY), "no dia seguinte, de novo");
+        // Quem só tem a chave da equipe não assina por ninguém.
+        gavel.mine = Pair::random().unwrap();
+        assert!(!mine.judge(&gavel, &id(most + 2), spam, 22 * DAY));
+        // Um programa da 0.38.0 tira a assinatura ao passar adiante: espera pela inteira, e ela ainda serve.
+        let whole = mine.justice();
+        let mut theirs = Medals::under(mine.master);
+        let cut = |news: &Tidings| {
+            let mut it = serde_json::to_value(news).unwrap();
+            for ban in it.get_mut("bans").and_then(|it| it.as_array_mut()).into_iter().flatten() {
+                ban.as_object_mut().unwrap().remove("mark");
+            }
+            serde_json::from_value::<Tidings>(it).unwrap()
+        };
+        whole.iter().for_each(|news| _ = theirs.learn(cut(news)));
+        assert!(theirs.crew().is_some() && theirs.ban_of_id(&id(0), 20 * DAY).is_none());
+        whole.into_iter().for_each(|news| _ = theirs.learn(news));
+        assert!(theirs.ban_of_id(&id(0), 20 * DAY).is_some());
+        // Uma equipe nova não esbarra no limite ao renovar o que já se decidiu.
+        let (second, next) = crew(&mint, 40 * DAY);
+        assert!(mine.form(second, &next.crew, &mint));
+        assert!((0..most).all(|it| mine.ban_of_id(&id(it), 41 * DAY).is_some()));
     }
 }

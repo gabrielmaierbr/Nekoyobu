@@ -445,4 +445,8 @@
         <item quantity="other">%d minutos</item>
     </plurals>
     <string name="accused">Denúncia enviada.</string>
+    <string name="age">Idade mínima da conta para entrar direto</string>
+    <string name="age_hint">Contas mais novas esperam aprovação.</string>
+    <string name="share_each">Espaço por pessoa</string>
+    <string name="previews">O servidor abre os links</string>
 </resources>

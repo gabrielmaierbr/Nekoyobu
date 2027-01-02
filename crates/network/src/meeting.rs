@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nekoyobu_protocol::{Refusal, Request, Response};
+use nekoyobu_protocol::{PublicKey, Refusal, Request, Response};
 use rustls::ClientConfig;
 #[cfg(not(target_os = "android"))]
 use rustls_platform_verifier::BuilderVerifierExt;
@@ -128,6 +128,32 @@ fn call(server: &str, request: HttpRequest) -> io::Result<Handshake> {
     Ok(client_tls_with_config(request, stream, None, Some(connector)))
 }
 
+/// Assina com a chave de alguém, em hexadecimal.
+type Sign = Arc<dyn Fn(&[u8]) -> String + Send + Sync>;
+
+/// Quem pode provar que um lugar é seu: a chave de que ele sai, e como assinar com ela.
+#[derive(Clone)]
+pub struct Title {
+    key: PublicKey,
+    sign: Sign,
+}
+
+impl Title {
+    pub fn new(key: PublicKey, sign: impl Fn(&[u8]) -> String + Send + Sync + 'static) -> Self {
+        Self { key, sign: Arc::new(sign) }
+    }
+
+    pub fn of(me: &Arc<Identity>) -> Self {
+        let signer = me.clone();
+        Self::new(me.key(), move |words| crate::friends::hex(&signer.sign(words)))
+    }
+
+    fn claim(&self, place: &str, owner: &str) -> String {
+        let signature = (self.sign)(&nekoyobu_deed::statement(place, owner));
+        nekoyobu_deed::claim(self.key, &signature)
+    }
+}
+
 /// Como se apresentar em uma sala.
 #[derive(Clone, Copy)]
 enum As<'a> {
@@ -138,6 +164,10 @@ enum As<'a> {
     Writer(&'a str),
     /// Dono da cópia de um perfil.
     Keeper(&'a str),
+    /// Dono de um lugar que continua dele com ele fora. Com a assinatura, toma-o de volta de quem chegou antes.
+    Holder(&'a str, u64, Option<&'a str>),
+    /// O mesmo, de um mural.
+    Writes(&'a str, &'a str),
 }
 
 /// O que o servidor disse neste cabeçalho, com qualquer dos nomes.
@@ -149,6 +179,22 @@ fn header<'a>(all: &'a HeaderMap, name: &str) -> Option<&'a str> {
 /// Vai sempre com o primeiro nome: é o que todos os servidores entendem.
 fn connect(server: &str, room: &str, who: As<'_>) -> io::Result<Socket> {
     connect_to(server, &format!("room/{room}"), who)
+}
+
+/// Entra como dono. Ocupado por outro, mostra a assinatura: só então o servidor fica sabendo de quem é o lugar.
+fn host(
+    server: &str,
+    room: &str,
+    (owner, epoch): (&str, u64),
+    title: Option<&Title>,
+) -> io::Result<Socket> {
+    let Some(title) = title else { return connect(server, room, As::Host(owner, epoch)) };
+    match connect(server, room, As::Holder(owner, epoch, None)) {
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+            connect(server, room, As::Holder(owner, epoch, Some(&title.claim(room, owner))))
+        }
+        answer => answer,
+    }
 }
 
 fn connect_to(server: &str, path: &str, who: As<'_>) -> io::Result<Socket> {
@@ -166,6 +212,18 @@ fn connect_to(server: &str, path: &str, who: As<'_>) -> io::Result<Socket> {
         }
         As::Keeper(owner) => {
             headers.insert("X-Bando-Owner", owner.parse().map_err(failed)?);
+        }
+        As::Holder(owner, epoch, claim) => {
+            headers.insert("X-Bando-Owner", owner.parse().map_err(failed)?);
+            headers.insert("X-Bando-Epoch", epoch.into());
+            headers.insert("X-Bando-Keep", 1.into());
+            if let Some(claim) = claim {
+                headers.insert("X-Bando-Claim", claim.parse().map_err(failed)?);
+            }
+        }
+        As::Writes(owner, claim) => {
+            headers.insert("X-Bando-Owner", owner.parse().map_err(failed)?);
+            headers.insert("X-Bando-Claim", claim.parse().map_err(failed)?);
         }
     }
     match call(server, request)? {
@@ -260,13 +318,26 @@ impl Meeting {
     /// em uma geração igual ou mais nova. `shared` é a porta de quem volta com ela. `place` é o
     /// lugar do servidor na lista.
     pub fn open(
-        (place, server): (usize, String),
+        server: (usize, String),
         secret: String,
         pass: &str,
         shared: bool,
         epoch: u64,
         nap: &Nap,
         commands: Sender<Command>,
+    ) -> Option<Self> {
+        Self::held(server, (secret, pass), shared, epoch, nap, commands, None)
+    }
+
+    /// Como [`Self::open`]. Com `title`, a porta sai da minha chave, e é minha mesmo comigo fora.
+    pub fn held(
+        (place, server): (usize, String),
+        (secret, pass): (String, &str),
+        shared: bool,
+        epoch: u64,
+        nap: &Nap,
+        commands: Sender<Command>,
+        title: Option<Title>,
     ) -> Option<Self> {
         let seal = Seal::new(&secret)?;
         // Só com o convite ninguém se passa pelo anfitrião. As duas provas são diferentes, para o
@@ -284,6 +355,7 @@ impl Meeting {
             commands,
             shared,
             nap: nap.clone(),
+            title,
         };
         let is_closed = closed.clone();
         thread::spawn(move || attendant.run(&is_closed));
@@ -301,6 +373,7 @@ struct Attendant {
     commands: Sender<Command>,
     shared: bool,
     nap: Nap,
+    title: Option<Title>,
 }
 
 impl Attendant {
@@ -308,7 +381,8 @@ impl Attendant {
         let mut failures = 0;
         while !closed.load(Ordering::Relaxed) {
             let mut trouble = Status::Down;
-            match connect(&self.server, &self.room, As::Host(&self.owner, self.epoch)) {
+            let me = (self.owner.as_str(), self.epoch);
+            match host(&self.server, &self.room, me, self.title.as_ref()) {
                 Ok(mut socket) => {
                     failures = 0;
                     self.report(Status::Online);
@@ -582,7 +656,10 @@ pub fn leave(servers: &[String], secret: &str, name: &str, request: Option<&Requ
 
 /// Deixa a cópia de um perfil neste lugar ou, vazia, a apaga. Falso se o servidor não a quis.
 pub fn keep_at(server: &str, place: &str, owner: &str, sealed: &[u8]) -> io::Result<bool> {
-    let mut socket = connect_to(server, &format!("vault/{place}"), As::Keeper(owner))?;
+    put(connect_to(server, &format!("vault/{place}"), As::Keeper(owner))?, sealed)
+}
+
+fn put(mut socket: Socket, sealed: &[u8]) -> io::Result<bool> {
     socket.send(Message::binary(sealed.to_vec())).map_err(failed)?;
     let limit = Instant::now() + 3 * TIMEOUT;
     while Instant::now() < limit {
@@ -591,6 +668,13 @@ pub fn keep_at(server: &str, place: &str, owner: &str, sealed: &[u8]) -> io::Res
         }
     }
     Err(ErrorKind::TimedOut.into())
+}
+
+/// Escreve no mural desta chave, e o toma de volta se outro chegou antes.
+pub fn write_at(server: &str, title: &Title, owner: &str, sealed: &[u8]) -> io::Result<bool> {
+    let place = nekoyobu_deed::board_of(title.key);
+    let claim = title.claim(&place, owner);
+    put(connect_to(server, &format!("vault/{place}"), As::Writes(owner, &claim))?, sealed)
 }
 
 /// A que está neste lugar.
@@ -696,12 +780,18 @@ pub fn gather_notes(servers: &[String], me: &Identity) -> Option<Vec<Vec<u8>>> {
     (!found.is_empty()).then(|| found.concat())
 }
 
-/// Recolhe os pedidos deixados nesta porta, e os tira de lá. `pass` prova de quem ela é.
-pub fn collect(servers: &[String], secret: &str, pass: &str) -> Vec<Request> {
+/// Recolhe os pedidos deixados nesta porta, e os tira de lá. `pass` prova de quem ela é, e `title`, que ela sai de
+/// uma chave minha.
+pub fn collect(
+    servers: &[String],
+    secret: &str,
+    pass: &str,
+    title: Option<&Title>,
+) -> Vec<Request> {
     let Some(seal) = Seal::new(secret) else { return Vec::new() };
     let Some(room) = seal.room() else { return Vec::new() };
     let collect = |server: &String| -> io::Result<Vec<Request>> {
-        let mut socket = connect(server, &room, As::Host(pass, newest_epoch()))?;
+        let mut socket = host(server, &room, (pass, newest_epoch()), title)?;
         let (limit, mut heard) = (Instant::now() + 2 * TIMEOUT, Instant::now());
         let mut all = Vec::new();
         while Instant::now() < limit && heard.elapsed() < QUIET {
@@ -812,7 +902,11 @@ impl Online {
 
 /// A hora e a assinatura deste resumo, nos cabeçalhos de uma recusa. `None` se o servidor não carimba.
 pub fn stamp(server: &str, hash: &str) -> Option<(u64, String)> {
-    let request = address(server, &format!("stamp/{hash}")).into_client_request().ok()?;
+    signed(server, &format!("stamp/{hash}"))
+}
+
+fn signed(server: &str, path: &str) -> Option<(u64, String)> {
+    let request = address(server, path).into_client_request().ok()?;
     let Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(answer))) =
         call(server, request).ok()?
     else {
@@ -820,6 +914,11 @@ pub fn stamp(server: &str, hash: &str) -> Option<(u64, String)> {
     };
     let header = |name| header(answer.headers(), name);
     Some((header("-Time")?.parse().ok()?, header("-Signature")?.to_owned()))
+}
+
+/// Pede a certidão de uma conta: desde quando ela existe. `None` sem resposta, ou se esta rede já pediu muitas hoje.
+pub fn birth(server: &str, born: &str) -> Option<(u64, String)> {
+    signed(server, &format!("birth/{born}"))
 }
 
 /// Confere se o servidor existe e é um ponto de encontro. Demora até alguns segundos.

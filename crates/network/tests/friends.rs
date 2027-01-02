@@ -1040,7 +1040,7 @@ fn a_banned_friend_is_cut_off_until_forgiven() {
     let mint = Mint::random().unwrap();
     let (crew, key) = CrewKey::form(&mint, &ana.identity, &[], 10).unwrap();
     let mut medals = Medals::trusting(&mint);
-    assert!(medals.form(crew, key.pair()));
+    assert!(medals.form(crew, &key.pair().crew, &mint));
     assert!(medals.judge(key.pair(), &leo.code(), Some((None, BanReason::Scam)), 20));
     let desk = |it: &Friend, medals: &Medals| it.desk.as_ref().unwrap().set_medals(medals);
     desk(&ana, &medals);

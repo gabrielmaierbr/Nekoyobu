@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use ::aws_lc_rs::digest::{SHA256, digest};
 use ::aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
+use nekoyobu_deed::Birth;
 use nekoyobu_protocol::{Linked, Mood, PublicKey};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::{AlwaysResolvesClientRawPublicKeys, ClientConfig};
@@ -46,6 +47,7 @@ pub struct Key {
     look: Arc<AtomicU64>,
     session: String,
     is_phone: bool,
+    born: Option<Birth>,
 }
 
 impl Key {
@@ -69,6 +71,7 @@ impl Key {
             look: Arc::default(),
             session: String::new(),
             is_phone: false,
+            born: None,
         })
     }
 
@@ -104,6 +107,16 @@ impl Key {
     #[must_use]
     pub fn looking(self, at: u64) -> Self {
         Self { look: Arc::new(AtomicU64::new(at)), ..self }
+    }
+
+    /// Desde quando a conta existe.
+    #[must_use]
+    pub fn born_at(self, born: Option<Birth>) -> Self {
+        Self { born, ..self }
+    }
+
+    pub(crate) const fn born(&self) -> Option<&Birth> {
+        self.born.as_ref()
     }
 
     /// Ver [`crate::Hello::session`].

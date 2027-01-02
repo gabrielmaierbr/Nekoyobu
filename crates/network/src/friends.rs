@@ -27,7 +27,7 @@ use nekoyobu_transfer::clean_file_name;
 use crate::courier::{Courier, Return};
 use crate::entrance::Knock;
 use crate::identity::{code, is_mailbox_of};
-use crate::meeting::{self, Line, Meeting, Status};
+use crate::meeting::{self, Line, Meeting, Status, Title};
 use crate::mirror::{self, Act, Deed, Mirror, Own, Step, Tap, Told};
 use crate::node::{Command, Outgoing};
 use crate::peer::is_relayed;
@@ -826,8 +826,8 @@ impl Desk {
         for server in servers.skip(first).take(count) {
             let code = self.code.clone();
             let nap = &self.network.nap;
-            let door =
-                Meeting::open(server, code, &pass, false, self.epoch, nap, self.door.clone());
+            let (door, title) = (self.door.clone(), Some(Title::of(&self.me)));
+            let door = Meeting::held(server, (code, &pass), false, self.epoch, nap, door, title);
             self.meetings.extend(door);
         }
     }

@@ -6,8 +6,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Deserialize;
-use ureq::Agent;
+use ureq::config::Config;
+use ureq::http::Uri;
 use ureq::tls::{RootCerts, TlsConfig};
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
+use ureq::{Agent, Error};
 
 use crate::page;
 use crate::{Page, host};
@@ -24,23 +28,56 @@ pub struct Reader {
     allows_home: bool,
 }
 
+/// Só entrega endereços da internet. Conferir antes não bastaria: o nome poderia levar a outro lugar logo depois.
+#[derive(Debug)]
+struct Outside(DefaultResolver, bool);
+
+impl Resolver for Outside {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, Error> {
+        let all = self.0.resolve(uri, config, timeout)?;
+        if self.1 || all.iter().all(|it| is_outside(it.ip())) {
+            Ok(all)
+        } else {
+            Err(Error::HostNotFound)
+        }
+    }
+}
+
 impl Default for Reader {
     fn default() -> Self {
+        Self::with(RootCerts::PlatformVerifier, false)
+    }
+}
+
+impl Reader {
+    /// Para um servidor: sem depender dos certificados do sistema, que em um contêiner não existem. `allows_home`:
+    /// também páginas deste computador, só nas provas.
+    pub fn alone(allows_home: bool) -> Self {
+        Self::with(RootCerts::WebPki, allows_home)
+    }
+
+    fn with(roots: RootCerts, allows_home: bool) -> Self {
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let tls = TlsConfig::builder()
-            .root_certs(RootCerts::PlatformVerifier)
+            .root_certs(roots)
             .unversioned_rustls_crypto_provider(provider)
             .build();
-        let agent = Agent::config_builder()
+        let config = Agent::config_builder()
             .tls_config(tls)
             .timeout_global(Some(TIMEOUT))
             // Cada desvio é conferido antes de ser seguido.
             .max_redirects(0)
             .max_redirects_will_error(false)
             .user_agent("Mozilla/5.0 (compatible; LinkPreview/1.0)")
-            .build()
-            .into();
-        Self { agent, allows_home: false }
+            .build();
+        let resolver = Outside(DefaultResolver::default(), allows_home);
+        let agent = Agent::with_parts(config, DefaultConnector::default(), resolver);
+        Self { agent, allows_home }
     }
 }
 
@@ -231,7 +268,7 @@ mod tests {
             ("/volta", (302, "/volta", Vec::new())),
             ("/nada", (200, "", b"oi".to_vec())),
         ]));
-        let reader = Reader { allows_home: true, ..Reader::default() };
+        let reader = Reader::alone(true);
         let page = reader.look(&format!("{home}/curto")).unwrap();
         assert_eq!(page, Page { title: "Um gol".into(), picture: Some(b"imagem".to_vec()) });
         for path in ["volta", "nada", "falta"] {

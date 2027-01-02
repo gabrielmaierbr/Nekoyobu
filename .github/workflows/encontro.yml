@@ -3,7 +3,7 @@ name: Encontro
 on:
   push:
     branches: [linux]
-    paths: ['apps/meeting-point/**', 'crates/meeting-point/**', 'crates/network/tests/meeting.rs', '.github/workflows/encontro.yml']
+    paths: ['apps/meeting-point/**', 'crates/meeting-point/**', 'crates/deed/**', 'crates/network/tests/meeting.rs', '.github/workflows/encontro.yml']
   workflow_dispatch:
 permissions:
   contents: read

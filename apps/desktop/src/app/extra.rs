@@ -69,6 +69,9 @@ pub enum ExtraMessage {
     /// O que o servidor confere por si: ver `manage_limits`.
     AdultFor(Vec<i64>),
     Arrivals(u32),
+    Age(u32),
+    Share(u32),
+    Previews(bool),
     Screens(Ceiling),
     /// Apaga um lembrete da administração.
     DropBrief(i64),
@@ -310,6 +313,9 @@ impl App {
             ExtraMessage::Rooms(on) => live.ask(Ask::Rooms(on)),
             ExtraMessage::AdultFor(grades) => live.ask(Ask::AdultFor(grades)),
             ExtraMessage::Arrivals(most) => live.ask(Ask::Arrivals(most)),
+            ExtraMessage::Age(days) => live.ask(Ask::Age(days)),
+            ExtraMessage::Share(percent) => live.ask(Ask::Share(percent)),
+            ExtraMessage::Previews(on) => live.ask(Ask::Previews(on)),
             ExtraMessage::Screens(most) => live.ask(Ask::Screens(most)),
             ExtraMessage::RoomName(name) => self.hubs.opening.name = name,
             ExtraMessage::RoomPin(pin) => self.hubs.opening.pin = pin.chars().take(32).collect(),

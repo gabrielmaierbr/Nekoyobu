@@ -78,7 +78,8 @@ impl Pair {
         PublicKey(key)
     }
 
-    pub(crate) fn sign(&self, message: &[u8]) -> String {
+    /// Em hexadecimal.
+    pub fn sign(&self, message: &[u8]) -> String {
         hex(self.keys.sign(message).as_ref())
     }
 }

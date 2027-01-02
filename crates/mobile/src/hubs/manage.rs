@@ -95,6 +95,18 @@ pub enum Deed {
     Arrivals {
         most: u32,
     },
+    /// Contas com menos dias que isto esperam alguém as aceitar.
+    Age {
+        days: u32,
+    },
+    /// Quanto do espaço cabe a uma pessoa, em porcento.
+    Share {
+        percent: u32,
+    },
+    /// É o servidor que faz as prévias dos links.
+    Previews {
+        on: bool,
+    },
     /// Até onde vão as telas. Zeros, sem limite.
     Screens {
         height: u32,
@@ -228,6 +240,9 @@ pub struct Desk {
     /// O que o servidor confere por si. `None` se não cabe a mim, ou não vale nele.
     pub adult_for: Option<Vec<i64>>,
     pub arrivals: Option<u32>,
+    pub age: Option<u32>,
+    pub share: Option<u32>,
+    pub previews: Option<bool>,
     pub screens: Option<Ceiling>,
     /// O que dá para escolher nas telas.
     pub ceilings: Vec<Ceiling>,
@@ -359,6 +374,9 @@ impl Hub {
             rooms: valid.and_then(|it| it.rooms),
             adult_for: valid.and_then(|it| it.adult_for.clone()),
             arrivals: valid.and_then(|it| it.arrivals),
+            age: valid.and_then(|it| it.age),
+            share: valid.and_then(|it| it.share),
+            previews: valid.and_then(|it| it.previews),
             screens: valid.and_then(|it| it.screens),
             ceilings: Ceiling::ALL.to_vec(),
             rules: state.order.as_ref().filter(|_| is_admin).map(|it| it.text.clone()),
@@ -427,6 +445,9 @@ impl Hub {
             Deed::Rooms { on } => Ask::Rooms(on),
             Deed::AdultFor { grades } => Ask::AdultFor(grades),
             Deed::Arrivals { most } => Ask::Arrivals(most),
+            Deed::Age { days } => Ask::Age(days),
+            Deed::Share { percent } => Ask::Share(percent),
+            Deed::Previews { on } => Ask::Previews(on),
             Deed::Screens { height, fps } => Ask::Screens(Ceiling { height, fps }),
             Deed::NewChannel { name, is_text: true } => Ask::NewChannel { name: named(&name)? },
             Deed::NewChannel { name, .. } => Ask::NewVoice { name: named(&name)? },

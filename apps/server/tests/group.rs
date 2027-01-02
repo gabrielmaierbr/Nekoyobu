@@ -1520,7 +1520,7 @@ fn the_rules_hold_the_voice_too() {
 /// Quem a equipe do Nekoyobu baniu sai na hora e não volta, mesmo sendo dono. Um membro conta, e ninguém inventa.
 #[test]
 fn someone_banned_from_the_program_is_out_of_every_server() {
-    use nekoyobu_protocol::{BanReason, Crew, Medals, Mint, PublicKey, code};
+    use nekoyobu_protocol::{BanReason, Crew, Gavel, Medals, Mint, PublicKey, code};
     let place = Place::new("fora-de-tudo");
     let today = now() / 1000;
     let (mint, none) = (Mint::random().unwrap(), PublicKey([0; 32]));
@@ -1531,10 +1531,12 @@ fn someone_banned_from_the_program_is_out_of_every_server() {
         medals.justice().into_iter().for_each(|it| client.ask(Ask::Justice(Box::new(it))));
     };
     let form = |mint: &Mint| {
-        let (pair, mut medals) = (Pair::random().unwrap(), Medals::trusting(mint));
-        let crew = Crew::new(mint, 10, (pair.public(), none), (none, none), Default::default());
-        assert!(medals.form(crew, &pair));
-        (pair, medals)
+        let new = || Pair::random().unwrap();
+        let (gavel, mut medals) = (Gavel { crew: new(), mine: new() }, Medals::trusting(mint));
+        let (keys, signers) = ((gavel.public(), none), vec![gavel.mine.public()]);
+        let crew = Crew::new(mint, 10, keys, (none, none), Default::default(), signers);
+        assert!(medals.form(crew, &gavel.crew, mint));
+        (gavel, medals)
     };
     // Com uma equipe inventada, nada muda.
     let (pair, mut false_one) = form(&Mint::random().unwrap());
@@ -1626,6 +1628,138 @@ fn adult_rooms_may_ask_for_a_grade() {
     assert!(ana.with(|it| it.channels.len() == 2));
     ana.ask(Ask::AdultFor(Vec::new()));
     until(&leo, "voltarem", |it| it.channels.len() == 2 && it.voices.len() == 1);
+}
+
+/// Uma conta nova espera alguém a aceitar. A idade vem assinada: a de outra conta, ou inventada, não serve.
+#[test]
+fn a_young_account_waits_to_be_let_in() {
+    use nekoyobu_deed::{Birth, birth, born_of};
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    let place = Place::new("idade");
+    let stamps = Pair::random().unwrap();
+    let owner = Some(key(1).public());
+    let setup = Setup { owner, approval: false, stamps: Some(stamps.public()), ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    let born = |number: u8, days: u64, by: &Pair| {
+        let at = now() - days * DAY;
+        Birth { at, signature: by.sign(birth(at, &born_of(key(number).public())).as_bytes()) }
+    };
+    let come = |number: u8, born: Option<Birth>| {
+        let known = Some(setup.key().unwrap().public());
+        Client::open(address(&server), key(number).born_at(born), format!("P{number}"), known, None)
+    };
+    let ana = come(1, None);
+    until(&ana, "abrir", |it| it.phase == Phase::Open);
+    // Sem a regra, qualquer idade entra.
+    let bia = come(2, None);
+    until(&bia, "entrar", |it| it.phase == Phase::Open);
+    ana.ask(Ask::Age(7));
+    until(&ana, "a regra", |it| it.rules.as_ref().is_some_and(|it| it.age == Some(7)));
+    let other = Pair::random().unwrap();
+    for (number, born) in [
+        (3, None),
+        (4, Some(born(4, 6, &stamps))),
+        // De outra conta, e com uma assinatura que não é dos pontos de encontro.
+        (5, Some(born(9, 30, &stamps))),
+        (6, Some(born(6, 30, &other))),
+    ] {
+        let one = come(number, born);
+        until(&one, "esperar", |it| it.phase == Phase::Waiting);
+    }
+    let old = come(7, Some(born(7, 8, &stamps)));
+    until(&old, "entrar direto", |it| it.phase == Phase::Open);
+    // Quem já era de dentro continua, e quem esperava entra quando a idade chega.
+    drop(bia);
+    until(&come(2, None), "voltar", |it| it.phase == Phase::Open);
+    until(&come(4, Some(born(4, 7, &stamps))), "já ter a idade", |it| it.phase == Phase::Open);
+    bia_cannot(&come(2, None), Ask::Age(0));
+}
+
+/// Quem não administra não mexe nisto.
+fn bia_cannot(client: &Client, ask: Ask) {
+    until(client, "abrir", |it| it.phase == Phase::Open);
+    client.ask(ask);
+    assert_eq!(trouble(client), Trouble::NotAllowed);
+}
+
+/// Uma pessoa não enche o disco de todos. Apagar o que mandou devolve o lugar dela.
+#[test]
+fn nobody_takes_more_than_their_share() {
+    let place = Place::new("parte");
+    let owner = Some(key(1).public());
+    // Um gigabyte ao todo: cinco por cento são uns 53 MB.
+    let setup = Setup { owner, approval: false, total_gb: 1, ..setup() };
+    let (server, [ana, bia, _leo]) = three_in(&place, &setup);
+    let (at, known) = (address(&server), setup.key().unwrap().public());
+    assert_eq!(ana.with(|it| it.rules.as_ref().unwrap().share), Some(50));
+    ana.ask(Ask::Share(5));
+    until(&ana, "a parte", |it| it.rules.as_ref().is_some_and(|it| it.share == Some(5)));
+    ana.ask(Ask::Share(7));
+    assert_eq!(trouble(&ana), Trouble::NotAllowed);
+    bia_cannot(&bia, Ask::Share(0));
+    let send = |number: u8, fill: u8| {
+        upload_bytes((&at, &key(number), known), &vec![fill; 20 * 1024 * 1024])
+    };
+    assert!(send(2, 1).is_ok() && send(2, 2).is_ok());
+    let full = send(2, 3).unwrap_err().to_string();
+    // O mesmo arquivo de novo não conta duas vezes, e a parte é de cada um.
+    assert!(send(2, 1).is_ok() && send(3, 3).is_ok());
+    assert!(send(1, 4).is_ok() && send(1, 5).is_ok() && send(1, 6).is_ok(), "o dono");
+    println!("{full}");
+}
+
+/// Em uma máquina na internet, quem abre o link é o servidor, e a prévia que alguém manda pronta não vale.
+#[test]
+fn the_server_reads_the_links_itself() {
+    use std::io::{Read, Write};
+    let site = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let link = format!("http://{}/gol", site.local_addr().unwrap());
+    thread::spawn(move || {
+        for mut line in site.incoming().flatten() {
+            let _ = line.read(&mut [0; 2048]);
+            let html = "<meta property=og:title content='Título de verdade'>";
+            let size = html.len();
+            let _ = write!(
+                line,
+                "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n{html}"
+            );
+        }
+    });
+    for home in [false, true] {
+        let place = Place::new(if home { "previa-casa" } else { "previa-vps" });
+        let owner = Some(key(1).public());
+        let setup = Setup { owner, approval: false, home: Some(home), reads_home: true, ..setup() };
+        let (_server, [ana, bia, _leo]) = three_in(&place, &setup);
+        let known = ana.with(|it| it.key.unwrap());
+        assert_eq!(ana.with(|it| it.rules.as_ref().unwrap().previews), (!home).then_some(true));
+        let fake = |said: &Said| {
+            let of = said.post.signature.as_str();
+            let preview =
+                LinkPreview::write(&key(2), (known, of), link.clone(), "Golpe".into(), None);
+            bia.ask(Ask::Preview { of: of.to_owned(), preview });
+        };
+        say(&bia, 2, 1, &format!("olha {link}"));
+        let said = find(&bia, &format!("olha {link}"));
+        fake(&said);
+        let says = |it: &State, id: i64, title: &str| {
+            let said = it.pages[&1].all.iter().find(|it| it.id == id);
+            said.and_then(|it| it.preview.as_ref()).is_some_and(|it| it.title == title)
+        };
+        let seen = if home { "Golpe" } else { "Título de verdade" };
+        until(&ana, "a prévia", |it| says(it, said.id, seen));
+        if home {
+            ana.ask(Ask::Previews(true));
+            assert_eq!(trouble(&ana), Trouble::NotAllowed);
+            continue;
+        }
+        // Quem administra pode deixar com os programas, como antes.
+        ana.ask(Ask::Previews(false));
+        until(&bia, "a regra", |it| it.rules.as_ref().is_some_and(|it| it.previews == Some(false)));
+        say(&bia, 2, 2, &format!("outra {link}"));
+        let other = find(&bia, &format!("outra {link}"));
+        fake(&other);
+        until(&ana, "a de quem mandou", |it| says(it, other.id, "Golpe"));
+    }
 }
 
 /// O que só vale onde tudo passa pelo servidor: em casa, ele nem oferece.
@@ -1886,6 +2020,7 @@ fn people_are_carried_between_voice_channels() {
         look: 0,
         session: String::new(),
         is_phone: false,
+        born: None,
         device: String::new(),
     };
     old.send(&hello).unwrap();
@@ -2107,6 +2242,7 @@ fn waiting_is_silent() {
         look: 0,
         session: String::new(),
         is_phone: false,
+        born: None,
         device: String::new(),
     })
     .unwrap();
@@ -2783,6 +2919,7 @@ fn a_pin_keeps_a_channel_closed() {
         look: 0,
         session: String::new(),
         is_phone: false,
+        born: None,
         device: String::new(),
     })
     .unwrap();

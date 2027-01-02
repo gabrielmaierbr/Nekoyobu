@@ -17,6 +17,7 @@ path = "src/main.rs"
 brand = { path = "../../crates/brand" }
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 base64 = "0.22"
+nekoyobu-deed = { path = "../../crates/deed" }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 serde_json = "1"

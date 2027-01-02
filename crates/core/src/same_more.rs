@@ -8,7 +8,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use nekoyobu_hub::sha256;
-use nekoyobu_network::{Medals, PublicKey};
+use nekoyobu_network::{Birth, Medals, PublicKey};
 use nekoyobu_storage::{Friend, Links, SavedRoom, SavedServer, Settings};
 
 use crate::devices;
@@ -32,6 +32,8 @@ const MEDAL: char = 'm';
 const DEVICES: &str = "d";
 /// O pedido para excluir a conta: ver [`crate::farewell`].
 const FAREWELL: &str = "x";
+/// Desde quando a conta existe.
+const BORN: &str = "b";
 /// As mudanças mais novas que vão.
 const MOST: usize = 300;
 const MOST_VALUE: usize = 3700;
@@ -229,6 +231,32 @@ pub fn medals(all: &Medals, me: PublicKey) -> Vec<Place> {
     texts.map(|(at, value)| Place { at: 0, name: format!("{MEDAL}{at}"), value }).collect()
 }
 
+/// Desde quando a conta existe, com a assinatura. Entre duas, vale a mais velha: por isso a hora dela conta ao contrário.
+pub fn born(settings: &Settings) -> Option<Place> {
+    let (at, signature) = settings.born.as_ref()?;
+    let turned = u64::from(u32::MAX).saturating_sub(at / 1000);
+    Some(Place { at: turned, name: BORN.to_owned(), value: format!("{at}:{signature}") })
+}
+
+/// Fica com a mais velha. Só vale a desta conta, assinada por um ponto de encontro: `stamps` é a chave deles.
+pub fn hear_born(
+    settings: &mut Settings,
+    (me, stamps): (PublicKey, PublicKey),
+    all: &[Place],
+) -> bool {
+    let mut is_new = false;
+    for place in all.iter().filter(|it| it.name == BORN) {
+        let Some((at, signature)) = place.value.split_once(':') else { continue };
+        let Ok(at) = at.parse::<u64>() else { continue };
+        let it = Birth { at, signature: signature.to_owned() };
+        if settings.born.as_ref().is_none_or(|old| at < old.0) && it.is_of(me, stamps) {
+            settings.born = Some((it.at, it.signature));
+            is_new = true;
+        }
+    }
+    is_new
+}
+
 /// Os dispositivos dela.
 pub fn devices(links: &Links) -> Option<Place> {
     let (at, value) = devices::tell(links)?;
@@ -289,6 +317,9 @@ pub fn merge(settings: &mut Settings, theirs: &[Place], now: u64) -> Came {
     for Place { at, name, value } in theirs {
         if name.starts_with(MEDAL) {
             came.medals.push(value.clone());
+            continue;
+        }
+        if name == BORN {
             continue;
         }
         if name == DEVICES {
@@ -515,5 +546,31 @@ mod tests {
         let page = strange("z").write();
         assert!(same_rooms::Place::read(&mut page.as_slice()).is_none());
         assert!(crate::same_servers::Place::read(&mut page.as_slice()).is_none());
+    }
+
+    /// Um dispositivo vinculado hoje não faz a conta parecer nova.
+    #[test]
+    fn the_oldest_birth_wins() {
+        use nekoyobu_network::Pair;
+        let (me, server, other) =
+            (Pair::random().unwrap(), Pair::random().unwrap(), Pair::random().unwrap());
+        let (key, stamps) = (me.public(), server.public());
+        let born = |at: u64, by: &Pair| {
+            let words = nekoyobu_deed::birth(at, &nekoyobu_deed::born_of(key));
+            Settings { born: Some((at, by.sign(words.as_bytes()))), ..Settings::default() }
+        };
+        let (mut old, mut new) = (born(1_000_000, &server), born(9_000_000, &server));
+        let place = |it: &Settings| vec![super::born(it).unwrap()];
+        assert!(place(&old)[0].at > place(&new)[0].at);
+        assert!(!hear_born(&mut old, (key, stamps), &place(&new)));
+        assert!(hear_born(&mut new, (key, stamps), &place(&old)) && new.born == old.born);
+        // Inventada, ou de outra conta, não.
+        assert!(!hear_born(&mut old, (key, stamps), &place(&born(5, &other))));
+        assert!(!hear_born(&mut old, (other.public(), stamps), &place(&born(5, &server))));
+        // E passa pelo recado, sem confundir o resto.
+        let bytes = place(&old)[0].write();
+        let read = Place::read(&mut bytes.as_slice()).unwrap();
+        assert_eq!(read, place(&old)[0]);
+        assert!(!merge(&mut Settings::default(), &[read], NOW).is_new);
     }
 }

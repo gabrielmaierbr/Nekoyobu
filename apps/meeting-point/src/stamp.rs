@@ -19,7 +19,15 @@ impl Stamper {
     /// A hora e a assinatura.
     pub fn stamp(&self, hash: &str, now: u64) -> (String, String) {
         // Estas palavras entram na conta: mudá-las invalidaria os carimbos já feitos.
-        let signed = format!("BandoLargo carimbo 1\0{now}\0{hash}");
+        self.sign(now, &format!("BandoLargo carimbo 1\0{now}\0{hash}"))
+    }
+
+    /// O mesmo, de desde quando uma conta existe.
+    pub fn birth(&self, born: &str, now: u64) -> (String, String) {
+        self.sign(now, &nekoyobu_deed::birth(now, born))
+    }
+
+    fn sign(&self, now: u64, signed: &str) -> (String, String) {
         let proof = self.0.sign(signed.as_bytes());
         let proof = proof.as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
         (now.to_string(), proof)

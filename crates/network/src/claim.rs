@@ -13,7 +13,7 @@ use nekoyobu_protocol::{Approach, Mint, PublicKey, Request, Tidings};
 use crate::Identity;
 use crate::friends::{empty, hex, unhex};
 use crate::identity::is_mailbox_of;
-use crate::meeting::{collect, leave};
+use crate::meeting::{Title, collect, leave};
 use crate::seal::Seal;
 
 /// Onde os pedidos ficam. Não é segredo: o que há neles, sim.
@@ -90,7 +90,9 @@ impl Clerk {
 
     /// Recolhe os pedidos que esperam, e os tira de lá.
     pub fn gather(&self, servers: &[String]) -> Vec<PublicKey> {
-        let all = collect(servers, DOOR, &self.pass);
+        // O endereço desta é fixo, e não sai de chave nenhuma: só pede para ela continuar minha comigo fora.
+        let title = Title::new(self.public, |_| String::new());
+        let all = collect(servers, DOOR, &self.pass, Some(&title));
         let mut keys: Vec<_> = all.iter().filter_map(|it| self.open(&it.offer)).collect();
         keys.sort_unstable();
         keys.dedup();

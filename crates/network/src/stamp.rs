@@ -4,13 +4,13 @@
 
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
+use nekoyobu_deed::{Birth, STAMP_KEY};
+use nekoyobu_protocol::PublicKey;
 use serde::{Deserialize, Serialize};
 
 use crate::friends::{hex, unhex};
 use crate::meeting;
 
-/// A parte pública da chave dos servidores. A outra só existe nos segredos deles.
-pub const STAMP_KEY: &str = "9cdd095f7dd271abc0adbaf0f2ff56794f2232dfc225d33d7d2838e7d24e67ce";
 const PURPOSE: &str = "BandoLargo carimbo 1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +38,15 @@ pub fn stamp(servers: &[String], hash: &[u8; 32]) -> Option<Stamp> {
     servers.iter().find_map(|server| {
         let (at, signature) = meeting::stamp(server, &hash)?;
         Some(Stamp { at, hash: hash.clone(), signature }).filter(Stamp::is_valid)
+    })
+}
+
+/// Pede a certidão desta conta a cada servidor, até um responder. `stamps`: a chave deles. Demora até alguns segundos.
+pub fn ask_birth(servers: &[String], key: PublicKey, stamps: PublicKey) -> Option<Birth> {
+    let born = nekoyobu_deed::born_of(key);
+    servers.iter().find_map(|server| {
+        let (at, signature) = meeting::birth(server, &born)?;
+        Some(Birth { at, signature }).filter(|it| it.is_of(key, stamps))
     })
 }
 

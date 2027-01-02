@@ -590,7 +590,12 @@ impl App {
 
     /// Abre a página do primeiro link do que acabei de escrever, e manda a prévia depois.
     pub(super) fn look_for_hub(&self, key: PublicKey, of: String, text: &str) -> Task<Message> {
-        let wants = self.settings.interface.link_previews;
+        // Onde é o servidor que as faz, o meu programa não abre a página.
+        let is_theirs = |it: &super::hubs::Live| {
+            it.state.key == Some(key)
+                && it.state.rules.as_ref().is_some_and(|it| it.previews == Some(true))
+        };
+        let wants = self.settings.interface.link_previews && !self.hubs.lives.iter().any(is_theirs);
         let place = self.hub_place(key);
         let link = preview::first(text).filter(|_| wants);
         let (Some((_, address, me)), Some(link)) = (place, link) else { return Task::none() };

@@ -6605,6 +6605,9 @@ fn photos() {
         radio: Some(0),
         adult_for: Some(vec![1]),
         arrivals: Some(1),
+        age: Some(7),
+        share: Some(50),
+        previews: Some(true),
         screens: Some(nekoyobu_hub::Ceiling { height: 1080, fps: 60 }),
         ..Default::default()
     };

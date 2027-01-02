@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use nekoyobu_network::{
-    Identity, Medals, PublicKey, clean_name, code, gather_notes, leave_notes, read_code,
+    Identity, Medals, PublicKey, STAMP_KEY, clean_name, code, gather_notes, leave_notes, read_code,
 };
 use nekoyobu_storage::{Bond, Friend, Gone, Links, Settings};
 
@@ -208,10 +208,17 @@ pub fn farewell_page(links: &Links) -> Option<Vec<u8>> {
     pages(same_more::farewell(links).iter().map(same_more::Place::write), now()).pop()
 }
 
+fn hear_born(settings: &mut Settings, account: &Account<'_>, theirs: &Heard) -> bool {
+    let stamps = STAMP_KEY.parse().ok();
+    let me = account.me.key();
+    stamps.is_some_and(|stamps| same_more::hear_born(settings, (me, stamps), &theirs.more))
+}
+
 fn more_places(settings: &Settings, account: &Account<'_>) -> Vec<same_more::Place> {
     let mut all = same_more::medals(account.medals, account.me.key());
     all.extend(account.links.and_then(same_more::devices));
     all.extend(account.links.and_then(same_more::farewell));
+    all.extend(same_more::born(settings));
     all.extend(same_more::places(settings, now()));
     all
 }
@@ -456,14 +463,18 @@ impl SameList {
         if self.marks.is_none() {
             self.mark(settings);
         }
-        let me = code(account.me.key());
-        self.merge_all(settings, (&me, account.blocked), &read_pages(&[page]))
+        let (me, theirs) = (code(account.me.key()), read_pages(&[page]));
+        let is_older = hear_born(settings, account, &theirs);
+        let news = self.merge_all(settings, (&me, account.blocked), &theirs);
+        News { is_new: news.is_new | is_older, ..news }
     }
 
     fn heard(&mut self, settings: &mut Settings, account: &Account<'_>, notes: &[Vec<u8>]) -> News {
         let theirs = read_pages(notes);
         let me = code(account.me.key());
-        let news = self.merge_all(settings, (&me, account.blocked), &theirs);
+        let is_older = hear_born(settings, account, &theirs);
+        let mut news = self.merge_all(settings, (&me, account.blocked), &theirs);
+        news.is_new |= is_older;
         let Heard { oldest: written, friends: theirs, servers, rooms, people, more } = theirs;
         let (mine, my_servers) = (entries(settings), same_servers::places(settings));
         let knows_place = |it: &Place| servers.iter().any(|other| other.says_the_same(it));

@@ -58,6 +58,8 @@ pub struct Luggage {
     /// É uma cópia da conta, e não o arquivo que vincula um computador. As versões até a 0.23.0 não
     /// o mandam: nelas, só a cópia levava a chave da lista.
     is_copy: bool,
+    /// Desde quando a conta existe. Desde a 0.38.1.
+    born: Option<(u64, String)>,
     /// Em que pasta fica cada amigo já vai com ele.
     folders: Vec<Folder>,
     /// O nome e o conteúdo, em base64.
@@ -95,6 +97,7 @@ impl Luggage {
             moving_effect,
             friends: settings.friends.clone(),
             people: settings.people.clone(),
+            born: settings.born.clone(),
             rooms: settings.rooms.clone(),
             // O que fica aqui continua aqui. De lá, chega-se pelo código.
             servers: settings.servers.iter().cloned().map(away).collect(),
@@ -222,6 +225,9 @@ impl Luggage {
 
     /// Amigos, bloqueios, salas e servidores.
     pub fn unpack_into(&mut self, settings: &mut Settings) {
+        if let Some(born) = self.born.take() {
+            settings.born = Some(born);
+        }
         merge(&mut settings.friends, std::mem::take(&mut self.friends), |it| it.code.clone());
         settings.friends.truncate(Friend::MOST);
         merge(&mut settings.folders, std::mem::take(&mut self.folders), |it| it.name.clone());

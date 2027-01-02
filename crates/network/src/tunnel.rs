@@ -24,7 +24,7 @@ use nekoyobu_protocol::{
 
 use crate::entrance::Knock;
 use crate::identity::{code, is_proven};
-use crate::meeting::{self, Meeting, Status};
+use crate::meeting::{self, Meeting, Status, Title};
 use crate::node::{Command, proven_key};
 use crate::peer::{Notice, Peer};
 use crate::room::{LateSink, newest_epoch};
@@ -528,14 +528,14 @@ impl Keeper {
         let (pass, epoch) = (self.me.door_pass(), newest_epoch());
         let servers = self.network.meeting.iter().cloned().enumerate();
         let open = |server| {
-            Meeting::open(
+            Meeting::held(
                 server,
-                self.code.clone(),
-                &pass,
+                (self.code.clone(), &pass),
                 false,
                 epoch,
                 &nekoyobu_clock::Nap::default(),
                 commands.clone(),
+                Some(Title::of(&self.me)),
             )
         };
         servers.filter_map(open).collect()

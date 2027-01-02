@@ -3,7 +3,7 @@ name: Servidor
 on:
   push:
     branches: [linux]
-    paths: ['apps/server/**', 'crates/hub/**', 'crates/protocol/**', 'crates/updater/**', 'Cargo.lock', '.github/workflows/server.yml']
+    paths: ['apps/server/**', 'crates/hub/**', 'crates/protocol/**', 'crates/deed/**', 'crates/links/**', 'crates/updater/**', 'Cargo.lock', '.github/workflows/server.yml']
   workflow_dispatch:
     inputs:
       publish:

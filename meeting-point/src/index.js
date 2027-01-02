@@ -31,7 +31,11 @@ const MAX_VAULT = 256 * 1024;
 const KEEP_VAULT = 365 * 24 * 60 * 60 * 1000;
 /** Quantas cópias novas uma rede deixa por dia. Renovar a que já existe não conta. */
 const MAX_NEW_VAULTS = 20;
+/** Contas novas de uma rede por dia. Uma casa cria poucas, e quem cria muitas espera. */
+const MAX_NEW_BIRTHS = 5;
 const DAY = 24 * 60 * 60 * 1000;
+/** Por quanto tempo uma porta continua do dono, contado da última vez que ele veio. */
+const KEEP_PIN = 400 * DAY;
 
 /** Outro anfitrião assumiu a sala. */
 const REPLACED = 4001;
@@ -46,6 +50,8 @@ const LEFT = 4005;
  * não revela o que foi resumido. Só existe com a chave no segredo `STAMP_KEY`.
  */
 const STAMP = /^\/v1\/stamp\/([0-9a-f]{64})$/;
+/** Assina desde quando uma conta existe. Nada dela é guardado. */
+const BIRTH = /^\/v1\/birth\/([0-9a-f]{64})$/;
 const PATH = /^\/v1\/room\/([0-9a-f]{64})$/;
 const VAULT = /^\/v1\/vault\/([0-9a-f]{64})$/;
 const OWNER = /^[0-9a-f]{64}$/;
@@ -64,9 +70,10 @@ export default {
     const { pathname } = new URL(request.url);
     const path = PATH.exec(pathname);
     const hash = STAMP.exec(pathname);
+    const birth = env.GATES === undefined ? null : BIRTH.exec(pathname);
     const vault = env.VAULTS === undefined ? null : VAULT.exec(pathname);
     const isCount = pathname === ONLINE && env.ONLINE !== undefined;
-    if ((!path && !hash && !vault && !isCount) || request.headers.get("Upgrade") !== "websocket") {
+    if ((!path && !hash && !birth && !vault && !isCount) || request.headers.get("Upgrade") !== "websocket") {
       return new Response("Ponto de encontro do Nekoyobu\n", { status: path ? 426 : 200 });
     }
     // A Cloudflare sempre informa o endereço. Só em testes neste computador ele é local.
@@ -75,10 +82,16 @@ export default {
     if (!isTest && !(await env.LIMIT.limit({ key: networkOf(visitor) })).success) {
       return new Response(null, { status: 429, headers: HERE });
     }
-    if (hash) return stamp(env, hash[1]);
+    if (hash) return stamp(env, (now) => `BandoLargo carimbo 1\0${now}\0${hash[1]}`);
     // Só nos testes a rede vem de quem pede.
     const network = isTest ? request.headers.get("X-Test-Network") : networkOf(visitor);
     try {
+      if (birth) {
+        const name = await nameOf(env, network, `contas ${today()}`);
+        const gate = name && env.GATES.get(env.GATES.idFromName(name));
+        if (gate && !(await gate.take(MAX_NEW_BIRTHS))) return new Response(null, { status: 429, headers: HERE });
+        return await stamp(env, (now) => `Nekoyobu idade 1\0${now}\0${birth[1]}`);
+      }
       if (isCount) return await env.ONLINE.get(env.ONLINE.idFromName("todos")).fetch(request);
       if (vault) {
         const marked = await mark(env, request, network, `cofre ${today()}`);
@@ -122,11 +135,61 @@ async function mark(env, request, network, place, length = 64) {
   marked.headers.delete(MARK);
   const needs = said(request, "Letter") !== null || said(request, "Owner") !== null;
   if (network === null || !needs) return marked;
-  const text = JSON.stringify(["Nekoyobu rede 1", env.STAMP_KEY ?? "", place, network]);
-  const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
-  const name = [...sum].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  marked.headers.set(MARK, name.slice(0, length));
+  marked.headers.set(MARK, (await nameOf(env, network, place)).slice(0, length));
   return marked;
+}
+
+async function nameOf(env, network, place) {
+  if (network === null) return null;
+  const text = JSON.stringify(["Nekoyobu rede 1", env.STAMP_KEY ?? "", place, network]);
+  return hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+}
+
+function hex(buffer) {
+  return [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function unhex(text) {
+  return Uint8Array.from(text.match(/../g), (pair) => Number.parseInt(pair, 16));
+}
+
+/**
+ * Se este lugar é mesmo de quem assina. A porta de uma pessoa sai do ID dela, e a da equipe e os murais, de uma
+ * chave pública: qualquer um sabe onde ficam, e por isso ter chegado primeiro não basta. As mesmas contas estão
+ * em `crates/deed`: ao mudar um, mudar o outro.
+ */
+async function isOwner(place, owner, claim) {
+  if (!/^[0-9a-f]{192}$/.test(claim ?? "")) return false;
+  const text = new TextEncoder();
+  const key = unhex(claim.slice(0, 64));
+  const mural = text.encode("Nekoyobu mural 1\0");
+  const board = await crypto.subtle.digest("SHA-256", new Uint8Array([...mural, ...key]));
+  const places = [hex(board), await roomOf(await codeOf(key)), await roomOf(`nekoyobu equipe ${hex(key)}`)];
+  if (!places.includes(place)) return false;
+  try {
+    const known = await crypto.subtle.importKey("raw", key, "Ed25519", false, ["verify"]);
+    const words = text.encode(`Nekoyobu dono do lugar 1\0${place}\0${owner}`);
+    return await crypto.subtle.verify("Ed25519", known, unhex(claim.slice(64)), words);
+  } catch {
+    return false;
+  }
+}
+
+/** O ID de uma chave: 60 bits do resumo dela. */
+async function codeOf(key) {
+  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bits = [...new Uint8Array(await crypto.subtle.digest("SHA-256", key)).slice(0, 8)]
+    .map((byte) => byte.toString(2).padStart(8, "0")).join("");
+  const code = bits.slice(0, 60).match(/.{5}/g).map((five) => letters[Number.parseInt(five, 2)]).join("");
+  return code.match(/.{4}/g).join("-");
+}
+
+/** O número da sala desta senha. */
+async function roomOf(secret) {
+  const text = new TextEncoder();
+  const root = await crypto.subtle.importKey("raw", text.encode(secret), "HKDF", false, ["deriveBits"]);
+  const how = { name: "HKDF", hash: "SHA-256", salt: text.encode("BandoLargo/encontro/1"), info: text.encode("sala") };
+  return hex(await crypto.subtle.deriveBits(how, root, 256));
 }
 
 /** O que o programa mandou neste cabeçalho. Ele pode vir a trocar de nome: os dois valem. */
@@ -137,7 +200,8 @@ function said(request, name) {
 /** Diz que é este servidor, com os dois nomes. */
 const HERE = { "X-Bando": "1", "X-Neko": "1" };
 
-async function stamp(env, hash) {
+/** `words` diz o que se assina, com a hora. */
+async function stamp(env, words) {
   const headers = { ...HERE, "Cache-Control": "no-store" };
   if (env.STAMP_KEY) {
     const now = String(Date.now());
@@ -148,9 +212,7 @@ async function stamp(env, hash) {
       false,
       ["sign"],
     );
-    const signed = new TextEncoder().encode(`BandoLargo carimbo 1\0${now}\0${hash}`);
-    const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", key, signed));
-    const proof = [...signature].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    const proof = hex(await crypto.subtle.sign("Ed25519", key, new TextEncoder().encode(words(now))));
     for (const name of Object.keys(HERE)) {
       headers[`${name}-Time`] = now;
       headers[`${name}-Signature`] = proof;
@@ -222,11 +284,11 @@ export class Presence extends DurableObject {
   }
 }
 
-/** Conta as cópias novas de uma rede em um dia. Só guarda o número, e o esquece depois. */
+/** Conta as cópias, ou as contas, novas de uma rede em um dia. Só guarda o número, e o esquece depois. */
 export class Gate extends DurableObject {
-  async take() {
+  async take(most = MAX_NEW_VAULTS) {
     const made = (await this.ctx.storage.get("made")) ?? 0;
-    if (made >= MAX_NEW_VAULTS) return false;
+    if (made >= most) return false;
     await this.ctx.storage.put("made", made + 1);
     if (made === 0) await this.ctx.storage.setAlarm(Date.now() + DAY);
     return true;
@@ -249,7 +311,11 @@ export class Vault extends DurableObject {
       return client;
     }
     if (!OWNER.test(owner)) return new Response(null, { status: 400 });
-    if (kept !== undefined && kept.owner !== owner) return new Response(null, { status: 409 });
+    if (kept !== undefined && kept.owner !== owner) {
+      const place = VAULT.exec(new URL(request.url).pathname)[1];
+      if (!(await isOwner(place, owner, said(request, "Claim")))) return new Response(null, { status: 409 });
+      await this.ctx.storage.put("kept", { ...kept, owner });
+    }
     return this.open(owner, request.headers.get(MARK))[0];
   }
 
@@ -329,14 +395,19 @@ export class Meeting extends DurableObject {
       return new Response(null, { status: 400 });
     }
     // Quem só tem o convite não consegue se passar pelo anfitrião.
-    const known = await this.ctx.storage.get("owner");
-    if (known !== undefined && known !== owner) return new Response(null, { status: 409 });
+    const pin = await this.ctx.storage.get("pin");
+    const known = (await this.ctx.storage.get("owner")) ?? pin?.owner;
     // Um anfitrião antigo que voltou não derruba o que assumiu.
-    const current = this.host();
-    if (current && current.deserializeAttachment().epoch > epoch) {
-      return new Response(null, { status: 409 });
+    const isOlder = (this.host()?.deserializeAttachment().epoch ?? 0) > epoch;
+    if ((known !== undefined && known !== owner) || isOlder) {
+      // O dono do lugar o toma de volta de quem chegou antes.
+      const place = PATH.exec(new URL(request.url).pathname)[1];
+      if (!(await isOwner(place, owner, said(request, "Claim")))) return new Response(null, { status: 409 });
     }
-    if (known === undefined) await this.ctx.storage.put("owner", owner);
+    if (known !== owner) await this.ctx.storage.put("owner", owner);
+    if (said(request, "Keep") !== null && (pin?.owner !== owner || pin.at + DAY < Date.now())) {
+      await this.ctx.storage.put("pin", { owner, at: Date.now() });
+    }
     for (const old of this.ctx.getWebSockets("host")) close(old, REPLACED);
     // Os que falavam com o anterior precisam bater de novo.
     for (const guest of this.ctx.getWebSockets("guest")) close(guest, HOST_GONE);
@@ -491,6 +562,12 @@ export class Meeting extends DurableObject {
     for (const [name, letter] of await this.letters()) {
       const left = letter.at + KEEP_LETTER - now;
       if (left <= 0) await this.ctx.storage.delete(name);
+      else next = Math.min(next ?? left, left);
+    }
+    const pin = await this.ctx.storage.get("pin");
+    if (pin !== undefined) {
+      const left = pin.at + KEEP_PIN - now;
+      if (left <= 0) await this.ctx.storage.delete("pin");
       else next = Math.min(next ?? left, left);
     }
     if (next !== null) await this.ctx.storage.setAlarm(now + next + 1000);
