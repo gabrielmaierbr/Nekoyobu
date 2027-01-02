@@ -55,6 +55,7 @@ use crate::sharing::Trouble;
 use crate::shortcuts::{Action, active, assign, listen};
 use crate::stickers::{self, Sticker};
 use crate::tray;
+use crate::ui::bureau::Desk;
 use crate::ui::call::{CallView, Side};
 use crate::ui::camera::{CameraMessage, CameraPage, explain, quality};
 use crate::ui::chat::{COMMAND, FIELD, HIDDEN, TO_FRIEND};
@@ -80,6 +81,7 @@ use crate::ui::toast;
 use crate::ui::tray as ui_tray;
 use crate::ui::widgets::shorten;
 use crate::ui::zoom::Zoom;
+use nekoyobu_core::cases::Dossier;
 
 use crate::update::{self, ADOPT, Status};
 use crate::watching::next_picture;
@@ -117,6 +119,7 @@ pub mod justice;
 mod keeper;
 #[cfg(test)]
 pub use keeper::Waiting as NewCode;
+mod bureau;
 mod crew;
 mod leaving;
 mod letters;
@@ -153,6 +156,9 @@ use voice::Seat;
 pub use air::Card as RadioCard;
 pub use alerts::Told;
 use alerts::{Lead, Topic};
+#[cfg(test)]
+pub use bureau::tests::bureau_for_photos;
+pub use bureau::{Bureau, BureauMessage, TERMS as BAN_TERMS};
 #[cfg(test)]
 pub use carry::Code;
 pub use carry::{Carry, CarryMessage};
@@ -203,7 +209,7 @@ const OPEN_ROOMS: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(
 /// Com microfone aberto a tela acompanha a voz.
 const TICK: Duration = Duration::from_millis(50);
 /// Muda quando os termos de uso mudam, para a pessoa aceitar de novo.
-pub const TERMS: u32 = 8;
+pub const TERMS: u32 = 9;
 /// Ritmo das imagens animadas do chat.
 const FRAME: Duration = Duration::from_millis(33);
 /// E o das fotos de perfil, que ficam à vista o tempo todo.
@@ -246,6 +252,7 @@ pub enum Message {
     Phrase(String),
     Medal(MedalMessage),
     Crew(CrewMessage),
+    Bureau(BureauMessage),
     Invite(String),
     Paste,
     Pasted(Option<String>),
@@ -819,6 +826,7 @@ pub struct App {
     mint: Option<Arc<nekoyobu_network::Mint>>,
     medal_claims: medals::Claims,
     boards: crew::Boards,
+    bureau: Bureau,
     /// O segredo dela, com que entro nos servidores de grupo.
     seed: Option<[u8; 32]>,
     /// O que só este computador tem, para os servidores o reconhecerem.
@@ -1005,6 +1013,7 @@ impl App {
     }
 
     fn new(mut settings: Settings, store: Option<Store>, cues: Option<Cues>) -> Self {
+        let bureau = Bureau::read(&settings.ledger);
         if let Some(data) = store.as_ref().and_then(Store::folder) {
             hosting::follow_data(&mut settings.servers, &data);
         }
@@ -1202,6 +1211,7 @@ impl App {
             mint: if cfg!(test) { None } else { medals::mint().map(Arc::new) },
             medal_claims: medals::Claims::default(),
             boards: crew::Boards::default(),
+            bureau,
             seed,
             device,
             room_name: String::new(),
@@ -1311,6 +1321,7 @@ impl App {
             Message::Phrase(text) => self.write_phrase(text),
             Message::Medal(message) => return self.medal(message),
             Message::Crew(message) => return self.crew(message),
+            Message::Bureau(message) => return self.bureau(message),
             Message::Invite(text) => (self.invite, self.bad_invite) = (text, false),
             Message::Paste => return clipboard::read().map(Message::Pasted),
             Message::Pasted(text) => {
@@ -3346,19 +3357,48 @@ impl App {
                 let known = about.and_then(|about| others.iter().find(|who| who.is(&about)));
                 if let Some(about) = known.or(others.first()).cloned() {
                     let blocks = about.key.is_some();
-                    self.report = Some(ReportDraft { log: *log, about, blocks });
+                    let has_crew = self.portraits.medals.crew().is_some();
+                    let (log, marked, reason) = (*log, Vec::new(), String::new());
+                    self.report =
+                        Some(ReportDraft { log, about, blocks, marked, reason, has_crew });
                 }
             }
             SafetyMessage::About(about) => {
                 if let Some(draft) = &mut self.report {
                     draft.blocks &= about.key.is_some();
                     draft.about = about;
+                    draft.marked.clear();
                 }
             }
             SafetyMessage::AlsoBlock(on) => {
                 if let Some(draft) = &mut self.report {
                     draft.blocks = on && draft.about.key.is_some();
                 }
+            }
+            SafetyMessage::Mark(at) => {
+                if let Some(draft) = &mut self.report {
+                    if let Some(known) = draft.marked.iter().position(|it| *it == at) {
+                        draft.marked.remove(known);
+                    } else if draft.marked.len() < nekoyobu_hub::Scene::MOST_MARKS {
+                        draft.marked.push(at);
+                    }
+                }
+            }
+            SafetyMessage::Reason(text) => {
+                if let Some(draft) = &mut self.report {
+                    draft.reason = text.chars().take(nekoyobu_hub::Report::LONGEST).collect();
+                }
+            }
+            SafetyMessage::Send => {
+                let Some(draft) = self.report.take() else { return Task::none() };
+                let ReportDraft { log, about, blocks, marked, reason, .. } = draft;
+                let Some(dossier) = Dossier::of_talk(&log, &about, &marked, reason.trim()) else {
+                    return Task::none();
+                };
+                if let Some(key) = about.key.filter(|_| blocks) {
+                    self.set_blocked(key, &about.name, true);
+                }
+                return self.file_talk(dossier);
             }
             SafetyMessage::Save => {
                 let Some(draft) = &self.report else { return Task::none() };
@@ -3763,6 +3803,7 @@ impl App {
             || self.circle.naming.take().is_some()
             || self.forgetting.take().is_some()
             || std::mem::take(&mut self.asks_cache)
+            || std::mem::take(&mut self.bureau.asks_ban)
             || self.drop_caution()
             || self.unlinking.take().is_some()
             || self.recovery.take().is_some()
@@ -4644,6 +4685,7 @@ impl App {
             self.follow_tune(),
             self.follow_claims(),
             self.follow_crew(),
+            self.follow_bureau(),
             self.follow_vault(),
             self.follow_farewell(),
             self.follow_left_profile(),
@@ -5325,6 +5367,8 @@ impl App {
                 Some(name) => safety::trust(self.t(), name, frost),
                 None => safety::direct(self.t(), caution.never, frost),
             })
+        } else if self.bureau.asks_ban {
+            Some(crate::ui::bureau::banning(self.t(), &self.bureau, frost))
         } else if self.asks_cache {
             Some(crate::ui::preferences::clearing(self.t(), frost))
         } else if let Some(naming) = &self.circle.naming {
@@ -5483,6 +5527,12 @@ impl App {
                     decorated: &self.settings.decorated,
                     is_auto: !self.settings.gives_by_hand,
                 }),
+                desk: self.identity.as_ref().zip(self.portraits.medals.crew()).and_then(
+                    |(me, crew)| {
+                        let (me, bureau) = (me.key(), &self.bureau);
+                        crew.has(me).then_some(Desk { bureau, me, crew })
+                    },
+                ),
                 seeking: &self.seeking,
             }
             .view();

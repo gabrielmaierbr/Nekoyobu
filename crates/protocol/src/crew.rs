@@ -87,6 +87,15 @@ impl Crew {
         self.card
     }
 
+    pub fn has(&self, key: PublicKey) -> bool {
+        self.has_id(&crate::code(key))
+    }
+
+    pub fn has_id(&self, id: &str) -> bool {
+        let holder = crate::Medals::holder_of(id);
+        self.locks.iter().any(|lock| lock.holder == holder)
+    }
+
     /// Quantos são.
     pub const fn size(&self) -> usize {
         self.locks.len()

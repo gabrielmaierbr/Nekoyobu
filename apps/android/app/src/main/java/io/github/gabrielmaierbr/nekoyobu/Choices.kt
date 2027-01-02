@@ -113,6 +113,7 @@ fun Choices(
     onReply: () -> Unit,
     onEdit: () -> Unit,
     onErase: () -> Unit,
+    onAccuse: () -> Unit,
     onBlock: () -> Unit,
 ) = Sheet(onClose) {
     val context = LocalContext.current
@@ -125,6 +126,7 @@ fun Choices(
                 onClose()
             }
         }
+        if (!message.isMine) Choice(Icons.flag, stringResource(R.string.accuse), Dark.danger, onAccuse)
         if (!message.isMine) Choice(Icons.block, stringResource(R.string.block), Dark.danger, onBlock)
         if (message.canErase) Choice(Icons.trash, stringResource(R.string.erase), Dark.danger, onErase)
     }

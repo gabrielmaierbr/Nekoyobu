@@ -19,7 +19,7 @@ use super::widgets::{
 };
 use super::{fonts, preferences};
 use crate::app::Message;
-use crate::journal::{CallLog, Who};
+use crate::journal::{CallLog, What, Who};
 
 /// Onde estão os textos completos.
 const TERMS: &str = "https://github.com/gabrielmaierbr/Nekoyobu/blob/main/TERMS.md";
@@ -38,6 +38,11 @@ pub enum SafetyMessage {
     Prepared(Option<Box<CallLog>>, Option<Who>),
     About(Who),
     AlsoBlock(bool),
+    /// Marca, ou desmarca, a linha que está nesta posição.
+    Mark(usize),
+    Reason(String),
+    /// Manda à equipe do Nekoyobu.
+    Send,
     Save,
     Saved(Option<bool>),
     Cancel,
@@ -58,6 +63,11 @@ pub struct Draft {
     pub log: CallLog,
     pub about: Who,
     pub blocks: bool,
+    /// As posições das frases marcadas.
+    pub marked: Vec<usize>,
+    pub reason: String,
+    /// Há uma equipe para receber.
+    pub has_crew: bool,
 }
 
 /// Pessoa em uma lista de escolha.
@@ -174,10 +184,6 @@ impl<'a> Safety<'a> {
     }
 }
 
-fn heading<'a>(name: &'a str, words: &'a str) -> Element<'a, Message> {
-    column![text(name).size(14).font(fonts::BOLD), caption(words)].spacing(4).into()
-}
-
 /// Uma conversa guardada, com o botão que prepara a denúncia.
 fn line<'a>(t: &'a Texts, log: &'a CallLog) -> Element<'a, Message> {
     let s = &t.safety;
@@ -286,6 +292,44 @@ pub fn all_calls<'a>(
     opaque(mouse_area(view).on_press(send(SafetyMessage::All(false))))
 }
 
+impl Draft {
+    /// Sem uma chave, não há conta para a equipe julgar.
+    const fn can_send(&self) -> bool {
+        self.has_crew && self.about.key.is_some()
+    }
+
+    /// O que esta pessoa escreveu, com a posição de cada frase.
+    pub fn said(&self) -> impl Iterator<Item = (usize, u64, &str)> {
+        self.log.entries.iter().enumerate().filter_map(|(at, entry)| match &entry.what {
+            What::Said { who, text, .. } if who.is(&self.about) => {
+                Some((at, entry.at, text.as_str()))
+            }
+            What::File { who, name, .. } if who.is(&self.about) => {
+                Some((at, entry.at, name.as_str()))
+            }
+            _ => None,
+        })
+    }
+}
+
+/// O que marcar, e o motivo.
+fn marks<'a>(t: &'a Texts, draft: &'a Draft) -> Element<'a, Message> {
+    /// As mais novas: numa conversa longa, todas não caberiam.
+    const MOST: usize = 200;
+    let all: Vec<_> = draft.said().collect();
+    let all = all.iter().rev().take(MOST).rev().map(|(at, when, words)| {
+        let mark = send(SafetyMessage::Mark(*at));
+        super::bureau::pick(*when, words, draft.marked.contains(at), mark)
+    });
+    let list = rolling(column(all).padding(Padding::ZERO.right(10)));
+    let list = container(list.anchor_bottom().width(Fill)).max_height(170);
+    let list = container(list).padding(4).width(Fill).style(theme::inset);
+    let reason = super::widgets::input(t.hub.report_reason, &draft.reason, |text| {
+        send(SafetyMessage::Reason(text))
+    });
+    column![field(t.staff.mark, list), reason, caption(t.staff.around_talk)].spacing(10).into()
+}
+
 pub fn report<'a>(t: &'a Texts, draft: &'a Draft, frost: Option<&Handle>) -> Element<'a, Message> {
     let s = &t.safety;
     let content = move || {
@@ -301,23 +345,29 @@ pub fn report<'a>(t: &'a Texts, draft: &'a Draft, frost: Option<&Handle>) -> Ele
             .spacing(10)
             .size(18);
         let block = toggle(block, send(SafetyMessage::AlsoBlock(!draft.blocks)));
-        column![
-            title(s.report_title),
-            quiet(s.report_text),
-            field(s.report_who, who),
+        let save = small(s.report_save, Kind::Secondary, theme::MEDIUM);
+        let head = text(t.hub.report_law).size(14).font(fonts::SEMIBOLD).width(Fill);
+        let law = column![
+            row![head, save.on_press(send(SafetyMessage::Save))].spacing(12).align_y(Center),
             caption(s.report_includes),
-            heading(s.report_where, s.report_where_text),
+            caption(s.report_where_text),
             caption(s.report_careful).style(theme::tinted(|c| c.warning)),
-            block,
         ]
-        .spacing(14)
-        .into()
+        .spacing(8);
+        column![title(s.report), field(s.report_who, who),]
+            .push(draft.can_send().then(|| marks(t, draft)))
+            .push(container(law).padding(12).width(Fill).style(theme::inset))
+            .push(block)
+            .spacing(14)
+            .into()
     };
     let buttons = move || {
         footer(
             action(t.actions.cancel, Kind::Secondary, theme::MEDIUM)
                 .on_press(send(SafetyMessage::Cancel)),
-            action(s.report_save, Kind::Primary, theme::LARGE).on_press(send(SafetyMessage::Save)),
+            action(t.staff.send, Kind::Primary, theme::LARGE).on_press_maybe(
+                (draft.can_send() && !draft.marked.is_empty()).then(|| send(SafetyMessage::Send)),
+            ),
         )
     };
     let view = window(frost, REST, content, buttons);

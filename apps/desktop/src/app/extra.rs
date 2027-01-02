@@ -9,7 +9,9 @@ use std::time::Instant;
 use iced::Task;
 use iced::widget::operation::focus;
 use nekoyobu_audio::jingle;
-use nekoyobu_hub::{Ask, Ceiling, Key, Mode, Poll, Post, Report, Sound, fetch, upload_bytes};
+use nekoyobu_hub::{
+    Ask, Ceiling, Key, Mode, Poll, Post, Report, Scene, Sound, fetch, upload_bytes,
+};
 use nekoyobu_network::{PublicKey, clean_name};
 
 use super::alerts::Topic;
@@ -41,6 +43,8 @@ pub enum ExtraMessage {
     ClosePoll(i64),
     Reason(String),
     /// Avisa quem cuida do servidor.
+    /// Marca, ou desmarca, uma mensagem da denúncia.
+    Mark(i64),
     Report(i64),
     /// Salva a mensagem em um arquivo, para a polícia.
     Save(i64),
@@ -279,9 +283,22 @@ impl App {
             ExtraMessage::Reason(text) => {
                 self.hubs.reason = text.chars().take(Report::LONGEST).collect();
             }
+            ExtraMessage::Mark(id) => {
+                let marked = &mut self.hubs.marked;
+                if let Some(at) = marked.iter().position(|it| *it == id) {
+                    marked.remove(at);
+                } else if marked.len() < Scene::MOST_MARKS {
+                    marked.push(id);
+                }
+            }
             ExtraMessage::Report(id) => {
                 let reason = std::mem::take(&mut self.hubs.reason);
-                live.ask(Ask::Report { id, reason });
+                let marked = std::mem::take(&mut self.hubs.marked);
+                live.ask(if live.has_cases() && !marked.is_empty() {
+                    Ask::Accuse { marked, reason }
+                } else {
+                    Ask::Report { id, reason }
+                });
                 self.hubs.dialog = None;
                 self.news = Topic::Done.tell(self.t().hub.report_sent);
             }
@@ -511,7 +528,17 @@ pub(super) fn send_sound(
 pub(super) fn open(app: &mut App, dialog: Option<HubDialog>) {
     match dialog {
         Some(HubDialog::Poll) => app.hubs.poll = Draft::default(),
-        Some(HubDialog::Report(_)) => app.hubs.reason.clear(),
+        Some(HubDialog::Report(id)) => {
+            app.hubs.reason.clear();
+            app.hubs.marked = vec![id];
+        }
+        Some(HubDialog::Context(id)) => {
+            let live = app.shown().map(|index| &app.hubs.lives[index]);
+            if let Some((live, key)) = live.and_then(|live| Some((live, live.state.key?))) {
+                live.ask(Ask::Case { id });
+                app.hubs.context = Some((key, id, None));
+            }
+        }
         Some(HubDialog::OpenRoom) => app.hubs.opening = Opening::default(),
         Some(HubDialog::Pins) => {
             let live = app.shown().map(|index| &app.hubs.lives[index]);

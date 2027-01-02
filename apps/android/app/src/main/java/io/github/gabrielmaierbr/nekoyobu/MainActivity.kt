@@ -474,6 +474,7 @@ class MainActivity : ComponentActivity() {
         val paper = shown.paper
         val wrong = shown.trouble?.takeIf { it in BRINGING || it in KEEPING }?.let(::trouble)?.let { stringResource(it) }
         val door = when {
+            shown.banned != null -> Scene("banido", 1, null)
             me != null && paper != null -> Scene("código", 1, me to paper)
             me != null -> Scene("dentro ${me.id}", 0, me to null, 1)
             page == Page.Start -> Scene("Start", 0, null)
@@ -497,6 +498,9 @@ class MainActivity : ComponentActivity() {
         onGo: (Page) -> Unit,
     ) {
         when {
+            key == "banido" -> shown.banned?.let { banned ->
+                Outcast(banned, { shown = Native.appeal(it) }, onForget = { shown = Native.forget() }) { finishAndRemoveTask() }
+            }
             me != null && paper != null -> PaperPage(
                 paper,
                 wrong,
@@ -709,6 +713,8 @@ class MainActivity : ComponentActivity() {
                                 shown = Native.block(friend.key, friend.name, true)
                                 leaveTalk()
                             },
+                            onAccuse = { marked: Set<Long>, reason: String -> shown = Native.accuseFriend(friend.key, marked, reason) }
+                                .takeIf { shown.hasCrew },
                             onBack = leaveTalk,
                         )
                     }
@@ -790,6 +796,7 @@ class MainActivity : ComponentActivity() {
                                 onRewrite = { id, words -> shown = Native.rewrite(id, words) },
                                 onErase = { shown = Native.erase(it) },
                                 onBlock = { shown = Native.block(it.by, it.name, true) },
+                                onAccuse = { marked, reason -> shown = Native.accuse(marked, reason) },
                                 onOlder = { shown = Native.older() },
                                 onTake = { shown = Native.take(it) },
                                 onRetry = { shown = Native.retry(it) },
@@ -963,6 +970,7 @@ class MainActivity : ComponentActivity() {
                 onRewrite = { id, words -> shown = Native.rewrite(id, words) },
                 onErase = { shown = Native.erase(it) },
                 onBlock = { shown = Native.block(it.by, it.name, true) },
+                onAccuse = { marked, reason -> shown = Native.accuse(marked, reason) },
                 onOlder = { shown = Native.older() },
                 onTake = { shown = Native.take(it) },
                 onRetry = { shown = Native.retry(it) },

@@ -191,6 +191,17 @@ object Native {
 
     fun erase(id: Long) = ask("erase") { put("id", id) }
 
+    /** Denuncia mensagens do canal aberto, todas da mesma pessoa. */
+    fun accuse(marked: Collection<Long>, reason: String) =
+        ask("accuse") { put("marked", JSONArray(marked)).put("reason", reason) }
+
+    /** Denuncia o que um amigo me escreveu, pelas horas das mensagens. */
+    fun accuseFriend(key: String, marked: Collection<Long>, reason: String) =
+        ask("accuse_friend") { put("key", key).put("marked", JSONArray(marked)).put("reason", reason) }
+
+    /** Recorre do banimento da minha conta. */
+    fun appeal(text: String) = ask("appeal") { put("text", text) }
+
     /** Bloqueia quem tem esta chave, ou desfaz. Vale em todos os aparelhos da conta. */
     fun block(key: String, name: String, on: Boolean) = ask("block") { put("key", key).put("name", name).put("on", on) }
 
@@ -486,6 +497,15 @@ data class Message(
     /** Onde há alguém marcado no texto. */
     val marks: List<IntRange>,
     val callsMe: Boolean,
+)
+
+/** Por quanto tempo, em segundos, e por quê. `left` nulo é para sempre. */
+data class Banned(
+    val left: Long?,
+    val why: Int,
+    val hasAppealed: Boolean,
+    val isSending: Boolean,
+    val hasFailed: Boolean,
 )
 
 /** O canal de texto aberto. */
@@ -951,6 +971,10 @@ data class Shown(
     /** O que os outros pedem da minha câmera, com ela no ar. */
     val camera: Wish? = null,
     val renewal: Newer? = null,
+    /** A minha conta está banida do programa. */
+    val banned: Banned? = null,
+    /** Há uma equipe do Nekoyobu para receber denúncias. */
+    val hasCrew: Boolean = false,
 ) {
     val isHome get() = stage == "home"
 
@@ -1076,6 +1100,16 @@ data class Shown(
                 renewal = it.optJSONObject("renewal")?.let { one ->
                     Newer(one.getString("version"), one.getString("place"), one.getLong("size"), one.getBoolean("is_ready"))
                 },
+                banned = it.optJSONObject("banned")?.let { one ->
+                    Banned(
+                        left = if (one.isNull("left")) null else one.getLong("left"),
+                        why = one.getInt("why"),
+                        hasAppealed = one.getBoolean("has_appealed"),
+                        isSending = one.getBoolean("is_sending"),
+                        hasFailed = one.getBoolean("has_failed"),
+                    )
+                },
+                hasCrew = it.getBoolean("has_crew"),
             )
         }
     }

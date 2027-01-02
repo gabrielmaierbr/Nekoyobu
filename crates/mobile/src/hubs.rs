@@ -298,6 +298,8 @@ pub struct Shown {
 
 #[derive(Default)]
 struct Hub {
+    /// O que ele e eu sabíamos dos banidos do programa quando um contou ao outro.
+    judged: Option<(String, String)>,
     /// Como está salvo. Muda se a conta mudar.
     address: String,
     /// Cochilando, até quando fico ligado a ele, se ele está na casa de alguém: esse caminho não espera parado.
@@ -903,6 +905,8 @@ pub struct Hubs {
     text: Option<i64>,
     /// O servidor cuja tela de Gerenciar está aberta.
     desk: Option<String>,
+    /// O contexto das denúncias que fiz: o servidor, o número e o que ele juntou.
+    cases: Vec<(PublicKey, i64, nekoyobu_hub::Evidence)>,
     /// Recados fechados de amigos que os servidores trouxeram.
     whispers: Vec<(PublicKey, Vec<u8>)>,
     reached: Option<(HashSet<PublicKey>, bool)>,
@@ -1164,6 +1168,10 @@ impl Hubs {
                 Event::Expelled(_) if is_mine => {
                     self.order = Some(Change::Over(Some(Trouble::Expelled)));
                 }
+                Event::Case(id, evidence) => {
+                    self.cases.extend(hub.state.key.map(|key| (key, id, *evidence)));
+                }
+                Event::Justice(news) => _ = account.learn([*news]),
                 Event::Played(id, by) if is_mine => self.played.push((id, by)),
                 Event::Whispered(from, data) => {
                     self.whispers.extend(unhex(&data).map(|data| (from, data)));
@@ -1181,6 +1189,10 @@ impl Hubs {
         let hub = &mut self.all[index];
         if hub.state.phase != Phase::Open {
             return false;
+        }
+        let theirs = hub.state.rules.as_ref().and_then(|it| it.justice.clone());
+        for ask in crate::justice::gossip(theirs, &account.medals, &mut hub.judged) {
+            hub.ask(ask);
         }
         let mut has_changed = false;
         let saved = account.settings.servers.iter_mut().filter(|it| !it.here).nth(index);
@@ -1554,6 +1566,34 @@ impl Hubs {
         if let Some((hub, _)) = self.opened() {
             hub.trouble = None;
             hub.ask(Ask::Delete { id });
+        }
+    }
+
+    /// Denuncia mensagens do canal aberto. Um servidor antigo só conhece a denúncia de uma.
+    pub fn accuse(&mut self, marked: Vec<i64>, reason: String) {
+        let Some((hub, _)) = self.opened() else { return };
+        let Some(id) = marked.first().copied() else { return };
+        hub.trouble = None;
+        let has_cases = hub.state.rules.as_ref().is_some_and(|it| it.justice.is_some());
+        hub.ask(if has_cases {
+            Ask::Accuse { marked, reason }
+        } else {
+            Ask::Report { id, reason }
+        });
+    }
+
+    pub fn take_cases(&mut self) -> Vec<(PublicKey, i64, nekoyobu_hub::Evidence)> {
+        std::mem::take(&mut self.cases)
+    }
+
+    /// Pede de novo o contexto de uma denúncia minha.
+    pub fn ask_case(&self, filed: &nekoyobu_storage::Filed) {
+        let is_it = |hub: &&Hub| {
+            hub.state.phase == Phase::Open
+                && hub.state.key.is_some_and(|key| key.to_string() == filed.server)
+        };
+        if let Some(hub) = self.all.iter().find(is_it) {
+            hub.ask(Ask::Case { id: filed.case });
         }
     }
 

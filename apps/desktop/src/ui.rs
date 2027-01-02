@@ -5,6 +5,7 @@ pub const RADIO: &str = "https://github.com/grapedjuice/aeri";
 
 pub mod adult;
 pub mod backup;
+pub mod bureau;
 pub mod button;
 pub mod call;
 pub mod camera;

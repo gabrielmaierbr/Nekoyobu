@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 
 use iced::Task;
 use iced::widget::text_editor;
+use nekoyobu_core::cases::look;
 use nekoyobu_network::{
-    BanReason, CREW_BOARD, CrewKey, Identity, Medals, Paper, PublicKey, STAFF, Tidings, code,
-    post_crew, read_board, send_paper,
+    BanReason, CrewKey, Identity, Medals, Paper, PublicKey, STAFF, Tidings, code, post_crew,
+    send_paper,
 };
 use nekoyobu_storage::Store;
 
@@ -59,18 +60,6 @@ impl Default for Boards {
     fn default() -> Self {
         Self { next: Instant::now() + SETTLE }
     }
-}
-
-/// Lê o aviso de quem criou o programa, e o mural da equipe que ele disser.
-fn look(servers: &[String], mut medals: Medals) -> Vec<Tidings> {
-    let mut all = read_board(servers, CREW_BOARD);
-    for news in all.clone() {
-        medals.learn(news);
-    }
-    if let Some(crew) = medals.crew().filter(|crew| !crew.board().is_empty()) {
-        all.extend(read_board(servers, crew.board()));
-    }
-    all
 }
 
 impl App {
@@ -239,6 +228,9 @@ impl App {
         let members: Vec<_> = crew.filter_map(|id| self.whereabouts(id)).collect();
         let at = medals.crew().map_or_else(now, |old| now().max(old.at() + 1));
         if let Some((crew, key)) = CrewKey::form(mint, me, &members, at) {
+            if let Some(old) = self.portraits.medals.crew().cloned() {
+                self.bureau.leave_crew(old);
+            }
             self.portraits.medals.form(crew, key.pair());
             self.keep_boards();
         }

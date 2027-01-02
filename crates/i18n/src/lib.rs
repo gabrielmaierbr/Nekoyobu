@@ -14,6 +14,6 @@ pub use texts::{
     AboutTexts, ActionTexts, CameraTexts, ChatTexts, CrashTexts, CueTexts, DangerTexts, DeedTexts,
     EndTexts, FileTexts, FriendTexts, GuideTexts, HomeTexts, HubTexts, JusticeTexts, KeyTexts,
     LobbyTexts, MedalTexts, MoodTexts, OrderTexts, OverlayTexts, PickerTexts, PrefsTexts,
-    ProfileTexts, RadioTexts, RoomTexts, SafetyTexts, SettingsTexts, ShareTexts, Texts, TrayTexts,
-    UpdateTexts, VaultTexts,
+    ProfileTexts, RadioTexts, RoomTexts, SafetyTexts, SettingsTexts, ShareTexts, StaffTexts, Texts,
+    TrayTexts, UpdateTexts, VaultTexts,
 };

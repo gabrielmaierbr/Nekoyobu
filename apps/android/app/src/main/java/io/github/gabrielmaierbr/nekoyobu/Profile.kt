@@ -84,6 +84,13 @@ private val BADGES = mapOf(
             "M2 16Q2 9 4 2.5L9 6Q12 5 15 6L20 2.5Q22 9 22 16Q17 19.5 12 21Q7 19.5 2 16ZM6.5 11.5L9.5 13.5M14.5 13.5L17.5 11.5",
         ),
     ),
+    11 to Honor(
+        R.string.medal_staff, Color(0xFF34D399), false,
+        Icons.drawn(
+            "staff",
+            "M12 2.5 20 5.5V11.5Q20 18 12 21.5Q4 18 4 11.5V5.5ZM8.5 11.8 11 14.3 15.5 9.3",
+        ),
+    ),
     1 to Honor(
         R.string.medal_first_50, Color(0xFFF5A623), true,
         Icons.drawn(

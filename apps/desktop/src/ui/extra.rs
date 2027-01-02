@@ -78,6 +78,9 @@ fn first_line(said: &Said, most: usize) -> String {
     }
 }
 
+/// O que os botões e as margens ocupam na janela da denúncia.
+const REPORT_REST: f32 = 98.0;
+
 impl<'a> HubView<'a> {
     /// O que dá para fazer com esta mensagem. Vazio não abre nada.
     pub fn said_options(self, id: i64) -> Option<(String, Vec<Item<'a>>)> {
@@ -466,27 +469,27 @@ impl<'a> HubView<'a> {
     }
 
     /// Os dois caminhos de uma denúncia: quem cuida do servidor, e a polícia.
-    pub fn report(self, id: i64) -> Element<'a, Message> {
+    pub fn report(self, id: i64, space: iced::Size) -> Element<'a, Message> {
         let (t, s) = (&self.t.hub, &self.t.safety);
         let found = self.found(id);
-        let words = found.map(|(_, said)| (said, first_line(said, 160))).map(|(said, words)| {
-            let head = caption(format!("{} · {}", shorten(&said.name, 24), when(said.post.at)));
-            let words = text(words).size(13).wrapping(text::Wrapping::WordOrGlyph);
-            container(column![head, words].spacing(4))
-                .padding([8, 10])
-                .width(Fill)
-                .style(theme::inset)
-        });
         let can_tell = found
             .is_some_and(|(live, _)| live.state.phase == Phase::Open && talks(&live.state.running));
+        let marks = found.filter(|(live, _)| can_tell && live.has_cases());
+        let words: Option<Element<'a, Message>> = match marks {
+            Some((live, said)) => Some(self.picks(live, said)),
+            None => self.reported_words(found),
+        };
+        let around = marks.map(|_| caption(self.t.staff.around));
         let reason = can_tell.then(|| {
             let reason =
                 input(t.report_reason, &self.hubs.reason, |text| extra(ExtraMessage::Reason(text)));
-            column![reason, caption(t.report_seen)].spacing(8)
+            column![reason, caption(t.report_seen)].push(around).spacing(8)
         });
         let tell = can_tell.then(|| {
-            let tell = action(t.report_staff, Kind::Primary, theme::LARGE);
-            tell.on_press(extra(ExtraMessage::Report(id)))
+            let label = if marks.is_some() { self.t.staff.send } else { t.report_staff };
+            let is_ready = marks.is_none() || !self.hubs.marked.is_empty();
+            let tell = action(label, Kind::Primary, theme::LARGE);
+            tell.on_press_maybe(is_ready.then(|| extra(ExtraMessage::Report(id))))
         });
         let save = small(s.report_save, Kind::Secondary, theme::MEDIUM);
         let save = save.on_press(extra(ExtraMessage::Save(id)));
@@ -499,7 +502,53 @@ impl<'a> HubView<'a> {
         ];
         let law = container(law.spacing(8)).padding(12).width(Fill).style(theme::inset);
         let below = row![self.cancel(), space::horizontal()].push(tell).align_y(Center);
-        column![title(s.report)].push(words).push(reason).push(law).push(below).spacing(16).into()
+        let content = column![title(s.report)].push(words).push(reason).push(law).spacing(16);
+        // Onde não cabe, o resto rola e os botões continuam à vista.
+        let most = (super::dialog::room(space).height - REPORT_REST).max(80.0);
+        let content = super::widgets::rolling(content.padding(iced::Padding::ZERO.right(14)));
+        column![container(content).max_height(most), below].spacing(16).into()
+    }
+
+    /// As desta pessoa que estão à vista neste canal, para marcar.
+    fn picks(self, live: &'a HubLive, of: &Said) -> Element<'a, Message> {
+        let page = live.state.pages.get(&of.post.channel);
+        let all = page.into_iter().flat_map(|page| &page.all).filter(|it| it.author == of.author);
+        let rows = all.map(|it| {
+            let is_on = self.hubs.marked.contains(&it.id);
+            let mark = extra(ExtraMessage::Mark(it.id));
+            super::bureau::pick(it.post.at, &first_line(it, 120), is_on, mark)
+        });
+        let list = super::widgets::rolling(column(rows).padding(iced::Padding::ZERO.right(10)));
+        let list = container(list.anchor_bottom().width(Fill)).max_height(150);
+        let name = text(shorten(&of.name, 24)).size(14).font(fonts::BOLD);
+        let head = row![name, caption(self.t.staff.mark)].spacing(8).align_y(Center);
+        let list = container(list).padding(4).width(Fill).style(theme::inset);
+        column![head, list].spacing(8).into()
+    }
+
+    fn reported_words(
+        self,
+        found: Option<(&'a HubLive, &'a Said)>,
+    ) -> Option<Element<'a, Message>> {
+        let (_, said) = found?;
+        let head = caption(format!("{} · {}", shorten(&said.name, 24), when(said.post.at)));
+        let words = text(first_line(said, 160)).size(13).wrapping(text::Wrapping::WordOrGlyph);
+        let words = container(column![head, words].spacing(4)).padding([8, 10]).width(Fill);
+        Some(words.style(theme::inset).into())
+    }
+
+    /// O que foi dito em volta de uma denúncia, para quem cuida do servidor.
+    pub fn context(self) -> Element<'a, Message> {
+        let opened = self.hubs.context.as_ref().and_then(|it| it.2.as_ref());
+        let words: Element<'a, Message> = match opened {
+            Some(opened) => super::bureau::lines(self.t, opened),
+            None => super::widgets::quiet(self.t.staff.opening).into(),
+        };
+        let list = super::widgets::rolling(container(words).padding(iced::Padding::ZERO.right(14)));
+        let list = container(list.width(Fill)).max_height(300);
+        let close = action(self.t.actions.close, Kind::Secondary, theme::MEDIUM);
+        let close = container(close.on_press(send(HubMessage::Open(None)))).align_right(Fill);
+        column![title(self.t.staff.context), list, close].spacing(16).into()
     }
 
     /// Em Gerenciar, as denúncias em aberto. Nada, se não há nenhuma.
@@ -534,7 +583,12 @@ impl<'a> HubView<'a> {
             .on_press(send(HubMessage::Delete(report.message)));
         let close = small(t.report_close, Kind::Secondary, theme::MEDIUM)
             .on_press(extra(ExtraMessage::CloseReport(report.id)));
-        let buttons = row![delete].push(ban).push(space::horizontal()).push(close).spacing(8);
+        let context = live.has_cases().then(|| {
+            let context = small(self.t.staff.context, Kind::Secondary, theme::MEDIUM);
+            context.on_press(open(HubDialog::Context(report.id)))
+        });
+        let buttons =
+            row![delete].push(context).push(ban).push(space::horizontal()).push(close).spacing(8);
         let content = column![head.spacing(8).align_y(Center)].push(words).push(files);
         let content = content.push(by).push(reason).push(buttons).spacing(8);
         container(content).padding(12).width(Fill).style(theme::panel).into()

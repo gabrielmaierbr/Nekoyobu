@@ -842,6 +842,16 @@ impl Circle {
         live.map(|live| live.lines.clone()).unwrap_or_default()
     }
 
+    /// As insígnias mudaram, e com elas quem está banido.
+    pub fn set_medals(&self, medals: &nekoyobu_network::Medals) {
+        if let Some(desk) = &self.desk {
+            desk.set_medals(medals);
+        }
+        for (_, room) in self.lives.values().filter_map(|live| live.link.as_ref()) {
+            room.set_medals(medals);
+        }
+    }
+
     /// Quem escreveu e ainda não li, e quem quer ser meu amigo.
     pub fn alerts(&self, account: &Account) -> Vec<Alert> {
         let alert = |friend: &Friend| {

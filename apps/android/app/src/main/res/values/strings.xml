@@ -165,7 +165,7 @@
     <string name="terms_accept">I read and accept</string>
     <string name="terms_agree">By using Nekoyobu, you accept these terms. Each community may have additional rules, as long as they respect the general ones.</string>
     <string name="terms_yours">Your responsibility</string>
-    <string name="terms_yours_text">You answer for what you store and share, including threats, harassment, inappropriate content and copyright violations. The author of the app is not responsible for these actions.</string>
+    <string name="terms_yours_text">You answer for what you store and share, including threats, harassment, inappropriate content and copyright violations. The author of the app is not responsible for these actions. The Nekoyobu staff may ban whoever does this.</string>
     <string name="terms_servers">Self-hosted servers</string>
     <string name="terms_servers_text">Whoever hosts a server is fully responsible for the content stored or shared on it.</string>
     <string name="terms_record">Conversation record</string>
@@ -404,4 +404,42 @@
     <string name="no_limit">No limit</string>
     <string name="screens">Maximum screen quality</string>
     <string name="limits">Limits</string>
+    <string name="medal_staff">Staff Nekoyobu</string>
+    <string name="accuse">Report</string>
+    <string name="accuse_title">Report %1$s</string>
+    <string name="accuse_mark">Mark the messages</string>
+    <string name="accuse_reason">What happened?</string>
+    <string name="accuse_send">Send report</string>
+    <string name="accuse_around">What was said up to one hour before and after goes along. The Nekoyobu staff also gets it.</string>
+    <string name="accuse_friend_around">It goes to the Nekoyobu staff, with what was said up to one hour before and after.</string>
+    <string name="banned_forever">User permanently banned</string>
+    <string name="banned_for">User banned for %1$s</string>
+    <string name="appeal">Appeal</string>
+    <string name="appeal_hint">Why should this ban be reviewed?</string>
+    <string name="appeal_send">Send</string>
+    <string name="appealed">Appeal sent. The staff will review it.</string>
+    <string name="appeal_failed">Could not send it. Try again.</string>
+    <string name="other_account">Use another account</string>
+    <string-array name="ban_reasons">
+        <item>Harassment</item>
+        <item>Threats</item>
+        <item>Illegal content</item>
+        <item>Scam</item>
+        <item>Spam</item>
+        <item>Came back with another account</item>
+        <item>Other reason</item>
+    </string-array>
+    <plurals name="term_days">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
+    <plurals name="term_hours">
+        <item quantity="one">%d hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
+    <plurals name="term_minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
+    <string name="accused">Report sent.</string>
 </resources>

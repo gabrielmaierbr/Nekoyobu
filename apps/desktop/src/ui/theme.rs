@@ -880,6 +880,11 @@ pub fn shout(theme: &Theme) -> container::Style {
     }
 }
 
+pub fn accused(theme: &Theme) -> container::Style {
+    let edge = colors(theme).accent;
+    container::Style { border: border::rounded(RADIUS).width(1).color(edge), ..inset(theme) }
+}
+
 pub fn inset(theme: &Theme) -> container::Style {
     let c = colors(theme);
     container::Style { border: frame(c.strong_edge), ..container::background(c.inset) }

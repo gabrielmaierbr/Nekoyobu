@@ -165,7 +165,7 @@
     <string name="terms_accept">Li e aceito</string>
     <string name="terms_agree">Ao usar o Nekoyobu, você aceita estes termos. Cada comunidade pode ter regras adicionais, desde que respeite as regras gerais.</string>
     <string name="terms_yours">Sua responsabilidade</string>
-    <string name="terms_yours_text">Você responde pelo que guarda e compartilha, incluindo ameaças, assédio, conteúdo impróprio e violações de direitos autorais. O autor do programa não se responsabiliza por essas ações.</string>
+    <string name="terms_yours_text">Você responde pelo que guarda e compartilha, incluindo ameaças, assédio, conteúdo impróprio e violações de direitos autorais. O autor do programa não se responsabiliza por essas ações. A equipe do Nekoyobu pode banir quem as cometer.</string>
     <string name="terms_servers">Servidores próprios</string>
     <string name="terms_servers_text">Quem hospeda um servidor é totalmente responsável pelo conteúdo armazenado ou compartilhado nele.</string>
     <string name="terms_record">Registro das conversas</string>
@@ -404,4 +404,45 @@
     <string name="no_limit">Sem limite</string>
     <string name="screens">Qualidade máxima das telas</string>
     <string name="limits">Limites</string>
+    <string name="medal_staff">Staff Nekoyobu</string>
+    <string name="accuse">Denunciar</string>
+    <string name="accuse_title">Denunciar %1$s</string>
+    <string name="accuse_mark">Marque as mensagens</string>
+    <string name="accuse_reason">O que aconteceu?</string>
+    <string name="accuse_send">Enviar denúncia</string>
+    <string name="accuse_around">Vai junto o que foi dito até uma hora antes e depois. A equipe do Nekoyobu também recebe.</string>
+    <string name="accuse_friend_around">Vai para a equipe do Nekoyobu, com o que foi dito até uma hora antes e depois.</string>
+    <string name="banned_forever">Usuário banido permanentemente</string>
+    <string name="banned_for">Usuário banido por %1$s</string>
+    <string name="appeal">Recorrer</string>
+    <string name="appeal_hint">Por que o banimento deve ser revisto?</string>
+    <string name="appeal_send">Enviar</string>
+    <string name="appealed">Recurso enviado. A equipe vai analisar.</string>
+    <string name="appeal_failed">Não foi possível enviar. Tente de novo.</string>
+    <string name="other_account">Usar outra conta</string>
+    <string-array name="ban_reasons">
+        <item>Assédio</item>
+        <item>Ameaças</item>
+        <item>Conteúdo ilegal</item>
+        <item>Golpe</item>
+        <item>Spam</item>
+        <item>Volta com outra conta</item>
+        <item>Outro motivo</item>
+    </string-array>
+    <plurals name="term_days">
+        <item quantity="one">%d dia</item>
+        <item quantity="many">%d dias</item>
+        <item quantity="other">%d dias</item>
+    </plurals>
+    <plurals name="term_hours">
+        <item quantity="one">%d hora</item>
+        <item quantity="many">%d horas</item>
+        <item quantity="other">%d horas</item>
+    </plurals>
+    <plurals name="term_minutes">
+        <item quantity="one">%d minuto</item>
+        <item quantity="many">%d minutos</item>
+        <item quantity="other">%d minutos</item>
+    </plurals>
+    <string name="accused">Denúncia enviada.</string>
 </resources>

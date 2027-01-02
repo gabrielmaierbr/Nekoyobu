@@ -7,9 +7,10 @@ use std::collections::BTreeMap;
 
 use nekoyobu_hub::{Evidence, Named, Scene};
 use nekoyobu_network::{
-    BanReason, Content, Crew, CrewKey, Found, Identity, Paper, Proof, PublicKey, Vault, code,
-    is_step, new_code, send_paper, sign_step,
+    BanReason, CREW_BOARD, Content, Crew, CrewKey, Found, Identity, Medals, Paper, Proof,
+    PublicKey, Tidings, Vault, code, is_step, new_code, read_board, send_paper, sign_step,
 };
+use nekoyobu_storage::Filed;
 use serde::{Deserialize, Serialize};
 
 use crate::journal::{CallLog, What, Who};
@@ -216,6 +217,66 @@ impl Dossier {
             Found::Here(content) => serde_json::from_slice(&content).ok(),
             Found::Nothing | Found::Unreachable => None,
         }
+    }
+}
+
+/// Lê o aviso de quem criou o programa, e o mural da equipe que ele disser. Demora: chame fora da janela.
+pub fn look(servers: &[String], mut medals: Medals) -> Vec<Tidings> {
+    let mut all = read_board(servers, CREW_BOARD);
+    for news in all.clone() {
+        medals.learn(news);
+    }
+    if let Some(crew) = medals.crew().filter(|crew| !crew.board().is_empty()) {
+        all.extend(read_board(servers, crew.board()));
+    }
+    all
+}
+
+/// O que fazer com o contexto que um servidor juntou a meu pedido.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Errand {
+    /// Mandar à equipe.
+    Send(Filed, Dossier),
+    /// Trocar a que já foi por esta, completa.
+    Complete(Filed, Dossier),
+}
+
+/// Anota a denúncia na fila, se é nova. `None` se não há nada a fazer, ou se não é minha.
+pub fn weigh(
+    filed: &mut Vec<Filed>,
+    me: PublicKey,
+    (server, id): (PublicKey, i64),
+    evidence: Evidence,
+) -> Option<Errand> {
+    let scene = evidence.open().filter(|it| evidence.server == server && it.by.key == me)?;
+    let new = Filed {
+        server: server.to_string(),
+        case: id,
+        code: String::new(),
+        until: scene.until / 1000,
+    };
+    let dossier = Dossier::of_server(evidence)?;
+    let Some(known) = filed.iter().find(|it| it.is(&new)) else {
+        filed.push(new.clone());
+        return Some(Errand::Send(new, dossier));
+    };
+    if known.code.is_empty() {
+        return Some(Errand::Send(known.clone(), dossier));
+    }
+    scene.is_whole.then(|| Errand::Complete(known.clone(), dossier))
+}
+
+/// As que ainda pedem algo ao servidor delas. As que esperaram demais saem da fila. `now` em segundos desde 1970.
+pub fn waiting(filed: &mut Vec<Filed>, now: u64) -> Vec<Filed> {
+    const PATIENCE: u64 = 20 * 24 * 60 * 60;
+    filed.retain(|it| now < it.until.saturating_add(PATIENCE));
+    filed.iter().filter(|it| it.code.is_empty() || it.until < now).cloned().collect()
+}
+
+/// Saiu, com este código. Se já estava completa, não há mais o que esperar na próxima volta.
+pub fn sent(filed: &mut [Filed], which: &Filed, code: String) {
+    if let Some(mine) = filed.iter_mut().find(|it| it.is(which)) {
+        mine.code = code;
     }
 }
 

@@ -479,7 +479,7 @@ impl<'a> HubView<'a> {
             HubDialog::OpenRoom => self.open_room(),
             HubDialog::Backup => self.backup(),
             HubDialog::Restore => self.restore(),
-            HubDialog::Report(id) => self.report(id),
+            HubDialog::Context(_) => self.context(),
             HubDialog::Pin(index, of) => self.pin_dialog(index, of),
             HubDialog::Adult(index, of, voice) => self.age_dialog(index, of, voice),
             HubDialog::Circle(of) => self.circle_dialog(of),
@@ -490,11 +490,12 @@ impl<'a> HubView<'a> {
             HubDialog::Switch => self.confirm_switch(),
             HubDialog::Quit(is_erasing) => self.quit_dialog(is_erasing),
             // Mudam com a altura da janela: os botões de baixo ficam sempre à vista.
-            HubDialog::Room(_) | HubDialog::Pins => {
+            HubDialog::Room(_) | HubDialog::Pins | HubDialog::Report(_) => {
                 let (frost, close) = (frost.cloned(), Some(send(HubMessage::Open(None))));
                 return iced::widget::responsive(move |space| {
                     let content = match dialog {
                         HubDialog::Room(of) => card(self.room_dialog(of, space)).max_width(480),
+                        HubDialog::Report(id) => card(self.report(id, space)).max_width(620),
                         _ => card(self.pins(space)).max_width(620),
                     };
                     dialog::over(frost.as_ref(), content, close.clone())
@@ -513,7 +514,7 @@ impl<'a> HubView<'a> {
             HubDialog::Log
                 | HubDialog::Queue
                 | HubDialog::Order
-                | HubDialog::Report(_)
+                | HubDialog::Context(_)
                 | HubDialog::Backup
                 | HubDialog::Category(_)
         );

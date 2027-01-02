@@ -97,16 +97,18 @@ pub enum Tab {
     About,
     /// Dar insígnias. Só no computador que tem a chave que as assina.
     Medals,
+    /// Denúncias e recursos. Só para quem é da equipe do Nekoyobu.
+    Staff,
 }
 
 /// Os grupos do menu, na ordem em que aparecem.
 const GROUPS: [fn(&nekoyobu_i18n::PrefsTexts) -> &'static str; 5] =
-    [|t| t.account, |t| t.calls, |t| t.app, |t| t.system, |t| t.creator];
+    [|t| t.account, |t| t.calls, |t| t.app, |t| t.system, |_| "Nekoyobu"];
 
 impl Tab {
     /// Quem eu sou, o que se muda por causa de uma chamada, o programa e, por fim, o que quase nunca
     /// se abre.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Profile,
         Self::Privacy,
         Self::Security,
@@ -119,16 +121,18 @@ impl Tab {
         Self::Connection,
         Self::Updates,
         Self::About,
+        Self::Staff,
         Self::Medals,
     ];
 
     /// Sem saber que jogo está aberto, não há o que mostrar por cima dele. E `gives` é de quem pode dar
     /// insígnias.
-    pub fn shown(gives: bool) -> impl Iterator<Item = Self> {
+    pub fn shown(gives: bool, is_staff: bool) -> impl Iterator<Item = Self> {
         let has_games = nekoyobu_video::KNOWS_GAMES;
         Self::ALL.into_iter().filter(move |tab| match tab {
             Self::Games => has_games,
             Self::Medals => gives,
+            Self::Staff => is_staff,
             _ => true,
         })
     }
@@ -139,7 +143,7 @@ impl Tab {
             Self::Voice | Self::Keys | Self::Stream | Self::Sounds => 1,
             Self::Look | Self::Games | Self::Connection => 2,
             Self::Updates | Self::About => 3,
-            Self::Medals => 4,
+            Self::Medals | Self::Staff => 4,
         }
     }
 
@@ -159,6 +163,7 @@ impl Tab {
             Self::Updates => (Icon::Refresh, t.update.tab),
             Self::About => (Icon::Info, t.about.tab),
             Self::Medals => (Icon::Star, t.medals.title),
+            Self::Staff => (Icon::Flag, t.staff.tab),
         }
     }
 }
@@ -337,6 +342,8 @@ pub struct Preferences<'a> {
     pub show_level: bool,
     /// Só para quem pode dar insígnias.
     pub holders: Option<Holders<'a>>,
+    /// Só para quem é da equipe.
+    pub desk: Option<super::bureau::Desk<'a>>,
 }
 
 /// De quem o programa se lembra, na hora de dar uma insígnia.
@@ -439,6 +446,7 @@ impl<'a> Preferences<'a> {
             Tab::Updates => self.updates(is_wide, room),
             Tab::About => self.about(is_wide),
             Tab::Medals => self.medals(),
+            Tab::Staff => self.desk.map_or_else(|| column![].into(), |desk| desk.view(self.t)),
         };
         let name = container(heading(name)).padding(Padding::from([4, 0]).bottom(18));
         column![name, page]
@@ -450,7 +458,7 @@ impl<'a> Preferences<'a> {
         // Em uma janela baixa, o perfil sai primeiro, e o que não couber rola.
         let is_low = height < 620.0;
         let each = if is_low { 31.0 } else { (height * 0.047).clamp(33.0, 40.0) };
-        let shown = Tab::shown(self.holders.is_some())
+        let shown = Tab::shown(self.holders.is_some(), self.desk.is_some())
             .filter(|tab| fits(tab.face(self.t).1, &self.seeking.tab));
         let shown: Vec<_> = shown.collect();
         let part = |at: usize| {

@@ -94,8 +94,12 @@ impl App {
         let me = self.identity.as_ref().map(|it| it.key());
         let mine = |app: &Self| me.map(|me| app.portraits.medals.of(me)).unwrap_or_default();
         let before = mine(self);
+        let crew = self.portraits.medals.crew().cloned();
         if !learn(&mut self.portraits.medals) {
             return;
+        }
+        if let Some(old) = crew.filter(|old| self.portraits.medals.crew() != Some(old)) {
+            self.bureau.leave_crew(old);
         }
         let new = mine(self).into_iter().find(|it| !before.contains(it));
         if let Some((new, badge)) = new.and_then(|it| Some((it, badge(it.kind)?))) {
@@ -208,7 +212,7 @@ impl App {
     }
 
     /// Grava as que mudaram, e conta a todos com quem estou ligado.
-    fn spread_medals(&mut self) {
+    pub(super) fn spread_medals(&mut self) {
         let medals = &self.portraits.medals;
         self.settings.medals = written(medals);
         if let Some(desk) = &self.circle.desk {

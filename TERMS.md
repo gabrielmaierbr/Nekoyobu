@@ -1,6 +1,6 @@
 # Termos de uso
 
-Valem desde 23 de dezembro de 2026, para a versão 0.10.0 ou mais nova. Última mudança: dezembro de 2026. Se mudarem, o programa mostra os novos antes de você continuar.
+Valem desde 23 de dezembro de 2026, para a versão 0.10.0 ou mais nova. Última mudança: janeiro de 2027. Se mudarem, o programa mostra os novos antes de você continuar.
 
 O Nekoyobu é um programa gratuito e de código aberto, sem fins comerciais, para conversar por voz, tela e câmera com quem você conhece.
 
@@ -19,8 +19,8 @@ O Nekoyobu é um programa gratuito e de código aberto, sem fins comerciais, par
 
 O autor escreve o programa e o distribui de graça. Quando o usa com os amigos dele, é um usuário como os outros, e só isso. Como autor, ele:
 
-- **não vê, não lê e não ouve** as conversas de ninguém;
-- **não modera** salas, servidores nem pessoas, e não escolhe quem usa o programa;
+- **não vê, não lê e não ouve** as conversas de ninguém. A única exceção é o que alguém manda em uma denúncia;
+- **não modera** salas nem servidores. Com a equipe dele, analisa as denúncias que recebe, e pode banir do programa quem descumprir estes termos;
 - **não hospeda** servidores de grupo para os outros. Cada um é de quem o cria, e quem o administra decide quem entra e o que fica nele;
 - **não consegue apagar** o que está no computador ou no servidor de outra pessoa.
 
@@ -32,16 +32,24 @@ Por isso, quem responde pelo que é dito, mostrado, enviado ou guardado é quem 
 
 Cada participante de uma sala, e cada amigo com quem você conversa, tem salvas no próprio computador, por 6 meses, as mensagens do chat, quem as escreveu, a hora, os nomes dos arquivos enviados e, quando a ligação é direta, o endereço de internet (IP) de cada um. Cada mensagem leva a assinatura do computador de quem a escreveu. Esse registro pode ser entregue às autoridades por qualquer participante. Voz, telas, câmeras, imagens e o conteúdo dos arquivos não são gravados pelo programa.
 
-Quem usa a conta em mais de um dispositivo tem as mensagens particulares em todos eles. O autor do projeto não consegue ler nada disso. Veja a [política de privacidade](PRIVACY.md).
+Quem usa a conta em mais de um dispositivo tem as mensagens particulares em todos eles. O autor do projeto não consegue ler nada disso, a não ser o que for mandado em uma denúncia. Veja a [política de privacidade](PRIVACY.md).
 
 ## Se alguém fizer algo errado
 
 - **Não apague a pasta do programa:** nela está a sua prova.
-- **Denuncie:** botão direito na mensagem ou na pessoa, ou em Preferências, Privacidade. O programa monta um arquivo para você levar às autoridades. Nada é enviado sozinho.
+- **Denuncie:** botão direito na mensagem ou na pessoa, ou em Preferências, Privacidade. Você marca as mensagens, e elas vão à equipe do Nekoyobu e, em um servidor de grupo, também a quem o administra, com o que foi dito até uma hora antes e depois. Nada é enviado sem você pedir. O programa também monta um arquivo para você levar às autoridades.
 - **Bloqueie:** você deixa de ouvir, ler e ver a pessoa. Ela sai dos seus amigos e não entra nas salas que você abrir.
 - **No Brasil:** em perigo, ligue 190. Para crimes em geral, procure uma delegacia ou a delegacia online do seu estado. Para exploração infantil, Disque 100 ou Polícia Federal. Não salve nem repasse imagens ilegais.
 - **Conteúdo contra crianças e adolescentes:** além das autoridades, avise o projeto pelo contato abaixo, pedindo um meio reservado. **Não envie as imagens, nem conte o caso na página pública.**
 - **Direito autoral:** quem tem direitos sobre uma obra usada sem autorização pode usar o mesmo contato. O que está em um servidor de grupo só quem o administra consegue retirar.
+
+## Banimento
+
+A equipe do Nekoyobu é escolhida pelo autor, e quem é dela leva a insígnia **Staff Nekoyobu**. Com uma denúncia, ela pode banir uma conta, por um prazo ou para sempre, por assédio, ameaças, conteúdo ilegal, golpe, spam, volta com outra conta ou outro motivo grave.
+
+- A conta banida não entra em salas, em servidores de grupo, nem fala com amigos, mesmo nos servidores que ela criou.
+- Ao abrir o programa, a pessoa vê o prazo e o motivo, e pode **recorrer** uma vez. Quem baniu não decide o recurso, enquanto houver mais alguém na equipe.
+- Cada decisão fica em um registro assinado por quem a tomou, que toda a equipe lê.
 
 ## Se você hospeda um servidor de grupo
 

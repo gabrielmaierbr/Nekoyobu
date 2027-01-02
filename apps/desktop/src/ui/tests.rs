@@ -4339,7 +4339,14 @@ fn open_rooms_and_friends_are_one_click_away() {
 fn safety_dialogs_are_reachable() {
     use super::safety::SafetyMessage as Said;
     let (log, about) = threat();
-    let draft = safety::Draft { log, about, blocks: true };
+    let draft = safety::Draft {
+        marked: vec![1],
+        reason: String::new(),
+        has_crew: true,
+        log,
+        about,
+        blocks: true,
+    };
     for language in Language::ALL {
         let t = language.texts();
         for size in [SMALLEST, USUAL] {
@@ -4347,8 +4354,12 @@ fn safety_dialogs_are_reachable() {
             assert!(matches!(sent[..], [Message::Safety(Said::AcceptTerms)]), "{sent:?}");
             let sent = click(safety::terms(t, None), size, t.safety.leave);
             assert!(matches!(sent[..], [Message::Safety(Said::RefuseTerms)]), "{sent:?}");
-            let sent = click(safety::report(t, &draft, None), size, t.safety.report_save);
+            // Na janela menor, rola até lá.
+            let tall = Size::new(size.width, 900.0);
+            let sent = click(safety::report(t, &draft, None), tall, t.safety.report_save);
             assert!(matches!(sent[..], [Message::Safety(Said::Save)]), "{sent:?}");
+            let sent = click(safety::report(t, &draft, None), size, t.staff.send);
+            assert!(matches!(sent[..], [Message::Safety(Said::Send)]), "{sent:?}");
             let sent = click(safety::report(t, &draft, None), size, t.actions.cancel);
             assert!(matches!(sent[..], [Message::Safety(Said::Cancel)]), "{sent:?}");
         }
@@ -4497,6 +4508,7 @@ fn preferences<'a>(
         safety: Safety { calls: Some(&[]), blocked: &[], friends: true, approval: true },
         show_level: true,
         holders: None,
+        desk: None,
         seeking: Box::leak(Box::default()),
     }
 }
@@ -5809,6 +5821,11 @@ fn photos() {
     lively.reason = "Está me ofendendo desde ontem.".into();
     let options = ["Dust 2", "Mirage", "Nuke", ""].map(str::to_owned).to_vec();
     lively.poll = crate::app::extra::Draft { question: "Que mapa?".into(), options, many: false };
+    // Uma denúncia, em um servidor que junta o contexto.
+    let mut accusing = lively_hub().1;
+    accusing.lives[0].state.rules =
+        Some(nekoyobu_hub::Rules { justice: Some(String::new()), ..Default::default() });
+    (accusing.page, accusing.marked) = (lively.page, vec![1]);
     let shown = |t, dark, hubs| {
         let view = hub_view(t, &servers, hubs);
         HubView { home: Home { dark, ..view.home }, ..view }
@@ -5906,7 +5923,8 @@ fn photos() {
         for (name, t, dark, size) in
             [(name.to_owned(), pt, true, USUAL), (format!("{name}-min-es"), es, false, SMALLEST)]
         {
-            let view = shown(t, dark, &lively);
+            let is_report = matches!(dialog, HubDialog::Report(_));
+            let view = shown(t, dark, if is_report { &accusing } else { &lively });
             let layers =
                 iced::widget::stack![view.view(HubPage::Talk(0)), view.dialog(dialog, None)];
             photo(&name, dark, size, layers.into());
@@ -8032,8 +8050,35 @@ fn photos() {
     photo("sobre", true, USUAL, preferences(pt, Tab::About, &sounds, &devices).view());
     let nothing = Safety { calls: Some(&[]), blocked: &[], friends: true, approval: true };
     photo("privacidade-min-es", false, SMALLEST, page(es, nothing).view());
-    let draft = safety::Draft { log, about, blocks: true };
+    let draft = safety::Draft {
+        marked: vec![1],
+        reason: String::new(),
+        has_crew: true,
+        log,
+        about,
+        blocks: true,
+    };
     photo("denuncia", true, USUAL, safety::report(pt, &draft, None));
+    let bureau = crate::app::bureau_for_photos();
+    for (name, showing, asks) in [
+        ("equipe", None, false),
+        ("equipe-caso", Some("A"), false),
+        ("equipe-banir", Some("A"), true),
+        ("equipe-recurso", Some("R"), false),
+    ] {
+        let (me, crew, mut bureau) = bureau.clone();
+        bureau.show(showing);
+        bureau.asks_ban = asks;
+        let desk = Some(super::bureau::Desk { bureau: &bureau, me, crew: &crew });
+        for (name, t, size) in
+            [(name.to_owned(), pt, USUAL), (format!("{name}-min-es"), es, SMALLEST)]
+        {
+            let page = Preferences { desk, ..preferences(t, Tab::Staff, &sounds, &devices) };
+            let ask = asks.then(|| super::bureau::banning(t, &bureau, None));
+            let layers = iced::widget::stack![page.view()].push(ask);
+            photo(&name, true, size, layers.into());
+        }
+    }
     photo("denuncia-min-es", false, SMALLEST, safety::report(es, &draft, None));
     photo("termos", true, USUAL, safety::terms(pt, None));
     photo("termos-clara", false, USUAL, safety::terms(pt, None));

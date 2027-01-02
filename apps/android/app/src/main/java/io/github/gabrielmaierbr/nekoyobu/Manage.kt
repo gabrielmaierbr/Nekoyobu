@@ -182,7 +182,7 @@ private fun Go(icon: ImageVector, label: String, about: String = "", count: Int 
 
 /** Algo que fica ligado ou não. */
 @Composable
-private fun Tick(label: String, on: Boolean, color: Color = Dark.text, onPress: () -> Unit) = Row(
+fun Tick(label: String, on: Boolean, color: Color = Dark.text, onPress: () -> Unit) = Row(
     Modifier.fillMaxWidth().clickable(role = Role.Checkbox, onClick = onPress).heightIn(min = 54.dp).padding(horizontal = 14.dp),
     Arrangement.spacedBy(13.dp),
     Alignment.CenterVertically,

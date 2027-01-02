@@ -59,6 +59,7 @@ fun HubTalk(
     onTake: (String) -> Unit,
     onRetry: (Boolean) -> Unit,
     onGrow: () -> Unit,
+    onAccuse: (Set<Long>, String) -> Unit,
     onPins: (Boolean) -> Unit,
     onUnpin: (Long, Boolean) -> Unit,
     onBack: () -> Unit,
@@ -72,6 +73,7 @@ fun HubTalk(
     val words = rememberSaveable(talk.name) { mutableStateOf("") }
     var erases by remember { mutableStateOf<Long?>(null) }
     var blocks by remember { mutableStateOf<Message?>(null) }
+    var accuses by remember { mutableStateOf<Message?>(null) }
     val find = { id: Long? -> talk.messages.find { it.id == id } }
     val list = rememberLazyListState()
     val messages = remember(talk.messages) { talk.messages.asReversed() }
@@ -161,6 +163,10 @@ fun HubTalk(
                 chosen = null
                 erases = message.id
             },
+            onAccuse = {
+                chosen = null
+                accuses = message
+            },
         ) {
             chosen = null
             blocks = message
@@ -187,6 +193,14 @@ fun HubTalk(
     }
     talk.about?.let { Past(it) { onSettle(false) } }
     talk.pins?.let { Pinned(it, onUnpin) { onPins(false) } }
+    accuses?.let { message ->
+        val hers = talk.messages.filter { it.by == message.by && !it.isMine && !it.isWaiting }
+        val said = hers.map { Accused(it.id, it.at, it.text.ifEmpty { it.files.firstOrNull()?.name.orEmpty() }) }
+        Accusing(message.name, said, message.id, R.string.accuse_around, { accuses = null }) { marked, reason ->
+            accuses = null
+            onAccuse(marked, reason)
+        }
+    }
     blocks?.let { message ->
         Blocking(message.name, { blocks = null }) {
             blocks = null

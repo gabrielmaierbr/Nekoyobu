@@ -267,6 +267,10 @@ impl Call {
         None
     }
 
+    pub fn set_medals(&self, medals: &nekoyobu_network::Medals) {
+        self.room.set_medals(medals);
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         self.room.snapshot()
     }

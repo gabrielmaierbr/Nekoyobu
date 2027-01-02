@@ -685,6 +685,33 @@ struct RemindersFile {
     hidden: String,
 }
 
+/// O que é da equipe do Nekoyobu, e para ela. Fechado: há nomes e IDs dos outros.
+#[derive(Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct BureauFile {
+    ledger: String,
+    filed: Vec<Filed>,
+}
+
+/// Uma denúncia que mandei, feita em um servidor de grupo.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Filed {
+    /// A chave dele, e o número que ele deu a ela.
+    pub server: String,
+    pub case: i64,
+    /// Do cofre em que está. Vazio enquanto não saiu.
+    pub code: String,
+    /// Quando o que veio depois já terá sido dito, em segundos desde 1970.
+    pub until: u64,
+}
+
+impl Filed {
+    pub fn is(&self, other: &Self) -> bool {
+        self.server == other.server && self.case == other.case
+    }
+}
+
 /// Um grupo de amigos na lista.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -952,6 +979,10 @@ pub struct Settings {
     pub gives_by_hand: bool,
     /// Quantas vezes já pedi a minha.
     pub medal_asks: u8,
+    /// O registro da equipe do Nekoyobu, só no computador de quem é dela.
+    pub ledger: String,
+    /// As denúncias que mandei e ainda esperam para ficar completas.
+    pub filed: Vec<Filed>,
     /// O banimento do programa contra o qual já recorri, pela hora dele.
     pub appealed: u64,
     /// Quando mudou, em outro dispositivo da conta ou aqui, o que não tem onde levar a própria hora.
@@ -1037,6 +1068,7 @@ impl Store {
         } = self.read("medals");
         let (servers, left) = self.read_servers();
         let (rooms, left_rooms) = self.read_rooms();
+        let bureau = self.read_bureau();
         let mut settings = Settings {
             interface: self.read("interface"),
             audio: audio.checked(),
@@ -1057,6 +1089,8 @@ impl Store {
             decorated,
             gives_by_hand,
             medal_asks,
+            ledger: bureau.ledger,
+            filed: bureau.filed,
             appealed,
             stamps: self.read("same"),
         };
@@ -1085,6 +1119,7 @@ impl Store {
         }
         self.write_servers(&settings.servers, &settings.left)?;
         self.write_reminders(&settings.reminders)?;
+        self.write_bureau(&settings.ledger, &settings.filed)?;
         if !settings.stamps.is_empty() || self.path("same", "toml").exists() {
             self.write("same", &settings.stamps)?;
         }
@@ -1095,6 +1130,20 @@ impl Store {
             self.write("medals", &MedalsFile { all, to, by_hand, asks, appealed })?;
         }
         self.write_rooms(&settings.rooms, &settings.left_rooms)
+    }
+
+    fn read_bureau(&self) -> BureauFile {
+        let file: RemindersFile = self.read("crew");
+        serde_json::from_str(&secret::unprotect(&file.hidden)).unwrap_or_default()
+    }
+
+    fn write_bureau(&self, ledger: &str, filed: &[Filed]) -> io::Result<()> {
+        let file = BureauFile { ledger: ledger.to_owned(), filed: filed.to_vec() };
+        if self.read_bureau() == file {
+            return Ok(());
+        }
+        let hidden = secret::protect(&serde_json::to_string(&file)?);
+        self.write("crew", &RemindersFile { hidden })
     }
 
     fn read_reminders(&self) -> Vec<Reminder> {
@@ -1678,6 +1727,8 @@ mod tests {
             gives_by_hand: true,
             medal_asks: 2,
             appealed: 7,
+            ledger: "[]".into(),
+            filed: vec![Filed { server: "a".into(), case: 3, code: "B".into(), until: 9 }],
         };
         fs::create_dir_all(&store.0).unwrap();
         fs::write(store.path(OLD_NETWORK, "toml"), "turn_password = \"x\"").unwrap();

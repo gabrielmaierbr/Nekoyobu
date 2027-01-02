@@ -1,6 +1,6 @@
 # Política de privacidade
 
-Vale desde 23 de dezembro de 2026, para a versão 0.10.0 ou mais nova do Nekoyobu. Foi escrita seguindo a Lei Geral de Proteção de Dados (LGPD, Lei 13.709/2018).
+Vale desde 23 de dezembro de 2026, para a versão 0.10.0 ou mais nova do Nekoyobu. Última mudança: janeiro de 2027. Foi escrita seguindo a Lei Geral de Proteção de Dados (LGPD, Lei 13.709/2018).
 
 **Em poucas palavras:** não há conta, propaganda nem coleta de uso. A chamada vai direto entre os computadores, cifrada. O que fica salvo fica no seu computador e no de quem conversou com você, por 6 meses.
 
@@ -32,6 +32,17 @@ Com a lista de amigos ligada, o programa aberto também deixa uma ligação no s
 
 Todos veem o seu IP, e podem tratá-lo fora do Brasil, conforme as políticas deles.
 
+## Denúncias e banimentos
+
+Desde a 0.38.0, denunciar alguém manda à **equipe do Nekoyobu** as mensagens que você marcou, o motivo que escreveu e o que foi dito até uma hora antes e depois, com o nome, o ID e a hora de cada pessoa. **As mensagens dos outros nesse intervalo vão junto**, para a equipe entender o caso sem ninguém esconder uma parte. Não vão imagens, arquivos nem IPs. Em um servidor de grupo, quem junta tudo é o servidor, e a administração dele também lê.
+
+- **Quem lê:** só a equipe, escolhida pelo autor. A denúncia vai cifrada, e os servidores do projeto não a abrem. Quem foi denunciado não fica sabendo quem denunciou por aqui.
+- **Quem denuncia:** a equipe vê o ID de quem mandou.
+- **Por quanto tempo:** a denúncia fica até um ano nos servidores do projeto, cifrada. Em um servidor de grupo, até um mês depois de a administração a encerrar, ou por 180 dias.
+- **O registro da equipe** guarda quem denunciou, quem foi banido, o nome, o prazo, o motivo, o recurso e quem decidiu, cifrado, nos servidores do projeto e nos computadores da equipe. Serve para conferir uma decisão e julgar um recurso.
+- **A lista de banidos** passa de programa a programa e fica nos servidores de grupo e nos do projeto: um resumo do ID, o prazo e o motivo, sem nome e sem quem baniu. Quem já conhece o ID de alguém consegue conferir se essa pessoa está nela. Um banimento que acabou sai dos programas 180 dias depois.
+- **Base legal:** proteger quem usa o programa (LGPD, art. 7º, IX) e o exercício de direitos (art. 7º, VI).
+
 ## Quem está na sua chamada
 
 Voz, tela, câmera, mensagens e arquivos vão direto entre os computadores, cifrados. Para isso, **as pessoas da sala recebem o IP umas das outras**, além do nome, da foto, do banner, do efeito em volta da foto e do ID. Quando quem cria a sala tem um servidor de grupo na internet, ela passa por ele, já cifrada, e só recebe o seu IP quem você marcou como de confiança, se a pessoa também marcou você. Entre apenas em salas de gente em quem você confia. Nas salas que você abre, quem você não conhece espera a sua resposta antes de entrar. Dá para desligar em Preferências, Privacidade.
@@ -44,7 +55,7 @@ No computador de cada participante ficam salvos, por **6 meses**:
 
 O que se desenha por cima de uma tela e o vídeo de **Assistir junto** não ficam salvos. O arquivo do vídeo vai direto de quem o escolheu a quem pedir para ver.
 
-Mensagens particulares ficam só nos dispositivos das duas pessoas da conversa. **Para quê:** para quem sofrer uma ameaça ou um crime ter como provar (LGPD, art. 7º, VI). O autor do projeto não tem acesso. O que cada pessoa faz com a cópia dela é responsabilidade dela.
+Mensagens particulares ficam só nos dispositivos das duas pessoas da conversa. **Para quê:** para quem sofrer uma ameaça ou um crime ter como provar (LGPD, art. 7º, VI). O autor do projeto não tem acesso, a não ser ao que alguém mandar em uma denúncia. O que cada pessoa faz com a cópia dela é responsabilidade dela.
 
 Cada mensagem leva uma assinatura feita com a chave do seu computador. Ela permite conferir depois que a mensagem saiu dali e não foi alterada.
 

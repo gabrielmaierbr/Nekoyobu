@@ -10,6 +10,7 @@ mod chat;
 mod circle;
 mod files;
 mod hubs;
+mod justice;
 mod keeping;
 mod paint;
 mod pictures;
@@ -47,6 +48,8 @@ pub use hubs::{
     Quote, Room, Shown as HubShown, Spot, Standing, Talk as HubTalk, Talker,
 };
 use hubs::{Change, Hubs};
+pub use justice::Banned;
+use justice::Justice;
 use keeping::Care;
 pub use keeping::{Paper, PaperKind};
 use nekoyobu_hub::Sign;
@@ -270,6 +273,21 @@ pub enum Ask {
     Erase {
         id: i64,
     },
+    /// Denuncia estas mensagens do canal aberto, todas da mesma pessoa.
+    Accuse {
+        marked: Vec<i64>,
+        reason: String,
+    },
+    /// Denuncia o que um amigo me escreveu. `marked`: as horas das mensagens, em segundos.
+    AccuseFriend {
+        key: String,
+        marked: Vec<u64>,
+        reason: String,
+    },
+    /// Recorre do banimento da minha conta.
+    Appeal {
+        text: String,
+    },
     /// Não ouço, não leio e não vejo mais quem tem esta chave, ou volto a ver.
     Block {
         key: String,
@@ -490,6 +508,10 @@ pub struct Shown {
     pub camera: Option<Wish>,
     /// Uma versão nova do app.
     pub renewal: Option<Renewal>,
+    /// A minha conta está banida do programa.
+    pub banned: Option<Banned>,
+    /// Há uma equipe do Nekoyobu para receber denúncias.
+    pub has_crew: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -619,6 +641,7 @@ pub struct App {
     taste: Taste,
     visit: rooms::Visit,
     care: Care,
+    justice: Justice,
     /// Nas provas: pede o PIN assim que se sai da tela.
     pub is_hasty: bool,
     /// A chamada é só uma barra embaixo das outras telas.
@@ -844,6 +867,12 @@ impl App {
                 }
             }
             Ask::Erase { id } => self.hubs.erase(id),
+            Ask::Accuse { marked, reason } => self.hubs.accuse(marked, reason),
+            Ask::AccuseFriend { key, marked, reason } => {
+                self.trouble = None;
+                self.accuse_friend(&key, marked, reason);
+            }
+            Ask::Appeal { text } => self.appeal(&text),
             Ask::Block { key, name, on } => self.block(&key, &name, on),
             Ask::Loudness { person, percent, is_screen } => {
                 self.set_loudness(person, percent, is_screen);
@@ -1276,7 +1305,9 @@ impl App {
     fn look(&mut self) -> Shown {
         self.follow_bringing();
         self.follow_keeping();
-        self.follow_hubs();
+        if !self.follow_justice() {
+            self.follow_hubs();
+        }
         // Só depois de ler tudo o que chegou: cochilar fecha as conversas.
         self.follow_rest();
         self.remember_room(false);
@@ -1298,6 +1329,8 @@ impl App {
             me,
             is_bringing: self.bringing.is_some(),
             is_locked: self.is_locked(),
+            banned: self.banned(),
+            has_crew: self.account.as_ref().is_some_and(|it| it.medals.crew().is_some()),
             pin_wait: self.pin_wait(),
             paper: self.care.paper(),
             rests: self.rests(),
@@ -1755,7 +1788,7 @@ mod tests {
         let shown = call(r#"{"do":"join","invite":"x","name":"Lia"}"#);
         assert_eq!(
             shown,
-            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"is_locked":false,"pin_wait":null,"rests":null,"paper":null,"is_lending":false,"hubs":[],"desk":null,"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[],"elsewhere":null,"rooms":[],"entered":null,"here":null,"calling":null,"chat":null,"tune":null,"blocked":[],"camera":null,"renewal":null}"#
+            r#"{"stage":"home","room":"","people":[],"muted":false,"deafened":false,"has_microphone":false,"trouble":"bad_invite","me":null,"is_bringing":false,"is_locked":false,"pin_wait":null,"rests":null,"paper":null,"is_lending":false,"hubs":[],"desk":null,"talk":null,"friends":[],"lines":[],"rings":[],"alerts":[],"elsewhere":null,"rooms":[],"entered":null,"here":null,"calling":null,"chat":null,"tune":null,"blocked":[],"camera":null,"renewal":null,"banned":null,"has_crew":false}"#
         );
         assert_eq!(call(r#"{"do":"algo novo"}"#), shown);
     }

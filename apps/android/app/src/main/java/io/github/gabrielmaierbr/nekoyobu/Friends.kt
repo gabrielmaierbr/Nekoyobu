@@ -176,8 +176,10 @@ fun Talk(
     onTrust: (Boolean) -> Unit,
     onRemove: () -> Unit,
     onBlock: () -> Unit,
+    onAccuse: ((Set<Long>, String) -> Unit)?,
     onBack: () -> Unit,
 ) {
+    var accuses by remember { mutableStateOf(false) }
     var seen by rememberSaveable { mutableStateOf<String?>(null) }
     var removes by remember { mutableStateOf(false) }
     var blocks by remember { mutableStateOf(false) }
@@ -226,11 +228,24 @@ fun Talk(
                     more = false
                     removes = true
                 }
+                if (onAccuse != null) {
+                    Choice(Icons.flag, stringResource(R.string.accuse), Dark.danger) {
+                        more = false
+                        accuses = true
+                    }
+                }
                 Choice(Icons.block, stringResource(R.string.block), Dark.danger) {
                     more = false
                     blocks = true
                 }
             }
+        }
+    }
+    if (accuses && onAccuse != null) {
+        val said = lines.filter { !it.isMine }.map { Accused(it.at, it.at, it.text.ifEmpty { it.file?.name.orEmpty() }) }
+        Accusing(friend.name, said, null, R.string.accuse_friend_around, { accuses = false }) { marked, reason ->
+            accuses = false
+            onAccuse(marked, reason)
         }
     }
     if (blocks) Blocking(friend.name, { blocks = false }, onBlock)

@@ -160,6 +160,7 @@ object Icons {
     val reply = drawn("reply", "M9 14 4 9l5-5", "M4 9h10a6 6 0 0 1 6 6v5")
     val edit = drawn("edit", "M12 20h9", "M16.500 3.500a2.120 2.120 0 0 1 3 3L7 19l-4 1 1-4z")
     val copy = drawn("copy", "M11 9h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z", "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1")
+    val flag = drawn("flag", "M5 21V4M5 4h11l-2 4 2 4H5")
     val block = drawn("block", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M5.700 5.700l12.600 12.600")
     val note = drawn("note", "M9 18V5l12-2v13", "M6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 13a3 3 0 1 0 0 6 3 3 0 0 0 0-6z")
     val back = drawn("back", "M19 12H5M12 19l-7-7 7-7")

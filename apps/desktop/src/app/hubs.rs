@@ -289,6 +289,8 @@ pub enum HubDialog {
     OpenRoom,
     /// Denunciar esta mensagem.
     Report(i64),
+    /// O que foi dito em volta de uma denúncia.
+    Context(i64),
     /// As cópias automáticas do servidor à vista, que fica aqui.
     Backup,
     /// Trazer um servidor de uma cópia.
@@ -490,6 +492,12 @@ pub struct Hubs {
     /// A enquete sendo escrita, e o motivo de uma denúncia.
     pub poll: Draft,
     pub reason: String,
+    /// As mensagens marcadas nela.
+    pub marked: Vec<i64>,
+    /// Os contextos que chegaram: o servidor, o número e o que ele juntou.
+    pub cases: Vec<(PublicKey, i64, nekoyobu_hub::Evidence)>,
+    /// A denúncia aberta em Gerenciar: o servidor, o número e o que foi dito em volta.
+    pub context: Option<(PublicKey, i64, Option<nekoyobu_core::cases::Opened>)>,
     pub opening: super::extra::Opening,
     pub jingles: Jingles,
     pub more: More,
@@ -557,6 +565,11 @@ impl Live {
             self.ask(Ask::Justice(Box::new(news)));
         }
         self.judged = Some(now);
+    }
+
+    /// Ele junta o contexto de uma denúncia. Desde a 0.38.0.
+    pub fn has_cases(&self) -> bool {
+        self.state.rules.as_ref().is_some_and(|it| it.justice.is_some())
     }
 
     /// O servidor entende os filtros da busca.
@@ -980,6 +993,9 @@ impl App {
         let key = live.state.key.unwrap_or(PublicKey([0; 32]));
         match event {
             Event::Justice(news) => self.hear_news((**news).clone()),
+            Event::Case(id, evidence) => {
+                self.hubs.cases.push((key, *id, (**evidence).clone()));
+            }
             Event::Said(said) => {
                 let channel = said.post.channel;
                 let is_shown = self.is_talk_shown(index) && live.channel == Some(channel);
