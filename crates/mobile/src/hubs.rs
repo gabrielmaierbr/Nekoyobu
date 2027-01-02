@@ -42,6 +42,8 @@ pub use manage::{Badge, Complaint, Deed, Desk, Human, Pass, Spot, Way as Path};
 const TELL_EVERY: Duration = Duration::from_millis(700);
 /// Quanto o motivo de uma chamada ter caído pode demorar a chegar pelo servidor.
 const LATE: Duration = Duration::from_secs(5);
+/// Quanto o que se sabia continua à vista, sem a ligação ter voltado.
+const DOUBT: Duration = Duration::from_secs(4);
 
 /// Em que pé está a ligação com um servidor.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -304,6 +306,8 @@ struct Hub {
     tunnel: Option<Tunnel>,
     client: Option<Client>,
     state: State,
+    /// Desde quando o que se mostra é só o que se sabia: a ligação ainda não voltou.
+    stale: Option<Instant>,
     mirror: profile::Mirror,
     /// Canais cuja conversa já pedi nesta ligação.
     opened: Vec<i64>,
@@ -744,7 +748,8 @@ impl Hub {
     /// Pede a conversa do canal aberto e as que têm algo por ler, e marca a aberta como lida. Devolve se
     /// algo mudou no que está salvo.
     fn read(&mut self, me: PublicKey, saved: &mut SavedServer, open: Option<i64>) -> bool {
-        if self.state.phase != Phase::Open {
+        // Antes de a ligação voltar, o pedido se perderia, e a conversa nunca mais viria.
+        if self.state.phase != Phase::Open || !self.is_backed() {
             self.opened.clear();
             return false;
         }
@@ -930,6 +935,28 @@ impl Hub {
     fn is_home(&self) -> bool {
         read_code(&self.address).is_some()
     }
+
+    /// O que se mostra veio desta ligação, e não do que se sabia antes de ela voltar.
+    fn is_backed(&self) -> bool {
+        let is_fresh = |it: &State| it.phase != Phase::Connecting && !it.renews;
+        self.client.as_ref().is_some_and(|client| client.with(is_fresh))
+    }
+
+    /// De volta à tela, o que se mostra é o que se sabia. A ligação costuma voltar em um instante, e nada pisca. Se não
+    /// volta, ou se já se sabe que não há ninguém lá, ele deixa de aparecer online.
+    fn doubt(&mut self) {
+        if self.is_backed() || self.state.phase != Phase::Open {
+            self.stale = None;
+            return;
+        }
+        let since = *self.stale.get_or_insert_with(Instant::now);
+        let way = self.tunnel.as_ref().map(Tunnel::way);
+        let is_over = way.is_some_and(|way| !matches!(way, Way::Connecting | Way::Open));
+        if is_over || since.elapsed() > DOUBT {
+            self.state.fall();
+            self.stale = None;
+        }
+    }
 }
 
 impl Hubs {
@@ -978,7 +1005,13 @@ impl Hubs {
         })
     }
 
-    pub const fn set_away(&mut self, on: bool, is_deaf: bool) {
+    pub fn set_away(&mut self, on: bool, is_deaf: bool) {
+        if self.is_away && !on {
+            // O sistema pode ter parado o app no meio: a ligação que parece de pé pode não estar.
+            for client in self.all.iter().filter_map(|hub| hub.client.as_ref()) {
+                client.beat();
+            }
+        }
         (self.is_away, self.is_deaf) = (on, is_deaf);
     }
 
@@ -1037,11 +1070,12 @@ impl Hubs {
             let hub = &mut self.all[index];
             if self.is_deaf && seat.as_ref() != Some(&hub.address) {
                 // O que já se sabia continua na tela.
-                (hub.client, hub.tunnel) = (None, None);
+                (hub.client, hub.tunnel, hub.stale) = (None, None, None);
                 continue;
             }
             if self.naps && hub.is_home() && hub.peeks.is_none_or(|until| until <= Instant::now()) {
                 (hub.client, hub.tunnel, hub.peeks) = (None, None, None);
+                hub.stale = None;
                 continue;
             }
             if hub.tunnel.is_none()
@@ -1057,7 +1091,10 @@ impl Hubs {
                 let code = code.map(|(_, code)| code);
                 let client = self.open_client(account, place, &saved.key, code);
                 self.all[index].client = client;
+                // Uma ligação nova não sabe do que se pediu na de antes.
+                self.all[index].opened.clear();
             }
+            self.all[index].doubt();
             has_changed |= self.listen(index, account);
             has_changed |= self.all[index].follow_profile(account, pictures);
             self.all[index].follow_sending(account);
@@ -1097,7 +1134,11 @@ impl Hubs {
     fn listen(&mut self, index: usize, account: &mut Account) -> bool {
         let hub = &mut self.all[index];
         let Some(client) = &hub.client else { return false };
-        client.refresh(&mut hub.state);
+        // Até ela saber algo, fica o que já se sabia: a lista de canais não some e volta.
+        let knows = |it: &State| it.phase != Phase::Connecting || !it.server.is_empty();
+        if hub.state.server.is_empty() || client.with(knows) {
+            client.refresh(&mut hub.state);
+        }
         let events: Vec<_> = std::iter::from_fn(|| client.poll()).collect();
         for event in events {
             let fell = self.fell.as_ref().filter(|(_, at)| at.elapsed() < LATE);

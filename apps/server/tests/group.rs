@@ -1768,6 +1768,53 @@ fn a_napping_phone_hears_only_what_matters() {
     until(&leo, "o nome", |it| it.members.iter().any(|it| it.name == "Ana"));
 }
 
+/// Uma ligação que parece de pé, e em que nada mais chega: como a de um celular parado pelo sistema. Com pressa, isso se
+/// nota em segundos.
+#[test]
+fn a_dead_link_is_noticed_when_someone_asks() {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::AtomicBool;
+    let place = Place::new("morta");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let server = start(&place.0, &setup).unwrap();
+    // No meio do caminho, alguém que para de levar o que chega, sem desligar.
+    let (middle, is_dead) =
+        (TcpListener::bind("127.0.0.1:0").unwrap(), Arc::new(AtomicBool::new(false)));
+    let (port, to, flag) = (middle.local_addr().unwrap().port(), server.address, is_dead.clone());
+    thread::spawn(move || {
+        for near in middle.incoming().flatten() {
+            let Ok(far) = TcpStream::connect(to) else { return };
+            for (mut from, mut to) in
+                [(near.try_clone().unwrap(), far.try_clone().unwrap()), (far, near)]
+            {
+                let flag = flag.clone();
+                thread::spawn(move || {
+                    let mut data = [0; 8192];
+                    while let Ok(len @ 1..) = from.read(&mut data) {
+                        if !flag.load(Ordering::Relaxed) && to.write_all(&data[..len]).is_err() {
+                            return;
+                        }
+                    }
+                    let _ = to.shutdown(std::net::Shutdown::Both);
+                });
+            }
+        }
+    });
+    let address = Address { host: "127.0.0.1".into(), port };
+    let ana = Client::open(address, key(1), "Ana".into(), None, None);
+    until(&ana, "entrar", |it| it.phase == Phase::Open && !it.members.is_empty());
+    // Viva, o sinal não muda nada.
+    ana.beat();
+    thread::sleep(Duration::from_secs(8));
+    assert!(ana.with(|it| it.phase == Phase::Open));
+    is_dead.store(true, Ordering::Relaxed);
+    let start = Instant::now();
+    ana.beat();
+    until(&ana, "notar", |it| it.phase == Phase::Lost && it.members.iter().all(|it| !it.online));
+    assert!(start.elapsed() < Duration::from_secs(13), "{:?}", start.elapsed());
+}
+
 #[test]
 fn voice_channels_show_who_is_there_and_shut_out_who_left() {
     let place = Place::new("voz");

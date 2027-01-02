@@ -3,6 +3,10 @@
 # Android Auto mostra, e obedecer a ele. Roda depois de android-open.sh, com o app já instalado.
 set -eu
 adb="$ANDROID_HOME/platform-tools/adb"
+# O Android simulado às vezes congela em um comando: sem prazo, a prova ficaria parada até o fim da hora.
+printf '#!/bin/sh\nexec timeout -k 5 200 "%s" "$@"\n' "$adb" > adb-com-prazo
+chmod +x adb-com-prazo
+adb="$PWD/adb-com-prazo"
 id=io.github.gabrielmaierbr.nekoyobu
 mkdir -p fotos
 rm -f ligar chamou encerrar

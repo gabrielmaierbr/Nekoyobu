@@ -37,6 +37,8 @@ const NAP_TURN: Duration = Duration::from_secs(60);
 /// Sem ouvir nada por este tempo, a ligação caiu sem avisar.
 const SILENCE: Duration = Duration::from_secs(50);
 const ANSWER: Duration = Duration::from_secs(6);
+/// De quanto em quanto se olha, esperando uma resposta com pressa.
+const SOON: Duration = Duration::from_secs(1);
 /// Quem parou de escrever some depois disto. O programa dela avisa de novo a cada [`TYPING`] / 2.
 pub const TYPING: Duration = Duration::from_secs(6);
 /// Pedaço de um arquivo.
@@ -96,6 +98,8 @@ pub struct State {
     pub phase: Phase,
     /// Da última vez, nada respondeu neste endereço.
     pub is_silent: bool,
+    /// O programa voltou de um cochilo, e isto é o que se sabia antes: a ligação está sendo refeita.
+    pub renews: bool,
     pub server: String,
     /// Versão do programa que hospeda.
     pub running: String,
@@ -192,6 +196,17 @@ pub struct State {
 }
 
 impl State {
+    /// A ligação caiu: fica o que não muda sozinho, e ninguém aparece online.
+    pub fn fall(&mut self) {
+        self.phase = if self.server.is_empty() { Phase::Connecting } else { Phase::Lost };
+        self.renews = false;
+        self.members.iter_mut().for_each(|member| member.online = false);
+        self.voices.iter_mut().for_each(|voice| voice.people.clear());
+        // Ao vivo, sem o servidor não chega mais nada.
+        self.musics.retain(|(music, _)| !music.live);
+        self.streams.clear();
+    }
+
     /// O servidor sabe esperar por um celular que cochila. Desde a 0.36.3.
     pub fn knows_naps(&self) -> bool {
         crate::version(&self.running) >= [0, 36, 3]
@@ -473,7 +488,8 @@ impl Client {
         }
     }
 
-    /// Dá sinal de vida agora: cochilando, o relógio desta ligação para.
+    /// Dá sinal de vida agora, e espera a resposta por pouco tempo: cochilando, ou com o app parado pelo sistema, o
+    /// relógio desta ligação para, e ela pode ter morrido há muito.
     pub fn beat(&self) {
         lock(&self.nap).beats += 1;
         self.ring();
@@ -634,6 +650,8 @@ impl Worker {
         while !self.is_closed() {
             let was_open = self.visit().unwrap_or_else(|_| self.was_open());
             if std::mem::take(&mut lock(&self.nap).renews) {
+                let mut state = lock(&self.state);
+                (state.renews, state.version) = (true, state.version + 1);
                 continue;
             }
             if lock(&self.state).phase.is_over() {
@@ -647,12 +665,7 @@ impl Worker {
             {
                 let mut state = lock(&self.state);
                 state.version += 1;
-                state.phase = if state.server.is_empty() { Phase::Connecting } else { Phase::Lost };
-                state.members.iter_mut().for_each(|member| member.online = false);
-                state.voices.iter_mut().for_each(|voice| voice.people.clear());
-                // Ao vivo, sem o servidor não chega mais nada.
-                state.musics.retain(|(music, _)| !music.live);
-                state.streams.clear();
+                state.fall();
             }
             let until = Instant::now() + Duration::from_secs(RETRY[tries.min(RETRY.len() - 1)]);
             // Um sinal de vida pedido aqui é também a hora de tentar de novo.
@@ -707,6 +720,8 @@ impl Worker {
         // Como apareço, se mudou depois da apresentação e antes de o servidor responder.
         let mut later = Vec::new();
         let (mut told, mut beats) = (None, lock(&self.nap).beats);
+        // Alguém pediu o sinal, e quer saber logo.
+        let mut is_urgent = false;
         while !self.is_closed() {
             let nap = lock(&self.nap).clone();
             if nap.renews {
@@ -736,9 +751,14 @@ impl Worker {
                 }
             }
             let is_waiting = heard < pinged;
-            match line.receive::<Tell>(if naps && !is_waiting { NAP_TURN } else { TURN })? {
+            let turn = match (naps && !is_waiting, is_urgent) {
+                (true, _) => NAP_TURN,
+                (_, true) => SOON,
+                _ => TURN,
+            };
+            match line.receive::<Tell>(turn)? {
                 Some(Packet::Message(tell)) => {
-                    heard = Instant::now();
+                    (heard, is_urgent) = (Instant::now(), false);
                     if naps && !matches!(tell, Tell::Pong) {
                         stir();
                     }
@@ -750,12 +770,16 @@ impl Worker {
                 Some(Packet::Data(_)) => {}
                 // O tempo só passa aqui com o processador acordado: sem resposta ao sinal, a ligação morreu.
                 None if naps && !(is_waiting && pinged.elapsed() > ANSWER) => {}
+                None if is_urgent && is_waiting && pinged.elapsed() > ANSWER => {
+                    return Err("o servidor sumiu".into());
+                }
                 None if naps || heard.elapsed() > SILENCE => return Err("o servidor sumiu".into()),
                 None => {}
             }
             let asked = lock(&self.nap).beats;
             if beats != asked || (!naps && pinged.elapsed() > PING) {
-                (pinged, beats) = (Instant::now(), asked);
+                (pinged, is_urgent) = (Instant::now(), beats != asked);
+                beats = asked;
                 line.send(&Ask::Ping)?;
             }
         }
@@ -779,6 +803,7 @@ impl Worker {
                 // Já serviu.
                 self.code = None;
                 (state.phase, state.server, state.role) = (Phase::Open, server, role);
+                state.renews = false;
                 (state.limits, state.channels) = (Some(limits), channels);
                 let name = lock(&self.name).clone();
                 if state.keeps && !state.is_behind && name != self.told {

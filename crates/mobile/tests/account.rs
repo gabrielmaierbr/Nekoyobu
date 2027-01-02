@@ -68,7 +68,9 @@ fn an_account_is_born_on_the_phone_and_comes_back_to_it() {
     // Outro celular entra na conta com o código que este mostra.
     let lend = |code: &str| Ask::Lend { name: "Tablet".into(), code: code.to_owned() };
     assert_eq!(ana.answer(lend("AAAA-AAAA-AAAA-AAAA")).trouble, Some(Trouble::WrongRecovery));
-    assert!(ana.answer(lend(&recovery)).is_lending);
+    // Com o ponto de encontro neste computador, o código às vezes já está na tela.
+    let shown = ana.answer(lend(&recovery));
+    assert!(shown.is_lending || shown.paper.is_some());
     let shown = until(&mut ana, "o código", |it| it.paper.is_some());
     let paper = shown.paper.unwrap();
     assert!(paper.kind == PaperKind::Link && shown.me.unwrap().devices.len() == 2);

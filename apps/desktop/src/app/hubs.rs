@@ -2898,6 +2898,40 @@ mod tests {
             tap(Tap::Look);
             !ana.hubs.lives[0].state.voices[0].people.contains(&his)
         });
+        // Fora da tela e de volta: o que se sabia fica à vista, e a conversa aberta vem de novo.
+        tap(Tap::Leave);
+        tap(Tap::Page { hub: Some(0), text: Some(text) });
+        until([&mut ana, &mut leo], "a conversa", |_, _| {
+            sees(&|it| it.talk.as_ref().is_some_and(|it| it.is_ready))
+        });
+        let leave = || {
+            tap(Tap::Away { on: true, listens: false });
+            tap(Tap::Look);
+        };
+        leave();
+        let me = nekoyobu_hub::Key::from_seed(ana.seed.unwrap()).unwrap();
+        let server = ana.hubs.lives[0].state.key.unwrap();
+        let now = nekoyobu_core::journal::now();
+        let post = nekoyobu_hub::Post::write(&me, server, (text, now), "sumiu?".into(), vec![]);
+        ana.hubs.lives[0].ask(nekoyobu_hub::Ask::Say { ticket: 900, post });
+        tap(Tap::Away { on: false, listens: false });
+        assert_eq!(tap(Tap::Look).hubs[0].standing, Standing::Open, "sem piscar");
+        until([&mut ana, &mut leo], "o que foi dito enquanto isso", |_, _| {
+            sees(&|it| {
+                let talk = it.talk.as_ref().unwrap();
+                talk.is_ready && talk.messages.iter().any(|it| it.text == "sumiu?")
+            })
+        });
+        // Desligado enquanto o app estava fora: ao voltar, não continua online.
+        leave();
+        ana.stop_hosting();
+        tap(Tap::Away { on: false, listens: false });
+        let back = Instant::now();
+        until([&mut ana, &mut leo], "deixar de aparecer online", |_, _| {
+            sees(&|it| it.hubs[0].standing != Standing::Open && it.hubs[0].online == 0)
+        });
+        assert!(back.elapsed() < Duration::from_secs(8), "{:?}", back.elapsed());
+        assert!(!tap(Tap::Look).hubs[0].groups.is_empty(), "os canais continuam à vista");
         drop((phone, ana, leo));
         let _ = std::fs::remove_dir_all(folder);
     }

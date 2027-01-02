@@ -1085,9 +1085,10 @@ impl Desk {
                         is_back_soon = is_roused && *times <= 3;
                         if !is_back_soon {
                             self.roused.remove(&key);
+                            // Quem acaba de voltar à tela ainda mostra os amigos como estavam.
+                            let _ = self.events.send(FriendEvent::Vanished(key));
                             if self.asleep.remove(&key) {
                                 self.send_kin(self.kin.iter(), &Own::Gone(key));
-                                let _ = self.events.send(FriendEvent::Vanished(key));
                             }
                         }
                     } else if !matches!(outcome, Outcome::Lost | Outcome::Asleep) {

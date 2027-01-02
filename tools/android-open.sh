@@ -2,6 +2,10 @@
 # Instala o app no celular simulado, abre, passeia por ele e tira fotos. Falha se ele cair.
 set -eu
 adb="$ANDROID_HOME/platform-tools/adb"
+# O Android simulado às vezes congela em um comando: sem prazo, a prova ficaria parada até o fim da hora.
+printf '#!/bin/sh\nexec timeout -k 5 200 "%s" "$@"\n' "$adb" > adb-com-prazo
+chmod +x adb-com-prazo
+adb="$PWD/adb-com-prazo"
 id=io.github.gabrielmaierbr.nekoyobu
 mkdir -p fotos
 # O mesmo app que vai para as pessoas, só que com uma assinatura de brincadeira.
