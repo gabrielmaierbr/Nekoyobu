@@ -1,8 +1,9 @@
 //! Quem está usando? Os perfis deste computador, e o PIN de cada um.
 
-use iced::widget::{Id, column, container, row, stack, text};
+use iced::widget::{Id, column, container, row, stack, text, text_editor};
 use iced::{Center, Element, Fill, Padding};
 use nekoyobu_i18n::Texts;
+use nekoyobu_network::BanReason;
 use nekoyobu_storage::pin::Trouble;
 use nekoyobu_storage::profiles;
 
@@ -14,7 +15,7 @@ use super::theme::{self, Kind, Voice};
 use super::widgets::{
     action, avatar, caption, card, footer, input, quiet, scroll, shorten, small, title,
 };
-use crate::app::{Gate, GateMessage, Message, Shown, Step};
+use crate::app::{CrewMessage, Gate, GateMessage, Message, Outcast, Shown, Step};
 
 pub const PIN_FIELD: &str = "pin";
 const FACE: f32 = 112.0;
@@ -78,6 +79,7 @@ pub fn view<'a>(t: &'a Texts, dark: bool, gate: &'a Gate) -> Element<'a, Message
         Step::Pin { id, removes } => pin(t, gate, id, *removes),
         Step::Remove(id) => remove(t, gate, id),
         Step::Unlinked => unlinked(t),
+        Step::Banned(outcast) => banned(t, outcast),
         Step::Elsewhere => {
             let close = Some(send(GateMessage::Back));
             let popup = super::dialog::over(None, elsewhere(t), close);
@@ -92,6 +94,7 @@ pub fn view<'a>(t: &'a Texts, dark: bool, gate: &'a Gate) -> Element<'a, Message
         Step::Remove(_) => 42,
         Step::Import(_) => 43,
         Step::Unlinked => 44,
+        Step::Banned(outcast) => 45 + u64::from(outcast.text.is_some()),
     };
     let content = enter(step, container(content).center(Fill));
     container(content).style(theme::plain(|c| c.background)).into()
@@ -197,6 +200,52 @@ fn unlinked(t: &Texts) -> Element<'_, Message> {
         import.on_press(send(GateMessage::Import)),
     );
     let content = column![title(p.unlinked), quiet(p.unlinked_text), buttons].spacing(18);
+    container(card(content)).max_width(440).into()
+}
+
+/// Quanto falta, em dias quando passa de dois.
+fn term(t: &Texts, left: u64) -> String {
+    const DAY: u64 = 24 * 3600;
+    if left > 2 * DAY {
+        (t.hub.days)(&left.div_ceil(DAY).to_string())
+    } else {
+        super::staff::span(left.max(60))
+    }
+}
+
+/// Banido do programa: por quanto tempo, por quê, e o recurso.
+fn banned<'a>(t: &'a Texts, it: &'a Outcast) -> Element<'a, Message> {
+    let p = &t.profiles;
+    let left = it.until.map(|until| until.saturating_sub(crate::journal::now() / 1000));
+    let head = left.map_or_else(|| p.banned.to_owned(), |left| (p.banned_for)(&term(t, left)));
+    let why = BanReason::ALL.iter().position(|why| *why == it.why).map(|at| p.ban_reasons[at]);
+    let crew = Message::Crew;
+    let buttons = if it.text.is_some() {
+        let is_ready = !it.is_sending && it.text.as_ref().is_some_and(|it| !it.is_empty());
+        let send = action(p.appeal_send, Kind::Primary, theme::LARGE);
+        footer(back(t), send.on_press_maybe(is_ready.then(|| crew(CrewMessage::Send))))
+    } else {
+        let appeal = action(p.appeal, Kind::Secondary, theme::MEDIUM);
+        let appeal = appeal.on_press_maybe((!it.has_appealed).then(|| crew(CrewMessage::Appeal)));
+        let done = action("OK", Kind::Primary, theme::MEDIUM);
+        footer(appeal, done.on_press(send(GateMessage::Back)))
+    };
+    let writing = it.text.as_ref().map(|text| {
+        text_editor(text)
+            .placeholder(p.appeal_hint)
+            .on_action(move |action| crew(CrewMessage::Write(action)))
+            .height(140)
+            .padding(12)
+            .size(14)
+            .style(theme::editor)
+    });
+    let note = if it.has_failed {
+        Some(caption(p.appeal_failed).style(theme::tinted(|c| c.danger)))
+    } else {
+        it.has_appealed.then(|| caption(p.appealed))
+    };
+    let content = column![text(head).size(20).font(fonts::BOLD)].push(why.map(quiet));
+    let content = content.push(writing).push(note).push(buttons).spacing(18);
     container(card(content)).max_width(440).into()
 }
 

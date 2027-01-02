@@ -117,6 +117,7 @@ pub mod justice;
 mod keeper;
 #[cfg(test)]
 pub use keeper::Waiting as NewCode;
+mod crew;
 mod leaving;
 mod letters;
 mod likeness;
@@ -158,6 +159,9 @@ pub use carry::{Carry, CarryMessage};
 pub use cinema::CinemaMessage;
 pub use circle::{to_friend, to_other};
 pub use computers::Shown as Computers;
+#[cfg(test)]
+pub use crew::tests::outcast;
+pub use crew::{CrewMessage, Outcast};
 pub use doors::DoorMessage;
 pub use drawing::{Drawing, DrawingMessage, Stroke, TIMES};
 pub use dress::{DressMessage, FLAVORS, OWN};
@@ -241,6 +245,7 @@ pub enum Message {
     /// A frase do perfil, enquanto se escreve.
     Phrase(String),
     Medal(MedalMessage),
+    Crew(CrewMessage),
     Invite(String),
     Paste,
     Pasted(Option<String>),
@@ -813,6 +818,7 @@ pub struct App {
     /// Só no computador de quem criou o programa.
     mint: Option<Arc<nekoyobu_network::Mint>>,
     medal_claims: medals::Claims,
+    boards: crew::Boards,
     /// O segredo dela, com que entro nos servidores de grupo.
     seed: Option<[u8; 32]>,
     /// O que só este computador tem, para os servidores o reconhecerem.
@@ -975,6 +981,9 @@ impl App {
 
     /// O que acontece quando alguém entra, no começo ou trocando de perfil.
     fn begin_profile(&mut self) -> Task<Message> {
+        if let Some(out) = self.shut_out() {
+            return out;
+        }
         self.other_account = self.look_beside();
         crash::speak(self.language);
         if self.settings.interface.terms >= TERMS {
@@ -1192,6 +1201,7 @@ impl App {
             identity,
             mint: if cfg!(test) { None } else { medals::mint().map(Arc::new) },
             medal_claims: medals::Claims::default(),
+            boards: crew::Boards::default(),
             seed,
             device,
             room_name: String::new(),
@@ -1300,6 +1310,7 @@ impl App {
             Message::Nickname(name) => self.settings.interface.nickname = name,
             Message::Phrase(text) => self.write_phrase(text),
             Message::Medal(message) => return self.medal(message),
+            Message::Crew(message) => return self.crew(message),
             Message::Invite(text) => (self.invite, self.bad_invite) = (text, false),
             Message::Paste => return clipboard::read().map(Message::Pasted),
             Message::Pasted(text) => {
@@ -4632,6 +4643,7 @@ impl App {
             self.follow_game(),
             self.follow_tune(),
             self.follow_claims(),
+            self.follow_crew(),
             self.follow_vault(),
             self.follow_farewell(),
             self.follow_left_profile(),

@@ -1399,6 +1399,78 @@ fn the_rules_hold_the_voice_too() {
     until(&leo, "Ana também", |it| it.voices[0].people.len() == 3);
 }
 
+/// Quem a equipe do Nekoyobu baniu sai na hora e não volta, mesmo sendo dono. Um membro conta, e ninguém inventa.
+#[test]
+fn someone_banned_from_the_program_is_out_of_every_server() {
+    use nekoyobu_protocol::{BanReason, Crew, Medals, Mint, PublicKey, code};
+    let place = Place::new("fora-de-tudo");
+    let today = now() / 1000;
+    let (mint, none) = (Mint::random().unwrap(), PublicKey([0; 32]));
+    let owner = Some(key(1).public());
+    let setup = Setup { owner, approval: false, master: Some(mint.public()), ..setup() };
+    let (server, [ana, bia, leo]) = three_in(&place, &setup);
+    let tell = |client: &Client, medals: &Medals| {
+        medals.justice().into_iter().for_each(|it| client.ask(Ask::Justice(Box::new(it))));
+    };
+    let form = |mint: &Mint| {
+        let (pair, mut medals) = (Pair::random().unwrap(), Medals::trusting(mint));
+        let crew = Crew::new(mint, 10, (pair.public(), none), (none, none), Default::default());
+        assert!(medals.form(crew, &pair));
+        (pair, medals)
+    };
+    // Com uma equipe inventada, nada muda.
+    let (pair, mut false_one) = form(&Mint::random().unwrap());
+    false_one.judge(&pair, &code(key(3).public()), Some((None, BanReason::Spam)), today);
+    tell(&bia, &false_one);
+    say(&leo, 3, 1, "continuo aqui");
+    find(&ana, "continuo aqui");
+
+    let (pair, mut medals) = form(&mint);
+    let before = ana.with(|it| it.rules.clone().unwrap().justice);
+    for who in [1, 3] {
+        assert!(medals.judge(
+            &pair,
+            &code(key(who).public()),
+            Some((None, BanReason::Scam)),
+            today
+        ));
+    }
+    tell(&bia, &medals);
+    for one in [&ana, &leo] {
+        until(one, "sair", |it| it.phase == Phase::Refused(Refusal::Banned));
+    }
+    until(&bia, "o resumo novo", |it| {
+        let now = it.rules.as_ref().and_then(|it| it.justice.clone());
+        now != before && now == Some(medals.justice_mark())
+    });
+    drop((ana, leo));
+    for (number, name) in [(1, "Ana"), (3, "Leo")] {
+        let again = enter(&server, number, name, None);
+        until(&again, "não voltar", |it| it.phase == Phase::Refused(Refusal::Banned));
+    }
+    // Nem para baixar. E o servidor não esquece ao reabrir.
+    drop((bia, server));
+    let server = start(&place.0, &setup).unwrap();
+    let (known, at) = (setup.key().unwrap().public(), address(&server));
+    assert!(upload_bytes((&at, &key(3), known), b"algo").is_err());
+    // Perdoado, volta como estava. Quem pergunta recebe o que o servidor sabe.
+    let bia = enter(&server, 2, "Bia", None);
+    until(&bia, "abrir", |it| it.phase == Phase::Open);
+    assert!(medals.judge(&pair, &code(key(3).public()), None, today + 9));
+    tell(&bia, &medals);
+    let leo = enter(&server, 3, "Leo", None);
+    until(&leo, "voltar", |it| it.phase == Phase::Open && it.members.len() == 3);
+    leo.ask(Ask::Judged);
+    let (start, mut learned) = (Instant::now(), Medals::under(mint.public()));
+    while learned.justice_mark() != medals.justice_mark() {
+        assert!(start.elapsed() < Duration::from_secs(10), "não contou");
+        if let Some(Event::Justice(news)) = leo.poll() {
+            learned.learn(*news);
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
 /// Com um cargo exigido, o que é +18 não existe para quem não o tem.
 #[test]
 fn adult_rooms_may_ask_for_a_grade() {

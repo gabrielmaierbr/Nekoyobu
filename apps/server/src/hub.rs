@@ -19,11 +19,12 @@ use nekoyobu_hub::{
     VoiceChannel, clean_title, is_pin, sha256,
 };
 use nekoyobu_protocol::{
-    Badge, Change, LentPass, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text,
+    Badge, Change, LentPass, Medals, Mood, PublicKey, Roster, clean_name, clean_phrase, clean_text,
     group_letters, judge, random_secret,
 };
 
 mod justice;
+mod outlaws;
 mod radio;
 
 use crate::Flag;
@@ -178,6 +179,8 @@ pub struct Hub {
     /// Os caminhos que cada membro pediu: entre os dispositivos dele, e com os amigos.
     bridges: Mutex<Bridges>,
     arrivals: Mutex<Arrivals>,
+    /// Só para saber quem foi banido do programa.
+    medals: Mutex<Medals>,
     /// Só atende neste computador, e as pessoas chegam por um túnel. Os programas até a 0.15.4 não
     /// sabem mandar a voz por ele.
     is_inside: bool,
@@ -276,6 +279,7 @@ impl Hub {
             switch.set_only_way(true);
             switch.lend(lent(&store));
         }
+        let medals = outlaws::known(&store, setup.master);
         let hub = Self {
             store: Mutex::new(store),
             files: Files::open(folder)?,
@@ -290,6 +294,7 @@ impl Hub {
             switch: switch.map(Mutex::new),
             bridges: Mutex::default(),
             arrivals: Mutex::default(),
+            medals: Mutex::new(medals),
             is_inside,
             is_home: setup.home.unwrap_or(is_inside),
             spoke: Mutex::default(),
@@ -1038,7 +1043,7 @@ impl Hub {
         let (radio_rules, radio_bot) = (self.radio_rules(), self.radio_bot());
         let adult_for = lock(&self.store).adult_for().unwrap_or_default();
         let arrivals = self.most_arrivals(&lock(&self.store));
-        let screens = self.screens();
+        let (screens, justice) = (self.screens(), self.justice_mark());
         for (key, _) in self.inside().into_iter().filter(|(key, _)| wants(*key)) {
             for knows in [true, false] {
                 // Com o repasse, ninguém vê o IP de ninguém. Não é uma escolha: quem pudesse desligar
@@ -1072,6 +1077,7 @@ impl Hub {
                     radio_bot,
                     rooms: Some(self.lets_rooms()),
                     adult_for: Some(adult_for.clone()),
+                    justice: Some(justice.clone()),
                     arrivals: (relay && !self.is_home).then_some(arrivals),
                     screens: (relay && !self.is_home).then_some(screens),
                 };
@@ -2507,6 +2513,8 @@ impl Hub {
                 self.note(key, &Deed::AdultFor { on });
                 self.show_rules(|_| true);
             }
+            Ask::Justice(news) => self.hear_justice(*news)?,
+            Ask::Judged => self.tell_justice(reply),
             Ask::Arrivals(most) => {
                 needs(Role::Admin)?;
                 let most = most.min(MOST_ARRIVALS);

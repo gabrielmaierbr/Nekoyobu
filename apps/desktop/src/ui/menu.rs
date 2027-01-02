@@ -20,7 +20,7 @@ use super::icons::{Icon, icon};
 use super::motion::unfold;
 use super::reach::{Press, reach};
 use super::stage::Owner;
-use super::theme::{self, Kind};
+use super::theme::{self, Kind, Pick};
 use super::widgets::{fitted, long};
 use crate::app::{Message, ProfileMessage, Which};
 
@@ -153,6 +153,8 @@ pub enum Item<'a> {
     Check(&'a str, bool, Message),
     /// O mesmo, com o nome de algo.
     Choice(String, bool, Message),
+    /// Chama alguém: a ação principal, em verde.
+    Call(&'a str, Message),
     /// Encerra algo.
     Danger(&'a str, Message),
     Slider(Element<'a, Message>),
@@ -198,9 +200,10 @@ pub fn view<'a>(
     for item in items {
         let (view, tall) = match item {
             Item::Profile(_) => continue,
-            Item::Named(label, message) => (action(label, message, false), ITEM),
-            Item::Action(label, message) => (action(label, message, false), ITEM),
-            Item::Danger(label, message) => (action(label, message, true), ITEM),
+            Item::Named(label, message) => (action(label, message, |c| c.text), ITEM),
+            Item::Action(label, message) => (action(label, message, |c| c.text), ITEM),
+            Item::Call(label, message) => (action(label, message, |c| c.success), ITEM),
+            Item::Danger(label, message) => (action(label, message, |c| c.danger), ITEM),
             Item::Check(label, on, message) => (check(label, on, message), ITEM),
             Item::Choice(label, on, message) => (check(label, on, message), ITEM),
             Item::More(label, target) => {
@@ -243,10 +246,10 @@ pub fn card(content: Element<'_, Message>, at: Option<Point>) -> Element<'_, Mes
 fn action<'a>(
     label: impl text::IntoFragment<'a>,
     message: Message,
-    ends: bool,
+    color: Pick,
 ) -> Element<'a, Message> {
     let label = text(label).size(13).font(fonts::SEMIBOLD).wrapping(text::Wrapping::None);
-    let label = if ends { label.style(theme::tinted(|c| c.danger)) } else { label };
+    let label = label.style(theme::tinted(color));
     chosen(container(label).width(Fill).clip(true), message)
 }
 

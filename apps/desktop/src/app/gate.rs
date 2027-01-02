@@ -47,6 +47,8 @@ pub enum Step {
     Remove(String),
     /// A conta deste perfil não vale mais neste computador.
     Unlinked,
+    /// Banido do programa: só dá para recorrer.
+    Banned(Box<super::Outcast>),
     /// Ela entrou em outro computador, e este deu lugar.
     Elsewhere,
     /// Um arquivo escolhido, que precisa do código dele.
@@ -174,6 +176,7 @@ impl App {
         matches!(
             message,
             Message::Gate(_)
+                | Message::Crew(_)
                 | Message::Frame(_)
                 | Message::SystemTheme(_)
                 | Message::Focused(..)
@@ -288,7 +291,8 @@ impl App {
                 };
                 return self.arrive_with(&id, luggage);
             }
-            Step::Choose | Step::Remove(_) | Step::Unlinked | Step::Elsewhere => {}
+            Step::Choose | Step::Remove(_) | Step::Unlinked | Step::Banned(_) | Step::Elsewhere => {
+            }
         }
         Task::none()
     }

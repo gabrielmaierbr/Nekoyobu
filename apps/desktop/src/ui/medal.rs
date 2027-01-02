@@ -15,7 +15,7 @@ use iced::mouse::Cursor;
 use iced::widget::{column, container, row, svg, text};
 use iced::{Center, Color, Element, Length, Rectangle, Renderer, Size, Theme, color};
 use nekoyobu_i18n::Texts;
-use nekoyobu_network::{Award, Medals};
+use nekoyobu_network::{Award, Medals, STAFF};
 
 use super::button::button;
 use super::icons::Icon;
@@ -61,6 +61,7 @@ pub const BADGES: &[Badge] = &[
     Badge { kind: 1, art: art!("primeiros-50"), color: |c| c.warning, name: |t| t.medals.first, amount: Amount::Numbered(1, 50) },
     Badge { kind: 9, art: art!("primeiros-100"), color: |c| ink(c, color!(0x6BCEFF), color!(0x0369A1)), name: |t| t.medals.first_100, amount: Amount::Numbered(51, 100) },
     Badge { kind: 10, art: art!("primeiros-500"), color: |c| ink(c, color!(0xC496FF), color!(0x7E22CE)), name: |t| t.medals.first_500, amount: Amount::Numbered(101, 500) },
+    Badge { kind: STAFF, art: art!("staff"), color: |c| ink(c, color!(0x34D399), color!(0x047857)), name: |t| t.medals.staff, amount: Amount::Any },
     Badge { kind: 2, art: art!("beta-tester"), color: |c| ink(c, color!(0xA78BFA), color!(0x6D28D9)), name: |t| t.medals.beta_tester, amount: Amount::Any },
     Badge { kind: 3, art: art!("cacador-de-bugs"), color: |c| ink(c, color!(0xA3E635), color!(0x3F6212)), name: |t| t.medals.bug_hunter, amount: Amount::Any },
     Badge { kind: 4, art: art!("idealizador"), color: |c| ink(c, color!(0xFACC15), color!(0x854D0E)), name: |t| t.medals.ideator, amount: Amount::Any },

@@ -1031,6 +1031,33 @@ fn strangers_and_blocked_people_get_nothing() {
     assert!(ana.room.is_none() && leo.room.is_none());
 }
 
+/// Banido do programa, um amigo perde a ligação, e ela não volta enquanto durar. Perdoado, volta sozinha.
+#[test]
+fn a_banned_friend_is_cut_off_until_forgiven() {
+    use nekoyobu_network::{BanReason, CrewKey, Medals, Mint};
+    let server = Server::start();
+    let (mut ana, mut leo) = pair(&[&server]);
+    let mint = Mint::random().unwrap();
+    let (crew, key) = CrewKey::form(&mint, &ana.identity, &[], 10).unwrap();
+    let mut medals = Medals::trusting(&mint);
+    assert!(medals.form(crew, key.pair()));
+    assert!(medals.judge(key.pair(), &leo.code(), Some((None, BanReason::Scam)), 20));
+    let desk = |it: &Friend, medals: &Medals| it.desk.as_ref().unwrap().set_medals(medals);
+    desk(&ana, &medals);
+    ana.room = None;
+    until(&mut [&mut ana, &mut leo], "cair", |it| it[1].room.is_none());
+    for _ in 0..200 {
+        ana.follow();
+        leo.follow();
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(ana.room.is_none() && leo.room.is_none(), "a lista de Ana continua com ele");
+    assert!(ana.book.friends.len() == 1);
+    assert!(medals.judge(key.pair(), &leo.code(), None, 30));
+    desk(&ana, &medals);
+    until(&mut [&mut ana, &mut leo], "voltar", |it| it[0].room.is_some() && it[1].room.is_some());
+}
+
 /// Dois amigos no mesmo servidor de grupo se acham por ele, mesmo sem nenhum ponto de encontro.
 #[test]
 fn friends_on_the_same_server_meet_without_a_meeting_point() {

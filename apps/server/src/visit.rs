@@ -114,6 +114,11 @@ fn visit(line: &mut Line, hub: &Hub, from: IpAddr) -> Result<()> {
         line.send(&Tell::Refused(Refusal::Version))?;
         return Ok(());
     }
+    // Banida do programa inteiro: nem para conversar, nem para baixar.
+    if hub.is_outlaw(line.other) {
+        line.send(&Tell::Refused(Refusal::Banned))?;
+        return Ok(());
+    }
     // A conta tem uma lista de computadores, e este não está nela.
     if let Some(roster) = hub.recognizes(line.other, hello.badge.as_ref()) {
         let is_new = hello.level > 1;

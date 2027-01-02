@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 mod band;
 mod claim;
 mod courier;
+mod crew;
 mod drawer;
 mod entrance;
 mod feed;
@@ -42,6 +43,7 @@ mod vault;
 mod wire;
 
 pub use claim::{CLERK, Clerk, ask_medal, send_medal};
+pub use crew::{CREW_BOARD, CrewKey, Paper, head_of, post_crew, read_board, send_paper};
 pub use drawer::{
     Drawer, card_of, close_drawer, find_drawer, forget_drawer, leave_drawer, squeeze, stretch,
 };
@@ -57,10 +59,10 @@ pub use meeting::{
 pub use nekoyobu_clock::Nap;
 pub use nekoyobu_domain::{Action, Role};
 pub use nekoyobu_protocol::{
-    Approach, Award, CHANGE_WAIT, Change, Codec, FAREWELL_WAIT, Farewell, GAME_ICON, Ink, Invite,
-    Keeping, Lent, License, Linked, MAX_PHRASE, MAX_TEXT_LETTERS, Medals, Mint, Mood, Pair, PeerId,
-    Pens, PublicKey, RadioNote, Reel, Refusal, Roster, Sketch, Stream, Taste, Ticket, Tidings,
-    clean_name, clean_phrase, clean_text,
+    Approach, Award, Ban, BanReason, CHANGE_WAIT, Change, Codec, Crew, FAREWELL_WAIT, Farewell,
+    GAME_ICON, Ink, Invite, Keeping, Lent, License, Linked, MAX_PHRASE, MAX_TEXT_LETTERS, Medals,
+    Mint, Mood, Pair, PeerId, Pens, PublicKey, RadioNote, Reel, Refusal, Roster, STAFF, Sketch,
+    Stream, Taste, Ticket, Tidings, clean_name, clean_phrase, clean_text,
 };
 /// A capa de uma faixa, em bytes, como ela vai aos amigos.
 pub const MOST_COVER: usize = nekoyobu_protocol::Tune::MOST_COVER;

@@ -27,8 +27,15 @@ const HANDOVER_LIMIT: Duration = Duration::from_secs(3);
 /// Resposta a uma tentativa de voltar.
 pub struct Returned(u32, Option<Reply>);
 
+/// Quanto um anfitrião banido ainda ouve os outros.
+const PARTS: Duration = Duration::from_secs(2);
+
 #[derive(Default)]
 pub struct Continuity {
+    /// Fui banido do programa: saio na próxima volta.
+    pub is_out: bool,
+    /// O anfitrião foi: quem é, e quando o deixo para trás.
+    parting: Option<(PeerId, Instant)>,
     /// Quem caiu, e quando.
     missing: HashMap<PeerId, Instant>,
     /// Desde quando estou sem anfitrião.
@@ -73,6 +80,10 @@ impl Continuity {
         self.witnesses.remove(&id);
     }
 
+    pub fn part_from(&mut self, host: PeerId) {
+        self.parting.get_or_insert((host, Instant::now() + PARTS));
+    }
+
     pub fn dismiss(&mut self, peer: Peer) {
         self.dismissed.push((peer, Instant::now() + super::FAREWELL));
     }
@@ -81,8 +92,16 @@ impl Continuity {
 impl Node {
     pub(super) fn keep_alive(&mut self, now: Instant) -> Option<End> {
         self.finish_dismissals(now);
+        if self.continuity.is_out && !self.start_leaving() {
+            return Some(End::Removed);
+        }
+        if let Some((host, _)) = self.continuity.parting.take_if(|(_, at)| now > *at)
+            && host == self.host
+        {
+            self.said_goodbye(host);
+        }
         if self.continuity.leaving.is_some_and(|limit| now > limit) {
-            return Some(End::Mine);
+            return Some(if self.continuity.is_out { End::Removed } else { End::Mine });
         }
         if self.is_host() {
             let gone: Vec<_> = self
@@ -212,6 +231,7 @@ impl Node {
         self.broadcast(&Control::NewHost { epoch: self.epoch, addresses: Vec::new() });
         self.announce();
         self.publish();
+        self.turn_out();
     }
 
     /// Fecha a porta e esquece quem ainda estava entrando por ela.

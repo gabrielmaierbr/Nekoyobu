@@ -826,8 +826,17 @@ impl Visitor {
 }
 
 impl Network {
-    /// Quem não pode estar aqui. Em um canal de um servidor, quem decide é a administração dele.
+    /// A equipe do Nekoyobu baniu esta conta.
+    pub(crate) fn is_banned(&self, key: PublicKey) -> bool {
+        self.medals.ban_of(key, newest_epoch()).is_some()
+    }
+
+    /// Quem não pode estar aqui. Em um canal de um servidor, quem decide é a administração dele. Um banido do programa
+    /// não fica em lugar nenhum.
     pub(crate) fn refuses(&self, key: PublicKey) -> bool {
+        if self.is_banned(key) {
+            return true;
+        }
         let is_blocked = || self.blocked.contains(&key);
         self.only.as_ref().map_or_else(is_blocked, |only| !only.contains(&key))
     }

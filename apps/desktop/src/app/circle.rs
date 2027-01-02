@@ -84,7 +84,7 @@ fn waiting_line(text: String, name: String, time: Option<(u16, u16)>) -> Line {
     }
 }
 
-fn key_of(friend: &Friend) -> Option<PublicKey> {
+pub(super) fn key_of(friend: &Friend) -> Option<PublicKey> {
     friend.key.parse().ok()
 }
 
@@ -1207,7 +1207,7 @@ impl App {
                 let is_here = matches!(&self.stage, Stage::Call(call)
                     if call.snapshot.people.iter().any(|it| it.identity == Some(key)));
                 if !is_here && live.is_some_and(Live::is_online) {
-                    items.push(Item::Action(t.friends.call, send(FriendsMessage::Call(key))));
+                    items.push(Item::Call(t.friends.call, send(FriendsMessage::Call(key))));
                 }
                 if friend.bond == Bond::Friends {
                     let label = if friend.pinned { t.friends.unpin } else { t.friends.pin };
@@ -1375,6 +1375,7 @@ impl App {
                 let items = files.options(file).into_iter().map(|item| match item {
                     Item::Action(label, message) => Item::Action(label, to_other(other, message)),
                     Item::Danger(label, message) => Item::Danger(label, to_other(other, message)),
+                    Item::Call(label, message) => Item::Call(label, to_other(other, message)),
                     Item::Check(label, on, message) => {
                         Item::Check(label, on, to_other(other, message))
                     }

@@ -68,11 +68,11 @@ impl Vault {
         Some(Self(unhex(saved)?.try_into().ok()?))
     }
 
-    fn place(&self) -> String {
+    pub(crate) fn place(&self) -> String {
         hex(&part(PLACE, &self.0))
     }
 
-    fn owner(&self) -> String {
+    pub(crate) fn owner(&self) -> String {
         hex(&part(OWNER, &self.0))
     }
 

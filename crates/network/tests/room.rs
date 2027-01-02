@@ -777,6 +777,51 @@ fn blocked_people_stay_out() {
     leo.meets(2);
 }
 
+/// Quem a equipe do Nekoyobu bane sai de onde está, também de um canal de servidor, e não entra em mais nenhum.
+#[test]
+fn someone_banned_by_the_crew_is_out_of_everything() {
+    use nekoyobu_network::{BanReason, CrewKey, Medals, Mint, code};
+    let mint = Mint::random().unwrap();
+    let people: Vec<_> = (0..3).map(|_| identity().unwrap()).collect();
+    let only: Vec<_> = people.iter().map(|it| it.key()).collect();
+    let eve = people[2].key();
+    for (is_channel, first) in [(false, 0), (false, 2), (true, 0), (true, 2)] {
+        let mut medals = Medals::trusting(&mint);
+        let key = closed_room();
+        let enter = |name: &'static str, at: usize, medals: &Medals| {
+            let only = is_channel.then(|| only.clone());
+            let identity = Some(people[at].clone());
+            let network = Network { identity, only, medals: medals.clone(), ..network() };
+            let about = About { keeping: Keeping::Nobody, ..About::from("voz") };
+            let key = key.clone();
+            Friend::new(|sinks| Room::reopen(key, about, name, (false, false), network, sinks))
+        };
+        // Também quando quem é banida abriu a sala: os outros seguem sem ela.
+        let names = ["Ana", "Leo", "Eva"];
+        let host = enter(names[first], first, &medals);
+        until("abrir", || host.is_host().then_some(()));
+        let others = (0..3).filter(|at| *at != first).map(|at| (at, enter(names[at], at, &medals)));
+        let mut all: Vec<_> = std::iter::once((first, host)).chain(others).collect();
+        all.sort_by_key(|it| it.0);
+        let [(_, ana), (_, leo), (_, mut eva)] = <[_; 3]>::try_from(all).ok().unwrap();
+        for one in [&ana, &leo, &eva] {
+            one.meets(2);
+        }
+        // Leo é da equipe, e a notícia chega a Ana por ele.
+        let (crew, key) = CrewKey::form(&mint, &people[1], &[], 10).unwrap();
+        assert!(medals.form(crew, key.pair()));
+        assert!(medals.judge(key.pair(), &code(eve), Some((None, BanReason::Threats)), 20));
+        leo.room.set_medals(&medals);
+        eva.event(|event| *event == Event::Over(End::Removed));
+        for one in [&ana, &leo] {
+            one.meets(1);
+        }
+        until("um anfitrião", || (ana.is_host() != leo.is_host()).then_some(()));
+        let mut again = enter("Outro nome", 2, &Medals::trusting(&mint));
+        again.event(|event| *event == Event::Over(End::Refused(Refusal::Denied)));
+    }
+}
+
 /// Em um canal de um servidor, a senha não basta: só entram os membros. E quem clica junto cai na
 /// mesma conversa.
 #[test]

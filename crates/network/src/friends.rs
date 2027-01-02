@@ -438,6 +438,7 @@ impl Friends {
             status: vec![Status::Connecting; network.meeting.len()],
             network,
             book: Book::default(),
+            whole: Book::default(),
             doors: HashMap::new(),
             due: HashMap::new(),
             falls: HashMap::new(),
@@ -697,6 +698,8 @@ struct Desk {
     name: String,
     network: Network,
     book: Book,
+    /// A que o programa passou, com quem foi banido.
+    whole: Book,
     doors: HashMap<PublicKey, Arc<Door>>,
     /// Quando procurar cada um.
     due: HashMap<Target, Instant>,
@@ -849,7 +852,11 @@ impl Desk {
                 self.network.presence = Standing { on_phone, ..presence };
             }
             Ask::Phrase(phrase) => self.network.phrase = phrase,
-            Ask::Medals(medals) => self.network.medals = medals,
+            Ask::Medals(medals) => {
+                self.network.medals = medals;
+                // Alguém pode ter acabado de ser banido, ou perdoado.
+                self.set_book(self.whole.clone());
+            }
             Ask::Link(linked, rosters) => {
                 (self.network.linked, self.network.rosters) = (linked, rosters);
                 let network = self.kin_network();
@@ -1151,7 +1158,12 @@ impl Desk {
         away.chain(self.book.asked.iter().cloned().map(Target::Asked)).collect()
     }
 
-    fn set_book(&mut self, book: Book) {
+    fn set_book(&mut self, mut book: Book) {
+        self.whole = book.clone();
+        // Um banido do programa continua na minha lista, e ninguém se liga a ele.
+        let now = crate::room::newest_epoch();
+        book.friends.retain(|(key, _)| !self.network.is_banned(*key));
+        book.asked.retain(|id| self.network.medals.ban_of_id(id, now).is_none());
         // De quem desisti, o pedido não pode chegar depois.
         for given_up in self.book.asked.iter().filter(|asked| !book.asked.contains(asked)) {
             let code = given_up.clone();
@@ -2329,7 +2341,7 @@ impl Desk {
             return refuse(knock);
         };
         let (key, mailbox) = (approach.key, approach.mailbox);
-        let is_blocked = self.book.blocked.contains(&key);
+        let is_blocked = self.book.blocked.contains(&key) || self.network.is_banned(key);
         if key == self.me.key() && !approach.call.is_empty() {
             return self.receive_kin(knock, &approach);
         }

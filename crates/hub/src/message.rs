@@ -2,7 +2,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use nekoyobu_protocol::{Approach, Badge, Change, Mood, PublicKey, Roster};
+use nekoyobu_protocol::{Approach, Badge, Change, Mood, PublicKey, Roster, Tidings};
 use serde::{Deserialize, Serialize};
 
 use crate::more::{Invitation, Music, RadioAct, RadioRules, Rest, Shout};
@@ -98,6 +98,7 @@ impl Letter {
 }
 
 impl Hello {
+    /// 17: quem a equipe do Nekoyobu baniu. Desde a 0.38.0.
     /// 16: os lembretes da administração e as salas dos membros. Desde a 0.37.2.
     /// 15: um celular que cochila. Desde a 0.36.3.
     /// 14: o megafone. Desde a 0.35.0.
@@ -114,7 +115,7 @@ impl Hello {
     /// 3: respostas, fixadas, enquetes, sons e denúncias. Desde a 0.18.0.
     /// 2: a lista de computadores de uma conta. Desde a 0.17.1.
     /// 1: regras, registro, modo lento e segunda verificação. Desde a 0.16.0.
-    pub const LEVEL: u32 = 16;
+    pub const LEVEL: u32 = 17;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -763,6 +764,8 @@ pub struct Rules {
     pub arrivals: Option<u32>,
     /// Até onde vão as telas. `None` onde elas não passam por ele, e antes da 0.37.2.
     pub screens: Option<Ceiling>,
+    /// O resumo de quem a equipe do Nekoyobu baniu, pelo que ele sabe. `None` antes da 0.38.0.
+    pub justice: Option<String>,
 }
 
 /// O máximo de uma tela em um servidor por onde elas passam. Zeros, sem limite. O servidor não vê a imagem: os
@@ -1349,6 +1352,10 @@ pub enum Ask {
     AdultFor(Vec<i64>),
     Arrivals(u32),
     Screens(Ceiling),
+    /// Quem a equipe do Nekoyobu baniu, como a minha conta o sabe. Só vale o que ela assinou. Nível 17, como o de baixo.
+    Justice(Box<Tidings>),
+    /// O servidor sabe de algo que eu não sei.
+    Judged,
     /// Deixa um lembrete para a administração. Só depois de o servidor mandar [`Tell::Briefs`], como o de baixo.
     Brief {
         text: String,
@@ -1616,6 +1623,8 @@ pub enum Tell {
     Shout(Option<Shout>),
     /// Os lembretes, só à administração. Só para programas de nível 16.
     Briefs(Vec<Brief>),
+    /// O que o servidor sabe de quem a equipe do Nekoyobu baniu.
+    Justice(Box<Tidings>),
     /// O que toca em cada canal de voz que a pessoa vê.
     Musics(Vec<Music>),
     /// O cartão que se pediu. Quem recebe confere a assinatura.

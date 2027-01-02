@@ -408,6 +408,8 @@ pub struct Live {
     pub broken: Option<Broken>,
     /// A pasta em que está.
     pub folder: Option<PathBuf>,
+    /// O que o servidor e eu sabíamos dos banidos do programa quando um contou ao outro.
+    judged: Option<(String, String)>,
     /// Quando escrevi pela última vez em cada canal, para o modo lento.
     spoke: HashMap<i64, Instant>,
 }
@@ -540,6 +542,21 @@ impl Live {
         if let Some(client) = &self.client {
             client.set_mood(mood);
         }
+    }
+
+    /// O que sei de quem a equipe do Nekoyobu baniu vai para o servidor, e o que ele sabe vem. Uma vez para cada novidade.
+    pub fn tell_justice(&mut self, medals: &nekoyobu_network::Medals) {
+        let theirs = self.state.rules.as_ref().and_then(|it| it.justice.clone());
+        let Some(theirs) = theirs.filter(|_| self.state.phase == Phase::Open) else { return };
+        let now = (theirs, medals.justice_mark());
+        if now.0 == now.1 || self.judged.as_ref() == Some(&now) {
+            return;
+        }
+        self.ask(Ask::Judged);
+        for news in medals.justice() {
+            self.ask(Ask::Justice(Box::new(news)));
+        }
+        self.judged = Some(now);
     }
 
     /// O servidor entende os filtros da busca.
@@ -950,6 +967,7 @@ impl App {
             live.stop_rewriting();
         }
         live.arrange(self.identity.as_ref().map(|identity| identity.key()));
+        self.hubs.lives[index].tell_justice(&self.portraits.medals);
         for event in events {
             self.hear_hub(index, &event);
         }
@@ -961,6 +979,7 @@ impl App {
         let live = &self.hubs.lives[index];
         let key = live.state.key.unwrap_or(PublicKey([0; 32]));
         match event {
+            Event::Justice(news) => self.hear_news((**news).clone()),
             Event::Said(said) => {
                 let channel = said.post.channel;
                 let is_shown = self.is_talk_shown(index) && live.channel == Some(channel);

@@ -18,8 +18,9 @@ use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use serde::{Deserialize, Serialize};
 
+use crate::crew::{Ban, BanReason, Crew, STAFF};
 use crate::invite::group_letters;
-use crate::roster::{hex, is_signed};
+use crate::roster::{Pair, hex, is_signed};
 use crate::who::PublicKey;
 
 const TICKET: &[u8] = b"Nekoyobu insignia 1\0";
@@ -79,6 +80,8 @@ impl Tidings {
             one.licenses.extend(more.licenses);
             one.medals.extend(more.medals);
             one.choices.extend(more.choices);
+            one.crew = one.crew.or(more.crew);
+            one.bans.extend(more.bans);
             one
         })
     }
@@ -94,6 +97,11 @@ pub struct Tidings {
     /// Desde a 0.28.1.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     choices: Vec<Choice>,
+    /// A equipe, e quem ela baniu. Desde a 0.38.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    crew: Option<Box<Crew>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    bans: Vec<Ban>,
 }
 
 /// O que a pessoa escolheu não mostrar das que tem. A insígnia continua sendo dela.
@@ -202,6 +210,10 @@ impl Mint {
         PublicKey(key)
     }
 
+    pub(crate) fn sign(&self, statement: &[u8]) -> String {
+        hex(self.key.sign(statement).as_ref())
+    }
+
     /// Outro segredo, só para este fim, que só quem tem esta chave sabe calcular.
     pub fn derive(&self, purpose: &[u8]) -> [u8; 32] {
         let mut secret = [0; 32];
@@ -219,6 +231,8 @@ pub struct Medals {
     /// As que vêm com o programa. São para sempre: nem quem as deu as tira, nem passa a outra pessoa.
     fixed: BTreeSet<Award>,
     choices: BTreeMap<String, Choice>,
+    crew: Option<Box<Crew>>,
+    bans: BTreeMap<String, Ban>,
 }
 
 impl Default for Medals {
@@ -233,6 +247,7 @@ impl Default for Medals {
 impl Medals {
     /// Quantas cabem em um aviso, com folga.
     const AT_ONCE: usize = 120;
+    const MOST_BANS: usize = 20_000;
 
     /// As que valem com outra chave-mestra, para as provas.
     pub const fn under(master: PublicKey) -> Self {
@@ -242,6 +257,8 @@ impl Medals {
             all: BTreeMap::new(),
             fixed: BTreeSet::new(),
             choices: BTreeMap::new(),
+            crew: None,
+            bans: BTreeMap::new(),
         }
     }
 
@@ -263,7 +280,88 @@ impl Medals {
         let choices: Vec<_> = self.choices.values().cloned().collect();
         let chosen = choices.chunks(Self::AT_ONCE);
         let chosen = chosen.map(|some| Tidings { choices: some.to_vec(), ..Tidings::default() });
-        first.into_iter().chain(rest).chain(chosen).collect()
+        // A equipe antes dos banimentos: sem a chave dela, eles não valeriam.
+        let crew = self.crew.clone().map(|it| Tidings { crew: Some(it), ..Tidings::default() });
+        let bans: Vec<_> = self.bans.values().cloned().collect();
+        let banned = bans.chunks(Self::AT_ONCE);
+        let banned = banned.map(|some| Tidings { bans: some.to_vec(), ..Tidings::default() });
+        first.into_iter().chain(crew).chain(banned).chain(rest).chain(chosen).collect()
+    }
+
+    /// Só a equipe e os banimentos, com o que prova que valem: é o que um servidor de grupo precisa saber.
+    pub fn justice(&self) -> Vec<Tidings> {
+        let Some(crew) = &self.crew else { return Vec::new() };
+        let license = self.licenses.get(&crew.by()).cloned().into_iter().collect();
+        let first = Tidings { licenses: license, crew: Some(crew.clone()), ..Tidings::default() };
+        let bans: Vec<_> = self.bans.values().cloned().collect();
+        let bans = bans.chunks(Self::AT_ONCE);
+        let bans = bans.map(|some| Tidings { bans: some.to_vec(), ..Tidings::default() });
+        std::iter::once(first).chain(bans).collect()
+    }
+
+    /// Um resumo do que [`Self::justice`] diz: dois iguais sabem o mesmo.
+    pub fn justice_mark(&self) -> String {
+        let mut all = self.crew.as_ref().map_or(0, |crew| crew.at()).to_be_bytes().to_vec();
+        for ban in self.bans.values() {
+            all.extend(ban.holder().as_bytes());
+            all.extend(ban.at.to_be_bytes());
+        }
+        hex(digest(&SHA256, &all).as_ref())
+    }
+
+    pub fn crew(&self) -> Option<&Crew> {
+        self.crew.as_deref()
+    }
+
+    /// O banimento que vale agora para esta pessoa. `now` em segundos desde 1970.
+    pub fn ban_of(&self, key: PublicKey, now: u64) -> Option<&Ban> {
+        if self.bans.is_empty() { None } else { self.ban_of_id(&code(key), now) }
+    }
+
+    /// O mesmo, de quem só se tem o ID.
+    pub fn ban_of_id(&self, id: &str, now: u64) -> Option<&Ban> {
+        self.bans.get(&holder(id)).filter(|ban| ban.holds(now))
+    }
+
+    /// Quem é da equipe abre a chave dela: bane, até quando e por quê, ou volta atrás com `None`. Falso se `pair` não é a
+    /// chave da equipe.
+    pub fn judge(
+        &mut self,
+        pair: &Pair,
+        id: &str,
+        sentence: Option<(Option<u64>, BanReason)>,
+        now: u64,
+    ) -> bool {
+        let holder = holder(id);
+        let old = self.bans.get(&holder);
+        let at = old.map_or(now, |old| now.max(old.at.saturating_add(1)));
+        let words = sentence.or_else(|| old.map(|old| (old.until, old.why)));
+        let Some(words) = words else { return false };
+        let ban = Ban::new(pair, holder, at, words, sentence.is_none());
+        self.learn(Tidings { bans: vec![ban], ..Tidings::default() })
+    }
+
+    /// A chave da equipe trocou: assina de novo, com a nova, o que a de antes tinha decidido. Quem saiu dela não
+    /// desfaz nem dá mais nada.
+    pub fn form(&mut self, crew: Crew, pair: &Pair) -> bool {
+        let old = std::mem::take(&mut self.bans);
+        if !self.learn(Tidings { crew: Some(Box::new(crew)), ..Tidings::default() }) {
+            self.bans = old;
+            return false;
+        }
+        let bans = old.into_values().map(|it| it.signed_by(pair)).collect();
+        self.learn(Tidings { bans, ..Tidings::default() });
+        true
+    }
+
+    /// O resumo do ID, para a tranca da equipe.
+    pub fn holder_of(id: &str) -> String {
+        holder(id)
+    }
+
+    /// Os banimentos que não valem mais, e que ninguém mais precisa conhecer.
+    pub fn forget_old(&mut self, now: u64) {
+        self.bans.retain(|_, ban| !ban.is_forgotten(now));
     }
 
     fn allows(&self, by: PublicKey, kind: u8) -> bool {
@@ -286,6 +384,29 @@ impl Medals {
             self.all.retain(|award, medal| {
                 licenses.get(&medal.by).is_some_and(|license| license.allows(award.kind))
             });
+        }
+        if let Some(crew) = news.crew {
+            let is_new = self.crew.as_ref().is_none_or(|old| crew.at() > old.at());
+            if is_new && self.allows(crew.by(), STAFF) && crew.is_signed() {
+                let key = crew.key();
+                self.bans.retain(|_, ban| ban.is_from(key));
+                self.crew = Some(crew);
+                has_changed = true;
+            }
+        }
+        // Quem a formou perdeu a licença: a equipe também não vale mais.
+        if self.crew.as_ref().is_some_and(|crew| !self.allows(crew.by(), STAFF)) {
+            (self.crew, self.bans) = (None, BTreeMap::new());
+            has_changed = true;
+        }
+        for ban in news.bans {
+            let Some(crew) = &self.crew else { break };
+            let old = self.bans.get(ban.holder());
+            let has_room = old.is_some() || self.bans.len() < Self::MOST_BANS;
+            if old.is_none_or(|old| ban.at > old.at) && has_room && ban.is_from(crew.key()) {
+                self.bans.insert(ban.holder().to_owned(), ban);
+                has_changed = true;
+            }
         }
         for medal in news.medals {
             let is_new = self.all.get(&medal.award).is_none_or(|old| medal.at > old.at);
@@ -629,5 +750,81 @@ mod tests {
             assert!(!medals.learn(Tidings { medals: vec![newer], ..Tidings::default() }));
         }
         assert_eq!(medals, before);
+    }
+
+    /// Uma equipe formada por esta chave, sem ninguém para quem a trancar.
+    fn crew(mint: &Mint, at: u64) -> (Crew, Pair) {
+        let (pair, none) = (Pair::random().unwrap(), PublicKey([0; 32]));
+        (
+            Crew::new(mint, at, (pair.public(), none), (none, none), (String::new(), Vec::new())),
+            pair,
+        )
+    }
+
+    #[test]
+    fn only_the_crew_bans_and_everyone_hears() {
+        let (_, mint, mut mine) = mints(None);
+        let (leo, eva) = (PublicKey([7; 32]), PublicKey([8; 32]));
+        let (first, pair) = crew(&mint, 10);
+        assert!(
+            !mine.judge(&pair, &code(leo), Some((None, BanReason::Spam)), 20),
+            "ainda não há equipe"
+        );
+        assert!(mine.form(first, &pair));
+        assert!(mine.judge(&pair, &code(leo), Some((None, BanReason::Threats)), 20));
+        assert!(mine.judge(&pair, &code(eva), Some((Some(100), BanReason::Spam)), 20));
+        // Chega a quem nunca ouviu falar deles, também só pelo que um servidor recebe.
+        for news in [mine.tidings(), mine.justice()] {
+            let mut theirs = Medals::under(mine.master);
+            assert!(news.into_iter().fold(false, |all, it| theirs.learn(it) | all));
+            let ban = theirs.ban_of(leo, 1 << 40).unwrap();
+            assert!(ban.until.is_none() && ban.why == BanReason::Threats);
+            assert!(theirs.ban_of(eva, 99).is_some() && theirs.ban_of(eva, 100).is_none());
+            assert!(theirs.ban_of(PublicKey([9; 32]), 30).is_none());
+        }
+        // O aviso não entrega o ID de ninguém.
+        assert!(!serde_json::to_string(&mine.tidings()).unwrap().contains(&code(leo)));
+        // Com outra chave, ou mexido no caminho, não vale.
+        let (_, thief) = crew(&mint, 99);
+        assert!(!mine.judge(&thief, &code(PublicKey([9; 32])), Some((None, BanReason::Spam)), 30));
+        assert!(!mine.judge(&thief, &code(leo), None, 30) && mine.ban_of(leo, 30).is_some());
+        let real = mine.bans[&holder(&code(leo))].clone();
+        for ban in [
+            Ban { until: Some(21), at: 50, ..real.clone() },
+            Ban { why: BanReason::Spam, ..real.clone() },
+            Ban { at: 50, ..real },
+        ] {
+            assert!(!mine.learn(Tidings { bans: vec![ban], ..Tidings::default() }));
+        }
+        // A equipe volta atrás, e o aviso antigo, de volta, não bane de novo.
+        let before = mine.justice();
+        assert!(mine.judge(&pair, &code(leo), None, 40) && mine.ban_of(leo, 41).is_none());
+        assert!(!before.into_iter().fold(false, |all, it| mine.learn(it) | all));
+        assert!(mine.ban_of(leo, 41).is_none());
+    }
+
+    /// Quem sai da equipe não bane nem perdoa mais ninguém. O que ela decidiu continua.
+    #[test]
+    fn a_new_crew_keeps_what_the_old_one_decided() {
+        let (master, mint, mut mine) = mints(None);
+        let (leo, eva) = (PublicKey([7; 32]), PublicKey([8; 32]));
+        let (first, old) = crew(&mint, 10);
+        mine.form(first, &old);
+        mine.judge(&old, &code(leo), Some((None, BanReason::Illegal)), 20);
+        let mut theirs = mine.clone();
+        let (second, new) = crew(&mint, 30);
+        assert!(mine.form(second, &new) && tell(&mut theirs, &mine));
+        assert!([&mine, &theirs].iter().all(|it| it.ban_of(leo, 50).is_some()));
+        for all in [&mut mine, &mut theirs] {
+            assert!(!all.judge(&old, &code(eva), Some((None, BanReason::Spam)), 60));
+            assert!(!all.judge(&old, &code(leo), None, 60) && all.ban_of(leo, 61).is_some());
+        }
+        // Uma equipe de quem só dá outras insígnias não vale.
+        let robot = Mint::random().unwrap();
+        mine.learn(License::new(&master, robot.public(), Some(vec![1]), 1).into());
+        assert!(!mine.form(crew(&robot, 90).0, &new) && mine.ban_of(leo, 91).is_some());
+        // E anulada a chave de quem a formou, ela some, com tudo o que fez.
+        assert!(mine.learn(License::new(&master, mint.public(), Some(Vec::new()), 9).into()));
+        assert!(mine.crew().is_none() && mine.ban_of(leo, 91).is_none());
     }
 }

@@ -46,6 +46,9 @@ pub struct Setup {
     pub backup_keep: u32,
     /// Vinte e cinco letras. Vazio, o código fica na pasta das cópias.
     pub backup_code: String,
+    /// Outra chave mestra das insígnias, só para as provas: nunca vem do arquivo.
+    #[serde(skip)]
+    pub master: Option<PublicKey>,
 }
 
 impl Default for Setup {
@@ -69,6 +72,7 @@ impl Default for Setup {
             backup_hours: 24,
             backup_keep: 7,
             backup_code: String::new(),
+            master: None,
         }
     }
 }

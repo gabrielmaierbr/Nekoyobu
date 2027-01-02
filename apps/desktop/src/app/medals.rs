@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use iced::Task;
 use nekoyobu_network::{
-    Award, CLERK, Clerk, Medals, Mint, PublicKey, Tidings, ask_medal, code, send_medal,
+    Award, CLERK, Clerk, Medals, Mint, PublicKey, STAFF, Tidings, ask_medal, code, send_medal,
 };
 
 use super::alerts::Topic;
@@ -63,6 +63,11 @@ pub fn mint() -> Option<Mint> {
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
     let file = std::fs::read(PathBuf::from(home).join(".bandolargo").join("medals.key")).ok()?;
     Mint::read(&file).filter(|mint| Medals::default().is_mint(mint))
+}
+
+/// Como ficam salvas.
+pub fn written(medals: &Medals) -> Vec<String> {
+    medals.tidings().iter().filter_map(|it| serde_json::to_string(it).ok()).collect()
 }
 
 /// As guardadas. As que não valem ficam de fora.
@@ -205,14 +210,16 @@ impl App {
     /// Grava as que mudaram, e conta a todos com quem estou ligado.
     fn spread_medals(&mut self) {
         let medals = &self.portraits.medals;
-        let texts = medals.tidings().into_iter().filter_map(|it| serde_json::to_string(&it).ok());
-        self.settings.medals = texts.collect();
+        self.settings.medals = written(medals);
         if let Some(desk) = &self.circle.desk {
             desk.set_medals(medals);
         }
         let friends = self.circle.lives.values().filter_map(|live| live.link.as_ref());
         friends.for_each(|(_, room)| room.set_medals(medals));
         self.with_room(|room| room.set_medals(medals));
+        for live in &mut self.hubs.lives {
+            live.tell_justice(&self.portraits.medals);
+        }
         self.persist();
     }
 
@@ -254,6 +261,9 @@ impl App {
             MedalMessage::Take(id, award) => {
                 let Some(mint) = &self.mint else { return };
                 if self.portraits.medals.take(mint, &id, award, now()) {
+                    if award.kind == STAFF {
+                        self.form_crew();
+                    }
                     self.computers.list.touch();
                     self.spread_medals();
                 }
@@ -261,6 +271,11 @@ impl App {
             }
         };
         let (Some(mint), Some(badge)) = (&self.mint, badge(kind)) else { return };
+        // A chave da equipe vai trancada para cada um: é preciso conhecer a caixa da pessoa.
+        if kind == STAFF && !self.can_join_crew(&id) {
+            self.news = Topic::Trouble.tell(self.t().medals.staff_friends);
+            return;
+        }
         let (medals, now) = (&mut self.portraits.medals, now());
         let is_given = match badge.amount {
             Amount::Mine => medals.assign(mint, &id, kind, now),
@@ -274,6 +289,9 @@ impl App {
         // O bilhete só leva um resumo do ID. Para poder tirar depois, este computador se lembra.
         if !self.settings.decorated.contains(&id) {
             self.settings.decorated.push(id);
+        }
+        if kind == STAFF {
+            self.form_crew();
         }
         // Pode ser para mim.
         self.computers.list.touch();

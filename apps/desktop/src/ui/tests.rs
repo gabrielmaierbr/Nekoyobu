@@ -1833,6 +1833,7 @@ fn only_my_rooms_can_be_renamed() {
                 | Item::Volume(..)
                 | Item::Profile(_)
                 | Item::Named(..)
+                | Item::Call(..)
                 | Item::Check(..)
                 | Item::Choice(..)
                 | Item::More(..) => None,
@@ -3889,15 +3890,15 @@ fn medals_are_given_by_id() {
             ..preferences(t, Tab::Medals, &sounds, &[])
         };
         let stranger = seek(" 7k2m pq9d-w4xh", 3);
-        let sent = click(page(&stranger).view(), size, t.medals.give);
+        // Na janela menor, a lista fica mais para baixo, e a página rola até ela.
+        let tall = Size::new(size.width, 800.0);
+        let sent = click(page(&stranger).view(), tall, t.medals.give);
         assert!(
             matches!(&sent[..], [Message::Medal(MedalMessage::Give(id, 3))] if id == "7K2M-PQ9D-W4XH"),
             "{sent:?}"
         );
         // Quem já a tem, a primeira das provas, só pode perdê-la.
         let owner = seek(&code(PublicKey([1; 32])), 1);
-        // Na janela menor, a lista fica mais para baixo, e a página rola até ela.
-        let tall = Size::new(size.width, 800.0);
         let sent = click(page(&owner).view(), tall, t.medals.take);
         assert!(matches!(sent[..], [Message::Medal(MedalMessage::Take(_, it))] if it.kind == 1));
         assert!(simulate(page(&owner).view(), tall).find(t.medals.give).is_err());
@@ -7578,6 +7579,18 @@ fn photos() {
     photo("computadores-desvincular", true, USUAL, layers.into());
     let out = crate::app::Gate { step: crate::app::Step::Unlinked, ..Default::default() };
     photo("computadores-fora", true, USUAL, super::gate::view(pt, true, &out));
+    let now = crate::journal::now() / 1000;
+    for (name, until, words, sent) in [
+        ("banido", None, None, false),
+        ("banido-recurso", Some(now + 7 * 24 * 3600), Some("Foi um engano."), false),
+        ("banido-enviado", Some(now + 5 * 3600), None, true),
+    ] {
+        let it = crate::app::outcast(until, words, sent);
+        let step = crate::app::Step::Banned(Box::new(it));
+        let out = crate::app::Gate { step, ..Default::default() };
+        photo(name, true, USUAL, super::gate::view(pt, true, &out));
+        photo(&format!("{name}-min-es"), false, SMALLEST, super::gate::view(es, false, &out));
+    }
     photo("computadores-fora-min-es", false, SMALLEST, super::gate::view(es, false, &out));
     photo("inicio-sem-nome", true, USUAL, Home { nickname: "", ..home(pt) }.view());
     let about = preferences(pt, Tab::Updates, &sounds, &devices);

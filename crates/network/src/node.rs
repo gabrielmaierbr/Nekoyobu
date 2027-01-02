@@ -351,6 +351,28 @@ impl Node {
         self.hosting.is_some()
     }
 
+    /// Tira quem não pode mais estar aqui: é o anfitrião que faz isso. Um anfitrião banido do programa, os outros o
+    /// deixam para trás, e a sala segue com um deles.
+    fn turn_out(&mut self) {
+        let me = self.network.identity.as_ref().map(|it| it.key());
+        if me.is_some_and(|me| self.network.is_banned(me)) {
+            self.continuity.is_out = true;
+            return;
+        }
+        let is_host = |peer: &&Peer| peer.member.id == self.host;
+        let host = self.peers.iter().find(is_host).and_then(|peer| peer.identity);
+        if !self.is_host() && host.is_some_and(|key| self.network.is_banned(key)) {
+            // Ainda um instante: é por esta ligação que essa pessoa fica sabendo.
+            self.continuity.part_from(self.host);
+            return;
+        }
+        if self.is_host() {
+            let is_out = |peer: &&Peer| peer.identity.is_some_and(|key| self.network.refuses(key));
+            let ids: Vec<_> = self.peers.iter().filter(is_out).map(|peer| peer.member.id).collect();
+            ids.into_iter().for_each(|id| self.turn_away(id));
+        }
+    }
+
     fn tell_medals(&mut self) {
         for news in self.network.medals.tidings() {
             self.broadcast(&Control::Medals(news));
@@ -696,6 +718,7 @@ impl Node {
                 if self.network.medals.learn(news) {
                     // Segue daqui para quem ainda não as conhece. Sem novidade, para.
                     self.tell_medals();
+                    self.turn_out();
                     self.board.tell(Event::Medals(Box::new(self.network.medals.clone())));
                 }
             }
@@ -1081,13 +1104,7 @@ impl Node {
             }
             Command::Block(blocked) => {
                 self.network.blocked = blocked;
-                if self.is_host() {
-                    let is_blocked =
-                        |peer: &&Peer| peer.identity.is_some_and(|key| self.network.refuses(key));
-                    let ids: Vec<_> =
-                        self.peers.iter().filter(is_blocked).map(|peer| peer.member.id).collect();
-                    ids.into_iter().for_each(|id| self.turn_away(id));
-                }
+                self.turn_out();
             }
             Command::Known(known) => self.network.known = known,
             Command::Closest(close) => {
@@ -1149,6 +1166,7 @@ impl Node {
             Command::Medals(medals) => {
                 if self.network.medals.join(&medals) {
                     self.tell_medals();
+                    self.turn_out();
                 }
             }
             Command::Link(linked, rosters) => {

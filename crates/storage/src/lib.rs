@@ -952,6 +952,8 @@ pub struct Settings {
     pub gives_by_hand: bool,
     /// Quantas vezes já pedi a minha.
     pub medal_asks: u8,
+    /// O banimento do programa contra o qual já recorri, pela hora dele.
+    pub appealed: u64,
     /// Quando mudou, em outro dispositivo da conta ou aqui, o que não tem onde levar a própria hora.
     pub stamps: BTreeMap<String, u64>,
 }
@@ -984,6 +986,8 @@ struct MedalsFile {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     by_hand: bool,
     asks: u8,
+    #[serde(skip_serializing_if = "is_zero")]
+    appealed: u64,
 }
 
 /// Onde os avisos sonoros ficavam antes de irem para `audio.toml`.
@@ -1024,8 +1028,13 @@ impl Store {
         let AudioFile { audio, alerts } = self.read("audio");
         let PeopleFile { people, quiet } = self.read("people");
         let (friends, folders, gone) = self.read_friends();
-        let MedalsFile { all: medals, to: decorated, by_hand: gives_by_hand, asks: medal_asks } =
-            self.read("medals");
+        let MedalsFile {
+            all: medals,
+            to: decorated,
+            by_hand: gives_by_hand,
+            asks: medal_asks,
+            appealed,
+        } = self.read("medals");
         let (servers, left) = self.read_servers();
         let (rooms, left_rooms) = self.read_rooms();
         let mut settings = Settings {
@@ -1048,6 +1057,7 @@ impl Store {
             decorated,
             gives_by_hand,
             medal_asks,
+            appealed,
             stamps: self.read("same"),
         };
         settings.sounds.volume = settings.sounds.volume.min(100);
@@ -1081,7 +1091,8 @@ impl Store {
         if !settings.medals.is_empty() || settings.medal_asks > 0 || settings.gives_by_hand {
             let (all, to) = (settings.medals.clone(), settings.decorated.clone());
             let (by_hand, asks) = (settings.gives_by_hand, settings.medal_asks);
-            self.write("medals", &MedalsFile { all, to, by_hand, asks })?;
+            let appealed = settings.appealed;
+            self.write("medals", &MedalsFile { all, to, by_hand, asks, appealed })?;
         }
         self.write_rooms(&settings.rooms, &settings.left_rooms)
     }
@@ -1666,6 +1677,7 @@ mod tests {
             decorated: vec!["AAAA-BBBB-CCCC".into()],
             gives_by_hand: true,
             medal_asks: 2,
+            appealed: 7,
         };
         fs::create_dir_all(&store.0).unwrap();
         fs::write(store.path(OLD_NETWORK, "toml"), "turn_password = \"x\"").unwrap();

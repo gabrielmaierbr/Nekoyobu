@@ -78,7 +78,7 @@ impl Pair {
         PublicKey(key)
     }
 
-    fn sign(&self, message: &[u8]) -> String {
+    pub(crate) fn sign(&self, message: &[u8]) -> String {
         hex(self.keys.sign(message).as_ref())
     }
 }
