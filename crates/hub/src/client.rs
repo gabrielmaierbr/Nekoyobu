@@ -334,6 +334,8 @@ pub enum Event {
     Said(Box<Said>),
     /// Alguém espera para entrar.
     Knocked(String),
+    /// O contexto de uma denúncia, minha ou de quem cuida das mensagens.
+    Case(i64, Box<crate::Evidence>),
     /// O que o servidor sabe de quem a equipe do Nekoyobu baniu. Quem ouve confere a assinatura.
     Justice(Box<nekoyobu_protocol::Tidings>),
     /// Levado a este canal de voz, por esta pessoa, e se o que mostro continua no ar.
@@ -841,6 +843,9 @@ impl Worker {
             Tell::Elsewhere => state.phase = Phase::Elsewhere,
             Tell::Changing(change) => {
                 let _ = self.tells.send(Event::Changing(Box::new(change)));
+            }
+            Tell::Case(id, evidence) => {
+                let _ = self.tells.send(Event::Case(id, evidence));
             }
             Tell::Justice(news) => {
                 let _ = self.tells.send(Event::Justice(news));

@@ -5,6 +5,7 @@ use base64::engine::general_purpose::STANDARD;
 use nekoyobu_protocol::{Approach, Badge, Change, Mood, PublicKey, Roster, Tidings};
 use serde::{Deserialize, Serialize};
 
+use crate::Evidence;
 use crate::more::{Invitation, Music, RadioAct, RadioRules, Rest, Shout};
 
 use crate::doors::Circles;
@@ -1265,6 +1266,15 @@ pub enum Ask {
         id: i64,
         reason: String,
     },
+    /// O mesmo, com as mensagens marcadas, todas da mesma pessoa e do mesmo canal. Nível 17, como a de baixo.
+    Accuse {
+        marked: Vec<i64>,
+        reason: String,
+    },
+    /// O que foi dito em volta, a quem denunciou ou cuida das mensagens.
+    Case {
+        id: i64,
+    },
     /// As denúncias em aberto, a quem cuida das mensagens.
     Reports,
     CloseReport {
@@ -1611,6 +1621,8 @@ pub enum Tell {
         by: PublicKey,
     },
     Reports(Vec<Report>),
+    /// O contexto da denúncia com este número.
+    Case(i64, Box<Evidence>),
     /// Os convites que valem, a quem cuida das pessoas. Só para programas de nível 5, como os de
     /// baixo até `Members`.
     Invites(Vec<Invitation>),

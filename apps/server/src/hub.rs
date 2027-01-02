@@ -23,6 +23,7 @@ use nekoyobu_protocol::{
     group_letters, judge, random_secret,
 };
 
+mod cases;
 mod justice;
 mod outlaws;
 mod radio;
@@ -1539,6 +1540,7 @@ impl Hub {
     /// Os prazos que acabaram. Chamar algumas vezes por minuto.
     pub fn tick(&self) {
         self.end_terms();
+        let _ = self.ripen();
         self.close_idle();
     }
 
@@ -1977,7 +1979,12 @@ impl Hub {
                 self.drop_loose();
             }
             Ask::PlaySound { id } => self.play_sound(key, seat, id)?,
-            Ask::Report { id, reason } => self.report(key, id, &reason)?,
+            Ask::Report { id, reason } => self.accuse(key, &[id], &reason).map(drop)?,
+            Ask::Accuse { marked, reason } => {
+                let id = self.accuse(key, &marked, &reason)?;
+                reply(self.case(key, id)?);
+            }
+            Ask::Case { id } => reply(self.case(key, id)?),
             Ask::Reports => {
                 can(Power::Messages)?;
                 reply(Tell::Reports(self.reports_for(key)));
@@ -3301,41 +3308,6 @@ impl Hub {
         sounded.insert(key, now);
         drop(sounded);
         self.tell_seats(&Tell::Played { id, by: key }, |seat| seat.voice == Some(voice));
-        Ok(())
-    }
-
-    fn report(&self, key: PublicKey, id: i64, reason: &str) -> Answer {
-        let store = lock(&self.store);
-        let said = store.said(id).map_err(broken)?.ok_or(Trouble::Gone)?;
-        let door = store.door(Kind::Text, said.post.channel).map_err(broken)?;
-        let open = store.reports().map_err(broken)?;
-        drop(store);
-        let rights = self.rights_of(key).ok_or(Trouble::NotAllowed)?;
-        if !rights.enters(&door) || !rights.eyes().see(said.whose) || said.author == key {
-            return Err(Trouble::NotAllowed);
-        }
-        let mine = || open.iter().filter(|it| it.by.key == key);
-        // A mesma pessoa, sobre a mesma mensagem: uma basta.
-        if mine().any(|it| it.message == id) {
-            return Ok(());
-        }
-        if mine().count() >= Report::MOST_EACH {
-            return Err(Trouble::TooFast);
-        }
-        let reason = clean_text(reason).chars().take(Report::LONGEST).collect();
-        let report = Report {
-            id: 0,
-            at: now(),
-            by: self.named(key),
-            about: Named { key: said.author, name: said.name.clone() },
-            place: self.place(said.post.channel),
-            message: id,
-            text: said.text().to_owned(),
-            files: said.post.files.len(),
-            reason,
-        };
-        lock(&self.store).add_report(&report).map_err(broken)?;
-        self.show_reports();
         Ok(())
     }
 

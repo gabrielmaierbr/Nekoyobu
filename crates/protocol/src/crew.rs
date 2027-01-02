@@ -87,6 +87,11 @@ impl Crew {
         self.card
     }
 
+    /// Quantos são.
+    pub const fn size(&self) -> usize {
+        self.locks.len()
+    }
+
     /// Onde ela escreve quem baniu. Vazio se não escreve.
     pub fn board(&self) -> &str {
         &self.board

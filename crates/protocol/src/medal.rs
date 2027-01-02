@@ -318,9 +318,14 @@ impl Medals {
         if self.bans.is_empty() { None } else { self.ban_of_id(&code(key), now) }
     }
 
-    /// O mesmo, de quem só se tem o ID.
+    /// O mesmo, de quem só se tem o ID. Ninguém da equipe é banido por outro dela: antes, sai da equipe.
     pub fn ban_of_id(&self, id: &str, now: u64) -> Option<&Ban> {
-        self.bans.get(&holder(id)).filter(|ban| ban.holds(now))
+        let holder = holder(id);
+        let crew = self.crew.as_ref()?;
+        if crew.locks.iter().any(|lock| lock.holder == holder) {
+            return None;
+        }
+        self.bans.get(&holder).filter(|ban| ban.holds(now))
     }
 
     /// Quem é da equipe abre a chave dela: bane, até quando e por quê, ou volta atrás com `None`. Falso se `pair` não é a
@@ -471,7 +476,7 @@ impl Medals {
         self.fixed.contains(&award)
     }
 
-    /// O mesmo, de quem só se tem o ID.
+    /// O mesmo, de quem só se tem o ID. Ninguém da equipe é banido por outro dela: antes, sai da equipe.
     pub fn of_id(&self, id: &str) -> Vec<Award> {
         let holder = holder(id);
         self.all.values().filter(|medal| medal.holder == holder).map(|it| it.award).collect()

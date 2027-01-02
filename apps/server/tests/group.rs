@@ -1257,6 +1257,124 @@ fn a_report_reaches_who_takes_care_and_never_the_reported() {
     until(&ana, "encerrada", |it| it.reports.iter().all(|it| it.id != report.id));
 }
 
+/// Quem denuncia marca, e o servidor junta o que foi dito em volta, assinado. Depois de uma hora, completa.
+#[test]
+fn a_report_carries_what_was_said_around_it() {
+    use nekoyobu_hub::{Evidence, Scene};
+    let place = Place::new("contexto");
+    let setup = Setup { owner: Some(key(1).public()), approval: false, ..setup() };
+    let (server, [ana, bia, leo]) = three_in(&place, &setup);
+    let known = ana.with(|it| it.key.unwrap());
+    let case = |client: &Client| -> (i64, Evidence) {
+        let start = Instant::now();
+        loop {
+            if let Some(Event::Case(id, evidence)) = client.poll() {
+                return (id, *evidence);
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "sem contexto");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let mut ids = Vec::new();
+    for (client, number, text) in
+        [(&bia, 2, "provoquei"), (&leo, 3, "ofensa 1"), (&ana, 1, "parem"), (&leo, 3, "ofensa 2")]
+    {
+        say(client, number, 1, text);
+        ids.push(find(&bia, text).id);
+    }
+    // Marcas de pessoas diferentes, ou de si mesma, não valem.
+    for marked in [vec![ids[1], ids[2]], vec![ids[0]], vec![999]] {
+        bia.ask(Ask::Accuse { marked, reason: String::new() });
+        assert!(matches!(trouble(&bia), Trouble::NotAllowed | Trouble::Gone));
+    }
+    bia.ask(Ask::Accuse { marked: vec![ids[3], ids[1]], reason: "assédio".into() });
+    let (id, evidence) = case(&bia);
+    let scene = evidence.open().expect("assinado");
+    let words =
+        |scene: &Scene| scene.said.iter().map(|it| it.text().to_owned()).collect::<Vec<_>>();
+    // Também o que não a favorece.
+    assert_eq!(words(&scene), ["provoquei", "ofensa 1", "parem", "ofensa 2"]);
+    assert_eq!(scene.marked, [ids[1], ids[3]]);
+    assert_eq!((scene.by.key, scene.about.key), (key(2).public(), key(3).public()));
+    assert!(!scene.is_whole && scene.said.iter().all(|it| Scene::is_proven(it, known)));
+    // Ninguém mexe no caminho, nem assina no lugar do servidor.
+    let text = serde_json::to_string(&evidence).unwrap();
+    let changed: Evidence = serde_json::from_str(&text.replace("provoquei", "olá")).unwrap();
+    assert!(changed.open().is_none());
+    let mut fake = scene.clone();
+    fake.said[0].post.text = "olá".into();
+    assert!(!Scene::is_proven(&fake.said[0], known));
+    assert_ne!(Evidence::seal(&key(2), &fake).unwrap().server, known);
+    // Quem cuida do servidor vê. O denunciado, não.
+    until(&ana, "a denúncia", |it| it.reports.len() == 1);
+    ana.ask(Ask::Case { id });
+    assert_eq!(words(&case(&ana).1.open().unwrap()).len(), 4);
+    leo.ask(Ask::Case { id });
+    assert_eq!(trouble(&leo), Trouble::NotAllowed);
+
+    // Leo apaga, e outra chega depois: completa, fica tudo, com a denúncia já encerrada.
+    leo.ask(Ask::Delete { id: ids[1] });
+    until(&bia, "apagar", |it| !it.pages[&1].all.iter().any(|it| it.id == ids[1]));
+    say(&leo, 3, 2, "desculpa");
+    find(&bia, "desculpa");
+    ana.ask(Ask::CloseReport { id });
+    until(&ana, "encerrar", |it| it.reports.is_empty());
+    drop((ana, bia, leo, server));
+    let base = rusqlite::Connection::open(place.0.join(nekoyobu_server::DATABASE)).unwrap();
+    base.execute("UPDATE cases SET until = ?", [now() as i64]).unwrap();
+    drop(base);
+    let server = start(&place.0, &setup).unwrap();
+    let bia = enter(&server, 2, "Bia", None);
+    until(&bia, "abrir", |it| it.phase == Phase::Open);
+    let start = Instant::now();
+    let scene = loop {
+        bia.ask(Ask::Case { id });
+        let scene = case(&bia).1.open().unwrap();
+        if scene.is_whole {
+            break scene;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "não completou");
+    };
+    assert_eq!(words(&scene), ["provoquei", "ofensa 1", "parem", "ofensa 2", "desculpa"]);
+}
+
+/// Uma conversa enorme não impede a denúncia: ficam as mais perto do que foi marcado.
+#[test]
+fn a_huge_talk_still_fits_in_a_report() {
+    use nekoyobu_hub::{Named, Scene};
+    let (me, server) = (key(1), key(9).public());
+    let named = || Named { key: me.public(), name: "Ana".into() };
+    let said = |id: i64| Said {
+        id,
+        author: me.public(),
+        name: "Ana".into(),
+        post: Post::write(&me, server, (1, 1000 * id as u64), "x".repeat(3000), Vec::new()),
+        preview: None,
+        edit: None,
+        quoted: None,
+        pinned: false,
+        tally: None,
+        whose: None,
+        reactions: Vec::new(),
+    };
+    let mut scene = Scene {
+        server: String::new(),
+        place: String::new(),
+        by: named(),
+        about: named(),
+        reason: String::new(),
+        at: 0,
+        until: 0,
+        is_whole: false,
+        marked: vec![500],
+        said: Vec::new(),
+    };
+    scene.gather((1..=1000).map(said));
+    let ids: Vec<_> = scene.said.iter().map(|it| it.id).collect();
+    assert!(ids.contains(&500) && ids.len() > 20 && ids.len() < 100, "{}", ids.len());
+    assert!(ids.iter().all(|id| (440..560).contains(id)) && ids.is_sorted());
+}
+
 /// A conta de Bia vale em dois computadores ao mesmo tempo, até ela desvincular um.
 #[test]
 fn an_unlinked_computer_loses_the_server_at_once() {

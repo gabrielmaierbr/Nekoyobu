@@ -14,6 +14,7 @@ mod line;
 mod lines;
 mod message;
 mod more;
+mod scene;
 mod setup;
 mod switch;
 
@@ -40,6 +41,7 @@ pub use more::{
     BotKey, Invitation, Music, Piece, RadioAct, RadioRules, Rest, Shout, Sleeve, Stream, Verse,
 };
 pub use nekoyobu_protocol::Mood;
+pub use scene::{Evidence, Scene};
 pub use setup::Setup;
 pub use switch::Switch;
 

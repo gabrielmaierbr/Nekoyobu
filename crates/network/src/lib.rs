@@ -43,7 +43,9 @@ mod vault;
 mod wire;
 
 pub use claim::{CLERK, Clerk, ask_medal, send_medal};
-pub use crew::{CREW_BOARD, CrewKey, Paper, head_of, post_crew, read_board, send_paper};
+pub use crew::{
+    CREW_BOARD, CrewKey, Paper, head_of, is_step, post_crew, read_board, send_paper, sign_step,
+};
 pub use drawer::{
     Drawer, card_of, close_drawer, find_drawer, forget_drawer, leave_drawer, squeeze, stretch,
 };

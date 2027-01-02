@@ -2,6 +2,7 @@
 //! do celular.
 
 pub mod adult;
+pub mod cases;
 pub mod devices;
 pub mod farewell;
 pub mod journal;

@@ -6,8 +6,8 @@ use std::path::Path;
 use nekoyobu_hub::{
     Access, Attached, Brief, Category, Channel, Deed, Edit, Face, Grade, Invitation, Letter,
     Likeness, LinkPreview, Member, Mode, Named, Penalty, Poll, Post, Reaction, Record, Reply,
-    Report, Rest, Result, Role, Said, Sentence, Shout, Sieve, Sign, Smalls, Sort, Sound, Tally,
-    VoiceChannel, line_up,
+    Report, Rest, Result, Role, Said, Scene, Sentence, Shout, Sieve, Sign, Smalls, Sort, Sound,
+    Tally, VoiceChannel, line_up,
 };
 use nekoyobu_protocol::{Approach, PublicKey, Roster};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -164,6 +164,9 @@ CREATE TABLE IF NOT EXISTS sounds (
 CREATE TABLE IF NOT EXISTS reports (
     id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, by TEXT NOT NULL,
     about TEXT NOT NULL, report TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS cases (
+    id INTEGER PRIMARY KEY, channel INTEGER NOT NULL, until INTEGER NOT NULL,
+    is_whole INTEGER NOT NULL DEFAULT 0, scene TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS made (
     key TEXT PRIMARY KEY REFERENCES members (key) ON DELETE CASCADE) STRICT;
 CREATE TABLE IF NOT EXISTS nicks (
@@ -1760,11 +1763,46 @@ impl Store {
         self.0.execute("DELETE FROM sounds WHERE id = ?", [id]).map(drop)
     }
 
-    pub fn add_report(&self, report: &Report) -> Answer<()> {
+    /// Devolve o número dela.
+    pub fn add_report(&self, report: &Report) -> Answer<i64> {
         let text = serde_json::to_string(report).unwrap_or_default();
         let (by, about) = (report.by.key.to_string(), report.about.key.to_string());
         let query = "INSERT INTO reports (at, by, about, report) VALUES (?, ?, ?, ?)";
-        self.0.execute(query, params![signed(report.at), by, about, text]).map(drop)
+        self.0.execute(query, params![signed(report.at), by, about, text])?;
+        Ok(self.0.last_insert_rowid())
+    }
+
+    /// O contexto de uma denúncia. Continua depois de encerrada, para quem denunciou o levar à equipe do Nekoyobu.
+    pub fn set_case(&self, id: i64, channel: i64, scene: &Scene) -> Answer<()> {
+        let query = "INSERT INTO cases (id, channel, until, is_whole, scene) VALUES (?, ?, ?, ?, ?) \
+            ON CONFLICT (id) DO UPDATE SET is_whole = excluded.is_whole, scene = excluded.scene";
+        let text = serde_json::to_string(scene).unwrap_or_default();
+        let values = params![id, channel, signed(scene.until), scene.is_whole, text];
+        self.0.execute(query, values).map(drop)
+    }
+
+    pub fn case(&self, id: i64) -> Answer<Option<Scene>> {
+        let query = "SELECT scene FROM cases WHERE id = ?";
+        let scene = self.0.query_row(query, [id], |row| row.get::<_, String>(0)).optional()?;
+        Ok(scene.and_then(|it| serde_json::from_str(&it).ok()))
+    }
+
+    /// Os que esperavam o que viria depois, e já dá para completar.
+    pub fn ripe_cases(&self, now: u64) -> Answer<Vec<(i64, i64)>> {
+        let query = "SELECT id, channel FROM cases WHERE is_whole = 0 AND until <= ? LIMIT 50";
+        let mut query = self.0.prepare_cached(query)?;
+        query.query_map([signed(now)], |row| Ok((row.get(0)?, row.get(1)?)))?.collect()
+    }
+
+    /// O que foi dito neste canal entre estas horas, para estes olhos.
+    pub fn between(&self, channel: i64, (from, to): (u64, u64), eyes: Eyes) -> Answer<Vec<Said>> {
+        let query = "SELECT id, channel, author, name, at, text, signature, whose FROM messages \
+            WHERE channel = ?1 AND at BETWEEN ?2 AND ?3 AND (whose IS NULL OR ?4 OR whose = ?5) \
+            ORDER BY id LIMIT 2000";
+        let mut query = self.0.prepare_cached(query)?;
+        let values = params![channel, signed(from), signed(to), eyes.all, eyes.key.to_string()];
+        let rows = query.query_map(values, |row| self.read_alone(row))?;
+        rows.filter_map(Transposed::transpose_answer).collect()
     }
 
     /// Em aberto, da mais nova à mais antiga.
@@ -2064,6 +2102,9 @@ impl Store {
         )?;
         let old = signed(now.saturating_sub(Report::DAYS * DAY));
         self.0.execute("DELETE FROM reports WHERE at < ?", [old])?;
+        let old = signed(now.saturating_sub(30 * DAY));
+        let query = "DELETE FROM cases WHERE until < ? AND id NOT IN (SELECT id FROM reports)";
+        self.0.execute(query, [old])?;
         let old = signed(now.saturating_sub(Letter::DAYS * DAY));
         self.0.execute("DELETE FROM letters WHERE at < ?", [old])?;
         let query = "DELETE FROM messages WHERE id IN (SELECT messages.id FROM messages \

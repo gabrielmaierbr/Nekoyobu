@@ -7,6 +7,7 @@
 use aws_lc_rs::agreement::{self, EphemeralPrivateKey, X25519};
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use nekoyobu_protocol::{
     Approach, Crew, Lock, Medals, Mint, Pair, PublicKey, Request, Tidings, code,
 };
@@ -26,6 +27,7 @@ const SHELF: &[u8] = b"Nekoyobu equipe registro 1\0";
 const PAPER: &[u8] = b"Nekoyobu equipe papel 1\0";
 const BOARD: &[u8] = b"Nekoyobu equipe mural 1\0";
 const HEAD: &[u8] = b"Nekoyobu equipe aviso 1\0";
+const STEP: &[u8] = b"Nekoyobu equipe passo 1\0";
 
 /// O que alguém manda à equipe.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,6 +166,16 @@ impl CrewKey {
         }
         found
     }
+}
+
+/// Um passo do registro da equipe, assinado por quem o deu.
+pub fn sign_step(me: &Identity, words: &[u8]) -> String {
+    hex(&me.sign(&[STEP, words].concat()))
+}
+
+pub fn is_step(by: PublicKey, words: &[u8], signature: &str) -> bool {
+    let key = UnparsedPublicKey::new(&ED25519, by.0);
+    unhex(signature).is_some_and(|it| key.verify(&[STEP, words].concat(), &it).is_ok())
 }
 
 fn put(servers: &[String], board: &Vault, medals: &Medals) -> bool {
