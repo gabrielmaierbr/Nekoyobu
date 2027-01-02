@@ -4,7 +4,7 @@ Informações para polícia, Ministério Público e Judiciário sobre o Nekoyobu
 
 **As pastas:** onde este texto diz `Nekoyobu`, procure também `BandoLargo`, no mesmo lugar. Quem usava o programa antes da 0.21.0 tem a pasta com o nome antigo até abrir a 0.33.0, que o troca.
 
-**Em resumo:** as conversas e os IPs de quem participou ficam salvos nos computadores dos próprios participantes, por 6 meses. O autor do projeto não tem como lê-los. Desde a 0.37.2, as mensagens particulares de quem usa a conta em mais de um dispositivo podem esperar pelos outros nos servidores do projeto, cifradas com chaves que só os dispositivos dessa pessoa têm.
+**Em resumo:** as conversas e os IPs de quem participou ficam salvos nos computadores dos próprios participantes, por 6 meses. O autor do projeto não tem como lê-los. Desde a 0.38.0, a exceção é o que alguém manda em uma denúncia à equipe do Nekoyobu: as mensagens marcadas e as de até uma hora em volta, sem IPs, guardadas cifradas por até um ano. Desde a 0.37.2, as mensagens particulares de quem usa a conta em mais de um dispositivo podem esperar pelos outros nos servidores do projeto, cifradas com chaves que só os dispositivos dessa pessoa têm.
 
 ## O que é o programa
 
